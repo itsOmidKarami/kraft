@@ -81,7 +81,10 @@ async def tick(app) -> list[str]:
     # A lock whose CLI was killed is released here, so every surface hears
     # `takeover_ended`; the board's reads only ever look.
     for wid in st.db.read(store.takeover_locked_ids):
-        await takeover.held(st.db, st.run_dirs, wid)
+        try:
+            await takeover.held(st.db, st.run_dirs, wid)
+        except Exception:  # noqa: BLE001 -- one item's sweep must not stop the queue
+            logger.exception("start queue: could not check %s's takeover", wid)
     limit = st.policy.max_concurrent if st.policy else 1
     # Before the queue: an item whose dependencies have all completed joins
     # it, and is started in this same pass when a slot is free.

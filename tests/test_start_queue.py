@@ -690,3 +690,28 @@ def test_tick_releases_a_takeover_whose_cli_is_gone(
         if e["type"] == "takeover_ended"
     ]
     assert (held is None, len(ended)) == (released, int(released))
+
+
+def test_a_takeover_sweep_that_fails_leaves_the_next_one_and_the_queue_going(
+    client, repo, quiet, monkeypatch
+):
+    from kraft import takeover
+
+    bad, good = (_in_state(client, repo, DOORS["states"]["failed_agent"]) for _ in "ab")
+    with _db() as c, c:
+        for wid in (bad, good):
+            _take_lock(c, wid, dead_pid())
+    real = takeover.held
+
+    async def held(db, run_dirs, wid):
+        if wid == bad:
+            raise RuntimeError("boom")
+        return await real(db, run_dirs, wid)
+
+    monkeypatch.setattr(takeover, "held", held)
+
+    assert _tick(client) == []
+
+    with _db() as c:
+        lock = "SELECT takeover_pid FROM work_items WHERE id = ?"
+        assert [c.execute(lock, (w,)).fetchone()[0] is None for w in (bad, good)] == [False, True]
