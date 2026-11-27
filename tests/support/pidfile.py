@@ -62,3 +62,8 @@ def dead_pid() -> tuple[int, float]:
     started = psutil.Process(proc.pid).create_time()
     proc.wait()
     return proc.pid, started
+
+
+def this_pid() -> tuple[int, float]:
+    """This process's pid and start time: a takeover CLI still running."""
+    return os.getpid(), psutil.Process().create_time()
