@@ -8,12 +8,13 @@ import { taskName } from "./paths";
 import { RaiseLimit, useLimitAsked } from "./RaiseLimit";
 import { nameOf } from "../board/rowText";
 import { bannerOf } from "./bannerWords";
+import { takenOverText } from "./sharedWords";
 import { admits, offersRaise } from "./status";
 import type { ItemDetail } from "./useItem";
 import { sendOnModEnter } from "../keys";
 
 /** The reason banner (Decisions §4): only when the item needs you at a gate
- *  or a cap; the action is the filled button. A gate's is Review, its review (GR-5). */
+ *  or a cap, or a person holds its session; the action is the filled button. A gate's is Review, its review (GR-5). */
 export function Banner({ item, onRaise, reload, note }: { item: ItemDetail; onRaise: () => void; reload: () => void; note?: ReactNode }) {
   const navigate = useNavigate();
   const [raising, setRaising] = useState(false);
@@ -22,6 +23,14 @@ export function Banner({ item, onRaise, reload, note }: { item: ItemDetail; onRa
   useLimitAsked(item.id, () => setRaising(true));
   const stop = item.stop;
   const words = bannerOf(item);
+  // A person holds its session: no button, since the lock refuses every door until they hand it back.
+  if (item.display_status === "taken_over")
+    return (
+      <div className="item-banner" role="status">
+        <span aria-hidden className="item-banner-glyph">✦</span>
+        <span className="item-banner-text">{takenOverText(item)}</span>
+      </div>
+    );
   if (item.display_status !== "needs_you" || !stop || !words) return null;
   if (words.kind === "gate") {
     const gate = words.node;

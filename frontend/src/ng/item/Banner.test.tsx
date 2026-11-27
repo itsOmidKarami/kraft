@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { Banner, QuestionCard } from "./Banner";
 import { acceptWrites, detail, stubFetch } from "./testkit";
+import { sinceTime } from "../../format";
 
 /** The writes these pages send; any other write is refused. */
 const WRITES = acceptWrites("PATCH /work-items/w1", "POST /work-items/w1/resume", "POST /work-items/w1/retry", "POST /work-items/w1/ci-rerun");
@@ -270,6 +271,13 @@ describe("Banner", () => {
       expect(screen.getByRole("dialog")).toHaveTextContent("Type the amount plainly, like 1000 or 1.5.");
       expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
     });
+  });
+
+  it("says a person holds a taken-over item's session, and how it comes back, with no button", () => {
+    const since = new Date(2026, 10, 27, 14, 2).toISOString();
+    render(<Banner item={detail({ display_status: "taken_over", status: "needs_human", stop: stop("stuck", { reason: "changed nothing" }), takeover: { since }, actions: [] })} onRaise={() => {}} reload={() => {}} />);
+    expect(screen.getByRole("status")).toHaveTextContent(`A person has this item's session open since ${sinceTime(since)}. Exiting it hands the item back; if that terminal is gone, run \`kraft item takeover w1 --release\`.`);
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it.each([
