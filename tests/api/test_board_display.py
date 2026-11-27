@@ -63,4 +63,5 @@ def test_archived_wins_and_every_badge_is_reachable():
         for g in (None, "p")
     }
     seen.add(DisplayStatus.ARCHIVED)
+    seen.add(display_status(row(S.PAUSED), None, False, None, taken_over=True))
     assert seen == set(DisplayStatus)

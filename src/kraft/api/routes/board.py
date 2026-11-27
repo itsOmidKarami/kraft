@@ -199,10 +199,12 @@ def display_status(
     escalated: bool,
     pending_gate: str | None,
     slices: dict | None = None,
+    *,
+    taken_over: bool = False,
 ) -> DisplayStatus:
     """The design vocabulary's status badge (Kraft Design Decisions §1, §14):
     exactly one of `archived`, `done`, `cancelled`, `paused`, `running`,
-    `waiting`, `needs_you`, `escalated`, `failed`. The stored `status` column
+    `waiting`, `needs_you`, `escalated`, `failed`, `taken_over`. The stored `status` column
     (`kraft.store.work_items`) is unchanged by this -- `display_status` is a
     read-side view over it, `stop_kind`, whether an escalation is live, and
     whether a gate is pending.
@@ -218,9 +220,14 @@ def display_status(
     `slices` is the parent's `slices_summary`: a slice that needs a person
     puts its parent under Needs you, whatever the parent's own status. The
     list and the detail both pass it, so they show the same badge.
+
+    `taken_over` is `takeover.lock_live(row)`: a person holds the item's
+    agent session, whatever it stopped on.
     """
     if row["archived_at"] is not None:
         return DisplayStatus.ARCHIVED
+    if taken_over:
+        return DisplayStatus.TAKEN_OVER
     if slices and slices["needs_you"]:
         return DisplayStatus.NEEDS_YOU
     shown = TRAITS[WorkItemStatus(row["status"])].display
@@ -322,6 +329,7 @@ def item_actions(
     dead_dependency: bool,
     must_fix_open: bool,
     chain=store.UNREAD,
+    taken_over: bool = False,
 ) -> list[str]:
     """`actions`: the doors `open_doors` finds open on the facts the routes
     check. The caller reads the per-item facts (the list from its grouped
@@ -362,6 +370,7 @@ def item_actions(
         must_fix_open=must_fix_open,
         chainless=asks and chain is None,
         group_unjoined=store.group_unjoined(row),
+        taken_over=taken_over,
     )
     return [str(a) for a in open_doors(facts)]
 
