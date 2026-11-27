@@ -426,6 +426,15 @@ def test_since_text(utc_plus_three, iso, want):
 
 
 @pytest.mark.parametrize(
+    ("started", "want"),
+    [("2026-11-26T11:02:00+00:00", "2026-11-26 14:02"), (None, "earlier")],
+    ids=["an-earlier-day-in-local-time", "no-start-recorded"],
+)
+def test_the_refusal_says_since_when_in_local_time(utc_plus_three, started, want):
+    assert takeover.since({"takeover_started_at": started}) == want
+
+
+@pytest.mark.parametrize(
     ("pid", "want"),
     [
         pytest.param((None, None), False, id="no-lock"),
