@@ -54,7 +54,7 @@ describe("Announcer", () => {
     expect(new Announcer(() => "all").consider(failed)).toMatchObject({ kind: "needs" });
   });
 
-  it.each<DisplayStatus>(["paused", "escalated", "queued", "running", "waiting", "blocked", "done", "cancelled"])("%s never toasts", (d) => {
+  it.each<DisplayStatus>(["paused", "escalated", "taken_over", "queued", "running", "waiting", "blocked", "done", "cancelled"])("%s never toasts", (d) => {
     expect(new Announcer(() => "all").consider(item({ display_status: d }))).toBeUndefined();
   });
 
