@@ -120,7 +120,10 @@ def state_for(item: dict) -> tuple[str, str]:
     elif status == "needs_you" and item.get("pending_gate"):
         label = str(item["pending_gate"])
     elif status == "taken_over" and (item.get("takeover") or {}).get("since"):
-        label = f"taken over since {_since_text(item['takeover']['since'])}"
+        try:
+            label = f"taken over since {_since_text(item['takeover']['since'])}"
+        except ValueError:
+            pass  # a malformed time must not break every item's reconcile
     return state, label
 
 

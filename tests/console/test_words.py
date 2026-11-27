@@ -109,5 +109,11 @@ def test_a_taken_over_item_reads_as_on_the_web(stop, extra):
     assert not words.is_hot(item)
 
 
+def test_a_taken_over_banner_with_no_time_drops_the_since_part():
+    assert words.banner_line(TAKEN_OVER | {"takeover": None, "stop": None}, NOW).startswith(
+        "A person has this item's session open. Exiting it"
+    )
+
+
 def test_a_taken_over_row_with_no_time_says_no_time():
     assert words.reason_tail(TAKEN_OVER | {"takeover": None}, NOW) == "taken over"

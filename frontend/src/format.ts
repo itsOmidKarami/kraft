@@ -265,6 +265,7 @@ export const localTime = (iso: string) => new Date(iso).toLocaleTimeString([], {
  *  (`kraft.takeover.since_text`, which the server's own refusal uses). */
 export function sinceTime(iso: string, now = new Date()): string {
   const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
   const p = (n: number) => String(n).padStart(2, "0");
   const hm = `${p(d.getHours())}:${p(d.getMinutes())}`;
   return d.toDateString() === now.toDateString() ? hm : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`;

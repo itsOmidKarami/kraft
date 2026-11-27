@@ -54,6 +54,7 @@ describe("reasonTail", () => {
       [row("escalated"), "escalation running"],
       // A person holds its session (`kraft item takeover`): when they took it, in local time.
       [row("taken_over", { takeover: { since: new Date(2026, 8, 13, 14, 2).toISOString() } }), "taken over since 14:02"],
+      [row("taken_over", { takeover: { since: "not-a-time" } }), "taken over"],
       [row("done"), "completed"],
       [row("done", { mr_ref: { number: 139, url: "https://forge.example/mr/139" } }), "merged !139"],
       // A GitHub pull request reads #N; a GitLab merge request still reads !N (issue #1405).

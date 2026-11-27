@@ -40,4 +40,4 @@ export const REMOVE_FROM_QUEUE_TEXT = "It is waiting for a free slot and has not
 /** A taken-over item's banner, the desktop's and the phone card's: who holds it since when, and how it comes back.
  *  The server's 409 says the same (`api/deps.py`). */
 export const takenOverText = (item: Pick<WorkItem, "id" | "takeover">, now?: Date) =>
-  `A person has this item's session open since ${item.takeover ? sinceTime(item.takeover.since, now) : "earlier"}. Exiting it hands the item back; if that terminal is gone, run \`kraft item takeover ${item.id} --release\`.`;
+  `A person has this item's session open${(t => (t ? ` since ${t}` : ""))(item.takeover && sinceTime(item.takeover.since, now))}. Exiting it hands the item back; if that terminal is gone, run \`kraft item takeover ${item.id} --release\`.`;

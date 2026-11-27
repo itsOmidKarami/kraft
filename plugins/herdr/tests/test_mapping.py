@@ -74,6 +74,7 @@ NOW = datetime(2026, 11, 27, 18, 0, tzinfo=timezone(timedelta(hours=3)))
             id="yesterday",
         ),
         pytest.param(None, "taken over", id="no-since"),
+        pytest.param({"since": "not-a-time"}, "taken over", id="malformed"),
     ],
 )
 def test_a_taken_over_label_says_since_when(utc_plus_three, monkeypatch, takeover, label):

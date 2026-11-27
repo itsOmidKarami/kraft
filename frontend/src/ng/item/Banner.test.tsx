@@ -280,6 +280,11 @@ describe("Banner", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it.each([["no time", undefined], ["an invalid time", { since: "not-a-time" }]])("drops the since part of a taken-over banner with %s", (_, takeover) => {
+    render(<Banner item={detail({ display_status: "taken_over", status: "paused", takeover, actions: [] })} onRaise={() => {}} reload={() => {}} />);
+    expect(screen.getByRole("status")).toHaveTextContent("A person has this item's session open. Exiting it hands the item back; if that terminal is gone, run `kraft item takeover w1 --release`.");
+  });
+
   it.each([
     ["with a stop reason, shows it under the banner", stop("stuck", { reason: "changed nothing" }), "Changed nothing."],
     ["without one (a paused item), shows none", null, null],

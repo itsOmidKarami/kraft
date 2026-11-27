@@ -187,6 +187,7 @@ describe("sinceTime", () => {
     ["yesterday", new Date(2026, 10, 26, 14, 2), "2026-11-26 14:02"],
     ["midnight today", new Date(2026, 10, 27, 0, 5), "00:05"],
   ])("%s", (_, at, want) => expect(sinceTime(at.toISOString(), now)).toBe(want));
+  it("invalid", () => expect(sinceTime("not-a-time", now)).toBe(""));
 });
 
 describe("logLineText", () => {

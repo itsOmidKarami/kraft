@@ -501,10 +501,10 @@ def banner_line(item: dict, now: float | None = None) -> str | None:
     if item.get("display_status") == "taken_over":
         since = (item.get("takeover") or {}).get("since")
         at = None if now is None else datetime.fromtimestamp(now)
-        held = takeover.since_text(since, at) if since else "earlier"
+        held = f" since {takeover.since_text(since, at)}" if since else ""
         reason = (item.get("stop") or {}).get("reason")
         return (
-            f"A person has this item's session open since {held}. Exiting it hands the item "
+            f"A person has this item's session open{held}. Exiting it hands the item "
             f"back; if that terminal is gone, run `kraft item takeover {item['id']} --release`."
             + (f"\n{sentence(reason)}" if reason else "")
         )

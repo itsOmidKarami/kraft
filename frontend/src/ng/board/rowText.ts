@@ -127,7 +127,7 @@ export function reasonTail(i: Row, now = Date.now()): string {
       case "queued": return waitingForCheckout(i.queued) ?? "waiting to start";
       case "blocked": return "waiting on another item";
       case "escalated": return "escalation running";
-      case "taken_over": return i.takeover ? `taken over since ${sinceTime(i.takeover.since, new Date(now))}` : "taken over";
+      case "taken_over": { const t = i.takeover && sinceTime(i.takeover.since, new Date(now)); return t ? `taken over since ${t}` : "taken over"; }
       case "done": return i.mr_ref ? `merged ${mrRefText(i.mr_ref)}` : "completed";
       case "cancelled": return "cancelled";
       default: return "";
