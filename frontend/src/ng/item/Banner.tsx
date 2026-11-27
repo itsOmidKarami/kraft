@@ -7,7 +7,7 @@ import { act } from "./actions";
 import { taskName } from "./paths";
 import { RaiseLimit, useLimitAsked } from "./RaiseLimit";
 import { nameOf } from "../board/rowText";
-import { bannerOf } from "./bannerWords";
+import { bannerOf, sentence } from "./bannerWords";
 import { takenOverText } from "./sharedWords";
 import { admits, offersRaise } from "./status";
 import type { ItemDetail } from "./useItem";
@@ -28,7 +28,8 @@ export function Banner({ item, onRaise, reload, note }: { item: ItemDetail; onRa
     return (
       <div className="item-banner" role="status">
         <span aria-hidden className="item-banner-glyph">✦</span>
-        <span className="item-banner-text">{takenOverText(item)}</span>
+        {/* Why it stopped stays in view: the stop a needs_human item was taken over at (a paused one has none). */}
+        <span className="item-banner-text">{takenOverText(item)}{stop?.reason && <span className="item-banner-note">{sentence(stop.reason)}</span>}</span>
       </div>
     );
   if (item.display_status !== "needs_you" || !stop || !words) return null;

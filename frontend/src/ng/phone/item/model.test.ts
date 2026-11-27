@@ -157,6 +157,9 @@ describe("cardOf: the words of the desktop's cards, from `stop` only", () => {
     expect(cardOf(mk("waiting", stop("wait")))).toMatchObject({ title: "Waiting on CI", text: undefined });
     // A person holds its session: the desktop banner's words, and how the item comes back.
     const since = new Date(2026, 10, 27, 14, 2).toISOString();
+    // Why it stopped stays in view while a person holds it; a paused item has no stop, so nothing extra.
+    expect(cardOf(mk("taken_over", stop("stuck", { reason: "changed nothing" }), { takeover: { since } }))?.facts).toEqual([["reason", "changed nothing"]]);
+    expect(cardOf(mk("taken_over", null, { status: "paused", takeover: { since } }))?.facts).toEqual([]);
     expect(cardOf(mk("taken_over", stop("stuck"), { takeover: { since } }))).toMatchObject({ tone: "warn", title: "Taken over", text: `A person has this item's session open since ${sinceTime(since)}. Exiting it hands the item back; if that terminal is gone, run \`kraft item takeover w1 --release\`.`, facts: [] });
     // A parent waiting on its slices: nothing to do here, unless a slice needs the person.
     const slices = { done: 1, needs_you: 0, paused: 0, running: 1, queued: 0, dropped: 0, total: 2 };

@@ -281,6 +281,14 @@ describe("Banner", () => {
   });
 
   it.each([
+    ["with a stop reason, shows it under the banner", stop("stuck", { reason: "changed nothing" }), "Changed nothing."],
+    ["without one (a paused item), shows none", null, null],
+  ])("a taken-over item %s", (_, s, reason) => {
+    const { container } = render(<Banner item={detail({ display_status: "taken_over", stop: s, takeover: { since: "2026-11-27T14:02:00+00:00" }, actions: [] })} onRaise={() => {}} reload={() => {}} />);
+    expect(container.querySelector(".item-banner-note")?.textContent ?? null).toBe(reason);
+  });
+
+  it.each([
     ["escalated", null],
     // An escalation ran on a cap stop and nobody is needed: only the badge (Decisions §4).
     ["escalated", "cap"],
