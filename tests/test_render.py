@@ -17,6 +17,7 @@ from kraft.vocab import DisplayStatus
         ("running", "\033[34m"),
         ("needs_you", "\033[33m"),
         ("escalated", "\033[33m"),
+        ("taken_over", "\033[33m"),
         ("failed", "\033[31m"),
         ("done", "\033[32m"),
         *[
