@@ -6,10 +6,12 @@ stops a chain's agent task from launching (`harness-api-lists-and-guards-profile
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 import yaml
+from support.acp import PROBE_ENTRY
 
 
 def snapshot(root: Path) -> dict[str, bytes]:
@@ -339,6 +341,32 @@ def test_harness_status_lists_every_provider_with_whether_its_executable_is_foun
     assert (rows["codex"]["executable_found"], rows["amp"]["executable_found"]) == (True, False)
     assert rows["codex"]["efforts"] == ["minimal", "low", "medium", "high", "xhigh"]
     assert "version" not in rows["codex"]
+
+
+@pytest.mark.parametrize(
+    ("over", "asks"),
+    [
+        ({"settles_itself": ["Read"], "always_deny": ["Monitor"]}, "env"),
+        ({"asks_everything": None}, None),
+        ({"asks_everything": {"env": {}}}, None),
+    ],
+    ids=["declares-its-asking", "cannot-be-made-to-ask", "an-empty-switch-asks-nothing"],
+)
+def test_harness_status_says_what_an_acp_entry_declares(client, over, asks):
+    entry = {k: v for k, v in {**PROBE_ENTRY, "id": "fake-acp", **over}.items() if v is not None}
+    harnesses = Path(os.environ["KRAFT_HOME"]) / "config" / "harnesses"
+    harnesses.mkdir(parents=True, exist_ok=True)
+    (harnesses / "fake-acp.yaml").write_text(yaml.safe_dump(entry))
+    rows = {h["id"]: h for h in client.get("/api/harnesses").json()}
+    assert (rows["codex"]["kind"], "acp" in rows["codex"]) == ("cli", False)
+    assert rows["fake-acp"]["kind"] == "acp"
+    assert rows["fake-acp"]["acp"] == {
+        "command": PROBE_ENTRY["command"],
+        "reports": ["cost", "tokens"],
+        "asks_everything": asks,
+        "settles_itself": over.get("settles_itself", []),
+        "always_deny": over.get("always_deny", []),
+    }
 
 
 def test_the_profiles_view_lists_an_installed_addons_profiles(client, tmp_path):
