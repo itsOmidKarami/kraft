@@ -29,6 +29,8 @@ def test_one_launch_is_one_session_one_prompt_and_exit_zero(tmp_path):
     assert done.returncode == 0, done.stderr
     methods = [m["method"] for m in recorded(tmp_path) if "method" in m]
     assert methods[:2] == ["initialize", "session/new"]
+    opened = next(m for m in recorded(tmp_path) if m.get("method") == "session/new")
+    assert opened["params"]["mcpServers"] == []
     assert methods.count("session/prompt") == 1
     assert _events(recs, "starting")[0]["agent"][-1].endswith("fake_acp_agent.py")
     assert _events(recs, "session")[0]["session_id"] == "fake-session-1"
