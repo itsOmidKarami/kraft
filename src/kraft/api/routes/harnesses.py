@@ -207,9 +207,27 @@ async def harness_status():
             "efforts": _literals(h, "effort"),
             "models": _literals(h, "model"),
             "capabilities": _provider_view(h)["capabilities"],
+            "kind": h.kind,
+            **({"acp": _acp_view(h)} if h.acp is not None else {}),
         }
         for h in harness_mod.load(None).valid.values()
     ]
+
+
+def _acp_view(h: harness_mod.Harness) -> dict:
+    """What a `kind: acp` entry declares, which its synthesized capabilities do not say."""
+    e, asks = h.acp, h.acp.asks_everything
+    return {
+        "command": list(h.command),
+        "reports": sorted(e.reports),
+        # How the agent is made to ask first: `env`, `config` or `mode`. None when it can't be,
+        # which an empty `env` or `config` also is: it sets nothing.
+        "asks_everything": next(
+            (k for k in ("env", "config", "mode") if asks is not None and getattr(asks, k)), None
+        ),
+        "settles_itself": list(e.settles_itself),
+        "always_deny": list(e.always_deny),
+    }
 
 
 # Profiles and providers each have their own prefix (the Ruling 204 shape), so
