@@ -412,6 +412,8 @@ class Harness:
             "container_permission_mode": parsed.container_permission_mode,
             "unhooked_tools": parsed.unhooked_tools,
             "config_dir": parsed.config_dir,
+            # Takeover would resume the session outside Kraft's client and its gate.
+            "interactive": parsed.interactive,
         }
         for key, value in cli_only.items():
             if value:
