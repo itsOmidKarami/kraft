@@ -1863,7 +1863,13 @@ def _cmd_acp_probe(ns: argparse.Namespace) -> None:
     except conformance.ProbeError as exc:
         raise SystemExit(f"kraft: {exc}") from None
     report = asyncio.run(
-        conformance.run(h, executable=ns.executable, model=ns.model, timeout_s=ns.timeout)
+        conformance.run(
+            h,
+            executable=ns.executable,
+            model=ns.model,
+            timeout_s=ns.timeout,
+            env_passthrough=ns.env_passthrough,
+        )
     )
     payload = {**dataclasses.asdict(report), "ok": report.ok, "unasked": list(report.unasked)}
     common.emit(payload, lambda _: conformance.render(report), ns.json)
@@ -2412,8 +2418,9 @@ def _add_admin(subs, common: argparse.ArgumentParser) -> None:
             "read a file, write a file, run a command, glob and grep, and reports per call whether "
             "it asked, whether tokens and cost came back, and the agent's version. It spends a few "
             "tokens and is never run by doctor or at a launch. It is not a real launch: it answers "
-            "EVERY ask allow_once (no tool limit is enforced), and the agent runs with this "
-            "shell's whole environment, where a launch's is built from an allowlist."
+            "EVERY ask allow_once (no tool limit is enforced). The agent gets a launch's "
+            "allowlisted environment, with no repository's env: or env_passthrough; name a "
+            "variable your repo passes with --env-passthrough."
         ),
     )
     acp_probe.add_argument("harness", nargs="?", help="a kind: acp harness id from the live config")
@@ -2421,4 +2428,11 @@ def _add_admin(subs, common: argparse.ArgumentParser) -> None:
     acp_probe.add_argument("--executable", help="replaces the first word of the entry's command")
     acp_probe.add_argument("--model", help="the agent's model; default: the agent's own default")
     acp_probe.add_argument("--timeout", type=float, default=300.0, help="seconds, default 300")
+    acp_probe.add_argument(
+        "--env-passthrough",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="pass this variable from your shell, as a repo's env_passthrough does; repeatable",
+    )
     acp_probe.set_defaults(func=_cmd_acp_probe)
