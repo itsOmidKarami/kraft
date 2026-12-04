@@ -40,6 +40,11 @@ WHEN an operator runs the conformance probe, the system SHALL run Kraft's own AC
 enforced-by: tests/acp/test_conformance.py::test_the_probe_runs_the_client_against_the_agent_and_judges_the_log, tests/acp/test_conformance.py::test_the_probe_sends_no_host_access_enforces_no_policy_and_sets_no_model, tests/acp/test_conformance.py::test_the_probe_enforces_nothing_even_when_the_entry_always_denies_a_tool, tests/acp/test_conformance.py::test_cancelling_the_probe_kills_the_client_and_the_agent
 origin: src/kraft/acp/conformance.py
 
+## REQ acp-probe-runs-the-agent-in-a-launchs-environment
+WHEN an operator runs the conformance probe, the system SHALL give the client and the agent the worker allowlist a launch gets, plus the entry's `launch_env` and only the shell variables the operator names with `--env-passthrough`.
+enforced-by: tests/acp/test_conformance.py::test_the_probe_gives_the_agent_a_launchs_allowlisted_environment[named-passes], tests/acp/test_conformance.py::test_the_probe_gives_the_agent_a_launchs_allowlisted_environment[unnamed-stays-behind]
+origin: src/kraft/acp/conformance.py §run
+
 ## REQ acp-probe-verb-exits-one-on-a-mismatch
 WHEN `kraft admin acp-probe` finds a problem or a mismatch between the session and the entry, the system SHALL exit 1 after printing the report, and SHALL exit 0 when the session conforms.
 enforced-by: tests/cli/test_admin_acp_probe.py::test_the_verb_exits_one_on_a_mismatch[conforms], tests/cli/test_admin_acp_probe.py::test_the_verb_exits_one_on_a_mismatch[a-call-ran-unasked]
