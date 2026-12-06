@@ -641,6 +641,8 @@ async def _rebase_conflict_away(
     #: The node a recorded push (`branch_pushed`) is for, when `node_id` is
     #: unset: only the merge handler's `node_id` changes how a refused push ends.
     push_node_id: str | None = None,
+    #: The node that declares `on_base_changed`, to hold a member's move for.
+    hold_for: str | None = None,
 ) -> tuple[str, str]:
     """Force-rebase onto `base`'s current tip -- the item's base branch, the one
     thing that can turn a real conflict into nothing left to fix, since a
@@ -659,7 +661,10 @@ async def _rebase_conflict_away(
 
     `moved` is given for a workspace member: `base_ref` is the root's, so a
     member's move is appended there for `run_task` to report, never persisted
-    (Kraft-puqxq).
+    (Kraft-puqxq). Given `hold_for` too, the move is held for that node
+    (`walk.run_once`) once it is pushed, so a stop later in the task -- a
+    server stop, a crash, a step-mate's park -- cannot lose it. Not before the
+    push: a refused one goes back to the final review instead.
 
     An in-place item (`run_dirs` given, not a member) is rebased through
     `inplace.rebase`; a checkout it could not take, or left clashing, is
@@ -708,6 +713,12 @@ async def _rebase_conflict_away(
             raise
         held = await _refuse_forge_head(db, work_item_id, node_id, repo, branch, exc.remote)
         return f"rebased {branch} onto {new_head}, but not pushed: {held}", "unreviewed"
+    if moved is not None and hold_for is not None:
+        await db.write(
+            lambda c: events.append(
+                c, work_item_id, ChainEvent.BASE_MOVE_HELD, {"node_id": hold_for, "before": ""}
+            )
+        )
     await _record_push(
         db,
         work_item_id=work_item_id,
@@ -1825,6 +1836,7 @@ async def _run_one(
                     moved=moved,
                     run_dirs=run_dirs,
                     push_node_id=node_id,
+                    hold_for=node_id if has_rebase_bounce else None,
                 )
                 log += rebase_log
                 if status == "done" and not has_rebase_bounce:
@@ -2225,6 +2237,7 @@ async def _run_one(
                         moved=moved,
                         run_dirs=run_dirs,
                         node_id=node_id,
+                        hold_for=node_id if has_rebase_bounce else None,
                     )
                     log += rebase_log
                     rebased = gate_status == "done"
@@ -3335,12 +3348,10 @@ async def run_task(
     # A member's move is a base change `base_ref` cannot show: report it, as
     # `builtins.mr_rebase` does, so the node's declared span re-verifies it,
     # over a root that is done or still waiting. A root that stopped, parked
-    # or failed keeps its own outcome, and the move is held for the node's
-    # next completion (`walk.run_once`): restarting now would re-verify into a
-    # rate limit, or hide why it stopped. Held when reported too: a step-mate
-    # that parks outranks `BASE_MOVED` in the step's verdict, and the restart
-    # ends the hold. Not over a drop from the merge queue, whose own restart
-    # reopens the gates.
+    # or failed keeps its own outcome: restarting now would re-verify into a
+    # rate limit, or hide why it stopped. Either way the move was already held
+    # where it was pushed (`_rebase_conflict_away`), for the node's next
+    # completion (`walk.run_once`), and the restart ends the hold.
     from kraft.executor.context import (  # the executor imports this module
         BASE_MOVED,
         CHECKOUT_REFUSED,
@@ -3354,14 +3365,8 @@ async def run_task(
         return LANDED_UNREVIEWED
     if unreviewed:
         return UNREVIEWED_HEAD
-    if moved and has_rebase_bounce and recorded != "merge_rejected":
-        await db.write(
-            lambda c: events.append(
-                c, work_item_id, ChainEvent.BASE_MOVE_HELD, {"node_id": node_id, "before": ""}
-            )
-        )
-        if recorded in ("done", "waiting"):
-            return BASE_MOVED
+    if moved and has_rebase_bounce and recorded in ("done", "waiting"):
+        return BASE_MOVED
     # The session ended unfinished; what the walk does next is park on the wait
     # scheduler, which re-enters with no steer and restarts nothing.
     return "waiting" if parked and recorded == "rate_limited" else recorded

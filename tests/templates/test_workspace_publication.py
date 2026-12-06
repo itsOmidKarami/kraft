@@ -6,6 +6,7 @@ the forge is `FakeForge`."""
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import os
 from pathlib import Path
@@ -269,6 +270,7 @@ def _base_ref(database, row) -> str | None:
             "rate_limited",
         ),
         ("ci_poll", True, True, forge.ForgeError("bad gateway", status=502), "failed"),
+        ("ci_poll", True, True, asyncio.CancelledError(), "cancelled"),
     ],
     ids=[
         "a-declared-restart-re-verifies-it-ci_poll",
@@ -279,6 +281,7 @@ def _base_ref(database, row) -> str | None:
         "a-stop-for-a-person-on-the-root-is-not-hidden-ci_poll",
         "a-rate-limit-on-the-root-parks-it-ci_poll",
         "a-failure-on-the-root-is-its-own-ci_poll",
+        "a-server-stop-on-the-root-keeps-the-members-move-ci_poll",
     ],
 )
 async def test_a_members_conflict_is_rebased_onto_its_own_origin(
@@ -323,11 +326,14 @@ async def test_a_members_conflict_is_rebased_onto_its_own_origin(
 
         monkeypatch.setattr(fake, "ci_status", fails_on_the_root)
 
-    result = await _run(
-        *(database, run_dirs, row, worktree, fake, monkeypatch, handler),
-        orig_repo=Path(row["repo"]),
-        has_rebase_bounce=bounce,
-    )
+    try:
+        result = await _run(
+            *(database, run_dirs, row, worktree, fake, monkeypatch, handler),
+            orig_repo=Path(row["repo"]),
+            has_rebase_bounce=bounce,
+        )
+    except asyncio.CancelledError:  # a server stop, after the member's push
+        result = "cancelled"
 
     assert git(member, "merge-base", "--is-ancestor", moved, "HEAD") == ""
     assert git(member, "log", "-1", "--format=%ce") == ROOT_EMAIL
