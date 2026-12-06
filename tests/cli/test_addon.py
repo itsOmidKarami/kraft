@@ -26,7 +26,7 @@ from kraft import cli
 from kraft.addons import fetch
 from kraft.cli import addon as addon_cli
 from kraft.client import actions
-from kraft.config import write_yaml
+from kraft.config import read_yaml, write_yaml
 
 GOOD = {"release": {"library": {"tasks": {"base": AGENT}}, "chains": {"ship": chain("base")}}}
 
@@ -303,6 +303,20 @@ def _local_references(home, tmp_path, capsys):
     ], undo
 
 
+def _a_harness_profile(home, tmp_path, capsys):
+    """A `harnesses.yaml` profile runs the add-on's ACP entry; dropping it
+    lifts the refusal."""
+    path = home.config / "harnesses.yaml"
+    was = read_yaml(path)
+    profiles = {**was["harnesses"], "oc": {"provider": "release:opencode", "executable": "oc"}}
+    write_yaml(path, {**was, "harnesses": profiles})
+
+    def undo():
+        write_yaml(path, was)
+
+    return ["harnesses.yaml: harnesses.oc: provider 'release:opencode'"], undo
+
+
 def _a_child(home, tmp_path, capsys):
     """An installed, enabled child names the add-on as its parent; disabling
     the child, always allowed, lifts the refusal."""
@@ -322,6 +336,8 @@ def _a_child(home, tmp_path, capsys):
         pytest.param("disable", _local_references, id="disable"),
         pytest.param("uninstall", _a_child, id="child-uninstall"),
         pytest.param("disable", _a_child, id="child-disable"),
+        pytest.param("uninstall", _a_harness_profile, id="acp-provider-uninstall"),
+        pytest.param("disable", _a_harness_profile, id="acp-provider-disable"),
     ],
 )
 def test_removing_a_referenced_addon_is_refused(installed, capsys, tmp_path, verb, refers):

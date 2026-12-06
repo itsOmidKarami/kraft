@@ -317,7 +317,8 @@ class HarnessProfileInput(BaseModel):
 
     model_config = ConfigDict(strict=True, extra="forbid")
 
-    provider: Identifier
+    #: A harness id, or `<namespace>:<name>`: an add-on's ACP entry.
+    provider: QualifiedIdentifier
     enabled: StrictBool = True
     executable: StrictStr | None = None
     defaults: dict[StrictStr, StrictStr] = Field(default_factory=dict)
@@ -363,6 +364,13 @@ class HarnessProfile:
                 raise TemplateEnvironmentError(
                     f"harness profile {id!r}: {value!r} is not a valid value for {option!r}"
                 )
+        if not harness.command and not (parsed.executable or "").strip():
+            raise TemplateEnvironmentError(
+                f"harness profile {id!r}: provider {parsed.provider!r} is an add-on's ACP "
+                "entry, which names no command, so set `executable:` to the whole command "
+                'line, such as "opencode acp" (for any other provider, `executable:` '
+                "replaces only the first word of the harness file's command)"
+            )
         return cls(
             id=id,
             provider=parsed.provider,
@@ -429,8 +437,10 @@ class AgentProfileInput(BaseModel):
 
     model_config = ConfigDict(strict=True, extra="forbid")
 
-    providers: dict[Identifier, ProviderEntryInput] | None = Field(default=None, min_length=1)
-    model: dict[Identifier, StrictStr] | None = Field(default=None, min_length=1)
+    providers: dict[QualifiedIdentifier, ProviderEntryInput] | None = Field(
+        default=None, min_length=1
+    )
+    model: dict[QualifiedIdentifier, StrictStr] | None = Field(default=None, min_length=1)
     effort: StrictStr | None = None
     #: The tier's default fallback list, for a task selecting it that sets no
     #: `fallback:` of its own (Kraft-0a3h8). An entry's profile's own list is
@@ -727,7 +737,11 @@ class HarnessProfileTable:
         very parse a load makes (Kraft-archr)."""
         # Imported here: `kraft.addons` imports this module.
         from kraft.addons import builtin
+        from kraft.addons import harnesses as addon_harnesses
 
+        # The add-ons this table reads (an item's pins among them) serve their own
+        # ACP entries, over whatever versions `harnesses` holds.
+        harnesses = {**harnesses, **addon_harnesses.entries(addons)[0]}
         filled_harnesses = builtin.filled_harnesses(data)
         data, filled = builtin.harness_fallback(data)
         path = Path(path)

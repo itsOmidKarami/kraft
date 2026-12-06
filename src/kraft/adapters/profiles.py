@@ -57,6 +57,21 @@ def harness_table(
         raise HarnessUnavailable(str(exc)) from exc
 
 
+def item_harnesses(
+    pins: Mapping[str, Mapping[str, str | None]] | None, repo_id: str | None
+) -> _harness.HarnessSet:
+    """Every harness a work item's launch runs on: `harness.load`'s, with the
+    ACP entries of the add-on versions the item pinned in place of the lock's,
+    so an update that lands mid-item never changes its `tool_names`."""
+    from kraft.addons import harnesses as addon_harnesses
+
+    live = _harness.load(None)
+    found, broken = addon_harnesses.entries(
+        addons_load.for_item(pins, config_dir(), repo_id=repo_id)
+    )
+    return _harness.HarnessSet(valid={**live.valid, **found}, invalid={**live.invalid, **broken})
+
+
 def harness_profile(profile_id: str, harnesses: _harness.HarnessSet) -> HarnessProfile:
     """The enabled `harnesses.yaml` profile `profile_id` names, read live
     (`harness_table`), or `HarnessUnavailable`. Never a fallback onto a

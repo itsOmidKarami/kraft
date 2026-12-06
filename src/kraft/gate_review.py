@@ -423,12 +423,14 @@ async def review(
             f"{auto_review.path}: {refusal}\n",
         )
         return "undecided", refusal
+    harnesses = _agent.item_harnesses(executor.frozen_steering(row)["addons"], launch.item_repo_id)
     try:
         inv = _agent.resolve_agent_task(
             auto_review.task,
             launch.repo_entry,
             launch.library_steering,
             skills_dir=launch.skills_dir,
+            harnesses=harnesses,
             # Item-wide overrides only -- an item marked cheap stays cheap for its
             # gate reviews too (Kraft-ui79: no per-gate floor). Deliberately *not*
             # the per-node `node_overrides` model/effort dial that
@@ -517,6 +519,7 @@ async def review(
             hook_point=auto_review.path,
             command=inv.command,
             harness=inv.harness,
+            harnesses=harnesses,
             model=inv.model,
             effort=inv.effort,
             # No extra tool denial for a reviewer that checks first: most

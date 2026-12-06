@@ -202,8 +202,9 @@ async def harness_status():
         {
             "id": h.id,
             "label": h.id,
-            "executable": h.command[0],
-            "executable_found": shutil.which(h.command[0]) is not None,
+            # An add-on's ACP entry has none: each profile's `executable:` names it.
+            "executable": h.command[0] if h.command else None,
+            "executable_found": bool(h.command) and shutil.which(h.command[0]) is not None,
             "efforts": _literals(h, "effort"),
             "models": _literals(h, "model"),
             "capabilities": _provider_view(h)["capabilities"],

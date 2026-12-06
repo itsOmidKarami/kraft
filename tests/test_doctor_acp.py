@@ -8,10 +8,12 @@ import sys
 
 import pytest
 import yaml
-from support.acp import FAKE
+from support.acp import FAKE, acp_entry
+from support.addons import installed
 from support.harness import write_harness_profiles
 
 from kraft import doctor
+from kraft.addons import load as addons_load
 from kraft.paths import config_dir, default_harnesses_dir
 
 # `app` fixture: tests/conftest.py. It points KRAFT_CONFIG_DIR at a hermetic library.
@@ -70,3 +72,28 @@ def test_an_agent_that_asks_for_a_login_fails_its_row(app, monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_ambient_fake_flags(monkeypatch):
     monkeypatch.delenv("KRAFT_FAKE_ACP", raising=False)
+
+
+@pytest.mark.parametrize(
+    ("program", "found"),
+    [([sys.executable, str(FAKE)], True), (["/no/such/agent", "acp"], False)],
+    ids=["on-path", "missing"],
+)
+def test_an_addon_entry_runs_the_profiles_whole_executable(
+    app, tmp_path, monkeypatch, program, found
+):
+    """An add-on's entry names no command: doctor runs and checks the profile's
+    `executable:` as the whole command line, and says so on the row."""
+    _arrange(["/unused"])
+    executable = " ".join(program)
+    write_harness_profiles(
+        config_dir(), {"fake-acp": {"provider": "release:opencode", "executable": executable}}
+    )
+    addon = installed(tmp_path, "release", files=acp_entry())
+    monkeypatch.setattr(addons_load, "installed", lambda *a, **k: (addon,))
+
+    rows = _rows()
+
+    agent = rows["agent: fake-acp"]
+    assert agent["ok"] is found and "`executable:` is its whole command line" in agent["detail"]
+    assert ("acp: fake-acp" in rows and rows["acp: fake-acp"]["ok"]) is found

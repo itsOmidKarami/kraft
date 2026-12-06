@@ -529,7 +529,9 @@ def state_of(config_dir: Path, addons: Sequence[load.InstalledAddon]) -> State:
     table_error = None
     try:
         table = HarnessProfileTable.from_yaml(
-            config_dir / "harnesses.yaml", harnesses=harness.load(None).valid, addons=addons
+            config_dir / "harnesses.yaml",
+            harnesses=harness.load(None, addons=False).valid,
+            addons=addons,
         )
         profiles = frozenset(table.agent_profiles)
     except TemplateEnvironmentError as exc:
@@ -548,9 +550,10 @@ def references(config_dir: Path, repos: dict | None = None) -> Iterator[tuple[st
     """`(where, key, kind, value)` for every qualified reference the instance's
     own files make: its library and chains, and the chain, steering and
     fallback references of `repos.yaml`, `intake.yaml`, `policy.yaml` and
-    `harnesses.yaml`. `kind` is what the others must resolve as; None for a
-    library reference, which lint judges. `repos` is a `repos.yaml` to read in
-    place of the file: an edit not saved yet."""
+    `harnesses.yaml`, whose profiles' `provider:` may name an add-on's entry.
+    `kind` is what the others must resolve as; None for a library reference,
+    which lint judges. `repos` is a `repos.yaml` to read in place of the file:
+    an edit not saved yet."""
     return ((w, k, kind, v) for w, k, kind, v, _ in scoped_references(config_dir, repos))
 
 
@@ -631,6 +634,9 @@ def scoped_references(
             if rel in local
             else {"default_chain": "chain", "chain": "chain", "profile": "profile"}
         )
+        if rel == "harnesses.yaml":
+            # An add-on's ACP entry; the table itself says when one stops resolving.
+            keys["provider"] = None
         for at, mapping in _mappings(data, ""):
             found = [(key, kind, mapping.get(key)) for key, kind in keys.items()]
             steering = mapping.get("steering")

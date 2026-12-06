@@ -564,7 +564,7 @@ def _content_problem(
         HarnessProfileTable.from_mapping(
             harnesses,
             config_dir / "harnesses.yaml",
-            harnesses=harness.load(None).valid,
+            harnesses=harness.load(None, addons=False).valid,
             addons=list(chain),
         )
     except (TemplateLibraryError, TemplateEnvironmentError) as exc:

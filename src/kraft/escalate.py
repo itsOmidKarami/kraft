@@ -587,12 +587,14 @@ async def dispatch(
         message=message,
     )
     await executor.restore_pins(row)
+    harnesses = _agent.item_harnesses(executor.frozen_steering(row)["addons"], launch.item_repo_id)
     try:
         inv = _agent.resolve_agent_task(
             ESCALATION_TASK.model_copy(update={"harness": harness_id}),
             launch.repo_entry,
             launch.library_steering,
             skills_dir=launch.skills_dir,
+            harnesses=harnesses,
             # The repository's steering, frozen with the item at intake.
             **executor.frozen_steering(row),
             # The item's own repo as recorded at intake (Kraft-jzdyp): an
@@ -698,6 +700,7 @@ async def dispatch(
             hook_point="escalation",
             command=inv.command,
             harness=inv.harness,
+            harnesses=harnesses,
             model=inv.model,
             effort=inv.effort,
             permission_mode=inv.permission_mode,

@@ -108,7 +108,10 @@ def _lint(
             )
             found_issues = _own_problems(library.lint(), ancestors, paths)
             HarnessProfileTable.from_mapping(
-                {}, store / "harnesses.yaml", harnesses=harness.load(None).valid, addons=addons
+                {},
+                store / "harnesses.yaml",
+                harnesses=harness.load(None, addons=False).valid,
+                addons=addons,
             )
         except (TemplateLibraryError, TemplateEnvironmentError) as exc:
             found_issues = [(None, _real_paths(str(exc), paths))]

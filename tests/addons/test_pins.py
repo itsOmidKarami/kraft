@@ -7,6 +7,7 @@ import shutil
 
 import pytest
 import yaml
+from support.acp import acp_entry
 from support.addons import (
     AGENT,
     accept_repo_library,
@@ -27,6 +28,7 @@ from support.addons import (
     update_addons,
 )
 
+from kraft import harness
 from kraft.adapters import agent
 from kraft.addons import load
 from kraft.executor import dispatch
@@ -223,6 +225,34 @@ def test_a_launch_reads_the_version_the_item_started_with(home):
 
     assert ("the 1.0.0 method" in started.method_text, started.model) == (True, "gpt-5")
     assert ("the 1.1.0 method" in filed_now.method_text, filed_now.model) == (True, "o3")
+
+
+def test_an_item_keeps_the_acp_entry_it_pinned(home):
+    """An update that lands while an item is in flight never changes the
+    `tool_names` its launches are gated by; an item filed after it gets them."""
+    repo, config_dir, addons_dir = home
+    publish(repo, "release", version="1.1.0", files=acp_entry(tool_names={"shell": "Bash"}))
+    update_addons(config_dir, addons_dir, [ID])
+    harnesses = config_dir / "harnesses.yaml"
+    written = yaml.safe_load(harnesses.read_text())
+    written["harnesses"]["oc"] = {"provider": "release:opencode", "executable": "opencode acp"}
+    harnesses.write_text(yaml.safe_dump(written))
+    (config_dir / "chains" / "acp.yaml").write_text(json.dumps(chain("oc-task")))
+    library = yaml.safe_load((config_dir / "library.yaml").read_text())
+    library["tasks"]["oc-task"] = {**AGENT, "harness": "oc"}
+    (config_dir / "library.yaml").write_text(yaml.safe_dump(library))
+    in_flight = resolve_chain(config_dir, addons_dir, "acp").addons
+
+    publish(repo, "release", version="1.2.0", files=acp_entry(tool_names={"shell": "Read"}))
+    update_addons(config_dir, addons_dir, [ID])
+    filed_now = resolve_chain(config_dir, addons_dir, "acp").addons
+
+    assert in_flight["release"]["version"] == "1.1.0"
+    for pins, shell in ((in_flight, ("Bash",)), (filed_now, ("Read",))):
+        entry = agent.item_harnesses(pins, None).valid["release:opencode"]
+        assert entry.tool_names["shell"] == shell
+    # What reads the lock (doctor, Settings, a new item's checks) sees the update.
+    assert harness.load(None).valid["release:opencode"].tool_names["shell"] == ("Read",)
 
 
 def test_a_pinned_version_that_is_gone_is_refused_not_delegated(home):

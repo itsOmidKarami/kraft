@@ -26,6 +26,7 @@ from kraft.adapters.profiles import (  # noqa: F401 -- re-exported: callers use 
     ProfileUnavailable,
     harness_profile,
     harness_table,
+    item_harnesses,
     resolve_profile,
     select_profile,
 )

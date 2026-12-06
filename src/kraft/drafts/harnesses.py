@@ -464,7 +464,7 @@ def _fallback_problems(st, chosen, table, states, linted: list[dict]) -> list[di
 def _harness_view(id: str, body: object, state: str, providers, tasks: list[dict]) -> dict:
     body = body if isinstance(body, dict) else {}
     provider = providers.get(body.get("provider"))
-    exe = body.get("executable") or (provider.command[0] if provider else None)
+    exe = harness_mod.program(provider, body.get("executable")) if provider else None
     return {
         "id": id,
         "state": state,
