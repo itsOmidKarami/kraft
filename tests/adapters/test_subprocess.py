@@ -17,7 +17,14 @@ from types import SimpleNamespace
 import psutil
 import pytest
 from support.harness import entry_of, fails_once, own_files
-from support.subprocess_adapter import DOCKER, _cancelled, _row, _running
+from support.subprocess_adapter import (  # noqa: F401
+    DOCKER,
+    _cancelled,
+    _row,
+    _running,
+    fixture_docker,
+    fixture_run,
+)
 from support.subprocess_result_files import _REJECTED
 
 from kraft import events, logs, store

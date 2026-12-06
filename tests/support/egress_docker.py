@@ -88,8 +88,8 @@ def _sweep_dead_runs(cli: str) -> None:
                 run(kind, "rm", "-f", name)
 
 
-@pytest.fixture
-def short_run(monkeypatch):
+@pytest.fixture(name="short_run")
+def fixture_short_run(monkeypatch):
     """A run dir short enough for a unix socket path, for the probe
     (`KRAFT_RUN_DIR`) and the channels alike."""
     # Resolved: podman machine shares macOS's /private/tmp, not /tmp.
@@ -103,9 +103,10 @@ def short_run(monkeypatch):
     params=[
         pytest.param("docker", marks=pytest.mark.e2e("docker")),
         pytest.param("podman", marks=pytest.mark.e2e("podman")),
-    ]
+    ],
+    name="probed",
 )
-def probed(request, monkeypatch, short_run) -> docker.Runtime:
+def fixture_probed(request, monkeypatch, short_run) -> docker.Runtime:
     """The runtime under test made this machine's through `sandbox.yaml`,
     with alpine and the relay image pulled, and its socket probe answered."""
     cli = request.param
@@ -126,8 +127,8 @@ def probed(request, monkeypatch, short_run) -> docker.Runtime:
     return docker.runtime()
 
 
-@pytest.fixture(params=["probed", "forced-tls"])
-def runtime(request, probed, monkeypatch) -> docker.Runtime:
+@pytest.fixture(params=["probed", "forced-tls"], name="runtime")
+def fixture_runtime(request, probed, monkeypatch) -> docker.Runtime:
     """`probed`, over its own transport or forced onto the two-hop one."""
     if request.param == "probed":
         return probed
@@ -157,8 +158,8 @@ def _gateway(cli: str) -> str:
     return done.stdout.decode().strip() or "172.17.0.1"
 
 
-@pytest.fixture
-async def launch(probed, runtime, database, short_run, tmp_path, monkeypatch):
+@pytest.fixture(name="launch")
+async def fixture_launch(probed, runtime, database, short_run, tmp_path, monkeypatch):
     """`launch(script, network)`: `script` run by `run_task` in a sandbox
     with `network`, beside a host server listening on every address
     (`upstream=(host, port)` sends `host` to that port on this host instead,

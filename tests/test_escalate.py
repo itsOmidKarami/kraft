@@ -12,7 +12,12 @@ import json
 
 import pytest
 from support.addons import drop_store, install_release, pinned_chain
-from support.escalate import _CHAIN, _NODE, _seed_needs_human
+from support.escalate import (
+    _CHAIN,
+    _NODE,
+    _seed_needs_human,
+    escalation_profile,  # noqa: F401
+)
 from support.harness import entry_of, v1_chain, v1_resolved, write_harness_profiles
 from support.never_signal import NEVER_SIGNAL, NEVER_SIGNAL_TEXT
 
@@ -591,7 +596,10 @@ async def test_last_escalation_status_is_the_newest_sessions_status(database, ru
 
 
 async def test_dispatch_resolves_its_agent_through_its_harness_profile(
-    monkeypatch, database, run_dirs, escalation_profile
+    monkeypatch,
+    database,
+    run_dirs,
+    escalation_profile,  # noqa: F811
 ):
     """`agent-roles-use-ordinary-agent-task-runtime-configuration`: an
     escalation turn is an ordinary `AgentTask` on a `harnesses.yaml` profile,
@@ -631,7 +639,10 @@ async def test_dispatch_resolves_its_agent_through_its_harness_profile(
 
 
 async def test_an_escalation_on_an_unavailable_profile_launches_nothing(
-    monkeypatch, database, run_dirs, escalation_profile
+    monkeypatch,
+    database,
+    run_dirs,
+    escalation_profile,  # noqa: F811
 ):
     """`unavailable-selected-harness-needs-human`, for the escalation role too:
     the turn is recorded as a config error naming the profile, and nothing is

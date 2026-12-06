@@ -1,5 +1,5 @@
 import pytest
-from support.sessions import W1, _exit, _reusable, _session
+from support.sessions import W1, _exit, _reusable, _session, fixture_database  # noqa: F401
 from support.store_fixtures import mk_item
 
 from kraft import db, events, store

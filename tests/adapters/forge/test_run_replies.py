@@ -10,7 +10,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from support.bot_threads import VIEWER, bot_thread, kraft_note, note
-from support.run_push import on_branch  # noqa: F401
+from support.run_push import fixture_on_branch  # noqa: F401
 
 from kraft import item_paths, waits
 from kraft.adapters import forge

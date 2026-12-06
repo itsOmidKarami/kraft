@@ -7,7 +7,15 @@ import json
 import socket
 
 import pytest
-from support.addon import GOOD, ID, TWO, _install_team
+from support.addon import (  # noqa: F401
+    GOOD,
+    ID,
+    TWO,
+    _install_team,
+    fixture_added,
+    fixture_home,
+    fixture_installed,
+)
 from support.addons import (
     AGENT,
     a_terminal,

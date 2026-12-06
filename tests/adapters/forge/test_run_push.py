@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from support.harness import commit_all, git, write
+from support.run_push import fixture_on_branch  # noqa: F401
 
 from kraft import waits
 from kraft.adapters import forge

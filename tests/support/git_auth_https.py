@@ -23,8 +23,8 @@ def _bare(root, name="app"):
     return path
 
 
-@pytest.fixture
-def remote(request, tmp_path, monkeypatch):
+@pytest.fixture(name="remote")
+def fixture_remote(request, tmp_path, monkeypatch):
     """A repo on `kraft/abc`, one commit ahead of `main`, whose origin is an HTTPS remote that
     wants the account's token. `request.param` (indirect) may set `server` (the token the
     remote wants, None for any), `source` (the account's token source), `token` (False: the
@@ -65,8 +65,8 @@ def _script(path, body):
     path.chmod(0o755)
 
 
-@pytest.fixture
-def planted(remote, tmp_path, monkeypatch):
+@pytest.fixture(name="planted")
+def fixture_planted(remote, tmp_path, monkeypatch):
     """What a repo's own config can plant for the dialed URL, at the origin, path and user
     ranks: a recording proxy, a resolve to 127.0.0.2 where a TLS listener (a CA of its own) waits,
     that CA, `sslVerify=false` and `followRedirects=true`. Nothing may reach any of them."""

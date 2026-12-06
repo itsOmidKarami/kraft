@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from support.analytics import NOW, _at, _event, _item, _session
+from support.analytics import NOW, _at, _event, _item, _session, fixture_conn  # noqa: F401
 
 from kraft import analytics, db
 from kraft.usage import Usage

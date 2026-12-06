@@ -24,8 +24,15 @@ from support import registry
 
 # Shared, not copied: the runtime under test, over each transport, and the
 # fake API that answers only the real key.
-from support.credentials_docker import IMAGE, REAL, api  # noqa: F401
-from support.egress_docker import _pulled, _unavailable, launch, probed, runtime, short_run  # noqa: F401
+from support.credentials_docker import IMAGE, REAL, fixture_api  # noqa: F401
+from support.egress_docker import (  # noqa: F401
+    _pulled,
+    _unavailable,
+    fixture_launch,
+    fixture_probed,
+    fixture_runtime,
+    fixture_short_run,
+)
 from support.harness import entry_of
 
 from kraft.paths import config_dir
@@ -74,7 +81,7 @@ echo " rc=$?" >> out
 
 
 @pytest.fixture
-def kit_ref(probed, monkeypatch):  # noqa: F811
+def kit_ref(probed, monkeypatch):
     """The Kit on a registry the runtime's CLI trusts, bound to the real key
     in the daemon's environment; skipped where the CLI cannot be made to
     trust it without touching the machine."""
@@ -102,9 +109,9 @@ def kit_ref(probed, monkeypatch):  # noqa: F811
 
 
 async def test_a_kit_runs_from_its_digest_with_its_surface_alone(
-    launch,  # noqa: F811
-    runtime,  # noqa: F811
-    api,  # noqa: F811
+    launch,
+    runtime,
+    api,
     kit_ref,
 ):
     """Fetched through the CLI (podman reads a single manifest from the

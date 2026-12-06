@@ -16,10 +16,16 @@ import shlex
 import subprocess
 
 import pytest
-from support.credentials_docker import IMAGE, REAL
+from support.credentials_docker import IMAGE, REAL, fixture_api  # noqa: F401
 
 # Shared, not copied: the runtime under test, over each transport.
-from support.egress_docker import _pulled, launch, probed, runtime, short_run  # noqa: F401
+from support.egress_docker import (  # noqa: F401
+    _pulled,
+    fixture_launch,
+    fixture_probed,
+    fixture_runtime,
+    fixture_short_run,
+)
 from support.harness import entry_of
 
 from kraft import harness
@@ -53,8 +59,8 @@ echo " rc=$?" >> out
 
 
 async def test_a_managed_key_reaches_only_the_host_and_never_the_container(
-    launch,  # noqa: F811
-    runtime,  # noqa: F811
+    launch,
+    runtime,
     api,
 ):
     """(a) The key is in no process's environ and on no mount, where the
@@ -128,8 +134,8 @@ def _cli_image(cli: str, harness_id: str) -> str:
 # An image not built yet is built here, once, well past the default timeout.
 @pytest.mark.timeout(1800)
 async def test_the_real_cli_sends_the_sentinel_and_trusts_the_bundle(
-    launch,  # noqa: F811
-    runtime,  # noqa: F811
+    launch,
+    runtime,
     api,
     harness_id,
     tmp_path,

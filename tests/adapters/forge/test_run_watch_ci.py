@@ -15,7 +15,7 @@ from support.review_rig import feedback as _feedback
 from support.review_rig import review_node as _review_node
 from support.review_rig import rig  # noqa: F401 -- the fixture
 from support.run_chain import RED, _run_task
-from support.run_push import on_branch  # noqa: F401
+from support.run_push import fixture_on_branch  # noqa: F401
 from support.run_review import _both_halves_changed
 
 from kraft import events, store

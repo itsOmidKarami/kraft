@@ -19,7 +19,7 @@ import types
 
 import psutil
 import pytest
-from support.os_init import PY, claiming, init_argv, py, run, session_files
+from support.os_init import PY, claiming, fixture_launcher, init_argv, py, run, session_files  # noqa: F401
 from support.server import on_a_free_port
 
 from kraft.worker import os_init

@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from support.run_push import on_branch  # noqa: F401
+from support.run_push import fixture_on_branch  # noqa: F401
 from support.run_reply_wait import _ended
 
 from kraft.adapters import forge

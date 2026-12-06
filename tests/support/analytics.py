@@ -132,8 +132,8 @@ def _fixture(path):
     return conn
 
 
-@pytest.fixture
-def conn(tmp_path):
+@pytest.fixture(name="conn")
+def fixture_conn(tmp_path):
     c = _fixture(tmp_path / "orchestrator.db")
     yield c
     c.close()

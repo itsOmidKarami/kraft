@@ -1,7 +1,6 @@
 """What a repo's own config can do to trust and to git-lfs on a credentialed call: it can name a
 CA, an LFS endpoint, or a key at an LFS path, and none of it may move the header."""
 
-# ruff: noqa: F811  (fixtures imported from the HTTPS rows)
 from __future__ import annotations
 
 import contextlib
@@ -11,7 +10,14 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from support.git_auth_https import _LFS_POINTER, OURS, _fetch_and_push, _script, planted, remote  # noqa: F401
+from support.git_auth_https import (  # noqa: F401
+    _LFS_POINTER,
+    OURS,
+    _fetch_and_push,
+    _script,
+    fixture_planted,
+    fixture_remote,
+)
 from support.git_https import bare_header_env, plant_keys
 from support.harness import commit_all, git, write
 

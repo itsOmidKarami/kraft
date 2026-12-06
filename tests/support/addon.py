@@ -15,21 +15,21 @@ ID = "release@acme"
 TWO = {**GOOD, "tools": GOOD["release"]}
 
 
-@pytest.fixture
-def home(tmp_path, monkeypatch):
+@pytest.fixture(name="home")
+def fixture_home(tmp_path, monkeypatch):
     """This process's Kraft home, no add-on installed, and the collection
     `acme` (publishing `release` and `tools`) not yet added."""
     return addon_cli_home(tmp_path, monkeypatch, TWO)
 
 
-@pytest.fixture
-def added(home, capsys):
+@pytest.fixture(name="added")
+def fixture_added(home, capsys):
     assert _run(capsys, "collection", "add", home.repo.as_uri())[0] == 0
     return home
 
 
-@pytest.fixture
-def installed(added, capsys):
+@pytest.fixture(name="installed")
+def fixture_installed(added, capsys):
     assert _run(capsys, "install", ID, "-y")[0] == 0
     added.reloads.clear()
     return added

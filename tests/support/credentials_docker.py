@@ -18,8 +18,8 @@ IMAGE = "docker.io/curlimages/curl:latest"
 REAL = "sk-real-e2e-7f3a9c"
 
 
-@pytest.fixture
-async def api(probed):  # noqa: F811
+@pytest.fixture(name="api")
+async def fixture_api(probed):
     """`api(host, header)`: a fake API for `host` on this machine, answering
     200 only when `header` is the real key: its port, and `header`'s value on
     every request it saw. A test CA signs it, and the daemon trusts that CA

@@ -9,8 +9,8 @@ from support.store_fixtures import mk_item
 W1 = {"work_item_id": "w1"}
 
 
-@pytest.fixture
-async def database(database):
+@pytest.fixture(name="database")
+async def fixture_database(database):
     """A test that takes it starts from work item `w1` (`mk_item`)."""
     await mk_item(database)
     return database

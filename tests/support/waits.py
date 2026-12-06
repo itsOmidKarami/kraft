@@ -21,8 +21,8 @@ def forge_node(node_id: str, target: str, **task) -> dict:
     }
 
 
-@pytest.fixture
-def walk(database, run_dirs, monkeypatch):
+@pytest.fixture(name="walk")
+def fixture_walk(database, run_dirs, monkeypatch):
     """`await walk(fake, item)`: `executor.run` on `item` from its own cursor,
     with every forge task answered by `fake` -- the same re-entry the scheduler
     makes. Returns the run's status."""

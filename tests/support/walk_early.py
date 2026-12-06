@@ -45,8 +45,8 @@ class Judge:
         self.rounds: list[int] = []
 
 
-@pytest.fixture
-def judge(monkeypatch) -> Judge:
+@pytest.fixture(name="judge")
+def fixture_judge(monkeypatch) -> Judge:
     """`dispatch.judge_verdict` answered by a `Judge` rather than by a session."""
     stand_in = Judge()
 

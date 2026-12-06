@@ -37,8 +37,8 @@ def _never(what: str):
     return called
 
 
-@pytest.fixture
-def acme(console, tmp_path, monkeypatch):
+@pytest.fixture(name="acme")
+def fixture_acme(console, tmp_path, monkeypatch):
     """This test's Kraft home with the collection `acme` added from a
     directory, `[/]` in its path, publishing `release` and `tools`, nothing
     installed. Read from its directory, it is never fetched: a fetch, or a

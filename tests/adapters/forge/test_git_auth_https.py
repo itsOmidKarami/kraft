@@ -16,12 +16,14 @@ import pytest
 from fastapi import HTTPException
 from support import worktree as wtree
 from support.git_auth import TOK, acct, form
-from support.git_auth_https import (
+from support.git_auth_https import (  # noqa: F401
     _LFS_POINTER,
     OURS,
     _bare,
     _fetch_and_push,
     _script,
+    fixture_planted,
+    fixture_remote,
 )
 from support.git_https import bare_header_env, git_https, recording_proxy
 from support.harness import (

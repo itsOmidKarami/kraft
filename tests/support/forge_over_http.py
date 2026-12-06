@@ -122,8 +122,8 @@ class Cli:
         return path.read_text().splitlines() if path.exists() else []
 
 
-@pytest.fixture
-def cli(tmp_path, monkeypatch) -> Cli:
+@pytest.fixture(name="cli")
+def fixture_cli(tmp_path, monkeypatch) -> Cli:
     return Cli(tmp_path / "bin", monkeypatch)
 
 

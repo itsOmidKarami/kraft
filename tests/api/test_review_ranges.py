@@ -1,11 +1,10 @@
 """Review threads on a range of lines, across sides too: a sibling of
 test_review.py, which is at its line budget."""
 
-# ruff: noqa: F811 -- `gated` is an imported fixture, taken by name.
 from __future__ import annotations
 
 import pytest
-from support.api_review import _REVIEW, _new_thread, gated  # noqa: F401
+from support.api_review import _REVIEW, _new_thread, fixture_gated  # noqa: F401
 
 
 @_REVIEW

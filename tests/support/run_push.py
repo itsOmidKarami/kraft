@@ -8,8 +8,8 @@ import pytest
 from support.harness import commit_all, git, write
 
 
-@pytest.fixture
-def on_branch(repo):
+@pytest.fixture(name="on_branch")
+def fixture_on_branch(repo):
     """`repo` standing on `kraft/w1`, one commit ahead of main."""
     git(repo, "checkout", "-b", "kraft/w1")
     write(repo, "feature.txt", "one\n")

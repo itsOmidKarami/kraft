@@ -2,8 +2,6 @@
 earlier measurement's findings and the judge's history of a round. The reader's own tests
 are in `test_reply_round.py`."""
 
-# ruff: noqa: F811 -- `judge` is an imported fixture, taken by name.
-
 import json
 
 import pytest
@@ -18,7 +16,7 @@ from support.walk_early import (  # noqa: F401
     _node,
     _reporting,
     _walk,
-    judge,
+    fixture_judge,
 )
 
 from kraft import events, store

@@ -27,8 +27,8 @@ def _worktree(client, wid) -> Path:
     return Path(client.get(f"/api/work-items/{wid}").json()["worktree_path"])
 
 
-@pytest.fixture
-def gated(client, repo, monkeypatch):
+@pytest.fixture(name="gated")
+def fixture_gated(client, repo, monkeypatch):
     """An item parked at its `chain_review` gate, attempt 1."""
     monkeypatch.setenv("KRAFT_FAKE_CLAUDE", "fix")
     wid = _post(client, repo)

@@ -19,7 +19,7 @@ import pytest
 from support.api import _client, _force_node
 
 # Shared, not copied: the runtime under test, over each transport.
-from support.egress_docker import _pulled, probed, runtime, short_run  # noqa: F401
+from support.egress_docker import _pulled, fixture_probed, fixture_runtime, fixture_short_run  # noqa: F401
 from support.harness import own_files
 from support.permissions import PATH, seed_session, templates
 
@@ -34,7 +34,7 @@ _CODEX_BASH = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": "/wo
 
 
 @pytest.fixture
-def daemon(probed, runtime, short_run, monkeypatch):  # noqa: F811
+def daemon(probed, runtime, short_run, monkeypatch):
     """`go(script)`: `script` run by `run_task` in a sandbox under
     `network:` on item `w1`, a session of its implementation task, whose
     policy denies Bash, while the daemon runs. Returns `(what the script

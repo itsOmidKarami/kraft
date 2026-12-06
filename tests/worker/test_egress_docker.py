@@ -21,7 +21,7 @@ gives it, the socket into this process. Only the proxy's last hop is a
 seam: `allowed.test` resolves to a private address its exact allow entry
 admits, and dialling that address reaches the fake server on this host."""
 
-from support.egress_docker import launch, probed, runtime, short_run  # noqa: F401
+from support.egress_docker import fixture_launch, fixture_probed, fixture_runtime, fixture_short_run  # noqa: F401
 
 _ISOLATION = """
 echo up: $(ip -o link show up | cut -d: -f2 | cut -d@ -f1 | xargs) > out
@@ -32,7 +32,7 @@ done
 """
 
 
-async def test_a_worker_under_network_has_loopback_and_no_route_out(launch):  # noqa: F811
+async def test_a_worker_under_network_has_loopback_and_no_route_out(launch):
     """Only `lo`; the metadata address, a public address and the host's
     gateway unreachable directly; the relay itself on no network, and relay
     B, only under the TLS transport, on the default one."""
@@ -52,7 +52,7 @@ for i in 1 2; do wget -q -T 10 -O - http://denied.test/ >> out 2>&1; echo " rc=$
 """
 
 
-async def test_a_worker_under_network_reaches_only_its_allowed_hosts(launch):  # noqa: F811
+async def test_a_worker_under_network_reaches_only_its_allowed_hosts(launch):
     """The allowed host through the proxy Kraft set in its environment; a
     host off the list answered 403, refused once however often it is asked."""
     out, refused, *_ = await launch(_THROUGH_PROXY, {"runtime": {"allow": ["allowed.test"]}})

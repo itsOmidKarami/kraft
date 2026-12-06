@@ -83,8 +83,8 @@ def session_files(tmp_path):
     return root / "markers" / "s", root / "markers" / "control", root / "tmp" / "s"
 
 
-@pytest.fixture
-def launcher(tmp_path):
+@pytest.fixture(name="launcher")
+def fixture_launcher(tmp_path):
     """Build the launcher's argv around a stand-in confiner. `darwin` picks the macOS
     form (default: this machine's); off a Mac that runs under the driver, and a
     test on a Mac may ask for the driver too, to see the sweeps (`sweeps=FILE`)."""

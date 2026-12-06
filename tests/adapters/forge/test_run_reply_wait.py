@@ -12,7 +12,7 @@ from datetime import timedelta
 
 from support.bot_threads import VIEWER, bot_thread, kraft_note, note
 from support.review_rig import bot_on
-from support.run_push import on_branch  # noqa: F401
+from support.run_push import fixture_on_branch  # noqa: F401
 from support.run_reply_wait import _ended
 
 from kraft import item_paths, waits

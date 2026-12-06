@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from support.forge_over_http import cli  # noqa: F401
+from support.forge_over_http import fixture_cli  # noqa: F401
 from support.harness import own_files
 
 from kraft import events

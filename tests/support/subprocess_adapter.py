@@ -14,8 +14,8 @@ from support.harness import fake_docker_bin
 DOCKER = {"kind": "docker", "image": "kraft-worker:py"}
 
 
-@pytest.fixture
-async def run(database, run_dirs, tmp_path):
+@pytest.fixture(name="run")
+async def fixture_run(database, run_dirs, tmp_path):
     """`await run(cmd, sid, **run_task_kwargs)` -> `(status, session row)`: one
     real `run_task` for work item `w1`, in `tmp_path`."""
     await database.write(
@@ -65,8 +65,8 @@ async def _cancelled(task) -> None:
         pass
 
 
-@pytest.fixture
-def docker(tmp_path, monkeypatch) -> Path:
+@pytest.fixture(name="docker")
+def fixture_docker(tmp_path, monkeypatch) -> Path:
     """A fake `docker` first on PATH; `docker rm` names land in the returned log."""
     monkeypatch.setenv("PATH", f"{fake_docker_bin(tmp_path)}:{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_DOCKER_CALLED", str(tmp_path / "docker-was-called"))
