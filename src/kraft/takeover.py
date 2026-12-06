@@ -215,6 +215,11 @@ async def prepare(
             raise TakeoverRefused(f"a person has this item's session open (since {since(held)})")
         if _live_worker(conn, wid):
             raise TakeoverRefused(still_stopping)
+        # Another in-place item working in the same checkout: the person's
+        # session and its agent would edit one folder at once.
+        if (holder := store.checkout_holder(conn, wid)) is not None:
+            title = store.checkout_reason(conn, holder)["held_by_title"]
+            raise TakeoverRefused(f"the checkout is in use by {title}; try again when it stops")
         store.take_takeover_lock(
             conn,
             wid,

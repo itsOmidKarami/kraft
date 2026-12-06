@@ -12,7 +12,7 @@ import sys
 
 import psutil
 import pytest
-from support.harness import git, write
+from support.harness import IN_PLACE, git, write
 
 from kraft import executor, harness, store, takeover
 from kraft.executor import dispatch
@@ -226,6 +226,20 @@ async def test_prepare_refuses(item_on, monkeypatch, setup, kwargs, chain, statu
     after = _lock(it)
     assert (after and after["takeover_session_id"]) == (before and before["takeover_session_id"])
     assert it.status() == status
+    assert not it.events("takeover_started")
+
+
+async def test_prepare_refuses_a_checkout_another_item_uses(item_on):
+    """Two in-place items share one checkout: a person's session and the other
+    item's agent would edit the same folder at once."""
+    await item_on(CHAIN, "work", wid="a", target=IN_PLACE, status="active", title="the parser")
+    it = await item_on(CHAIN, "work", wid="b", target=IN_PLACE, status="paused")
+    await it.session("s0", TASK, "paused")
+
+    with pytest.raises(takeover.TakeoverRefused, match="the checkout is in use by the parser"):
+        await _prepare(it)
+
+    assert _lock(it) is None
     assert not it.events("takeover_started")
 
 
