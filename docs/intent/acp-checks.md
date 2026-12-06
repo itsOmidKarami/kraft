@@ -42,7 +42,7 @@ origin: src/kraft/acp/conformance.py
 
 ## REQ acp-probe-runs-the-agent-in-a-launchs-environment
 WHEN an operator runs the conformance probe, the system SHALL give the client and the agent the worker allowlist a launch gets, plus the entry's `launch_env` and only the shell variables the operator names with `--env-passthrough`.
-enforced-by: tests/acp/test_conformance.py::test_the_probe_gives_the_agent_a_launchs_allowlisted_environment[named-passes], tests/acp/test_conformance.py::test_the_probe_gives_the_agent_a_launchs_allowlisted_environment[unnamed-stays-behind]
+enforced-by: tests/acp/test_conformance.py::test_the_probe_gives_the_agent_a_launchs_allowlisted_environment[named-passes], tests/acp/test_conformance.py::test_the_probe_gives_the_agent_a_launchs_allowlisted_environment[the-entrys-launch-env-passes], tests/acp/test_conformance.py::test_the_probe_gives_the_agent_a_launchs_allowlisted_environment[unnamed-stays-behind]
 origin: src/kraft/acp/conformance.py §run
 
 ## REQ acp-probe-verb-exits-one-on-a-mismatch

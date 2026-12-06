@@ -201,13 +201,22 @@ def probe(monkeypatch, calls=PROBE_CALLS, flags="", **kw):
     return asyncio.run(conformance.run(probe_entry(**kw.pop("entry", {})), **kw))
 
 
-@pytest.mark.parametrize("passed", [True, False], ids=["named-passes", "unnamed-stays-behind"])
-def test_the_probe_gives_the_agent_a_launchs_allowlisted_environment(monkeypatch, tmp_path, passed):
+@pytest.mark.parametrize(
+    ("how", "passed"),
+    [("passthrough", True), ("launch_env", True), ("neither", False)],
+    ids=["named-passes", "the-entrys-launch-env-passes", "unnamed-stays-behind"],
+)
+def test_the_probe_gives_the_agent_a_launchs_allowlisted_environment(
+    monkeypatch, tmp_path, how, passed
+):
     # The fake agent records what it reads only when it sees KRAFT_FAKE_ACP_RECORD, which is on no
-    # allowlist: a probe that handed over the shell's whole environment fails the second row.
-    monkeypatch.setenv("KRAFT_FAKE_ACP_RECORD", str(tmp_path / "rec"))
-    names = FAKE_ENV if passed else FAKE_ENV[:2]
-    got = probe(monkeypatch, env_passthrough=names)
+    # allowlist: a probe that handed over the shell's whole environment fails the last row, and
+    # one that dropped the entry's `launch_env` fails the middle one.
+    rec = str(tmp_path / "rec")
+    monkeypatch.setenv("KRAFT_FAKE_ACP_RECORD", rec)
+    entry = {"launch_env": {"KRAFT_FAKE_ACP_RECORD": rec}} if how == "launch_env" else {}
+    names = FAKE_ENV if how == "passthrough" else FAKE_ENV[:2]
+    got = probe(monkeypatch, env_passthrough=names, entry=entry)
     assert got.ok, (got.problems, got.mismatches)
     assert (tmp_path / "rec").exists() is passed
 

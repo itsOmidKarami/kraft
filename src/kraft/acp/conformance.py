@@ -230,8 +230,8 @@ async def run(
                 None,
                 {
                     **{n: os.environ[n] for n in env_passthrough if n in os.environ},
+                    **h.launch_env,  # over the passthrough, under Kraft's own, as at a launch
                     "KRAFT_RESULT_PATH": str(root / "result.json"),
-                    **h.launch_env,  # last, as at a launch
                 },
             ),
             start_new_session=True,  # the client and the agent share a group we can kill whole
