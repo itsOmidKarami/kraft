@@ -1,7 +1,8 @@
 """`mr.merge` pushes only the head the final review approved
 (`merge-refuses-a-head-final-review-did-not-see`): the pin `kraft.reviewed_head`
 records at the final gate, read right before the forge is asked to merge.
-Walked through the executor against a `FakeForge`; git is real."""
+Walked through the executor against a `FakeForge`, or for a workspace member through
+`run_task` itself; git is real."""
 
 from __future__ import annotations
 

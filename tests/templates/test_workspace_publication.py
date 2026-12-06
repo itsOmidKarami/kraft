@@ -252,8 +252,12 @@ def _base_ref(database, row) -> str | None:
     )["base_ref"]
 
 
+class _MemberPush(forge.ForgeError):
+    """Fails the rebased member's push, where any other failure fails the root's CI read."""
+
+
 @pytest.mark.parametrize(
-    ("handler", "bounce", "root_source", "root_fails", "expected"),
+    ("handler", "bounce", "root_source", "fails", "expected"),
     [
         ("ci_poll", True, False, None, "base_moved"),
         ("merge", True, False, None, "base_moved"),
@@ -271,6 +275,7 @@ def _base_ref(database, row) -> str | None:
         ),
         ("ci_poll", True, True, forge.ForgeError("bad gateway", status=502), "failed"),
         ("ci_poll", True, True, asyncio.CancelledError(), "cancelled"),
+        ("ci_poll", True, False, _MemberPush("bad gateway", status=502), "failed"),
     ],
     ids=[
         "a-declared-restart-re-verifies-it-ci_poll",
@@ -282,10 +287,11 @@ def _base_ref(database, row) -> str | None:
         "a-rate-limit-on-the-root-parks-it-ci_poll",
         "a-failure-on-the-root-is-its-own-ci_poll",
         "a-server-stop-on-the-root-keeps-the-members-move-ci_poll",
+        "a-failed-push-of-the-rebased-member-keeps-its-move-ci_poll",
     ],
 )
 async def test_a_members_conflict_is_rebased_onto_its_own_origin(
-    database, run_dirs, tmp_path, monkeypatch, handler, bounce, root_source, root_fails, expected
+    database, run_dirs, tmp_path, monkeypatch, handler, bounce, root_source, fails, expected
 ):
     """Kraft-puqxq: a member's conflict rebase reads the member's own origin
     and default branch, never the root's, though dispatch hands the forge
@@ -295,7 +301,8 @@ async def test_a_members_conflict_is_rebased_onto_its_own_origin(
     of its own is read after its members, and its pipeline here is for another
     head, so it is still waiting. A root that stopped, parked or failed keeps
     its own outcome. Under a declared restart the move is held either way, so
-    a step-mate that parks the step cannot lose it. Kraft-tx0dz: a node with no base-change
+    a step-mate's park, a server stop or a failed push of the rebased member
+    cannot lose it. Kraft-tx0dz: a node with no base-change
     restart to re-verify the rebased head waits for that head's own CI
     instead -- the pipeline here still answers for the head before the rebase."""
     row, worktree, _ = await _publishable(
@@ -316,14 +323,21 @@ async def test_a_members_conflict_is_rebased_onto_its_own_origin(
     base_ref = _base_ref(database, row)
     # J3: the rebase commits as the root, whose identity is the only one.
     only_the_root_has_an_identity(monkeypatch, tmp_path, row)
-    if root_fails:
-        read = fake.ci_status
+    unrebased, read, push = git(member, "rev-parse", "HEAD"), fake.ci_status, fake.push
 
-        async def fails_on_the_root(*, repo, **kw):
-            if Path(repo) == worktree:
-                raise root_fails
-            return await read(repo=repo, **kw)
+    async def fails_on_the_root(*, repo, **kw):
+        if Path(repo) == worktree:
+            raise fails
+        return await read(repo=repo, **kw)
 
+    async def fails_the_rebased_push(*, repo, branch):
+        if Path(repo) == member and git(member, "rev-parse", "HEAD") != unrebased:
+            raise fails
+        await push(repo=repo, branch=branch)
+
+    if isinstance(fails, _MemberPush):
+        monkeypatch.setattr(fake, "push", fails_the_rebased_push)
+    elif fails:
         monkeypatch.setattr(fake, "ci_status", fails_on_the_root)
 
     try:
@@ -378,6 +392,8 @@ async def test_a_member_dropped_from_its_merge_train_stays_open(
     assert git(worktree / "repos" / "pkg", "merge-base", "--is-ancestor", moved, "HEAD") == ""
     assert _base_ref(database, row) == base_ref, "the member's head is not the root's base"
     assert _repos(database, row)["submodule"] == "open"
+    seen = database.read(lambda c: events.read_after(c, 0, row["id"]))
+    assert "base_move_held" not in [e["type"] for e in seen], "the drop has its own restart"
 
 
 @pytest.mark.parametrize(
