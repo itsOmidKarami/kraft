@@ -14,7 +14,8 @@ comments; one optional leading `---`. Plain scalars resolve as PyYAML's
 YAML 1.1 core does (`30s` stays a string, `yes` and `on` are booleans).
 
 Refused: anchors, aliases, tags, more than one document, complex keys
-(`? a`), plain scalars that `safe_load` would turn
+(`? a`), U+0085, U+2028 and U+2029 inside a quoted scalar (`safe_load` reads them
+as line breaks), plain scalars that `safe_load` would turn
 into a timestamp or a base-60 number (quote them), and, where `safe_load`
 raises too: a tab anywhere but inside a quoted scalar, a block scalar's text
 or a comment; and a plain scalar starting with an indicator (`%`, `,`, `]`,
@@ -141,6 +142,8 @@ _COMMENT = re.compile(r"\s+#")
 _FLOW_STOP = ",[]{}"
 #: What a plain scalar cannot start with, in any context: `safe_load` raises.
 _NOT_PLAIN_START = "%,]}"
+#: Line breaks to `safe_load` that this reader would read as text: refused in a quoted scalar.
+_EXOTIC_BREAKS = {"\x85": "a NEL (U+0085)", "\u2028": "U+2028", "\u2029": "U+2029"}
 _TAB = "a tab is only allowed inside a quoted or block scalar's text or a comment"
 
 
@@ -323,8 +326,6 @@ class _Reader:
         if first in "\"'":
             offset = self.starts[line] + col
             key, end = self.quoted(offset)
-            if end > self.starts[line] + len(text):
-                return None  # a value over several lines, never a key
             after = end - self.starts[line]
             while after < len(text) and text[after] == " ":
                 after += 1
@@ -384,7 +385,7 @@ class _Reader:
             return self.flow_value(line, col)
         if first in "\"'":
             value, end = self.quoted(self.starts[line] + col)
-            last = self.text.count("\n", 0, end)
+            last = line + self.text.count("\n", self.starts[line], end)
             self.expect_end(last, end - self.starts[last])
             self.take(last)
             return value
@@ -477,6 +478,8 @@ class _Reader:
             if p >= len(text):
                 raise self.fail_at("unterminated quoted scalar", offset)
             ch = text[p]
+            if ch in _EXOTIC_BREAKS:
+                raise self.fail_at(f"{_EXOTIC_BREAKS[ch]} in a quoted scalar is not supported", p)
             if ch == "\n" or (quote == '"' and text[p : p + 2] == "\\\n"):
                 if ch == "\n":
                     del out[keep:]
