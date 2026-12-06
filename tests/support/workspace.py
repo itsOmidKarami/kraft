@@ -1,5 +1,6 @@
 """A workspace work item's target, and a filed workspace item, for tests
-that file one; and a publishable one, with the forge that lands it."""
+that file one; and a publishable one, with the forge that lands it and the
+task, chain and walk that publish it."""
 
 import dataclasses
 import os
@@ -156,10 +157,13 @@ def member_checkout(tmp_path, branch: str, *, nested: bool = False) -> SimpleNam
 
 
 class LandingForge(forge.FakeForge):
-    """A `FakeForge` whose merge really lands the branch on its repository's
-    origin `main` -- past a branch protection, as a forge's own merge does --
-    and which records, in order, every merge, every approval read and every
-    readiness -- the root's with the member pointer its head carried then.
+    """A `FakeForge` for `publishable_item`'s items, whose merge really lands
+    the branch on its repository's origin `main` -- past `root_denies_push`'s
+    branch protection, as a forge's own merge does -- and which records, in
+    order, every merge, every approval read and every readiness -- the root's
+    with the pointer at `repos/pkg` its head carried then. A repository not
+    named `pkg*` is the root. The one named `refuse` reports its merge blocked
+    on an approval, or with `raise_on_merge` has its merge raise instead.
     `awaiting` holds a repository's approval pending for that many reads."""
 
     def __init__(
@@ -291,7 +295,7 @@ async def walk_with_forge(database, run_dirs, row, fake, monkeypatch) -> str:
     from kraft import executor
 
     monkeypatch.setattr(forge.run, "resolve", lambda name: fake)
-    # Every item here is active or waiting, and a waiting one is re-entered.
+    # The item must be active or waiting; a waiting one is re-entered.
     await database.write(lambda c: store.mark_reentered(c, row["id"]))
     return await executor.run(
         database,
