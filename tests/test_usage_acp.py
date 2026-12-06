@@ -153,7 +153,10 @@ def test_a_known_cost_beside_no_tokens_is_no_invocation_unless_it_is_an_acp_logs
 
 
 def _prompt(id_=3):
-    return log.message("to_agent", {"jsonrpc": "2.0", "id": id_, "method": "session/prompt"})
+    return log.message(
+        "to_agent",
+        {"jsonrpc": "2.0", "id": id_, "method": "session/prompt", "params": {"sessionId": "s"}},
+    )
 
 
 @pytest.mark.parametrize(
@@ -173,6 +176,12 @@ def _prompt(id_=3):
             ],
             (10, None, None),
         ),
+        ([_prompt(), _update(sid="other", cost=_usd(0.4))], (0, None, None)),
+        (
+            [_prompt(3), _update(cost=_usd(0.4)), _turn(3, **FULL), _prompt(4)]
+            + [_update(cost=_usd(0.4))],
+            (10, None, None),
+        ),
     ],
     ids=[
         "answered-keeps-its-model",
@@ -181,6 +190,8 @@ def _prompt(id_=3):
         "cut-off-with-a-reported-cost-keeps-it",
         "answered-with-tokens-and-no-cost-keeps-its-model",
         "an-earlier-turns-cost-does-not-cover-a-cut-off-continuation",
+        "another-sessions-cost-does-not-cover-a-cut-off-turn",
+        "a-cost-sent-again-unchanged-does-not-cover-a-cut-off-turn",
     ],
 )
 async def test_a_turn_cut_off_before_its_answer_is_unknown_spend_never_priced_as_free(

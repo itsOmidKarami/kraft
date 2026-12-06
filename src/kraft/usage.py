@@ -1154,8 +1154,8 @@ ACP_ENVELOPE = "kraft_acp_envelope"
 #: Set on an ACP envelope whose last turn was cut off before the agent answered.
 ACP_CUT_OFF = "kraft_acp_cut_off"
 #: A `session/prompt` Kraft sent and the agent never answered, keyed by launch and id: its turn
-#: was cut off (a stop, a time cap, the idle timeout), so its spend is unknown unless a running
-#: cost came after it (`cost_usd` 0.0 marks one).
+#: was cut off (a stop, a time cap, the idle timeout), so its spend is unknown unless its own
+#: session's running cost rose after it was sent.
 _ACP_UNANSWERED = "prompt:"
 _ACP_LAUNCH = "\x00launch"  # tokens_in counts the `starting` records seen: the launch ordinal
 
@@ -1196,7 +1196,12 @@ def _stream_acp(lines: Iterable[str], seen: dict[str, Usage]) -> Usage | None:
         sent = rec.get("msg") if rec.get("dir") == "to_agent" else None
         if isinstance(sent, dict) and sent.get("method") == "session/prompt":
             launch = seen.get(_ACP_LAUNCH, Usage()).tokens_in
-            seen[f"{_ACP_UNANSWERED}{launch}:{sent.get('id')}"] = Usage()
+            sid = str((sent.get("params") or {}).get("sessionId"))
+            before = seen.get(f"{_ACP_COST}{sid}")
+            # `model` holds the prompt's session, `cost_usd` that session's running cost then
+            seen[f"{_ACP_UNANSWERED}{launch}:{sent.get('id')}"] = Usage(
+                model=sid, cost_usd=before.cost_usd if before else None
+            )
             continue
         msg = rec.get("msg") if rec.get("dir") == "from_agent" else None
         if not isinstance(msg, dict):
@@ -1226,8 +1231,6 @@ def _stream_acp(lines: Iterable[str], seen: dict[str, Usage]) -> Usage | None:
                 seen[f"{_ACP_COST}{(msg.get('params') or {}).get('sessionId')}"] = Usage(
                     cost_usd=float(cost["amount"])
                 )
-                for k in [k for k in seen if k.startswith(_ACP_UNANSWERED)]:
-                    seen[k] = Usage(cost_usd=0.0)  # a running cost came during that turn
     turns = [u for k, u in seen.items() if k.startswith("turn:")]
     costs = [u.cost_usd for k, u in seen.items() if k.startswith(_ACP_COST)]
     model = seen.get(_ACP_MODEL)
@@ -1246,8 +1249,13 @@ def _envelope_acp(log_path: Path) -> dict | None:
         u = _stream_acp(log_path.read_text().splitlines(), seen)
     except OSError:
         return None
-    # An earlier turn's cost does not cover a later turn cut off before any cost of its own.
-    cut_off = any(k.startswith(_ACP_UNANSWERED) and v.cost_usd is None for k, v in seen.items())
+
+    def covered(sent: Usage) -> bool:  # its session's running cost rose after it was sent
+        now = seen.get(f"{_ACP_COST}{sent.model}")
+        cost = now.cost_usd if now else None
+        return cost is not None and (sent.cost_usd is None or cost > sent.cost_usd)
+
+    cut_off = any(k.startswith(_ACP_UNANSWERED) and not covered(v) for k, v in seen.items())
     if cut_off:
         # A turn cut off before its answer reached a prompt and spent an unknown amount: its
         # tokens are written (zero if none came) and no model, so nothing prices what was seen
