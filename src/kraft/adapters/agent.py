@@ -587,18 +587,12 @@ def _resolve_status(
 
         status = _envelope_is_error(base_status, log_path, returncode, reader)
         # The ACP client's own failures that are a config problem (an executable it cannot
-        # start, an option the agent refused): `config_error` is not a result-file status, so
-        # the client logs the event and this is where it becomes the session's status.
-        # A policy violation (the agent ran a tool the task's policy does not allow) is one too,
-        # whatever the agent wrote: not in ADVANCING, so the artifact check below returns it as is.
-        # So is the agent's turn ending, again and again, after Kraft rejected a tool.
-        if reader == "acp" and (
-            _acp_log.policy_violation(log_path) is not None
-            or _acp_log.rejection_limit(log_path) is not None
-        ):
-            status = "config_error"
-        elif reader == "acp" and status == "failed" and _acp_log.config_error(log_path) is not None:
-            status = "config_error"
+        # start, an option the agent refused, a policy violation, the rejection limit):
+        # `config_error` is not a result-file status, so the client logs the event and this is
+        # where it becomes the session's status. Not in ADVANCING, so the artifact check below
+        # returns it as is.
+        if reader == "acp":
+            status = _acp_log.settled_status(status, log_path)
         # Only a *claim of success* is held to the artifact. A worker that
         # stopped to ask a question wrote nothing precisely because it
         # stopped, and `kraft.executor.dispatch.needs_context_question` matches

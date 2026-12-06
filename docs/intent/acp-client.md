@@ -68,7 +68,7 @@ enforced-by: tests/acp/test_client.py::test_sigterm_is_forwarded_to_the_agent_an
 origin: src/kraft/acp/client.py
 
 ## REQ acp-client-config-failure-resolves-config-error
-WHEN the client logs a `config_error` and the session would otherwise resolve `failed`, the system SHALL resolve it `config_error`, so no fix loop relaunches into the same refusal; a session adopted after a restart, and an agent that dies before any session exists, resolve `failed`.
+WHEN the client logs a `config_error` and the session would otherwise resolve `failed`, the system SHALL resolve it `config_error`, so no fix loop relaunches into the same refusal, a session settled after a restart included; an agent that dies before any session exists resolves `failed`.
 enforced-by: tests/adapters/test_agent_acp_status.py::test_a_logged_config_error_is_the_sessions_status[config-error-event], tests/adapters/test_agent_acp_status.py::test_a_logged_config_error_is_the_sessions_status[plain-error]
 origin: src/kraft/adapters/agent.py
 
@@ -143,8 +143,8 @@ enforced-by: tests/acp/test_client_policy.py::test_the_backstop_ends_a_session_w
 origin: src/kraft/acp/client.py
 
 ## REQ acp-policy-violation-is-never-done
-IF an ACP session's log holds a `policy_violation`, THEN the system SHALL resolve the session `config_error`, whatever result the agent wrote.
-enforced-by: tests/adapters/test_agent_acp_status.py::test_a_logged_config_error_is_the_sessions_status[policy-violation-beats-done], tests/adapters/test_agent_acp_status.py::test_a_logged_config_error_is_the_sessions_status[policy-violation-only-for-acp], tests/acp/test_log.py::test_policy_violation_names_the_first_one
+IF an ACP session's log holds a `policy_violation`, THEN the system SHALL resolve the session `config_error`, whatever result the agent wrote, live or when a restart settles it from its files.
+enforced-by: tests/adapters/test_agent_acp_status.py::test_a_logged_config_error_is_the_sessions_status[policy-violation-beats-done], tests/adapters/test_agent_acp_status.py::test_a_logged_config_error_is_the_sessions_status[policy-violation-only-for-acp], tests/worker/test_reattach_local.py::test_a_dead_acp_row_is_held_to_its_log_as_a_live_one_is[a-violation-is-never-done], tests/worker/test_reattach_local.py::test_a_dead_acp_row_is_held_to_its_log_as_a_live_one_is[a-clean-log-keeps-the-agents-word], tests/acp/test_log.py::test_policy_violation_names_the_first_one
 origin: src/kraft/adapters/agent.py
 
 ## REQ acp-stop-reason-names-the-cause

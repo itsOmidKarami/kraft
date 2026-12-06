@@ -73,6 +73,17 @@ def policy_violation(path: Path) -> str | None:
     return _first_event(path, "policy_violation")
 
 
+def settled_status(status: str, path: Path) -> str:
+    """A session's status as its ACP log decides it, live or adopted after a restart: a policy
+    violation or the rejection limit is `config_error` whatever the agent wrote, and so is a
+    failure the client logged as a config problem, so no fix loop relaunches into it."""
+    if policy_violation(path) is not None or rejection_limit(path) is not None:
+        return "config_error"
+    if status == "failed" and config_error(path) is not None:
+        return "config_error"
+    return status
+
+
 def rejection_limit(path: Path) -> str | None:
     """The `message` of the first `rejection_limit` client event: the agent kept ending its
     turn after Kraft rejected a tool, past the launch's cap on continuations."""
