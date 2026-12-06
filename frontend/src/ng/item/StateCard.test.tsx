@@ -534,6 +534,31 @@ describe("StateCard", () => {
     expect(h.onCancel).toHaveBeenCalled();
   });
 
+  it("MR closed on GitHub reads #N on the card and the Reopen button", async () => {
+    const calls = stubFetch({ ...WRITES, "GET /work-items/w1/events": [200, [
+      { seq: 1, work_item_id: "w1", type: "mr_opened", payload: { number: 142 }, node_id: "merge_request", created_at: "2026-09-13T09:00:00Z" },
+      { seq: 2, work_item_id: "w1", type: "mr_closed", payload: { ref: 142, by: "mara" }, node_id: null, created_at: "2026-09-13T09:30:00Z" },
+    ]] });
+    const { h } = show({ display_status: "needs_you", stop: stop("mr_closed", { node: "mr_checks", task: null, facts: { ref: 142, url: "https://github.com/o/r/pull/142" } }) });
+    const card = screen.getByRole("region", { name: "MR #142 was closed on the forge" });
+    await within(card).findByText(/closed by mara/);
+    await userEvent.click(within(card).getByRole("button", { name: "Reopen #142" }));
+    await waitFor(() => expect(posts(calls)).toEqual([
+      { method: "POST", path: "/work-items/w1/reopen-mr", body: {} },
+    ]));
+    expect(h.onCancel).not.toHaveBeenCalled();
+  });
+
+  it("MR closed without a URL in the stop reads #N from the item's MR ref", async () => {
+    stubFetch({ ...WRITES, "GET /work-items/w1/events": [200, [
+      { seq: 1, work_item_id: "w1", type: "mr_opened", payload: { number: 142 }, node_id: "merge_request", created_at: "2026-09-13T09:00:00Z" },
+      { seq: 2, work_item_id: "w1", type: "mr_closed", payload: { ref: 142, by: "mara" }, node_id: null, created_at: "2026-09-13T09:30:00Z" },
+    ]] });
+    show({ display_status: "needs_you", stop: stop("mr_closed", { node: "mr_checks", task: null, facts: { ref: 142 } }), mr_ref: { number: 142, url: "https://github.com/o/r/pull/142" } });
+    const card = screen.getByRole("region", { name: "MR #142 was closed on the forge" });
+    within(card).getByRole("button", { name: "Reopen #142" });
+  });
+
   it("done leads with the outcome: the MR, the diff, spend against the cap, the time taken; Archive is its one action", async () => {
     const calls = stubFetch({ ...WRITES, "POST /work-items/w1/archive": [200, {}] });
     const files = [{ path: "a.py", insertions: 12, deletions: 3 }, { path: "b.py", insertions: 1, deletions: 0 }] as DiffFile[];
@@ -571,12 +596,25 @@ describe("StateCard", () => {
 
   it("cancelled: the reason from the cancel event, Duplicate and Archive", async () => {
     stubFetch({ "GET /work-items/w1/events": [200, [{ seq: 1, work_item_id: "w1", type: "work_item_cancelled", payload: { reason: "superseded", node_id: "verification" }, node_id: "verification", created_at: "t" }]] });
-    const { h } = show({ display_status: "cancelled", stop: null });
+    const { h } = show({ display_status: "cancelled", stop: null, started_at: "2026-09-13T09:00:00Z" });
     const card = screen.getByRole("region", { name: "Cancelled" });
     expect(await within(card).findByText("superseded")).toBeInTheDocument();
     expect(within(card).getByText("work kept")).toBeInTheDocument();
     await userEvent.click(within(card).getByRole("button", { name: "Duplicate as new item" }));
     expect(h.onDuplicate).toHaveBeenCalled();
+  });
+
+  // #1343: a cancelled item that never started made nothing, so its card
+  // says so and carries no work-kept fact naming a branch or a worktree.
+  it("cancelled before it started: nothing was made yet, and no work-kept fact", async () => {
+    stubFetch({ "GET /work-items/w1/events": [200, [{ seq: 1, work_item_id: "w1", type: "work_item_cancelled", payload: { reason: "filed by mistake", node_id: null }, node_id: null, created_at: "t" }]] });
+    show({ display_status: "cancelled", stop: null, started_at: null, current_node_id: null });
+    const card = screen.getByRole("region", { name: "Cancelled" });
+    expect(await within(card).findByText("filed by mistake")).toBeInTheDocument();
+    expect(within(card).getByText(/nothing was made yet/)).toBeInTheDocument();
+    expect(within(card).queryByText("work kept")).toBeNull();
+    expect(card).not.toHaveTextContent("branch");
+    expect(card).not.toHaveTextContent("worktree");
   });
 
   it("abandoned: its own card, with the reason the abandon recorded", async () => {

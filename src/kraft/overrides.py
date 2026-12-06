@@ -151,7 +151,12 @@ def _errors(
         if field == "auto_escalate_delay_s":
             return ["auto_escalate_delay_s must be a non-negative int"]
         if field == "reviewers":
-            return ["reviewers must be a list of {bot: LOGIN} or {check: NAME}"]
+            needs = next((e["msg"] for e in errors if "needs `replies: true`" in e["msg"]), None)
+            if needs is not None:
+                return [f"reviewers: {needs.removeprefix('Value error, ')}"]
+            return [
+                "reviewers must be a list of {bot: LOGIN, replies, resolve_fixed} or {check: NAME}"
+            ]
         return [f"{field} must be a positive int"]
     return []
 

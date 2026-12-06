@@ -17,6 +17,7 @@ from kraft.adapters.forge.models import (
     MR,
     CIState,
     CIStatus,
+    DescriptionRevision,
     DropCause,
     FailedJob,
     ForgeError,
@@ -25,6 +26,7 @@ from kraft.adapters.forge.models import (
     HeadMoved,
     Job,
     Label,
+    MergeBusy,
     MergedMR,
     MRDetails,
     MRRef,
@@ -35,6 +37,7 @@ from kraft.adapters.forge.models import (
     ReviewerFeedback,
     ReviewResult,
 )
+from kraft.adapters.forge.replies import facts
 from kraft.adapters.forge.transport import CliTransport, Field, Transport
 from kraft.automated_review import Reviewers
 
@@ -89,6 +92,17 @@ def _gh_notes(nodes: list[dict]) -> tuple[ForgeNote, ...]:
 
 
 _VIEWER_QUERY = "query { viewer { login } }"
+#: `diff` is the whole description as of that save, despite its name. A history
+#: longer than this page never reaches Kraft's text, so it reads as a person's.
+_DESCRIPTION_HISTORY_QUERY = """
+query($id: ID!) {
+  node(id: $id) {
+    ... on PullRequest {
+      userContentEdits(first: 50) { nodes { diff editor { __typename } } }
+    }
+  }
+}
+"""
 _RESOLVE_MUTATION = """
 mutation($thread: ID!) {
   resolveReviewThread(input: {threadId: $thread}) { thread { isResolved } }
@@ -121,14 +135,35 @@ def _posted(answer: dict, *ids: str) -> Posted:
 
 
 def _bot_feedback(
-    reviewer, comments: list[dict], reviews: list[dict], threads: list[dict], head: str, since
+    reviewer,
+    comments: list[dict],
+    reviews: list[dict],
+    threads: list[dict],
+    head: str,
+    since,
+    kraft: facts.Kraft | None = None,
 ) -> ReviewerFeedback:
-    """One bot's part of the pull request's comments, reviews and threads."""
+    """One bot's part of the pull request's comments, reviews and threads. Given
+    `kraft`, Kraft's conversation in a thread is not the bot reviewing the push."""
     bot = reviewer.bot
 
     def mine(login: object) -> bool:
         return mr_ops.same_login(str(login or ""), bot)
 
+    # No note of a thread Kraft has posted in is activity or a summary, and neither
+    # is a review made only of replies in such threads (each reply on GitHub comes
+    # wrapped in one): the bot's own review that opened the thread still counts.
+    noted = [(t, _gh_notes((t.get("comments") or {}).get("nodes") or [])) for t in threads]
+    talk = {
+        t["id"]
+        for t, ns in noted
+        if kraft is not None and (t["id"] in kraft.threads or kraft.talks_in(ns))
+    }
+    replies_ = {n.review_id for t, ns in noted if t["id"] in talk for n in ns if n.reply_to}
+    elsewhere = {
+        n.review_id for t, ns in noted for n in ns if t["id"] not in talk or not n.reply_to
+    }
+    reply_only = replies_ - elsewhere - {None}
     summaries: list[dict] = []
     seen: list[datetime | None] = []
     for c in comments:
@@ -151,6 +186,14 @@ def _bot_feedback(
             "PENDING",
             "DISMISSED",
         ):
+            # Only the blank `COMMENTED` review a reply comes wrapped in: a verdict
+            # is never the conversation.
+            if (
+                r.get("state") == "COMMENTED"
+                and str(r.get("id")) in reply_only
+                and not str(r.get("body") or "").strip()
+            ):
+                continue
             at = mr_ops.forge_time(r.get("submitted_at"))
             seen.append(at)
             if r.get("commit_id") == head and at is not None and at > since:
@@ -165,11 +208,12 @@ def _bot_feedback(
     open_threads: list[dict] = []
     for t in threads:
         notes = (t.get("comments") or {}).get("nodes") or []
-        seen += [
-            mr_ops.forge_time(n.get("updatedAt"))
-            for n in notes
-            if mine((n.get("author") or {}).get("login"))
-        ]
+        if t["id"] not in talk:
+            seen += [
+                mr_ops.forge_time(n.get("updatedAt"))
+                for n in notes
+                if mine((n.get("author") or {}).get("login"))
+            ]
         if notes and mine((notes[0].get("author") or {}).get("login")) and not t.get("isResolved"):
             first = notes[0]
             body = "\n".join(
@@ -585,6 +629,20 @@ class GhCli(mr_ops.CliWaits):
         data = await self._pr(repo, mr_ops.target(0, branch), checks=False)
         return str(data.get("body") or "")
 
+    async def mr_description_history(
+        self, *, repo: Path, branch: str
+    ) -> tuple[DescriptionRevision, ...]:
+        pr = await self._pr(repo, mr_ops.target(0, branch), checks=False)
+        data = await self._gql(repo, _DESCRIPTION_HISTORY_QUERY, {"id": pr["id"]})
+        nodes = ((data.get("node") or {}).get("userContentEdits") or {}).get("nodes") or []
+        return tuple(
+            DescriptionRevision(
+                text=str((n or {}).get("diff") or ""),
+                bot=((n or {}).get("editor") or {}).get("__typename") == "Bot",
+            )
+            for n in nodes
+        )
+
     async def ci_status(
         self, *, repo: Path, mr: MR, branch: str = "", pipeline_id: str = ""
     ) -> CIStatus:
@@ -672,10 +730,14 @@ class GhCli(mr_ops.CliWaits):
         selects those instead (no rollup)."""
         return await gq.read_pr(self._transport(repo), repo, target, checks=checks, fields=fields)
 
-    async def _bot_review(self, repo: Path, branch: str, bot: str) -> ReviewResult:
+    async def _bot_review(
+        self, repo: Path, branch: str, bot: str, *, replies: bool = False
+    ) -> ReviewResult:
         """`bot`'s latest review of the PR's current head, dismissed ones
         skipped: pending until there is one. Changes requested, or any inline comment, is actionable
-        -- one finding per comment; anything else is clean."""
+        -- one finding per comment; anything else is clean. With `replies`, a blank
+        `COMMENTED` review whose comments all answer another is the bot answering a
+        thread, not its review of the head: the one before it stands."""
         pr = await self._pr(repo, mr_ops.target(0, branch), checks=False)
         number, head = pr["number"], pr["headRefOid"]
         reviews = await self._paged(
@@ -692,15 +754,24 @@ class GhCli(mr_ops.CliWaits):
             # counts, so the bot's latest other review of this head stands.
             and r.get("state") not in ("PENDING", "DISMISSED")
         ]
-        if not mine:
+        for last in reversed(mine):
+            comments = await self._paged(
+                repo,
+                f"repos/{{owner}}/{{repo}}/pulls/{number}/reviews/{last['id']}/comments",
+                pages=mr_ops.BOT_PAGES,
+                strict=True,
+            )
+            talk = (
+                replies
+                and comments
+                and last.get("state") == "COMMENTED"
+                and not str(last.get("body") or "").strip()
+                and all(c.get("in_reply_to_id") for c in comments)
+            )
+            if not talk:
+                break
+        else:
             return ReviewResult("pending", detail=f"waiting for {bot} to review {head[:7]}")
-        last = mine[-1]
-        comments = await self._paged(
-            repo,
-            f"repos/{{owner}}/{{repo}}/pulls/{number}/reviews/{last['id']}/comments",
-            pages=mr_ops.BOT_PAGES,
-            strict=True,
-        )
         findings = tuple(
             f"{c.get('path')}:{c.get('line') or c.get('original_line')}: {c.get('body', '')}"
             for c in comments
@@ -712,11 +783,18 @@ class GhCli(mr_ops.CliWaits):
         return ReviewResult("clean", detail=f"{bot}: {last.get('state')}")
 
     async def reviewer_feedback(
-        self, *, repo: Path, branch: str, reviewers: Reviewers, since: datetime
+        self,
+        *,
+        repo: Path,
+        branch: str,
+        reviewers: Reviewers,
+        since: datetime,
+        kraft: facts.Kraft | None = None,
     ) -> list[ReviewerFeedback]:
         """What each of `reviewers` has said on the pull request, in order. The
         pull request, and for the bots its comments, reviews and threads, are
-        read once however many reviewers there are."""
+        read once however many reviewers there are. `kraft` leaves Kraft's
+        conversation out of the bots' activity (`_bot_feedback`)."""
         pr = await self._pr(repo, mr_ops.target(0, branch), checks=False)
         number, head = pr["number"], pr["headRefOid"]
         comments = reviews = threads = []
@@ -735,7 +813,7 @@ class GhCli(mr_ops.CliWaits):
             )
             threads = await self._threads(repo, number)
         return [
-            _bot_feedback(r, comments, reviews, threads, head, since)
+            _bot_feedback(r, comments, reviews, threads, head, since, kraft)
             if r.bot is not None
             else ReviewerFeedback(r, None, check=await self._check_feedback(repo, head, r.check))
             for r in reviewers
@@ -811,6 +889,42 @@ class GhCli(mr_ops.CliWaits):
         await self._send(
             repo, f"repos/{{owner}}/{{repo}}/{kind}/comments/{note.rest_id}", method="DELETE"
         )
+
+    async def requires_resolved_threads(self, *, repo: Path, base: str) -> bool | None:
+        """A ruleset's `required_review_thread_resolution`, else classic protection's
+        `required_conversation_resolution`. Classic protection needs admin: GitHub
+        answers a non-admin a bare 404, and only "Branch not protected" means none."""
+        name = urlquote(base, safe="")
+        path = f"repos/{{owner}}/{{repo}}/branches/{name}"
+        try:
+            branch = await self._api(repo, path)
+        except ForgeError:
+            return None
+        if isinstance(branch, dict) and branch.get("protected") is False:
+            return False  # covers rulesets too: a ruleset-only branch reads protected
+        try:
+            rules = await self._api(
+                repo, f"repos/{{owner}}/{{repo}}/rules/branches/{name}", fields={"per_page": 100}
+            )
+        except ForgeError:
+            rules = None
+        readable = isinstance(rules, list)
+        if readable and any(
+            r.get("type") == "pull_request"
+            and (r.get("parameters") or {}).get("required_review_thread_resolution")
+            for r in rules
+        ):
+            return True
+        try:
+            classic = await self._api(repo, f"{path}/protection")
+        except ForgeError as exc:
+            none = exc.status == 404 and "Branch not protected" in str(exc)
+            return False if none and readable else None
+        if not isinstance(classic, dict):
+            return None
+        if (classic.get("required_conversation_resolution") or {}).get("enabled"):
+            return True
+        return False if readable else None
 
     async def _threads(self, repo: Path, number: int) -> list[dict]:
         """Every review thread of the pull request, each with every comment: the
@@ -1100,6 +1214,11 @@ class GhCli(mr_ops.CliWaits):
         try:
             await self._gql(repo, mutation, {"id": pr["id"], "head": head})
         except ForgeError as exc:
+            # GitHub's words on both APIs: GraphQL's `UNPROCESSABLE` error (go-gh
+            # shows it as `GraphQL: Merge already in progress (mergePullRequest)`)
+            # and REST's 405.
+            if "merge already in progress" in str(exc).lower():
+                raise MergeBusy(str(exc)) from exc
             if exc.reason != "head_moved":
                 raise
             # GitHub's wording is matched, not known: an error that names the head

@@ -12,8 +12,9 @@ import stat
 import traceback
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 from kraft import builtins as _builtins
 from kraft import caps as _caps
@@ -29,12 +30,15 @@ from kraft import usage as _usage
 from kraft.adapters import agent as _agent
 from kraft.adapters import forge as _forge
 from kraft.adapters import subprocess as _subprocess
+from kraft.adapters.forge import open_threads
+from kraft.adapters.forge.replies import owed as _owed
 from kraft.addons import load as _addons_load
 from kraft.automated_review import Reviewers, as_reviewers
 from kraft.config import RepoEntry
 from kraft.executor import entry, prompts, stops
 from kraft.executor import fallback as _fallback
 from kraft.executor import read_only as _read_only
+from kraft.executor import reply_round as _reply_round
 from kraft.executor.context import (
     _ADVANCING,
     BASE_MOVED,
@@ -1480,6 +1484,66 @@ def _reviewers(task: ForgeTask, node_id: str, row, launch: LaunchContext | None)
     )
 
 
+def _chain_bots(row, launch: LaunchContext | None) -> Reviewers:
+    """The bots any review wait of the item's chain names, once each."""
+    snapshot = store.materialized_chain_of(row)
+    if snapshot is None:  # a legacy row has no chain to name a bot
+        return ()
+    found: dict = {}
+    for node in snapshot.chain.nodes:
+        for t in node.tasks():
+            if isinstance(t.task, ForgeTask) and t.task.target is ForgeAction.MR_AUTOMATED_REVIEW:
+                for r in _reviewers(t.task, node.id, row, launch):
+                    if r.bot is not None:
+                        found.setdefault(r.bot.lower(), r)
+    return tuple(found.values())
+
+
+def _forge_reviewers(task: ForgeTask, node_id: str, row, launch: LaunchContext | None) -> Reviewers:
+    """The merge names open bot threads when it stops on them, and those bots are
+    configured on the chain's review wait, not on the merge."""
+    if task.target is ForgeAction.MR_MERGE:
+        return _chain_bots(row, launch)
+    return _reviewers(task, node_id, row, launch)
+
+
+async def _open_threads_note(db, row, launch: LaunchContext | None, worktree, run_dirs) -> str:
+    """Write what the brief states about open bot threads and name the file; "" with
+    no configured bot, before any forge call. Never raises: the brief goes on."""
+    try:
+        path = item_paths.item_dir(run_dirs, row["id"]) / item_paths.OPEN_THREADS_REPORT
+        path.unlink(missing_ok=True)  # a re-run with the bots removed names no old file
+        bots = _chain_bots(row, launch)
+        if not bots:
+            return ""
+        try:
+            forges, error = launch.forges() if launch and launch.forges else (None, None)
+            repo_entry = launch.repo_entry if launch else None
+            async with asyncio.timeout(open_threads.READ_LIMIT_S):
+                forge = await _forge.item_forge(db, row, repo_entry, forges, error)
+                base = await _builtins.base_branch(db, row["id"], Path(row["repo"]))
+        except Exception:  # noqa: BLE001 -- no forge to ask is an unknown answer
+            logger.warning("no forge to read open bot threads for %s", row["id"], exc_info=True)
+            found = open_threads.OpenThreads(None, "unknown")
+        else:
+            found = await open_threads.read(
+                forge, repo=worktree, branch=store.branch_for(row), base=base, bots=bots
+            )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        report = {
+            "open_bot_threads": None if found.threads is None else len(found.threads),
+            "threads": list(found.threads or ()),
+            "requires_resolved_conversations": found.rule,
+            # shortcut: the root's merge request only; read each member if asked for.
+            "members_not_read": [mount for mount, _ in _builtins.item_members(row)],
+        }
+        path.write_text(json.dumps(report, indent=2) + "\n")
+    except Exception:  # noqa: BLE001 -- never stops or delays the item
+        logger.exception("could not write the open bot threads for %s", row["id"])
+        return ""
+    return prompts.OPEN_THREADS_NOTE.format(path=path)
+
+
 def _item_paused(db, work_item_id: str) -> bool:
     """Whether the item reads `paused` right now. A broken base's pause
     (`store.pause_for_broken_base`) cannot cancel the item's walk, so whatever is queued or
@@ -1490,6 +1554,14 @@ def _item_paused(db, work_item_id: str) -> bool:
         ).fetchone()
     )
     return row is not None and row["status"] == WorkItemStatus.PAUSED
+
+
+async def _reply_round_of(db, row, node, worktree):
+    """The reply round `node` is in, or None. The head is asked for only once an open round is
+    found: a repository that never starts one pays a DB read and no `git rev-parse`."""
+    return await _reply_round.current(
+        db, row["id"], node.id, lambda: _reply_round.item_head(row, worktree)
+    )
 
 
 async def dispatch_node(
@@ -1699,7 +1771,15 @@ async def _dispatch_task_in(
     if (
         isinstance(t, AgentTask)
         and AgentInput.BOT_FEEDBACK in t.inputs
-        and prompts.bot_feedback_source(db, run_dirs, work_item_row["id"], node, round) is None
+        and prompts.bot_feedback_source(
+            db,
+            run_dirs,
+            work_item_row["id"],
+            node,
+            round,
+            await _reply_round_of(db, work_item_row, node, worktree),
+        )
+        is None
     ):
         return await skipped_session(
             db,
@@ -1896,6 +1976,20 @@ async def _dispatch_task_in(
         if t.target is ForgeAction.CI_PIPELINE:
             reads = resolve_reads(node.id, t.reads)
             declared = await asyncio.to_thread(declared_variables, work_item_row, reads)
+        # The review wait of a node in a reply round waits for the answers in the round's
+        # threads, each bounded by the review task's own `reply_timeout_minutes`. Only an open
+        # round asks (`current` reads the head only then), so a node with none pays a DB read.
+        # The CI look of such a round takes it too: pending past the round's deadline completes
+        # the node on the head's earlier green measurement instead of stopping the item.
+        reply = None
+        if t.target in (ForgeAction.MR_AUTOMATED_REVIEW, ForgeAction.MR_CI):
+            round_ = await _reply_round_of(db, work_item_row, node, worktree)
+            if round_ is not None:
+                reply = _owed.ReplyWait(
+                    round_.threads,
+                    timedelta(minutes=task_policy.reply_timeout_minutes),
+                    round_.deadline,
+                )
         return await _forge.run_task(
             db,
             run_dirs,
@@ -1909,7 +2003,7 @@ async def _dispatch_task_in(
             repositories=launch.repositories if launch else None,
             forges=forges,
             forges_error=forges_error,
-            reviewers=_reviewers(t, node.id, work_item_row, launch),
+            reviewers=_forge_reviewers(t, node.id, work_item_row, launch),
             ci_checks=launch.repo_entry.ci_checks if launch and launch.repo_entry else True,
             post_merge_publish_jobs=(
                 launch.repo_entry.post_merge_publish_jobs if launch and launch.repo_entry else ()
@@ -1942,6 +2036,7 @@ async def _dispatch_task_in(
             ),
             grace=t.grace,
             watch_ci=t.watch_ci,
+            reply=reply,
             ci_task=(
                 ci.path
                 if t.watch_ci and (ci := node.ci_wait_after(task.path)) is not None
@@ -2026,6 +2121,8 @@ async def _dispatch_task_in(
     if t.produces == "review_brief":
         instruction += prompts.deferred_findings_note(
             deferred_findings(db, work_item_row["id"], loop_severities)
+        ) + prompts.mr_description_note(
+            db, work_item_row["id"], run_dirs=run_dirs, worktree=worktree
         )
     if t.produces == revision.CHAIN_REVISION:
         instruction += revision.context_note(store.materialized_chain_of(work_item_row), node.id)
@@ -2047,6 +2144,7 @@ async def _dispatch_task_in(
             instruction += prompts.triage_verdict_note(
                 db, work_item_row["id"], work_item_row, run_dirs=run_dirs
             )
+            instruction += await _open_threads_note(db, work_item_row, launch, worktree, run_dirs)
     # On every pass, a fix loop's override included: a repair is exactly the
     # job the repo's pull-request rules are written for.
     if AgentInput.PR_RULES in t.inputs:
@@ -2528,7 +2626,13 @@ async def _launch_agent(
     feedback = None
     if AgentInput.BOT_FEEDBACK in t.inputs:
         feedback = prompts.bot_feedback(
-            db, run_dirs, work_item_row["id"], node, common["round"], common["session_id"]
+            db,
+            run_dirs,
+            work_item_row["id"],
+            node,
+            common["round"],
+            common["session_id"],
+            reply=await _reply_round_of(db, work_item_row, node, worktree),
         )
     # Step outputs: this candidate's own session gets its own output folder, and
     # is told about it after whatever instruction it runs (`AGENT_RESUMED_NOTE`
@@ -2590,7 +2694,15 @@ async def _launch_agent(
                 if note
                 else ""
             )
-            + (prompts.AGENT_RESUMED_NOTE if resumed is not None else instruction)
+            + (
+                (
+                    prompts.TAKEOVER_RESUMED_NOTE
+                    if resumed.taken_over
+                    else prompts.AGENT_RESUMED_NOTE
+                )
+                if resumed is not None
+                else instruction
+            )
             + notes,
             extra_env=extra_env,
             extra_ro=extra_ro,
@@ -2657,24 +2769,34 @@ def _output_decl(t: AgentTask | SubprocessTask, task, launch) -> outputs.Decl:
     )
 
 
-def _resumable_session(db, work_item_id: str, node, task, harness) -> tuple[str, str] | None:
-    """`(session id, provider session id)` of the paused session `task`
-    resumes, or None to restart it. Only a harness that can resume, only the
-    task's latest session and only if an operator paused it, never from before
-    a retry or a restart (7a's rule: a new pass never reuses a pre-retry
-    session), and only when its log names the provider's own session id."""
+class ResumedSession(NamedTuple):
+    session_id: str
+    provider_id: str
+    #: A person worked in the provider session (`kraft item takeover`).
+    taken_over: bool = False
+
+
+def _resumable_session(db, work_item_id: str, node, task, harness) -> ResumedSession | None:
+    """The paused session `task` resumes -- its row id and the provider's own
+    session id -- or None to restart it. Only a harness that can resume, only
+    the task's latest session and only if an operator paused it, never from
+    before a retry or a restart (7a's rule: a new pass never reuses a pre-retry
+    session). The provider id is the one a takeover left on the row, which is
+    the person's fork, else the one its log names."""
     if harness is None or not harness.supports("resume"):
         return None
     paused = db.read(lambda c: store.resumable_agent_session(c, work_item_id, node.id, task.path))
     if paused is None:
         return None
+    if paused["cli_session_id"]:
+        return ResumedSession(paused["id"], paused["cli_session_id"], True)
     # The harness's own schema (Kraft-wge0e): a codex thread id is not on a
     # claude `system`/`init` line.
     reader = _agent.log_reader(harness)
     if reader is None:
         return None
     provider = _usage.READERS[reader].session_id(Path(paused["log_path"]))
-    return (paused["id"], provider) if provider else None
+    return ResumedSession(paused["id"], provider) if provider else None
 
 
 async def measure_node(
@@ -2922,12 +3044,21 @@ async def measure_node(
     early = own and _starts_early(node)
     ended_early = False
 
+    # In a reply round a decline holds whether or not its measurement ended early.
+    in_reply = (
+        own
+        and await _reply_round.current(
+            db, work_item_id, node.id, lambda: _reply_round.item_head(row, worktree)
+        )
+        is not None
+    )
+
     def _ends_early(step: ResolvedStep) -> bool:
         """Whether `step`, which just advanced, reports a finding the fix loop would
         take that it has not already declined on this commit."""
-        found, _ = collect_findings(db, work_item_id, node, round, steps=(step,))
+        found, _ = collect_findings(db, work_item_id, node, round, steps=(step,), run_dirs=run_dirs)
         head = _config.git_read(Path(worktree), "rev-parse", "HEAD") if worktree else None
-        declined = declined_fingerprints(db, work_item_id, node.id, head)
+        declined = declined_fingerprints(db, work_item_id, node.id, head, every=in_reply)
         return any(f.severity in loop_severities and f.fingerprint not in declined for f in found)
 
     for index, step in enumerate(groups):
@@ -3124,7 +3255,7 @@ async def run_recovery(
             },
         )
     )
-    found, _reported = collect_findings(db, work_item_id, node, measured_round)
+    found, _reported = collect_findings(db, work_item_id, node, measured_round, run_dirs=run_dirs)
     seeded = prompts.seeded_findings_note(found) if found else None
     note = f"{note}\n{prompts.SUGGEST_ACTION}"
     context = f"{note}\n\n{seeded}" if seeded else note
@@ -3281,6 +3412,15 @@ def _current_rows(
     return current
 
 
+def _skipped_triage(task: ResolvedTask, rows) -> bool:
+    """A triage that started no agent: `skipped_session`'s `done` row with no head."""
+    return (
+        isinstance(task.task, AgentTask)
+        and AgentInput.BOT_FEEDBACK in task.task.inputs
+        and all(r["head_sha"] is None and r["status"] == "done" for r in rows)
+    )
+
+
 def collect_findings(
     db,
     work_item_id: str,
@@ -3290,8 +3430,15 @@ def collect_findings(
     steps: tuple[ResolvedStep, ...] | None = None,
     dropped: dict[str, int] | None = None,
     has_session: dict[str, bool] | None = None,
+    run_dirs=None,
+    reply_round: bool = False,
 ):
     """(findings, task paths that reported at least one) for one cycle.
+
+    A parsed finding keeps only the review-bot thread ids that were in the
+    collection its session was handed, of a bot with replies on, and on its own
+    file (`findings.on_their_files`); without `run_dirs` no collection is known
+    and every thread id is dropped.
 
     `dropped`, when given, is filled with `{task path: entries the parser threw
     away as malformed}`, so a caller can record that a reviewer wrote its
@@ -3301,7 +3448,10 @@ def collect_findings(
     session at this round}` for every measuring task, so a caller can record
     which tasks this measurement read. A step that fails stops the steps after
     it, and without this a round the later task never ran in reads the same as
-    one where it ran and found nothing.
+    one where it ran and found nothing. In a reply round (`reply_round`) a triage
+    that started no agent because nothing new was said (`skipped_session`'s `done` row
+    with no head) has no session either: it did not measure, and must not read as
+    "triage found nothing".
 
     Only the node's own measuring tasks: the fix task is dispatched with
     `round=count` and the next measuring pass runs at that same round, so an
@@ -3362,7 +3512,13 @@ def collect_findings(
         _reached(db, work_item_id, node) if steps is None else None,
     )
     if has_session is not None:
-        has_session.update({path: path in by_hook for path in tasks})
+        has_session.update(
+            {
+                path: path in by_hook
+                and not (reply_round and _skipped_triage(tasks[path], by_hook[path]))
+                for path in tasks
+            }
+        )
     found: list[_findings.Finding] = []
     reported: set[str] = set()
     for hook, rows_to_read in by_hook.items():
@@ -3371,6 +3527,15 @@ def collect_findings(
             parsed, n_dropped = _findings.parse_counted(row["result_path"])
             if n_dropped and dropped is not None:
                 dropped[hook] = dropped.get(hook, 0) + n_dropped
+            if parsed and any(f.threads for f in parsed):
+                collected = (
+                    prompts.collected_threads(run_dirs, work_item_id, row["id"]) if run_dirs else {}
+                )
+                # Only a thread of a bot with replies on: with replies off a finding
+                # keeps no thread id, so no payload, prompt or copy changes.
+                parsed = _findings.on_their_files(
+                    parsed, {tid: t.get("file") for tid, t in collected.items() if t["replies"]}
+                )
             if parsed:
                 reported.add(hook)
                 job = _findings.JobRef(
@@ -3540,14 +3705,17 @@ def unmeasured_findings(
 
 
 def declined_fingerprints(
-    db, work_item_id: str, node_id: str, head_sha: str | None
+    db, work_item_id: str, node_id: str, head_sha: str | None, *, every: bool = False
 ) -> frozenset[str]:
     """The tags of findings the node's fix loop declined to act on at `head_sha`.
 
     A `judge_verdict` of the node's current run whose verdict is `stop_downgrade`
     on a measurement that ended early (`ended_early`) holds for the commit it
     names: those findings are not collected, fixed or judged again on it, the
-    re-measure after `on_failure` included. Empty without a head."""
+    re-measure after `on_failure` included. In a reply round (`every`) every
+    `stop_downgrade` verdict on the head counts, ended early or not, on every node
+    shape: the round does not pay the judge or a fix again for what it declined.
+    Empty without a head."""
     if head_sha is None:
         return frozenset()
 
@@ -3562,7 +3730,7 @@ def declined_fingerprints(
             e["type"] == ChainEvent.JUDGE_VERDICT
             and p.get("node_id") == node_id
             and p.get("verdict") == "stop_downgrade"
-            and p.get("ended_early")
+            and (every or p.get("ended_early"))
             and p.get("head_sha") == head_sha
         ):
             tags.update(_findings.from_payload(f).fingerprint for f in p.get("findings", []))
@@ -3707,20 +3875,19 @@ def judge_history(
     # the judge a truncated trend pointing the wrong way, on
     # mr_checks/on.ci.poll every time. Seeding narrowed the collision; it did
     # not remove it, so this stays a list.
-    # _REPAIR_ROUND (-1) is a repair pass, not a paid fix cycle -- it has
-    # nothing to do with the budget the judge is weighing.
+    # An `on_failure` repair's re-measure (_REPAIR_ROUND, -1) is an ordinary
+    # round with no fix of its own: on a fresh entry it is the loop's baseline,
+    # the only record before cycle 1 (Kraft-d8gne). No fix session carries -1,
+    # so it pairs with none and no streak or regression is read across it.
     #: `evts`, when given, is a timeline the caller already fetched -- the same
     #: shape `escalate._reason` accepts. Read fresh when nothing is handed in,
     #: which is every existing caller including the judge's own.
-    measured: list[tuple[int, list[_findings.Finding], list[_findings.Finding]]] = []
+    measured: list[tuple[int, list[_findings.Finding], list[_findings.Finding], bool]] = []
     for e in evts if evts is not None else db.read(lambda c: events.read_after(c, 0, work_item_id)):
         if e["type"] == ChainEvent.FINDINGS_MEASURED and e["payload"].get("node_id") == node_id:
-            cycle = e["payload"]["cycle"]
-            if cycle < 0:
-                continue
             measured.append(
                 (
-                    cycle,
+                    e["payload"]["cycle"],
                     [
                         _findings.from_payload(f)
                         for f in e["payload"].get("findings", [])
@@ -3732,6 +3899,8 @@ def judge_history(
                         for f in e["payload"].get("unmeasured", [])
                         if f.get("severity") in loop_severities
                     ],
+                    # A reply round's record (`reply_round`): no fix ran before it.
+                    bool(e["payload"].get("reply_round")),
                 )
             )
     #: `fix_paths` is the node's own fix-loop task paths (`fix_task_paths`).
@@ -3758,9 +3927,11 @@ def judge_history(
             "round": i,
             "findings": found,
             "unmeasured": unread,
-            "fix_result_path": fix_by_round.get(cycle),
+            # No fix ran before a reply round's record: it pairs with none, so no
+            # stall or regression is read across it.
+            "fix_result_path": None if reply else fix_by_round.get(cycle),
         }
-        for i, (cycle, found, unread) in enumerate(measured)
+        for i, (cycle, found, unread, reply) in enumerate(measured)
     ]
 
 

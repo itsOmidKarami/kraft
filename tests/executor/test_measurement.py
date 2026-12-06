@@ -422,6 +422,47 @@ async def test_a_measurement_reads_only_the_steps_it_reached(item_on, early, rea
     assert "b finding" in [f.message for f in found]
 
 
+@pytest.mark.parametrize(
+    "in_round, inputs, head, has",
+    [
+        (True, ["bot_feedback"], None, False),
+        (False, ["bot_feedback"], None, True),
+        (True, ["bot_feedback"], "abc", True),
+        (True, [], None, True),
+    ],
+    ids=[
+        "reply-round-skip",
+        "ordinary-skip",
+        "reply-round-real-session",
+        "reply-round-non-triage-task-with-no-head",
+    ],
+)
+async def test_a_skipped_triage_in_a_reply_round_is_an_unmeasured_task(
+    item_on, in_round, inputs, head, has
+):
+    """`a-reply-round-s-triage-reads-only-what-is-new`: a triage that started no agent
+    because nothing new was said (a `done` row with no head) has no session in a reply
+    round, so the record lists it as unmeasured instead of "found nothing". Only the
+    triage's skip row is special, and an ordinary measurement is unchanged."""
+    node_def = {
+        "id": "verify",
+        "kind": "exec",
+        "steps": [{"id": "s0", "tasks": [_agent("triage", inputs=inputs)]}],
+        "fix_loop": {"tasks": [_agent("fix")]},
+    }
+    it = await item_on([node_def], repo="/r")
+    node = it.chain.chain.nodes[0]
+    path = node.steps[0].tasks[0].path
+    await it.session("t0", path, "done", head_sha=head)
+
+    has_session: dict[str, bool] = {}
+    dispatch.collect_findings(
+        it.database, it.id, node, 0, has_session=has_session, reply_round=in_round
+    )
+
+    assert has_session[path] is has
+
+
 async def test_reentry_is_not_stopped_by_the_previous_passs_fix_question(item_on):
     """A gate rejection or ci_wait poll re-entering a fix_loop node must not
     inherit the last pass's fix-task needs_context (review finding 5).
@@ -500,13 +541,13 @@ def test_regressed_fingerprints_finds_a_finding_a_fix_undid(history, regressed):
 # -- the unresolved findings a retry is seeded with (Kraft-7sec) -------------
 
 
-def _measured(cycle, *findings):
+def _measured(cycle, *findings, severity="important"):
     return {
         "node_id": "verify",
         "cycle": cycle,
         "findings": [
             {
-                "severity": "important",
+                "severity": severity,
                 "message": message,
                 "file": file,
                 "line": line,
@@ -534,12 +575,30 @@ def _measured(cycle, *findings):
         # A blind task failure with nothing structured reported falls through
         # to the caller's own `last_rejection`, rather than seeding an empty note.
         ([_measured(0)], None, None),
+        # The on_failure repair's re-measure (cycle -1) is what is still there when a
+        # cap stopped the node before cycle 1 recorded (Kraft-a51c5)...
+        (
+            [_measured(0, ("old bug", "a.py", 1)), _measured(-1, ("triage bug", "b.py", 2))],
+            ["triage bug"],
+            ["old bug"],
+        ),
+        # ...even when it found nothing at the loop's severities.
+        (
+            [
+                _measured(0, ("old bug", "a.py", 1)),
+                _measured(-1, ("nit", "b.py", 2), severity="minor"),
+            ],
+            None,
+            None,
+        ),
     ],
     ids=[
         "the-latest-measurements-findings",
         "not-one-resolved-in-a-later-cycle",
         "no-measurement-yet",
         "no-eligible-finding",
+        "the-repairs-re-measure-when-newest",
+        "a-re-measure-with-only-below-severity-findings",
     ],
 )
 async def test_unresolved_findings_steer_seeds_the_latest_measurements_findings(
@@ -587,6 +646,56 @@ def test_an_unmeasured_finding_holds_its_stuck_streak(history, stuck):
     """A round that did not re-read a finding neither extends nor resets its streak,
     and an unread finding is never reported stuck."""
     assert dispatch.stuck_fingerprint(history, 3) == (_f(stuck).fingerprint if stuck else None)
+
+
+@pytest.mark.parametrize(
+    ("rounds", "stuck", "regressed"),
+    [
+        # A fresh entry records no pre-repair measurement: the re-measure is the baseline.
+        ([(-1, ["p"]), (1, ["p"]), (2, ["p"])], "p", []),
+        ([(-1, ["p"]), (1, []), (2, ["p"])], None, ["p"]),
+        # A re-entry's repair ran no fix: the streak starts again there.
+        ([(0, ["p"]), (1, ["p"]), (-1, ["p"]), (2, ["p"])], None, []),
+        # Gone only at the repair's re-measure: no fix removed it, so none reverted it.
+        ([(1, ["p"]), (-1, []), (2, ["p"])], None, []),
+    ],
+    ids=[
+        "the-re-measure-starts-the-streak",
+        "a-re-measure-finding-a-fix-undid",
+        "a-re-entry-repair-resets-the-streak",
+        "a-gap-of-only-the-repair-is-no-fix",
+    ],
+)
+async def test_a_repairs_re_measure_is_a_round_with_no_fix(item_on, rounds, stuck, regressed):
+    """An `on_failure` repair's re-measure (cycle -1) is a round the stuck and regression checks
+    read, and no fix ran before it (Kraft-d8gne)."""
+    it = await item_on([_NEEDS_CONTEXT_NODE], repo="/r")
+    for cycle, messages in rounds:
+        payload = _measured(cycle, *[(m, "a.py", 1) for m in messages])
+        await it.database.write(
+            lambda c, p=payload: events.append(c, it.id, "findings_measured", p)
+        )
+        if cycle > 0:
+            await it.database.write(
+                lambda c, n=cycle: store.create_session(
+                    c,
+                    id=f"fix{n}",
+                    work_item_id=it.id,
+                    node_id="verify",
+                    hook_point="fix",
+                    log_path="/l",
+                    result_path=f"/r{n}",
+                    round=n,
+                )
+            )
+
+    history = dispatch.judge_history(
+        it.database, it.id, "verify", frozenset({"important"}), fix_paths=["fix"]
+    )
+
+    message = {f.fingerprint: f.message for h in history for f in h["findings"]}
+    assert message.get(dispatch.stuck_fingerprint(history, 3)) == stuck
+    assert [message[fp] for fp in dispatch.regressed_fingerprints(history)] == regressed
 
 
 def _raw(message, *, source="code-review", label="n.ci.ci"):

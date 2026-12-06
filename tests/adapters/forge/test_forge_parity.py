@@ -12,10 +12,12 @@ import pytest
 from kraft.adapters import forge
 
 from . import outputs
+from .api_outputs import gql
 from .nodes import Api
 from .parity import BR, Row, assert_alike, feedback, methods_without_a_row, review
 from .test_forge_cli_contract import GLAB_API, HEAD, _contract_token  # noqa: F401
 from .test_github_parity import ROWS as GITHUB_ROWS
+from .test_run_description import _BOT, _OURS, gl_page
 from .test_thread_io import _GLAB_NOTE_ANSWER, _GLAB_REPLY, _glab_thread
 
 MR54 = forge.MR(54, "u")
@@ -96,6 +98,14 @@ ROWS: dict[str, Row] = {
         "mr_body",
         lambda f, r: f.mr_body(repo=r, branch=BR),
         outputs.glab_mr(outputs.GLAB_MR_DETAILS),
+    ),
+    "mr_description_history": Row(
+        "mr_description_history",
+        lambda f, r: f.mr_description_history(repo=r, branch=BR),
+        {
+            **outputs.glab_mr(json.dumps({"iid": 54, "id": 901})),
+            "api graphql*MergeRequest/901*": gql(gl_page(_OURS, _BOT)),
+        },
     ),
     "ci_status": Row("ci_status", _ci, {**VIEW, outputs.PIPELINES: outputs.GLAB_CI_SUCCESS}),
     "ci_status-merged-results": Row(
@@ -222,6 +232,15 @@ ROWS: dict[str, Row] = {
         {
             "api*order_by=merged_at*": Api(400, '{"error":"order_by does not have a valid value"}'),
             "api projects/:id/merge_requests": outputs.GLAB_MERGED_LIST,
+        },
+    ),
+    "conversation-rule": Row(
+        "requires_resolved_threads",
+        lambda f, r: f.requires_resolved_threads(repo=r, base="main"),
+        {
+            "api projects/:id": json.dumps(
+                {"only_allow_merge_if_all_discussions_are_resolved": True}
+            )
         },
     ),
     "labels-two-pages": Row(
