@@ -256,7 +256,9 @@ class Client:
             for cid, info in self.calls.items()
             if info.get("status") not in ("completed", "failed") and cid not in self._asked
         }
-        undecided = (self._deferred | undecided) - self._checked - self._waved - set(self.verdicts)
+        # a set-aside call that has since run is undecided again
+        waved = self._waved - self._ran
+        undecided = (self._deferred | undecided) - self._checked - waved - set(self.verdicts)
         self._deferred = set()
         if not self.spec.policy:
             self._checked |= undecided

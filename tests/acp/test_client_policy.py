@@ -606,14 +606,15 @@ def test_the_backstop_ends_a_session_whose_agent_ran_what_the_policy_does_not_al
 
 @pytest.mark.parametrize(
     ("late", "violated"),
-    [("completed", True), ("failed", False)],
-    ids=["ran-after-all", "never-ran"],
+    [("completed", True), ("failed", False), ("in_progress", True)],
+    ids=["ran-after-all", "never-ran", "ran-in-a-later-turn-and-never-seen-to-end"],
 )
 async def test_a_call_a_cancelled_turn_took_with_it_is_checked_if_it_completes_later(
     tmp_path, late, violated
 ):
     """A call still queued when a rejection cancelled its turn went with the turn, unless the
-    agent later says it completed: an update can arrive after the prompt's answer."""
+    agent later says it ran: an update can arrive after the prompt's answer, and a call can run
+    in the next turn and lose its end."""
     client = Client(
         LaunchSpec.model_validate_json(spec(tmp_path, policy=True, tool_names=TOOLS).read_text()),
         io.StringIO(),
@@ -623,6 +624,7 @@ async def test_a_call_a_cancelled_turn_took_with_it_is_checked_if_it_completes_l
     client.watch({"sessionUpdate": "tool_call", "status": "pending", **call})
     client.resolve_turn("cancelled")
     client.watch({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": late})
+    client.resolve_turn("end_turn")  # the next turn ends
     await client.settle()
     assert bool(client.violation) is violated
 
