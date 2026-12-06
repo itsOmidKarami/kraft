@@ -10,11 +10,13 @@ from support.acp import PROBE_CALLS, PROBE_ENTRY
 from support.server import child_env
 
 UNASKED = [*PROBE_CALLS[:2], {**PROBE_CALLS[2], "ask": False}]
+#: The fake agent's steering, off the worker allowlist the probe's agent now gets.
+PASS = ["--env-passthrough", "KRAFT_FAKE_ACP", "--env-passthrough", "KRAFT_FAKE_ACP_CALLS"]
 
 
 def run_verb(tmp_path, *args, calls=PROBE_CALLS):
     return subprocess.run(
-        [sys.executable, "-m", "kraft", "admin", "acp-probe", *args],
+        [sys.executable, "-m", "kraft", "admin", "acp-probe", *PASS, *args],
         capture_output=True,
         text=True,
         timeout=120,

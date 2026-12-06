@@ -190,10 +190,35 @@ def test_a_client_error_event_is_a_problem_with_its_message():
     assert not got.ok and "login required" in got.problems
 
 
+#: What steers the fake agent: off the worker allowlist, so a probe passes it through by name.
+FAKE_ENV = ("KRAFT_FAKE_ACP", "KRAFT_FAKE_ACP_CALLS", "KRAFT_FAKE_ACP_RECORD")
+
+
 def probe(monkeypatch, calls=PROBE_CALLS, flags="", **kw):
     monkeypatch.setenv("KRAFT_FAKE_ACP", flags)
     monkeypatch.setenv("KRAFT_FAKE_ACP_CALLS", json.dumps(calls))
+    kw.setdefault("env_passthrough", FAKE_ENV)
     return asyncio.run(conformance.run(probe_entry(**kw.pop("entry", {})), **kw))
+
+
+@pytest.mark.parametrize(
+    ("how", "passed"),
+    [("passthrough", True), ("launch_env", True), ("neither", False)],
+    ids=["named-passes", "the-entrys-launch-env-passes", "unnamed-stays-behind"],
+)
+def test_the_probe_gives_the_agent_a_launchs_allowlisted_environment(
+    monkeypatch, tmp_path, how, passed
+):
+    # The fake agent records what it reads only when it sees KRAFT_FAKE_ACP_RECORD, which is on no
+    # allowlist: a probe that handed over the shell's whole environment fails the last row, and
+    # one that dropped the entry's `launch_env` fails the middle one.
+    rec = str(tmp_path / "rec")
+    monkeypatch.setenv("KRAFT_FAKE_ACP_RECORD", rec)
+    entry = {"launch_env": {"KRAFT_FAKE_ACP_RECORD": rec}} if how == "launch_env" else {}
+    names = FAKE_ENV if how == "passthrough" else FAKE_ENV[:2]
+    got = probe(monkeypatch, env_passthrough=names, entry=entry)
+    assert got.ok, (got.problems, got.mismatches)
+    assert (tmp_path / "rec").exists() is passed
 
 
 def test_the_probe_runs_the_client_against_the_agent_and_judges_the_log(monkeypatch):
@@ -290,7 +315,9 @@ def test_cancelling_the_probe_kills_the_client_and_the_agent(monkeypatch):
         return True
 
     async def main():
-        task = asyncio.ensure_future(conformance.run(probe_entry(), timeout_s=120))
+        task = asyncio.ensure_future(
+            conformance.run(probe_entry(), timeout_s=120, env_passthrough=FAKE_ENV)
+        )
         while not started:
             await asyncio.sleep(0.05)
         await asyncio.sleep(2)  # the client has started the agent

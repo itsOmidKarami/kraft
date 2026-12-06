@@ -8,11 +8,12 @@ import contextlib
 import os
 import signal
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from kraft.acp import launch, log, tools
+from kraft.worker.env import worker_env
 
 #: What the probe asks the agent to do (spec §9): read a file, write a file, run a command.
 STEPS = (
@@ -187,13 +188,18 @@ PROMPT = (
 
 
 async def run(
-    h, *, executable: str | None = None, model: str | None = None, timeout_s: float = 300.0
+    h,
+    *,
+    executable: str | None = None,
+    model: str | None = None,
+    timeout_s: float = 300.0,
+    env_passthrough: Sequence[str] = (),
 ) -> Report:
     """One scripted session of Kraft's own client against the agent, in a scratch folder, with
     the entry's asking switch applied (spec §9). It is not a real launch in two ways: it enforces
     nothing (`policy` is off, so every ask is answered `allow_once` with no gate and no server, and
-    the log is judged afterwards), and the client and the agent run with this process's whole
-    environment, where a real launch's is built from an allowlist. Spends a few tokens on the
+    the log is judged afterwards), and it has no repository, so only `env_passthrough` stands in
+    for a repo's own on top of the worker allowlist a launch gets. Spends a few tokens on the
     agent's default model (or `model`). If this coroutine is cancelled (Ctrl-C), the client's
     process group is killed: it runs in its own session, so the terminal never signals it."""
     with tempfile.TemporaryDirectory(prefix="kraft-acp-probe-") as scratch:
@@ -220,7 +226,14 @@ async def run(
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
-            env={**os.environ, "KRAFT_RESULT_PATH": str(root / "result.json")},
+            env=worker_env(
+                None,
+                {
+                    **{n: os.environ[n] for n in env_passthrough if n in os.environ},
+                    **h.launch_env,  # over the passthrough, under Kraft's own, as at a launch
+                    "KRAFT_RESULT_PATH": str(root / "result.json"),
+                },
+            ),
             start_new_session=True,  # the client and the agent share a group we can kill whole
         )
         lines: list[str] = []
