@@ -938,7 +938,7 @@ async def takeover_work_item(wid: str, body: Takeover, request: Request):
     """Take the lock a person's own agent session holds on a stopped item, and
     answer with the command to run. The CLI runs it on its terminal and ends the
     takeover with `DELETE`. The item's status does not change; no secret crosses:
-    the answer is a command line, a folder and two ids."""
+    the answer is a command line, a folder, the ids and the extra environment."""
     st = request.app.state
     _takeover_caller(st, request, wid)
     row = deps._live_work_item_row(st, wid)
@@ -961,6 +961,9 @@ async def takeover_work_item(wid: str, body: Takeover, request: Request):
         "cwd": prepared.cwd,
         "session_id": prepared.session_id,
         "resumed_from": prepared.resumed_from,
+        "in_place": prepared.in_place,
+        "agent": prepared.agent,
+        "env": prepared.env,
     }
 
 

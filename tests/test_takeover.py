@@ -4,6 +4,7 @@ what refuses it, and what the exit leaves behind."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import shutil
@@ -91,12 +92,29 @@ async def _on_harness(it, name):
     await it.database.write(lambda c: c.execute("UPDATE worker_sessions SET harness = ?", (name,)))
 
 
-def _prepare(it, *, pid_of=ME, starting=(), walk_running=False):
+def _in_place_harnesses():
+    """The shipped set with `claude` made an agent that cannot fork."""
+    base = harness.load(None)
+    h = base.valid["claude"]
+    i = dataclasses.replace(
+        h.interactive,
+        fork=False,
+        lookup=None,
+        session_file=None,
+        session_id=None,
+        resume=dataclasses.replace(h.interactive.resume, argv=("--resume", "{value}")),
+    )
+    return dataclasses.replace(
+        base, valid={**base.valid, "claude": dataclasses.replace(h, interactive=i)}
+    )
+
+
+def _prepare(it, *, pid_of=ME, starting=(), walk_running=False, harnesses=None):
     return takeover.prepare(
         it.database,
         it.run_dirs,
         it.row(),
-        HARNESSES,
+        harnesses or HARNESSES,
         launch=LAUNCH,
         pid=pid_of[0],
         pid_start=pid_of[1],
@@ -430,10 +448,13 @@ async def test_prepare_forks_the_paused_session(item_on):
     assert prepared.argv[:3] == ["claude", "--resume", "X"]
     assert prepared.argv[-2:] == ["--session-id", prepared.session_id]
     assert prepared.resumed_from == "s0"
+    assert (prepared.in_place, prepared.agent, prepared.env) == (False, "Claude Code", {})
     assert prepared.cwd == str(it.worktree)
     lock = _lock(it)
     assert (lock["takeover_pid"], lock["takeover_session_id"]) == (ME[0], prepared.session_id)
     assert lock["takeover_resumed_from"] == "s0"
+    assert lock["takeover_provider_id"] == prepared.session_id
+    assert lock["takeover_in_place"] == 0
     assert it.events("takeover_started")[0]["payload"] == {
         "session_id": prepared.session_id,
         "resumed_from": "s0",
@@ -460,6 +481,30 @@ async def test_prepare_forks_an_acp_session_in_the_agents_own_cli(item_on):
     ]
     assert prepared.resumed_from == "s0"
     assert prepared.cwd == str(it.worktree)
+
+
+async def test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork(item_on):
+    it = await _item(item_on)
+    _log_init(it, "s0", "X")
+
+    prepared = await _prepare(it, harnesses=_in_place_harnesses())
+
+    assert prepared.argv == ["claude", "--resume", "X"]  # the worker's own id, no new one named
+    assert (prepared.in_place, prepared.resumed_from) == (True, "s0")
+    lock = _lock(it)
+    assert (lock["takeover_in_place"], lock["takeover_provider_id"]) == (1, "X")
+    assert lock["takeover_session_id"] != "X"  # the token is Kraft's own, not the provider's
+
+
+async def test_prepare_of_an_in_place_agent_with_nothing_to_resume_starts_fresh(item_on):
+    it = await _item(item_on, status="needs_human", session="failed")
+    _log_init(it, "s0", "X")
+
+    prepared = await _prepare(it, harnesses=_in_place_harnesses())
+
+    assert prepared.argv == ["claude"] and prepared.resumed_from is None
+    lock = _lock(it)
+    assert (lock["takeover_in_place"], lock["takeover_provider_id"]) == (1, None)
 
 
 async def test_prepare_starts_fresh_when_nothing_is_resumable(item_on):

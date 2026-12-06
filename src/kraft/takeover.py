@@ -46,8 +46,14 @@ class Prepared:
     argv: list[str]
     cwd: str
     session_id: str
-    #: The worker session row the takeover forks, or None for a fresh session.
+    #: The worker session row the takeover forks or continues, or None for a fresh session.
     resumed_from: str | None
+    #: The agent can't fork: a resumed session is the worker's own, continued in place.
+    in_place: bool
+    #: The agent's name as the CLI says it.
+    agent: str
+    #: Extra environment for the person's agent (none yet).
+    env: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -57,6 +63,15 @@ class Released:
     #: `resume` to continue.
     recorded: bool
     warnings: list[str]
+
+
+#: What a person reads for each agent; an unlisted harness shows its id. Parts 2-4 add
+#: their own names here.
+_AGENT_NAMES = {"claude": "Claude Code"}
+
+
+def agent_name(h: _harness.Harness) -> str:
+    return _AGENT_NAMES.get(h.id, h.id)
 
 
 def cwd_of(db, run_dirs, row) -> Path:
@@ -239,6 +254,11 @@ async def prepare(
         h, session_id=minted, resume=resumed[1] if resumed else None
     )
     resumed_from = resumed[0] if resumed else None
+    in_place = not h.interactive.fork
+    if in_place:
+        provider_id = resumed[1] if resumed else None
+    else:
+        provider_id = minted if h.interactive.session_id is not None else None
 
     def take(conn: sqlite3.Connection) -> None:
         current = conn.execute("SELECT status FROM work_items WHERE id = ?", (wid,)).fetchone()
@@ -270,8 +290,8 @@ async def prepare(
             pid=pid,
             pid_start=pid_start,
             session_id=minted,
-            provider_id=minted,
-            in_place=False,
+            provider_id=provider_id,
+            in_place=in_place,
             resumed_from=resumed_from,
             branch=branch,
             tip=tip,
@@ -284,7 +304,15 @@ async def prepare(
         )
 
     await db.write(take)
-    return Prepared(argv=argv, cwd=str(cwd), session_id=minted, resumed_from=resumed_from)
+    return Prepared(
+        argv=argv,
+        cwd=str(cwd),
+        session_id=minted,
+        resumed_from=resumed_from,
+        in_place=in_place,
+        agent=agent_name(h),
+        env={},
+    )
 
 
 async def live(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSet):
