@@ -721,6 +721,21 @@ async def test_an_acp_sessions_unknown_cost_stops_the_item_dollar_cap_too(item_o
     assert isinstance(got, UsdBreach) and got.unknown_launches == 1 and got.cap_usd == 100
 
 
+@pytest.mark.parametrize("cleared", [False, True], ids=["own-cap-set", "own-cap-cleared"])
+async def test_unknown_spend_under_the_instance_cap_passes_once_the_items_own_cap_is_cleared(
+    item_on, cleared
+):
+    """The stop reads the item's own cap, which defaults to `budget.work_item_usd`: clearing it
+    (what `raise-budget --usd none` does on this stop) is what lets the retry run."""
+    it = await item_on(_chain())
+    await _spent(it, TASK, tokens=0, usd=None, acp=True)
+    if cleared:
+        await it.database.write(lambda c: store.raise_budget(c, it.id, None))
+    budget = store.effective_budget(it.row(), _policy.Budget(work_item_usd=100))
+    got = stops.budget_breach(it.database, it.id, budget, row=it.row(), path=TASK)
+    assert (got is None) is cleared
+
+
 async def test_a_session_that_never_reached_a_prompt_does_not_make_the_item_unknown(item_on):
     it = await item_on(_chain())
     await _spent(it, TASK, tokens=None, usd=None, acp=True)  # config_error, login, kill
