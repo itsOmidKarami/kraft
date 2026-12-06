@@ -70,8 +70,9 @@ origin: src/kraft/api/deps.py §refuse_if_taken_over
 ## REQ takeover-keeps-agents-out-of-the-worktree
 
 WHILE a person has the item's session open, the system SHALL NOT dispatch an
-automatic escalation into the item.
-enforced-by: tests/test_auto_escalate_delay.py::test_tick_dispatches_a_needs_human_item_once_its_delay_has_elapsed[taken-over]
+automatic escalation, a gate's agent review or a gate's reply agent into the
+item.
+enforced-by: tests/test_auto_escalate_delay.py::test_tick_dispatches_a_needs_human_item_once_its_delay_has_elapsed[taken-over], tests/executor/test_gates_follow_up.py::test_a_gate_review_stands_aside_while_a_person_has_the_session, tests/executor/test_gates_follow_up.py::test_a_follow_up_runs_what_the_walk_runs_where_it_stopped[taken-over]
 origin: src/kraft/auto_escalate_delay.py §tick
 
 ## REQ takeover-is-a-local-persons-door
