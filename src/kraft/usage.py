@@ -1154,7 +1154,8 @@ ACP_ENVELOPE = "kraft_acp_envelope"
 #: Set on an ACP envelope whose last turn was cut off before the agent answered.
 ACP_CUT_OFF = "kraft_acp_cut_off"
 #: A `session/prompt` Kraft sent and the agent never answered, keyed by launch and id: its turn
-#: was cut off (a stop, a time cap, the idle timeout), so its spend is unknown.
+#: was cut off (a stop, a time cap, the idle timeout), so its spend is unknown unless a running
+#: cost came after it (`cost_usd` 0.0 marks one).
 _ACP_UNANSWERED = "prompt:"
 _ACP_LAUNCH = "\x00launch"  # tokens_in counts the `starting` records seen: the launch ordinal
 
@@ -1225,6 +1226,8 @@ def _stream_acp(lines: Iterable[str], seen: dict[str, Usage]) -> Usage | None:
                 seen[f"{_ACP_COST}{(msg.get('params') or {}).get('sessionId')}"] = Usage(
                     cost_usd=float(cost["amount"])
                 )
+                for k in [k for k in seen if k.startswith(_ACP_UNANSWERED)]:
+                    seen[k] = Usage(cost_usd=0.0)  # a running cost came during that turn
     turns = [u for k, u in seen.items() if k.startswith("turn:")]
     costs = [u.cost_usd for k, u in seen.items() if k.startswith(_ACP_COST)]
     model = seen.get(_ACP_MODEL)
@@ -1243,7 +1246,8 @@ def _envelope_acp(log_path: Path) -> dict | None:
         u = _stream_acp(log_path.read_text().splitlines(), seen)
     except OSError:
         return None
-    cut_off = any(k.startswith(_ACP_UNANSWERED) for k in seen) and (u is None or u.cost_usd is None)
+    # An earlier turn's cost does not cover a later turn cut off before any cost of its own.
+    cut_off = any(k.startswith(_ACP_UNANSWERED) and v.cost_usd is None for k, v in seen.items())
     if cut_off:
         # A turn cut off before its answer reached a prompt and spent an unknown amount: its
         # tokens are written (zero if none came) and no model, so nothing prices what was seen
@@ -1260,6 +1264,12 @@ def _envelope_acp(log_path: Path) -> dict | None:
     if u.cost_usd is not None:
         envelope["total_cost_usd"] = u.cost_usd
     return envelope
+
+
+def acp_cut_off(log_path: Path) -> bool:
+    """Was a turn in this ACP log cut off before its answer, with no cost reported? Its tokens
+    are not the whole, so nothing may price them: not even the launch model."""
+    return (_envelope_acp(log_path) or {}).get(ACP_CUT_OFF) is True
 
 
 def _session_id_acp(log_path: Path) -> str | None:

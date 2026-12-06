@@ -163,19 +163,36 @@ def _prompt(id_=3):
         ([_prompt()], (0, None, None)),
         ([_prompt(3), _turn(3, **FULL), _prompt(4)], (10, None, None)),
         ([_prompt(), _update(cost={"amount": 0.02, "currency": "USD"})], (0, "big", 0.02)),
+        ([_prompt(), _turn(**FULL)], (10, "big", None)),
+        (
+            [
+                _prompt(3),
+                _update(cost={"amount": 2.0, "currency": "USD"}),
+                _turn(3, **FULL),
+                _prompt(4),
+            ],
+            (10, None, None),
+        ),
     ],
     ids=[
         "answered-keeps-its-model",
         "cut-off-before-any-usage-reached-a-prompt",
         "cut-off-after-an-answered-turn",
         "cut-off-with-a-reported-cost-keeps-it",
+        "answered-with-tokens-and-no-cost-keeps-its-model",
+        "an-earlier-turns-cost-does-not-cover-a-cut-off-continuation",
     ],
 )
-def test_a_turn_cut_off_before_its_answer_is_unknown_spend_never_priced_as_free(
-    tmp_path, lines, expect
+async def test_a_turn_cut_off_before_its_answer_is_unknown_spend_never_priced_as_free(
+    tmp_path, database, lines, expect
 ):
     """A stop, a time cap or the idle timeout kills the turn before the agent's answer, which is
-    what carries its usage: the session reached a prompt, so its spend is unknown, not $0."""
+    what carries its usage: the session reached a prompt, so its spend is unknown, not $0. Not
+    even on the model the session was launched with, which the exit and pause writers put back
+    on usage that names none."""
+    from support.store_fixtures import mk_item
+
+    from kraft import store
     from kraft.store import sessions
 
     session = log.event("session", session_id="s", model="big", resumed=None)
@@ -184,10 +201,34 @@ def test_a_turn_cut_off_before_its_answer_is_unknown_spend_never_priced_as_free(
         if expect[2] == 0.01
         else [session]
     )
-    u = usage.from_envelope(READER.envelope(_write(tmp_path, *head, *lines)))
+    path = _write(tmp_path, *head, *lines)
+    u = usage.from_envelope(READER.envelope(path))
     assert (u.tokens_in, u.model, u.cost_usd) == expect
-    if expect[2] is None:
-        assert sessions._settle_cost(u) == (None, 0)  # no model: nothing prices it at $0
+    await mk_item(database)
+
+    def settle(c):
+        for sid in ("exited", "paused"):
+            store.create_session(
+                c,
+                id=sid,
+                work_item_id="w1",
+                node_id="n",
+                hook_point="on.n",
+                log_path=str(path),
+                result_path="r",
+                model="claude-sonnet-5",
+                acp=True,
+            )
+            store.session_running(c, sid, 1, 1.0, work_item_id="w1")
+        store.session_exited(c, "exited", "failed", None, u, reader="acp", work_item_id="w1")
+        c.execute("UPDATE worker_sessions SET status = 'paused' WHERE id = 'paused'")
+        sessions.record_pause_usage(c, "paused", u, "acp", work_item_id="w1")
+
+    await database.write(settle)
+    costs = database.read(
+        lambda c: [r[0] for r in c.execute("SELECT cost_usd FROM worker_sessions ORDER BY id")]
+    )
+    assert costs == [expect[2]] * 2
 
 
 def test_context_size_is_never_counted_as_tokens_or_cost(tmp_path):

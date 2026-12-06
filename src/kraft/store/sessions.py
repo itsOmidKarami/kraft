@@ -714,7 +714,9 @@ def _own_share(
     names the same CLI session -- not just the latest, since a turn refused
     before launch can sit between two turns of one thread.
 
-    `netting_failed` (Kraft-wz83s) is `True` only when a resumed CLI session
+    `netting_failed` (Kraft-wz83s) is `True` too for an ACP log with a turn cut off
+    before its answer (`usage.acp_cut_off`): its tokens are not the whole either.
+    Otherwise it is `True` only when a resumed CLI session
     was found but the earlier one's own totals could not be read, so `usage`
     still carries the *cumulative* tokens read off this turn's own log, not
     this turn's own share (`net_of_earlier`'s own docstring). `_settle_cost`
@@ -736,6 +738,8 @@ def _own_share(
     ).fetchone()
     if usage is None or reader is None or me is None or not me["log_path"]:
         return usage, False
+    if reader == "acp" and _usage.acp_cut_off(Path(me["log_path"])):
+        return usage, True  # a turn cut off before its answer: no estimate from what was seen
     session_of = _usage.READERS[reader].session_id
     cli = session_of(Path(me["log_path"]))
     if cli is None:
