@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as vscode from "vscode";
-import { configFile, schemaFor } from "../core/scope";
+import { schemaOf } from "../core/scope";
 
 interface YamlApi {
   registerContributor(
@@ -32,8 +32,8 @@ export async function registerSchemas(context: vscode.ExtensionContext, template
   yaml.registerContributor(
     "kraft",
     (resource) => {
-      const rel = configFile(vscode.Uri.parse(resource).fsPath, templatesDir);
-      return rel ? `kraft://schemas/${schemaFor(rel)}` : undefined;
+      const schema = schemaOf(vscode.Uri.parse(resource).fsPath, templatesDir);
+      return schema ? `kraft://schemas/${schema}` : undefined;
     },
     (uri) => readFileSync(join(dir, vscode.Uri.parse(uri).path.replace(/^\//, "")), "utf8"),
   );

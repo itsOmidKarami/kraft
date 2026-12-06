@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ABOUT, chainDescriptionOf, configFile, configListing, FILES, isLibraryFile, schemaFor } from "../../src/core/scope";
+import { ABOUT, chainDescriptionOf, configFile, configListing, FILES, isLibraryFile, schemaFor, schemaOf } from "../../src/core/scope";
 
 const T = "/home/u/.kraft/config";
 
@@ -32,6 +32,21 @@ it("names the schema for each file", () => {
   expect(schemaFor("chains/default.yaml")).toBe("chain.schema.json");
   expect(schemaFor("harnesses.yaml")).toBe("harnesses.schema.json");
   expect(schemaFor("addons.yaml")).toBe("addons.schema.json");
+});
+
+describe("schemaOf", () => {
+  it.each([
+    [`${T}/policy.yaml`, "policy.schema.json"],
+    [`${T}/chains/default.yaml`, "chain.schema.json"],
+    [`${T}/harnesses/claude-acp.yaml`, "harness.schema.json"],
+    [`${T}/harnesses/nested/x.yaml`, undefined],
+    ["/src/kraft/src/kraft/harnesses/codex.yaml", "harness.schema.json"],
+    ["C:\\src\\kraft\\src\\kraft\\harnesses\\codex.yaml", "harness.schema.json"],
+    ["/elsewhere/harnesses/x.yaml", undefined],
+    [`${T}/other.yaml`, undefined],
+  ])("%s → %s", (path, want) => {
+    expect(schemaOf(path, T)).toBe(want);
+  });
 });
 
 it("knows which files the library lint covers", () => {
