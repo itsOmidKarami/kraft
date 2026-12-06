@@ -58,3 +58,8 @@ origin: src/kraft/acp/launch.py
 WHEN Kraft launches a `kind: acp` harness locally, the system SHALL run Kraft's client as the session command and hand it the agent's argv in a spec file, and SHALL NOT run the agent as the session command.
 enforced-by: tests/adapters/test_agent_acp.py::test_an_acp_launch_runs_the_client_with_a_spec_and_the_agent_argv_in_it
 origin: src/kraft/acp/launch.py
+
+## REQ harness-status-says-what-an-acp-entry-declares
+WHEN the web UI reads the harness status, the system SHALL give each harness its `kind`, and a `kind: acp` harness its command, `reports`, how `asks_everything` makes it ask (none when the entry declares no way, as a launch with a tool limit judges it), `settles_itself` and `always_deny`.
+enforced-by: tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[asks-through-env], tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[asks-through-config], tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[asks-through-mode], tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[cannot-be-made-to-ask], tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[an-empty-switch-is-still-declared], tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[an-empty-config-is-still-config]
+origin: src/kraft/api/routes/harnesses.py §harness_status
