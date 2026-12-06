@@ -9,9 +9,10 @@ inserts no worker session, and it never changes the item's status.
 
 IF an item is not paused or needs_human, runs in a sandbox, ran its step on a
 remote worker, uses a harness with no `interactive:` block, has no agent
-session on its current node, has several agent tasks side by side in the
+session in a step of its current node (a judge's or a gate reviewer's doesn't
+count), has several agent tasks side by side in the
 step, or has no worktree on disk, THEN the system SHALL refuse the takeover and take no lock.
-enforced-by: tests/test_takeover.py::test_prepare_refuses[wrong-status], tests/test_takeover.py::test_prepare_refuses[sandboxed], tests/test_takeover.py::test_prepare_refuses[remote], tests/test_takeover.py::test_prepare_refuses[no-interactive-block], tests/test_takeover.py::test_prepare_refuses[no-session], tests/test_takeover.py::test_prepare_refuses[several-tasks], tests/test_takeover.py::test_prepare_refuses[no-worktree]
+enforced-by: tests/test_takeover.py::test_prepare_refuses[wrong-status], tests/test_takeover.py::test_prepare_refuses[sandboxed], tests/test_takeover.py::test_prepare_refuses[remote], tests/test_takeover.py::test_prepare_refuses[no-interactive-block], tests/test_takeover.py::test_prepare_refuses[no-session], tests/test_takeover.py::test_prepare_refuses[only-the-judge-ran], tests/test_takeover.py::test_prepare_refuses[several-tasks], tests/test_takeover.py::test_prepare_refuses[no-worktree]
 origin: src/kraft/takeover.py §prepare
 
 ## REQ takeover-refuses-while-something-else-drives-the-worktree

@@ -82,9 +82,12 @@ def _find_node(nodes, node_id: str):
 
 
 def _latest_agent_session(db, row, node):
-    """The node's most recent agent session row, which picks the task and the
-    harness, or None when no agent task of it has run."""
-    paths = [t.path for t in node.tasks() if isinstance(t.task, AgentTask)]
+    """The node's most recent agent session row in one of its steps, which picks
+    the task and the harness, or None when no agent task of a step has run."""
+    # A step's tasks only: `node.tasks()` also yields the judge, the escalation
+    # and a gate's reviewer, whose sessions aren't the step's to hand a person.
+    tasks = {t.path: t for step in node.steps_in() for t in step.tasks}
+    paths = [p for p, t in tasks.items() if isinstance(t.task, AgentTask)]
     if not paths:
         return None, {}
     session = db.read(
@@ -94,7 +97,7 @@ def _latest_agent_session(db, row, node):
             (row["id"], node.id, *paths),
         ).fetchone()
     )
-    return session, {t.path: t for t in node.tasks()}
+    return session, tasks
 
 
 def since_text(iso: str, now: datetime | None = None) -> str:

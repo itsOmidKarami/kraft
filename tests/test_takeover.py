@@ -33,6 +33,17 @@ TWO_TASKS = """
     - {id: docs, kind: agent, harness: fake, prompt: Document it.}
 """
 
+JUDGED = """
+- id: work
+  kind: exec
+  tasks:
+    - {id: impl, kind: agent, harness: fake, prompt: Build it.}
+  fix_loop:
+    tasks:
+      - {id: repair, kind: agent, harness: fake, prompt: Fix it.}
+    judge: {id: judge, kind: agent, harness: fake, prompt: Judge it.}
+"""
+
 TASK = "work.main.impl"
 LAUNCH = executor.LaunchContext(repo_entry=None)
 ME = (os.getpid(), psutil.Process().create_time())
@@ -111,6 +122,12 @@ async def _worker_alive(it, monkeypatch):
     await it.session("s1", TASK, running=ME)
 
 
+async def _only_the_judge_ran(it, monkeypatch):
+    # A judge's (or a gate reviewer's) session sits on the node but in no step.
+    await _no_session(it, monkeypatch)
+    await it.session("j1", "work.fix_loop.judge", "done")
+
+
 async def _escalating(it, monkeypatch):
     await it.session("e1", "escalation", running=(1, 0.0))
 
@@ -149,6 +166,14 @@ async def _escalating(it, monkeypatch):
             "paused",
             "nothing has run on this step yet; resume it instead",
             id="no-session",
+        ),
+        pytest.param(
+            _only_the_judge_ran,
+            {},
+            JUDGED,
+            "needs_human",
+            "nothing has run on this step yet; resume it instead",
+            id="only-the-judge-ran",
         ),
         pytest.param(
             _gemini,
