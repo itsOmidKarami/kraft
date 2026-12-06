@@ -83,6 +83,10 @@ class Client:
         #: Unasked calls that failed after a rejection this turn: cancelled with the turn only if
         #: the rejection ends it (`resolve_turn`).
         self._deferred: set[str] = set()
+        self._ran: set[str] = set()  # calls the agent ever reported `in_progress`: they ran
+        #: Calls a cancelled or cut-off turn took with it, never reported running: a later
+        #: `completed` says they ran after all, and is checked.
+        self._waved: set[str] = set()
         self._backstops: set[asyncio.Future] = set()
         self.violation: str | None = None
         self.violated = asyncio.Event()
@@ -214,6 +218,7 @@ class Client:
             or status not in ("completed", "failed")  # a call that ran can still end failed
             or not isinstance(cid, str)
             or cid in self._checked
+            or (cid in self._waved and status == "failed" and cid not in self._ran)
             or self.settled(cid, status)
         ):
             return
@@ -241,20 +246,24 @@ class Client:
             return True
         return False
 
-    def resolve_turn(self, cancelled_by_rejection: bool) -> None:
-        """The turn is over. The calls left undecided -- failed after a rejection, or seen running
-        and never seen to end (a lost update, a line past the limit) -- were cancelled with it
-        when a rejection ended it, and are checked otherwise."""
-        running = {
+    def resolve_turn(self, ended: str | None) -> None:
+        """The turn is over, with this `stopReason` (None: the session ended without one). The
+        calls left undecided -- failed after a rejection, or never seen to end (a lost update, a
+        line past the limit) -- are checked, except, when the turn was cut off or cancelled, a
+        call the agent never reported running: it was queued, and went with the turn."""
+        undecided = {
             cid
             for cid, info in self.calls.items()
-            if info.get("status") == "in_progress" and cid not in self._asked
+            if info.get("status") not in ("completed", "failed") and cid not in self._asked
         }
-        undecided = (self._deferred | running) - self._checked - set(self.verdicts)
+        undecided = (self._deferred | undecided) - self._checked - self._waved - set(self.verdicts)
         self._deferred = set()
-        if cancelled_by_rejection or not self.spec.policy:
+        if not self.spec.policy:
             self._checked |= undecided
             return
+        if ended in (None, "cancelled"):
+            self._waved |= undecided - self._ran
+            undecided &= self._ran
         for cid in sorted(undecided):
             self.check(cid)
 
@@ -352,6 +361,8 @@ class Client:
             for key in ("name", "kind", "title", "rawInput", "status"):
                 if call.get(key):
                     known[key] = call[key]
+            if call.get("status") == "in_progress":
+                self._ran.add(cid)
 
     def verdict(self, cid, value: str, names: tuple[str, ...] = ()) -> None:
         if isinstance(cid, str):
@@ -391,6 +402,8 @@ class Client:
                 GATE_S,
             )
             behavior, message = got.get("behavior"), str(got.get("message") or "")
+        except TimeoutError:
+            behavior, message = "unavailable", f"no answer in {GATE_S:g} s"
         except Exception as exc:  # noqa: BLE001 -- whatever broke, the answer is a denial
             behavior, message = "unavailable", str(exc)
         if behavior in ("allow", "no_opinion"):
@@ -508,7 +521,7 @@ class Client:
                 return got
             reason = got.get("stopReason")
             self.emit(log.event("stop", stop_reason=reason))
-            self.resolve_turn(reason == "cancelled" and bool(self._turn_rejects))
+            self.resolve_turn(reason if isinstance(reason, str) else "")
             # OpenCode ends the turn `cancelled` once Kraft rejects a tool (spec §10): the task is
             # not over, so the same session is prompted again, naming what is not available.
             if reason != "cancelled" or not self._turn_rejects:
@@ -807,7 +820,7 @@ class Client:
         finally:
             for task in list(self._asks.values()):
                 task.cancel()
-            self.resolve_turn(False)  # a turn that never answered: what it left running is checked
+            self.resolve_turn(None)  # a turn that never answered: what it left running is checked
             await self.settle()
             await self.end()
             # The agent is gone: what it wrote last (a crash's traceback) may still be buffered.

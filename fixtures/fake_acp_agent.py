@@ -180,7 +180,8 @@ def run_calls(sid: str, calls: list) -> str | None:
     in_progress (OpenCode does, *before* it asks), asks, then completes if allowed and fails if
     rejected; one that does not ask just completes. `ask` absent = ask when `asking()`.
     `run_anyway`: completes although rejected. `withdraw`: sends `$/cancel_request` for its own
-    ask. `end: "declined"`: queued, it fails "declined" when a rejection ends the turn.
+    ask. `end: "declined"`: queued, it fails "declined" when a rejection ends the turn (reported
+    `in_progress` first with `started`).
     `wait: false`: go on without the answer. Returns "cancelled" when a rejection ends the
     turn (flag `end_on_reject`)."""
     waiting, queued = [], []
@@ -196,6 +197,15 @@ def run_calls(sid: str, calls: list) -> str | None:
             view["name"] = c["name"]
         update(sid, {"sessionUpdate": "tool_call", "status": "pending", **view})
         if c.get("end") == "declined":  # queued: it fails when a rejection ends the turn
+            if c.get("started"):  # ...having been reported running first
+                update(
+                    sid,
+                    {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": cid,
+                        "status": "in_progress",
+                    },
+                )
             queued.append(cid)
             continue
         if not c.get("ask", asking()):

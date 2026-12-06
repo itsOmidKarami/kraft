@@ -2,12 +2,13 @@
 (`kraft.acp.client`'s permission half, with the fake agent and a fake gate)."""
 
 import asyncio
+import io
 import json
 import signal
 
 import pytest
 from pydantic import ValidationError
-from support.acp import client_process, fake_gate, recorded, run_inprocess
+from support.acp import client_process, fake_gate, recorded, run_inprocess, spec
 from support.acp import events as _events
 
 from kraft.acp import client as client_mod
@@ -511,6 +512,48 @@ def _violation(recs):
             {},
             False,
         ),
+        (
+            [{"id": "c1", "name": "shell", "kind": "execute", "ask": False, "end": "pending"}],
+            {"Bash": "deny"},
+            {},
+            True,
+        ),
+        (
+            [
+                {
+                    "id": "c1",
+                    "name": "shell",
+                    "kind": "execute",
+                    "end": "declined",
+                    "started": True,
+                },
+                {"id": "c2", "name": "write", "kind": "edit"},
+            ],
+            {"Bash": "deny", "Write": "deny"},
+            {"flags": "ask_all,end_on_reject", "max_continuations": 0},
+            True,
+        ),
+        (
+            [
+                {
+                    "id": "c1",
+                    "name": "shell",
+                    "kind": "execute",
+                    "ask": False,
+                    "end": "in_progress",
+                },
+                {"id": "c2", "name": "write", "kind": "edit"},
+            ],
+            {"Bash": "deny", "Write": "deny"},
+            {"flags": "ask_all,end_on_reject", "max_continuations": 0},
+            True,
+        ),
+        (
+            [{"id": "c1", "name": "shell", "kind": "execute", "ask": False, "end": "in_progress"}],
+            {"Bash": "deny"},
+            {"flags": "ask_all,die"},
+            True,
+        ),
     ],
     ids=[
         "unasked-and-denied",
@@ -531,6 +574,10 @@ def _violation(recs):
         "an-unmapped-name-is-held-by-its-kinds-names",
         "unasked-and-never-seen-to-end",
         "unasked-never-seen-to-end-but-allowed",
+        "unasked-and-only-ever-queued-at-a-turn-the-agent-ended",
+        "unasked-that-ran-then-failed-in-a-turn-a-rejection-cancelled",
+        "unasked-left-running-in-a-turn-a-rejection-cancelled",
+        "unasked-left-running-when-the-agent-died",
     ],
 )
 def test_the_backstop_ends_a_session_whose_agent_ran_what_the_policy_does_not_allow(
@@ -552,9 +599,32 @@ def test_the_backstop_ends_a_session_whose_agent_ran_what_the_policy_does_not_al
     )
     assert bool(_violation(recs)) is violated
     assert code == (77 if violated else 0)
-    if violated:
+    if violated and not {"end_on_reject", "die"} & set(flags.split(",")):  # else none to keep
         # the agent's own result is never overwritten: the stop comes from the logged event
         assert json.loads((tmp_path / "result.json").read_text()) == {"status": "done"}
+
+
+@pytest.mark.parametrize(
+    ("late", "violated"),
+    [("completed", True), ("failed", False)],
+    ids=["ran-after-all", "never-ran"],
+)
+async def test_a_call_a_cancelled_turn_took_with_it_is_checked_if_it_completes_later(
+    tmp_path, late, violated
+):
+    """A call still queued when a rejection cancelled its turn went with the turn, unless the
+    agent later says it completed: an update can arrive after the prompt's answer."""
+    client = Client(
+        LaunchSpec.model_validate_json(spec(tmp_path, policy=True, tool_names=TOOLS).read_text()),
+        io.StringIO(),
+        ask=fake_gate({"Bash": "deny"}),
+    )
+    call = {"toolCallId": "c1", "name": "shell", "kind": "execute"}
+    client.watch({"sessionUpdate": "tool_call", "status": "pending", **call})
+    client.resolve_turn("cancelled")
+    client.watch({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": late})
+    await client.settle()
+    assert bool(client.violation) is violated
 
 
 def test_a_violation_cancels_the_turn_that_is_still_running(tmp_path, monkeypatch):
