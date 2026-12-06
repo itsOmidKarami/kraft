@@ -68,6 +68,7 @@ def test_a_command_given_as_one_string_is_one_word_not_split():
         ({"command_resume": ["x"]}, "command_resume"),
         ({"permission_hook": "codex"}, "permission_hook"),
         ({"permission_rules": "opencode"}, "permission_rules"),
+        ({"interactive": {"command": ["opencode"]}}, "interactive"),
         ({"command": []}, "command"),
     ],
     ids=[
@@ -83,6 +84,7 @@ def test_a_command_given_as_one_string_is_one_word_not_split():
         "command-resume",
         "permission-hook",
         "permission-rules",
+        "interactive",
         "no-command",
     ],
 )

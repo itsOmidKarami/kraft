@@ -412,6 +412,8 @@ class Harness:
             "container_permission_mode": parsed.container_permission_mode,
             "unhooked_tools": parsed.unhooked_tools,
             "config_dir": parsed.config_dir,
+            # Takeover would resume the session outside Kraft's client and its gate.
+            "interactive": parsed.interactive,
         }
         for key, value in cli_only.items():
             if value:
@@ -419,7 +421,7 @@ class Harness:
                     f"{where}: {key!r} is not available on kind 'acp': an ACP agent tells "
                     "Kraft what it can do at initialize; an entry declares only command, "
                     "reports, asks_everything, tool_names, always_deny, settles_itself, "
-                    "options, network and credentials"
+                    "options, launch_env, network, proxy_aware, credentials and min_version"
                 )
         entry = acp_entry.build(
             parsed.asks_everything,
