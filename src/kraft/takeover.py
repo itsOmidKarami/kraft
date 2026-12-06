@@ -329,7 +329,10 @@ async def live(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSet):
         return None
     if is_held(lock):
         return lock
-    await release(db, run_dirs, work_item_id, harnesses)
+    try:
+        await release(db, run_dirs, work_item_id, harnesses)
+    except TakeoverRefused:  # the agent started between the read and the release
+        return lock
     return None
 
 
@@ -399,9 +402,11 @@ async def release(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSe
     legacy = lock["takeover_in_place"] is None  # taken before the upgrade: v1's path
     in_place = bool(lock["takeover_in_place"])
     warnings = await asyncio.to_thread(_warnings, cwd_of(db, run_dirs, row), lock)
-    # A lock taken since the upgrade with no agent pid: the agent never started
-    # (the spawn failed, or the CLI died first), so there is nothing to continue.
-    ran = legacy or lock["takeover_agent_pid"] is not None
+    # An in-place lock taken since the upgrade with no agent pid: the agent never
+    # started, or its pid was lost, and the session it would continue is the worker's
+    # own, so there is nothing to tell. A fork needs no pid: a spawn that failed has no
+    # session file under its fresh token, so the lookup itself says whether it ran.
+    ran = legacy or not in_place or lock["takeover_agent_pid"] is not None
     session_id = None
     if forked is not None and ran:
         source = db.read(

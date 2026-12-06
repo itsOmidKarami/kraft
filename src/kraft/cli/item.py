@@ -213,6 +213,13 @@ def _after_takeover(wid: str, ended: dict) -> str:
     return "\n".join(lines)
 
 
+# What a lost agent pid costs an in-place takeover: release only records its session
+# when it knows the agent ran. A fork is found by its session file instead.
+_UNRECORDED_IN_PLACE = (
+    ": the session won't be recorded, so the next resume carries no takeover note"
+)
+
+
 def _cmd_takeover(ns: argparse.Namespace) -> None:
     if os.environ.get("KRAFT_WORK_ITEM_ID"):
         raise ValueError("a worker does not take over an item")
@@ -253,8 +260,8 @@ def _cmd_takeover(ns: argparse.Namespace) -> None:
             started = psutil.Process(child.pid).create_time()
         except psutil.Error:  # a fast agent is gone already: only the marker holds the lock
             print(
-                f"kraft: {began['agent']} exited before its process could be recorded, "
-                "so nothing was recorded from this session",
+                f"kraft: {began['agent']} exited before its process could be recorded"
+                + _UNRECORDED_IN_PLACE * bool(began.get("in_place")),
                 file=sys.stderr,
             )
         else:
@@ -263,7 +270,11 @@ def _cmd_takeover(ns: argparse.Namespace) -> None:
                     client.takeover_agent(wid, session_id=token, pid=child.pid, pid_start=started)
                 )
             except Exception as exc:  # noqa: BLE001 -- the marker still holds the lock; go on
-                print(f"kraft: could not record the agent's process: {exc}", file=sys.stderr)
+                print(
+                    f"kraft: could not record the agent's process: {exc}"
+                    + _UNRECORDED_IN_PLACE * bool(began.get("in_place")),
+                    file=sys.stderr,
+                )
         child.wait()
     finally:
         signal.signal(signal.SIGINT, previous)

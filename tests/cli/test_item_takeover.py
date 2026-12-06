@@ -227,26 +227,36 @@ def test_takeover_gives_the_agent_the_environment_the_server_names(takeover, mon
     assert ran["env"] == {"KRAFT_HOME": "/kept", "SOME_CONFIG_DIR": "/private"}
 
 
+_UNRECORDED = "the session won't be recorded, so the next resume carries no takeover note"
+
+
+@pytest.mark.parametrize("in_place", [False, True], ids=["fork", "in-place"])
 def test_takeover_of_an_agent_that_exits_before_its_process_is_read_keeps_the_marker(
-    takeover, capsys
+    takeover, capsys, in_place
 ):
     calls, _, answers = takeover
+    answers["began"] = {**BEGAN, "in_place": in_place}
     answers["child_pid"] = answers["gone_pid"]  # gone before `create_time()` can read it
     answers["ended"] = {"status": "paused", "recorded": False, "in_place": False, "warnings": []}
 
     cli.main(["item", "takeover", "w1"])
 
-    captured = capsys.readouterr()
+    err = capsys.readouterr().err
     assert calls == ["begin", "starting", "run", "wait", "end"]  # marker kept, no pid written
-    assert "exited before its process could be recorded, so nothing was recorded" in captured.err
-    assert "continues the worker's own conversation, where it has one" in captured.out
+    assert "exited before its process could be recorded" in err
+    assert (_UNRECORDED in err) is in_place  # a fork is still found by its session file
+    assert "nothing was recorded" not in err
 
 
-def test_takeover_goes_on_when_the_agents_pid_cannot_be_recorded(takeover, capsys):
+@pytest.mark.parametrize("in_place", [False, True], ids=["fork", "in-place"])
+def test_takeover_goes_on_when_the_agents_pid_cannot_be_recorded(takeover, capsys, in_place):
     calls, _, answers = takeover
+    answers["began"] = {**BEGAN, "in_place": in_place}
     answers["pid_write_raises"] = RuntimeError("server gone")
 
     cli.main(["item", "takeover", "w1"])
 
+    err = capsys.readouterr().err
     assert calls == ["begin", "starting", "run", "agent-pid", "wait", "end"]
-    assert "could not record the agent's process" in capsys.readouterr().err
+    assert "could not record the agent's process" in err
+    assert (_UNRECORDED in err) is in_place

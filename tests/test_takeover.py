@@ -565,50 +565,63 @@ def _agent(it, *, pid_of=None, starting=True):
     return it.database.write(write)
 
 
-async def test_live_keeps_a_lock_whose_agent_outlives_the_cli(item_on):
+@pytest.mark.parametrize(
+    ("agent", "kept"),
+    [
+        pytest.param({"pid_of": ME}, True, id="agent-outlives-the-cli"),
+        pytest.param({}, True, id="agent-may-be-starting"),  # marker only: the CLI died early
+        pytest.param({"pid_of": dead_pid()}, False, id="cli-and-agent-both-gone"),
+    ],
+)
+async def test_live_sweeps_a_lock_only_when_the_cli_and_the_agent_are_gone(item_on, agent, kept):
     it = await _item(item_on)
     await _prepare(it, pid_of=dead_pid())
-    await _agent(it, pid_of=ME)  # the agent is still running
+    await _agent(it, **agent)
 
-    assert await takeover.live(it.database, it.run_dirs, it.id, harness.load(None)) is not None
+    got = await takeover.live(it.database, it.run_dirs, it.id, harness.load(None))
+
+    assert (got is not None) is kept
+    assert (_lock(it) is not None) is kept
+    assert bool(it.events("takeover_ended")) is not kept
+    if kept and "pid_of" not in agent:
+        # Only the person's explicit release frees a lock whose agent may be starting.
+        await takeover.release(it.database, it.run_dirs, it.id, harness.load(None))
+        assert _lock(it) is None
+
+
+async def test_live_keeps_the_lock_when_an_agent_starts_between_its_read_and_the_release(
+    item_on, monkeypatch
+):
+    """The sweep's pre-read sees nothing running; the release then refuses: the race
+    must not escape the start queue's sweep."""
+    it = await _item(item_on)
+    await _prepare(it, pid_of=dead_pid())
+
+    async def refuse(*_a, **_k):
+        raise takeover.TakeoverRefused("the agent is still running")
+
+    monkeypatch.setattr(takeover, "release", refuse)
+
+    got = await takeover.live(it.database, it.run_dirs, it.id, harness.load(None))
+
+    assert got is not None
     assert _lock(it) is not None
-    assert not it.events("takeover_ended")
-
-
-async def test_live_never_sweeps_a_lock_whose_agent_may_be_starting(item_on):
-    it = await _item(item_on)
-    await _prepare(it, pid_of=dead_pid())
-    await _agent(it)  # marker only: the CLI died before it wrote the pid
-
-    assert await takeover.live(it.database, it.run_dirs, it.id, harness.load(None)) is not None
-    assert _lock(it) is not None
-    # Only the person's explicit release frees it.
-    await takeover.release(it.database, it.run_dirs, it.id, harness.load(None))
-    assert _lock(it) is None
-
-
-async def test_live_releases_once_the_cli_and_the_agent_are_both_gone(item_on):
-    it = await _item(item_on)
-    await _prepare(it, pid_of=dead_pid())
-    await _agent(it, pid_of=dead_pid())
-
-    assert await takeover.live(it.database, it.run_dirs, it.id, harness.load(None)) is None
-    assert _lock(it) is None
-    assert it.events("takeover_ended")
 
 
 @pytest.mark.parametrize(
-    ("resumed", "written", "ran", "recorded", "on"),
+    ("resumed", "written", "agent", "recorded", "on"),
     [
-        pytest.param(True, True, True, True, "claude", id="forked-and-written"),
-        pytest.param(True, False, True, False, "claude", id="forked-but-quit-before-a-turn"),
-        pytest.param(False, True, True, False, "claude", id="fresh"),
-        pytest.param(True, True, False, False, "claude", id="agent-never-started"),
-        pytest.param(True, True, True, True, "claude-acp", id="acp-forked-and-written"),
+        pytest.param(True, True, "exited", True, "claude", id="forked-and-written"),
+        pytest.param(True, False, "exited", False, "claude", id="forked-but-quit-before-a-turn"),
+        pytest.param(False, True, "exited", False, "claude", id="fresh"),
+        # No pid, so no proof the agent ran: the session file under the fresh token is it.
+        pytest.param(True, True, "marker-only", True, "claude", id="forked-agent-pid-never-written"),
+        pytest.param(True, False, "marker-only", False, "claude", id="forked-agent-never-started"),
+        pytest.param(True, True, "exited", True, "claude-acp", id="acp-forked-and-written"),
     ],
 )
 async def test_release_records(
-    item_on, tmp_path, monkeypatch, resumed, written, ran, recorded, on
+    item_on, tmp_path, monkeypatch, resumed, written, agent, recorded, on
 ):
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
@@ -623,8 +636,7 @@ async def test_release_records(
         await _on_harness(it, on)
         _log_acp_session(it, "s0", "X")
     prepared = await _prepare(it)
-    if ran:
-        await _agent(it, pid_of=dead_pid())  # the agent ran, and has exited
+    await _agent(it, pid_of=dead_pid() if agent == "exited" else None)
     if written:
         write(home, f".claude/projects/some-folder/{prepared.session_id}.jsonl", "{}\n")
 

@@ -55,22 +55,23 @@ origin: src/kraft/harness.py §Harness._from_acp
 IF neither a lock's CLI process nor its agent process is running when it is next
 checked, and the agent is not marked as starting, THEN the system SHALL release
 the lock before answering.
-enforced-by: tests/test_takeover.py::test_live_releases_a_stale_lock, tests/api/test_lifecycle_takeover.py::test_a_stale_lock_is_released_by_the_next_door, tests/test_takeover.py::test_lock_live[cli-and-agent-both-gone], tests/test_takeover.py::test_live_releases_once_the_cli_and_the_agent_are_both_gone
+enforced-by: tests/test_takeover.py::test_live_releases_a_stale_lock, tests/api/test_lifecycle_takeover.py::test_a_stale_lock_is_released_by_the_next_door, tests/test_takeover.py::test_lock_live[cli-and-agent-both-gone], tests/test_takeover.py::test_live_sweeps_a_lock_only_when_the_cli_and_the_agent_are_gone[cli-and-agent-both-gone]
 origin: src/kraft/takeover.py §live
 
 ## REQ takeover-records-the-session-only-when-it-was-written
 
 WHEN a takeover that resumed a paused session ends after its agent started, the
 system SHALL record the id of the session the person used on the paused
-session's row, and otherwise SHALL record nothing.
-enforced-by: tests/test_takeover.py::test_release_records[forked-and-written], tests/test_takeover.py::test_release_records[forked-but-quit-before-a-turn], tests/test_takeover.py::test_release_records[fresh], tests/test_takeover.py::test_release_records[agent-never-started]
+session's row, and otherwise SHALL record nothing. A fork needs no recorded agent pid:
+its session file under the fresh token shows it ran.
+enforced-by: tests/test_takeover.py::test_release_records[forked-and-written], tests/test_takeover.py::test_release_records[forked-but-quit-before-a-turn], tests/test_takeover.py::test_release_records[fresh], tests/test_takeover.py::test_release_records[forked-agent-never-started], tests/test_takeover.py::test_release_records[forked-agent-pid-never-written]
 origin: src/kraft/takeover.py §release
 
 ## REQ takeover-keeps-a-lock-while-the-agent-may-still-write
 
 WHILE a takeover's agent process is running, or the CLI marked it starting and
 never recorded its pid, the system SHALL keep the lock when the sweep checks it.
-enforced-by: tests/test_takeover.py::test_lock_live[agent-outlives-the-cli], tests/test_takeover.py::test_lock_live[agent-may-be-starting], tests/test_takeover.py::test_live_keeps_a_lock_whose_agent_outlives_the_cli, tests/test_takeover.py::test_live_never_sweeps_a_lock_whose_agent_may_be_starting
+enforced-by: tests/test_takeover.py::test_lock_live[agent-outlives-the-cli], tests/test_takeover.py::test_lock_live[agent-may-be-starting], tests/test_takeover.py::test_live_sweeps_a_lock_only_when_the_cli_and_the_agent_are_gone[agent-outlives-the-cli], tests/test_takeover.py::test_live_sweeps_a_lock_only_when_the_cli_and_the_agent_are_gone[agent-may-be-starting]
 origin: src/kraft/takeover.py §is_held
 
 ## REQ takeover-release-refuses-while-the-agent-runs
