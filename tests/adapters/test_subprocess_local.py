@@ -6,10 +6,9 @@ from pathlib import Path
 
 import psutil
 import pytest
+from support.subprocess_adapter import _cancelled, _row, _running, docker, run  # noqa: F401
 
 from kraft.remote import local_link, protocol
-
-from .test_subprocess import _cancelled, _row, _running, docker, run  # noqa: F401
 
 
 def _log(row) -> str:
@@ -298,9 +297,9 @@ async def test_a_session_over_its_cap_is_capped_out_while_the_server_stops(run):
 
 
 async def test_a_session_that_exits_while_the_server_stops_is_closed_sandboxed(run, docker):  # noqa: F811
-    from kraft.adapters import subprocess as sp
+    from support.subprocess_adapter import DOCKER
 
-    from .test_subprocess import DOCKER
+    from kraft.adapters import subprocess as sp
 
     sp.server_stopping()
 
@@ -312,7 +311,7 @@ async def test_a_session_that_exits_while_the_server_stops_is_closed_sandboxed(r
 
 @pytest.mark.parametrize("sandbox", [False, True], ids=["plain", "sandboxed"])
 async def test_a_kept_sandboxed_session_keeps_its_container(run, database, docker, sandbox):  # noqa: F811
-    from .test_subprocess import DOCKER
+    from support.subprocess_adapter import DOCKER
 
     row, survived = await _stopped_while_running(
         run, database, "s-kept", stopping={}, sandbox=DOCKER if sandbox else None

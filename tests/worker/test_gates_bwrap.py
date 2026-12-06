@@ -15,6 +15,9 @@ import time
 
 import psutil
 import pytest
+
+# Shared, not copied: the run dir short enough for a unix socket path.
+from support.egress_docker import _unavailable, short_run  # noqa: F401
 from support.harness import git
 from support.os_gates import (
     WAIT_S,
@@ -30,9 +33,6 @@ from support.session_files import own_files
 from kraft.adapters import subprocess as sp
 from kraft.vocab import SandboxEvent
 from kraft.worker.backends import bwrap
-
-# Shared, not copied: the run dir short enough for a unix socket path.
-from worker.test_egress_docker import _unavailable, short_run  # noqa: F401
 
 SANDBOX = {"kind": "os", "network": {"runtime": {"allow": ["x.io"]}}}
 CHECKS = (

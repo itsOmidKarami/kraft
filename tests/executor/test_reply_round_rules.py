@@ -7,14 +7,8 @@ are in `test_reply_round.py`."""
 import json
 
 import pytest
-
-from kraft import events, store
-from kraft import policy as _policy
-from kraft.executor import dispatch, replies, reply_round, walk
-from kraft.executor.reply_round import ReplyRound
-
-from .test_measurement import _NEEDS_CONTEXT_NODE
-from .test_walk_early import (  # noqa: F401 -- the walk's own rig, and its judge fixture
+from support.measurement import _NEEDS_CONTEXT_NODE
+from support.walk_early import (  # noqa: F401
     CLEAN,
     LAUNCH,
     REAL,
@@ -26,6 +20,11 @@ from .test_walk_early import (  # noqa: F401 -- the walk's own rig, and its judg
     _walk,
     judge,
 )
+
+from kraft import events, store
+from kraft import policy as _policy
+from kraft.executor import dispatch, replies, reply_round, walk
+from kraft.executor.reply_round import ReplyRound
 
 
 def _record(cycle, message, *, marked=False):

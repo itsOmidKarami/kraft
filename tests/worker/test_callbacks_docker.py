@@ -17,6 +17,9 @@ import subprocess
 
 import pytest
 from support.api import _client, _force_node
+
+# Shared, not copied: the runtime under test, over each transport.
+from support.egress_docker import _pulled, probed, runtime, short_run  # noqa: F401
 from support.harness import own_files
 from support.permissions import PATH, seed_session, templates
 
@@ -24,9 +27,6 @@ from kraft import events, store
 from kraft.adapters import subprocess as sp
 from kraft.vocab import SandboxEvent
 from kraft.worker import channel
-
-# Shared, not copied: the runtime under test, over each transport.
-from worker.test_egress_docker import _pulled, probed, runtime, short_run  # noqa: F401
 
 IMAGE = "docker.io/curlimages/curl:latest"
 PLAN = "# p\n\n## Task 1 — parse\n\n## Task 2 — serve\n"

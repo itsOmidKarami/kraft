@@ -28,6 +28,9 @@ from pathlib import Path
 
 import psutil
 import pytest
+
+# Shared, not copied: the run dir short enough for a unix socket path.
+from support.egress_docker import _unavailable, short_run  # noqa: F401
 from support.harness import git
 from support.os_gates import (
     WAIT_S,
@@ -44,9 +47,6 @@ from kraft.adapters import subprocess as sp
 from kraft.vocab import SandboxEvent
 from kraft.worker import host_view
 from kraft.worker.backends import seatbelt
-
-# Shared, not copied: the run dir short enough for a unix socket path.
-from worker.test_egress_docker import _unavailable, short_run  # noqa: F401
 
 SANDBOX = {"kind": "os", "network": {"runtime": {"allow": ["x.io"]}}}
 ORPHAN = "3141"

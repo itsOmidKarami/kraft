@@ -6,9 +6,9 @@ ends a session, and what it will not do on this machine. The server is the
 from __future__ import annotations
 
 import pytest
+from support.console_addons import _shown, acme  # noqa: F401
 from support.console_board import _text
 
-from console.test_addons import _shown, acme  # noqa: F401
 from kraft import cli, client
 from kraft.console import app as console_app
 from kraft.console.app import KraftConsole

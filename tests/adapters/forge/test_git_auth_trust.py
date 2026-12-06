@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from support.git_auth_https import _LFS_POINTER, OURS, _fetch_and_push, _script, planted, remote  # noqa: F401
 from support.git_https import bare_header_env, plant_keys
 from support.harness import commit_all, git, write
 
@@ -18,15 +19,6 @@ from kraft import builtins
 from kraft.adapters.forge import git as forge_git
 from kraft.adapters.forge import git_auth
 from kraft.adapters.forge.models import ForgeError
-
-from .test_git_auth_https import (  # noqa: F401
-    _LFS_POINTER,
-    OURS,
-    _fetch_and_push,
-    _script,
-    planted,
-    remote,
-)
 
 
 @pytest.fixture
@@ -250,7 +242,7 @@ async def test_a_git_tls_failure_is_a_stop_whatever_the_curl_behind_it_says(
 ):
     """Each wording stamps as a certificate stop (so a fetch stops instead of using a stale
     base), and a push, whose error passes through the same stamp, names ca_file."""
-    from .test_git_auth import HTTPS, acct, auth, rig
+    from support.git_auth import HTTPS, acct, auth, rig
 
     assert auth().stops(text) and auth().untrusted(text)
     exc = auth().stamp(ForgeError(text))

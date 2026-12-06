@@ -9,6 +9,14 @@ import pytest
 from support.bot_threads import bot_thread, note
 from support.harness import git
 from support.live_bot import live_bot
+from support.reply_round_walks import (
+    _RED,
+    _ci_in_the_round,
+    _early,
+    _report_entries,
+    _round_records,
+    _walk_answering,
+)
 from support.review_rig import (  # noqa: F401
     DECLINE,
     FLAG,
@@ -22,15 +30,6 @@ from support.review_rig import (  # noqa: F401
 
 from kraft import waits
 from kraft.executor import dispatch
-
-from .test_reply_round_walks import (
-    _RED,
-    _ci_in_the_round,
-    _early,
-    _report_entries,
-    _round_records,
-    _walk_answering,
-)
 
 
 def _declined(body):

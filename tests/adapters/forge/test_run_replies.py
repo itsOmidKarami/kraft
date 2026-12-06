@@ -10,14 +10,13 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from support.bot_threads import VIEWER, bot_thread, kraft_note, note
+from support.run_push import on_branch  # noqa: F401
 
 from kraft import item_paths, waits
 from kraft.adapters import forge
 from kraft.adapters.forge.models import Posted
 from kraft.adapters.forge.replies import record
 from kraft.automated_review import BotReviewer
-
-from .test_run_push import on_branch  # noqa: F401 -- the fixture
 
 _WAIT = "feedback.settle.review"
 

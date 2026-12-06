@@ -4,8 +4,8 @@ the child are `test_addon`'s."""
 
 # ruff: noqa: F811 -- `home`, `added` and `installed` are imported fixtures, taken by name.
 import pytest
-
-from cli.test_addon import ID, _install_team, _run, added, home, installed  # noqa: F401
+from support.addon import ID, _install_team, added, home, installed  # noqa: F401
+from support.addons import run_addon_cli as _run  # noqa: F401
 
 
 def _child_disabled(home, tmp_path, capsys, accepts="1"):

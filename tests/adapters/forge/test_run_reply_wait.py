@@ -12,12 +12,12 @@ from datetime import timedelta
 
 from support.bot_threads import VIEWER, bot_thread, kraft_note, note
 from support.review_rig import bot_on
+from support.run_push import on_branch  # noqa: F401
+from support.run_reply_wait import _ended
 
 from kraft import item_paths, waits
 from kraft.adapters import forge
 from kraft.adapters.forge.replies import owed, record
-
-from .test_run_push import on_branch  # noqa: F401 -- the fixture
 
 _WAIT = "feedback.settle.review"
 _TIMEOUT = timedelta(minutes=5)
@@ -62,10 +62,6 @@ def _ask(repo, reply=True, **kw):
         **({"reply": owed.ReplyWait(("T1",), _TIMEOUT)} if reply else {}),
         **kw,
     }
-
-
-def _ended(run_forge):
-    return [e["outcome"] for e in run_forge.events("external_wait_ended")]
 
 
 async def test_the_reply_wait_waits_then_settles(run_forge, on_branch, monkeypatch, wait_clock):

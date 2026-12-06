@@ -21,23 +21,16 @@ from pathlib import Path
 
 import pytest
 from support import registry
+
+# Shared, not copied: the runtime under test, over each transport, and the
+# fake API that answers only the real key.
+from support.credentials_docker import IMAGE, REAL, api  # noqa: F401
+from support.egress_docker import _pulled, _unavailable, launch, probed, runtime, short_run  # noqa: F401
 from support.harness import entry_of
 
 from kraft.paths import config_dir
 from kraft.policy import DEFAULT_SENTINEL
 from kraft.worker import kit
-
-# Shared, not copied: the runtime under test, over each transport, and the
-# fake API that answers only the real key.
-from worker.test_credentials_docker import IMAGE, REAL, api  # noqa: F401
-from worker.test_egress_docker import (  # noqa: F401
-    _pulled,
-    _unavailable,
-    launch,
-    probed,
-    runtime,
-    short_run,
-)
 
 #: The Kit: allowed.test at runtime, its key injected there. `required.test`
 #: stands for a host the harness requires and the Kit leaves out.

@@ -9,13 +9,12 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from support.run_push import on_branch  # noqa: F401
+from support.run_reply_wait import _ended
 
 from kraft.adapters import forge
 from kraft.adapters.forge import run as forge_run
 from kraft.adapters.forge.replies import owed
-
-from .test_run_push import on_branch  # noqa: F401 -- the fixture
-from .test_run_reply_wait import _ended
 
 _RED = (forge.FailedJob("test", "failed", "script_failure"),)
 _FIVE = timedelta(minutes=5)

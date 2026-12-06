@@ -4,11 +4,10 @@ they waited for frees (`store.queue_follow_up`)."""
 from __future__ import annotations
 
 import pytest
+from support.gates_feedback import NO_SETUP, _published_thread
 
 from kraft import store
 from kraft.executor import gates as gates_module
-
-from .test_gates_feedback import NO_SETUP, _published_thread
 
 _CHAIN = [
     {

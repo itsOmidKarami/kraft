@@ -5,8 +5,7 @@ test_review.py, which is at its line budget."""
 from __future__ import annotations
 
 import pytest
-
-from api.test_review import _REVIEW, _new_thread, gated  # noqa: F401
+from support.api_review import _REVIEW, _new_thread, gated  # noqa: F401
 
 
 @_REVIEW
@@ -77,7 +76,7 @@ def test_a_thread_sent_with_no_quote_is_quoted_from_the_diff(client, gated, writ
     and so did the whole item's diff."""
     import subprocess
 
-    from api.test_review import _worktree
+    from support.api_review import _worktree
 
     wt = _worktree(client, gated)
     (wt / "calc.py").write_bytes(b"def add(a, b):\n" + written)

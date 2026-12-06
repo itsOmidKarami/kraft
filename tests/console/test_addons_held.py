@@ -5,8 +5,8 @@ as the CLI's exit 2 says. The fixtures are `test_addons`'s."""
 # ruff: noqa: F811 -- `acme` and the harness fixtures are imported, taken by name.
 import pytest
 from support.addons import AGENT, chain, child_manifest, publish
+from support.console_addons import ID, _asking, _shown, _toasts, acme  # noqa: F401
 
-from console.test_addons import ID, _asking, _shown, _toasts, acme  # noqa: F401
 from kraft.addons import update as addon_update
 from kraft.addons.config import AddonsLock
 from kraft.config import write_yaml
