@@ -9,9 +9,16 @@ import subprocess
 import pytest
 from support.harness import IN_PLACE, commit_all, git, v1_node, write
 from support.item_walk import NO_SETUP, approve, walk_once
+from support.workspace import (
+    PUBLISH,
+    only_the_root_has_an_identity,
+    publishable_item,
+    walk_with_forge,
+)
 
-from kraft import executor, inplace, store
+from kraft import events, executor, inplace, store
 from kraft import policy as _policy
+from kraft.adapters import forge
 from kraft.executor import dispatch, gates
 from kraft.executor.context import BASE_MOVED
 
@@ -152,6 +159,54 @@ async def test_no_movement_and_no_declaration_mean_no_restart(item_on, script):
     assert await walk_once(undeclared) == "completed"
     assert _starts(undeclared) == ["verify", "rebase", "publish"]
     assert not undeclared.events("base_change_restart")
+
+
+@pytest.mark.parametrize("step_mate", [True, False], ids=["step-mate-parks", "alone"])
+async def test_a_members_move_restarts_the_span_once(
+    database, run_dirs, tmp_path, monkeypatch, step_mate
+):
+    """A workspace member's conflict rebase, by a CI wait sharing its step with a wait still
+    pending: the step parks, and the move, which never reaches `base_ref`, still restarts the
+    node's declared span once the node completes. Alone, the wait reports the move and restarts
+    the span at once, and the hold it also leaves restarts nothing more. The forge adapter runs
+    for real."""
+    approval = {"id": "approval", "kind": "forge", "target": "mr.external_approval"}
+    feedback = {
+        "id": "feedback",
+        "kind": "exec",
+        "tasks": [
+            {"id": "ci", "kind": "forge", "target": "mr.ci"},
+            *([approval] if step_mate else []),
+        ],
+        **RESTART,
+    }
+    nodes = [v1_node("verify", tasks=[_sub("check")]), PUBLISH[0], feedback]
+    row, worktree, _ = await publishable_item(
+        database, run_dirs, tmp_path, pointer="ignore", nodes=nodes
+    )
+    write(tmp_path / "pkg", "moved.txt", "landed meanwhile\n")
+    commit_all(tmp_path / "pkg", "the member's main moves")
+    moved = git(tmp_path / "pkg", "rev-parse", "main")
+    member = worktree / "repos" / "pkg"
+    only_the_root_has_an_identity(monkeypatch, tmp_path, row)
+    conflicted = forge.FakeForge(
+        ci_shas=[git(member, "rev-parse", "HEAD")],
+        mergeable=False,
+        merge_detail="conflict",
+        approval_states=["pending"],
+    )
+
+    assert await walk_with_forge(database, run_dirs, row, conflicted, monkeypatch) == "waiting"
+    assert git(member, "merge-base", "--is-ancestor", moved, "HEAD") == ""
+    assert await walk_with_forge(database, run_dirs, row, forge.FakeForge(), monkeypatch) == (
+        "completed"
+    )
+    seen = database.read(lambda c: events.read_after(c, 0, row["id"]))
+    restarts = [e["payload"]["restart_from"] for e in seen if e["type"] == "base_change_restart"]
+    assert restarts == ["verify"]
+    assert [e["payload"]["node_id"] for e in seen if e["type"] == "node_started"].count(
+        "verify"
+    ) == 2
 
 
 @pytest.mark.parametrize("fix_loop", [False, True], ids=["loopless", "fix-loop"])
