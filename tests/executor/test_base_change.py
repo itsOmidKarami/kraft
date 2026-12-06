@@ -159,7 +159,7 @@ async def test_no_movement_and_no_declaration_mean_no_restart(item_on, script):
 
 
 @pytest.mark.parametrize("step_mate", [True, False], ids=["step-mate-parks", "alone"])
-async def test_a_members_move_restarts_the_span_though_a_step_mate_parks_the_step(
+async def test_a_members_move_restarts_the_span_once(
     database, run_dirs, tmp_path, monkeypatch, step_mate
 ):
     """A workspace member's conflict rebase, by a CI wait sharing its step with a wait still
@@ -171,7 +171,10 @@ async def test_a_members_move_restarts_the_span_though_a_step_mate_parks_the_ste
     feedback = {
         "id": "feedback",
         "kind": "exec",
-        "tasks": [{"id": "ci", "kind": "forge", "target": "mr.ci"}, *([approval] * step_mate)],
+        "tasks": [
+            {"id": "ci", "kind": "forge", "target": "mr.ci"},
+            *([approval] if step_mate else []),
+        ],
         **RESTART,
     }
     nodes = [v1_node("verify", tasks=[_sub("check")]), _PUBLISH[0], feedback]
