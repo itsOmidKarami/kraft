@@ -434,10 +434,6 @@ def _task_cause(
     cannot be read. Never raises: a stop must not become less legible than the
     generic pointer to the log, and must never escape the walk."""
     text = _task_log(db, work_item_id, node, task, status)
-    if (acp := _acp_log.cause(text)) is not None:
-        # An ACP log's first line is the client's `starting` record, never the cause.
-        line = " ".join(acp.split())
-        return line if len(line) <= _STOP_CAUSE_MAX else line[: _STOP_CAUSE_MAX - 1] + "…"
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     # The line Kraft appends after the task's own output when the sandbox's
     # memory limit killed it, or a `just` scope's recipe is missing, is the
@@ -458,6 +454,10 @@ def _task_cause(
             )
         )
     ]
+    if not own and (acp := _acp_log.cause(text)) is not None:
+        # An ACP log's first line is the client's `starting` record, never the cause; a line
+        # Kraft appended (the sandbox's memory limit) still wins over the client's own.
+        own = [" ".join(acp.split())]
     line = own[-1] if own else next(iter(lines), "")
     return line if len(line) <= _STOP_CAUSE_MAX else line[: _STOP_CAUSE_MAX - 1] + "…"
 

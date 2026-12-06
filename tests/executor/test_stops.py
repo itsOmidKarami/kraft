@@ -12,6 +12,7 @@ import pytest
 
 from kraft import events, store
 from kraft.acp import log as acp_log
+from kraft.adapters.subprocess import OOM_LINE
 from kraft.executor import stops, walk
 from kraft.templates.models import DEFAULT_WAIT
 
@@ -323,12 +324,18 @@ def _acp_text(*events: str) -> str:
             "(deny_tools) 4 times",
         ),
         (_acp_text(), "could not start check in node verify: see the session log"),
+        (
+            _acp_text(acp_log.event("config_error", message="the agent exited mid-turn"))
+            + f"{OOM_LINE} by the out-of-memory killer\n",
+            f"could not start check in node verify: {OOM_LINE} by the out-of-memory killer",
+        ),
     ],
     ids=[
         "acp-config-error-not-the-starting-line",
         "acp-policy-violation-says-so",
         "acp-rejection-limit-says-so",
         "acp-log-with-no-cause",
+        "acp-killed-by-the-sandboxs-memory-limit-says-so",
     ],
 )
 async def test_an_acp_stop_names_its_cause_not_the_clients_first_line(
