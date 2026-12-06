@@ -615,7 +615,9 @@ async def test_live_keeps_the_lock_when_an_agent_starts_between_its_read_and_the
         pytest.param(True, False, "exited", False, "claude", id="forked-but-quit-before-a-turn"),
         pytest.param(False, True, "exited", False, "claude", id="fresh"),
         # No pid, so no proof the agent ran: the session file under the fresh token is it.
-        pytest.param(True, True, "marker-only", True, "claude", id="forked-agent-pid-never-written"),
+        pytest.param(
+            True, True, "marker-only", True, "claude", id="forked-agent-pid-never-written"
+        ),
         pytest.param(True, False, "marker-only", False, "claude", id="forked-agent-never-started"),
         pytest.param(True, True, "exited", True, "claude-acp", id="acp-forked-and-written"),
     ],
