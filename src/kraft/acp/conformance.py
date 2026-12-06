@@ -235,6 +235,7 @@ async def run(
                 },
             ),
             start_new_session=True,  # the client and the agent share a group we can kill whole
+            limit=2 * spec.line_limit,  # the client logs a message of up to its line limit, framed
         )
         lines: list[str] = []
 

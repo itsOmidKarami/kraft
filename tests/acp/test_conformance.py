@@ -260,6 +260,13 @@ def test_the_probe_reports_a_real_session_that_differs_from_its_entry(
         assert not got.ok and any(text in m for m in getattr(got, where))
 
 
+def test_a_log_line_past_asyncios_default_limit_is_read_not_a_crash(monkeypatch):
+    """The client logs lines up to its own 8 MiB limit; asyncio's default reader stops at 64 KiB."""
+    big = [{**PROBE_CALLS[0], "input": {"path": "x" * 100_000}}, *PROBE_CALLS[1:]]
+    got = probe(monkeypatch, calls=big)
+    assert got.ok, (got.problems, got.mismatches)
+
+
 def test_the_probe_sends_no_host_access_enforces_no_policy_and_sets_no_model(monkeypatch, tmp_path):
     monkeypatch.setenv("KRAFT_FAKE_ACP_RECORD", str(tmp_path / "rec"))
     probe(monkeypatch)
