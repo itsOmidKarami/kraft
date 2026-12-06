@@ -233,6 +233,6 @@ enforced-by: tests/acp/test_launch.py::test_the_launch_spec_names_a_marker_and_a
 origin: src/kraft/acp/launch.py
 
 ## REQ acp-session-is-handed-no-mcp-servers
-The ACP client SHALL open every session with an empty `mcpServers` list, because the client answers the agent's permission asks itself and the agent reaches Kraft through the `kraft` command like any worker.
+The ACP client and `kraft admin doctor`'s ACP handshake SHALL each open a session with an empty `mcpServers` list.
 enforced-by: tests/acp/test_client.py::test_one_launch_is_one_session_one_prompt_and_exit_zero, tests/acp/test_probe.py::test_the_probe_sends_no_host_access_and_an_empty_mcp_server_list
-origin: src/kraft/acp/client.py §conversation
+origin: src/kraft/acp/client.py §conversation; src/kraft/acp/probe.py
