@@ -22,6 +22,7 @@ HEAD = "a" * 40
 
 #: The requests glab makes: the open merge request on the branch, by its iid, rewritten.
 _LIST = ["api", "projects/:id/merge_requests", "-X", "GET", "-i"]
+_LIST += ["-f", "source_branch=kraft/abc", "-f", "state=opened", "-F", "per_page=1"]
 
 
 _GET_54 = ["api", "projects/:id/merge_requests/54", "-X", "GET", "-i"]

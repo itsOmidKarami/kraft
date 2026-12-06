@@ -14,7 +14,7 @@ import subprocess
 from datetime import UTC, datetime
 
 import pytest
-from support.forge_cli_contract import _LIST, GH, GH_API, GLAB, GLAB_API, _contract_token  # noqa: F401
+from support.forge_cli_contract import GH, GH_API, GLAB, GLAB_API, _contract_token  # noqa: F401
 
 from kraft.adapters import forge
 from kraft.adapters.forge import gh as gh_adapter
@@ -24,8 +24,6 @@ from kraft.automated_review import BotReviewer, CheckReviewer
 
 from . import api_outputs, outputs
 from .nodes import Api
-
-_LIST += ["-f", "source_branch=kraft/abc", "-f", "state=opened", "-F", "per_page=1"]
 
 
 @pytest.fixture(params=[GLAB, GLAB_API, GH, GH_API], ids=["glab", "gitlab-api", "gh", "github-api"])
