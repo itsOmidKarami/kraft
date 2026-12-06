@@ -591,9 +591,9 @@ _FLAGGED = {
         ([[_FLAGGED], []], ["triage", "repair", "triage"], None, [10, 63]),
         # The triage declines everything: the node completes with no repair.
         ([[]], ["triage"], None, [10, 63]),
-        # CI is red for a reason outside the code: `on_failure` repairs it, and its
-        # re-measure collects the settled bot at once and passes with the triage's
-        # finding, which still reaches the fix loop from that same walk.
+        # CI is red: `on_failure` repairs it, and its re-measure collects the
+        # settled bot at once and passes with the triage's finding, which still
+        # reaches the fix loop from that same walk.
         (
             [[_FLAGGED], []],
             ["repair_checks", "triage", "repair", "triage"],
@@ -607,7 +607,7 @@ async def test_a_triaged_bot_comment_reaches_the_fix_loop(
     rig, monkeypatch, verdicts, launched, ci, clocks
 ):
     thread = _feedback(_A, 1, threads=["a1"])
-    red = {"ci_states": ci, "ci_failed_jobs": [*RED, ()]} if ci else {}
+    red = {"ci_states": list(ci), "ci_failed_jobs": [*RED, ()]} if ci else {}
     await rig(
         _review_node(30, reviewers=(_A,), loop=True, watch_ci=bool(ci)),
         forge.FakeForge(feedback_script=[[thread]], **red),
@@ -624,6 +624,6 @@ async def test_a_triaged_bot_comment_reaches_the_fix_loop(
     rig.clock(last)
     assert await rig.walk() == "completed"
 
-    # Bot feedback reaches the fix loop as the triage's findings, so the node's
-    # `on_failure` (for a failed check) never runs for it.
+    # Bot feedback reaches the fix loop as the triage's findings: the node's
+    # `on_failure` runs only for the red check, never for the feedback.
     assert [path.rsplit(".", 1)[-1] for path in rig.triaged] == launched
