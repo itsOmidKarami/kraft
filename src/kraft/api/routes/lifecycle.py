@@ -1004,15 +1004,21 @@ async def end_takeover(wid: str, request: Request):
     """End the item's takeover: free it, and leave the person's session for the
     next `resume` to continue when one was written. Also the way out of a lock a
     crashed CLI left (`kraft item takeover ID --release`). Answers 200 with
-    nothing recorded when no takeover holds the item."""
+    nothing recorded when no takeover holds the item, and 409 while the agent
+    still runs."""
     st = request.app.state
     _takeover_caller(st, request, wid)
     deps._work_item_row(st, wid)
-    released = await takeover.release(st.db, st.run_dirs, wid, harness_mod.load(None))
+    try:
+        released = await takeover.release(st.db, st.run_dirs, wid, harness_mod.load(None))
+    except takeover.TakeoverRefused as exc:
+        raise HTTPException(409, str(exc)) from exc
     return {
         "status": released.status,
         "recorded": released.recorded,
         "warnings": released.warnings,
+        "in_place": released.in_place,
+        "session_id": released.session_id,
     }
 
 

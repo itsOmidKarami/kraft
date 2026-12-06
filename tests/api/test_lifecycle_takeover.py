@@ -69,7 +69,13 @@ def test_post_then_delete_round_trips_the_lock(client, repo):
     r = client.delete(f"/api/work-items/{wid}/takeover")
 
     assert r.status_code == 200, r.text
-    assert r.json() == {"status": STATE["status"], "recorded": False, "warnings": []}
+    assert r.json() == {
+        "status": STATE["status"],
+        "recorded": False,
+        "warnings": [],
+        "in_place": False,
+        "session_id": None,
+    }
     assert _lock(client, wid) is None
 
 
@@ -80,6 +86,7 @@ def test_delete_with_no_takeover_is_a_no_op(client, repo):
 
     assert r.status_code == 200, r.text
     assert r.json()["recorded"] is False
+    assert r.json()["session_id"] is None
 
 
 def test_takeover_refuses_a_non_local_peer(client):
@@ -226,3 +233,16 @@ def test_an_agent_write_after_the_takeover_ended_is_refused(client, repo):
     assert client.delete(f"/api/work-items/{wid}/takeover").status_code == 200
 
     assert _agent(client, wid, {"session_id": token}).status_code == 409
+
+
+def test_delete_is_a_409_while_the_agent_runs(client, repo):
+    wid = _in_state(client, repo, STATE)
+    token = _take(client, wid)["session_id"]
+    body = {"session_id": token, "pid": RUNNING["pid"], "pid_start_time": RUNNING["pid_start_time"]}
+    assert _agent(client, wid, body).status_code == 200
+
+    r = client.delete(f"/api/work-items/{wid}/takeover")
+
+    assert r.status_code == 409, r.text
+    assert "agent is still running" in r.text
+    assert _lock(client, wid) is not None

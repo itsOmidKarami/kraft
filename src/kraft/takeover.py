@@ -15,8 +15,6 @@ The item's status never changes while a person has it.
 from __future__ import annotations
 
 import asyncio
-import glob
-import os
 import sqlite3
 import subprocess
 import uuid
@@ -28,6 +26,7 @@ from kraft import escalate, events, proc_identity, store
 from kraft import harness as _harness
 from kraft.executor import dispatch
 from kraft.remote import placement
+from kraft.takeover_lookup import LOOKUPS, LookupRequest
 from kraft.templates.models import AgentTask
 from kraft.vocab import LIVE, WorkItemEvent
 from kraft.vocab.sql import in_list, marks
@@ -63,6 +62,10 @@ class Released:
     #: `resume` to continue.
     recorded: bool
     warnings: list[str]
+    #: The takeover continued the worker's own session (the agent can't fork).
+    in_place: bool
+    #: The provider session id recorded on the worker's row, or None.
+    session_id: str | None
 
 
 #: What a person reads for each agent; an unlisted harness shows its id. Parts 2-4 add
@@ -356,31 +359,51 @@ def _warnings(cwd: Path, lock) -> list[str]:
     return out
 
 
-def _session_recorded(h: _harness.Harness | None, session_id: str) -> bool:
-    """The takeover's session was written: a person who quit before any turn
-    left no file, and there is nothing to continue."""
-    pattern = h.interactive.session_file if h and h.interactive else None
-    if not pattern:
-        return False
-    return bool(glob.glob(os.path.expanduser(pattern.replace("{value}", session_id))))
+_AGENT_RUNNING = "the agent is still running (pid {pid}): quit it, or kill it, then release again"
+
+
+def _session_used(h: _harness.Harness | None, lock, legacy: bool) -> str | None:
+    """The provider id of the session the person used, or None when it can't be
+    told. Reads files only: this runs on the start queue's tick."""
+    if not legacy and lock["takeover_in_place"]:
+        return lock["takeover_provider_id"]  # the worker's own, known since prepare
+    interactive = h.interactive if h else None
+    lookup = LOOKUPS.get(interactive.lookup) if interactive and interactive.lookup else None
+    if lookup is None:
+        return None
+    provider = lock["takeover_session_id"] if legacy else lock["takeover_provider_id"]
+    return lookup(LookupRequest(pattern=interactive.session_file, provider_id=provider))
 
 
 async def release(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSet) -> Released:
-    """End the item's takeover: clear the lock, leave the session on the worker
-    row it forked from when it was written, and report what to check. A
-    release with no lock held is a no-op, so the CLI's own and a stale-lock
-    sweep can race."""
+    """End the item's takeover: clear the lock, leave the session the person used
+    on the worker row it came from when one was found, and report what to check.
+    Refused while the agent still runs. A release with no lock held is a no-op,
+    so the CLI's own and a stale-lock sweep can race."""
     row = db.read(
         lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (work_item_id,)).fetchone()
     )
     lock = db.read(lambda c: store.takeover_lock(c, work_item_id))
     if row is None or lock is None:
-        return Released(status=row["status"] if row else "", recorded=False, warnings=[])
-    session_id = lock["takeover_session_id"]
+        return Released(
+            status=row["status"] if row else "",
+            recorded=False,
+            warnings=[],
+            in_place=False,
+            session_id=None,
+        )
+    if agent_live(lock):
+        raise TakeoverRefused(_AGENT_RUNNING.format(pid=lock["takeover_agent_pid"]))
+    token = lock["takeover_session_id"]
     forked = lock["takeover_resumed_from"]
+    legacy = lock["takeover_in_place"] is None  # taken before the upgrade: v1's path
+    in_place = bool(lock["takeover_in_place"])
     warnings = await asyncio.to_thread(_warnings, cwd_of(db, run_dirs, row), lock)
-    recorded = False
-    if forked is not None:
+    # A lock taken since the upgrade with no agent pid: the agent never started
+    # (the spawn failed, or the CLI died first), so there is nothing to continue.
+    ran = legacy or lock["takeover_agent_pid"] is not None
+    session_id = None
+    if forked is not None and ran:
         source = db.read(
             lambda c: c.execute(
                 "SELECT harness FROM worker_sessions WHERE work_item_id = ? AND id = ?",
@@ -388,22 +411,35 @@ async def release(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSe
             ).fetchone()
         )
         h = harnesses.valid.get((source["harness"] if source else None) or _DEFAULT_HARNESS)
-        recorded = await asyncio.to_thread(_session_recorded, h, session_id)
+        session_id = await asyncio.to_thread(_session_used, h, lock, legacy)
 
     def end(conn: sqlite3.Connection) -> bool:
         held = store.takeover_lock(conn, work_item_id)
-        if held is None or held["takeover_session_id"] != session_id:
+        if held is None or held["takeover_session_id"] != token:
             return False  # released, or taken again, by someone else meanwhile
+        if agent_live(held):
+            raise TakeoverRefused(_AGENT_RUNNING.format(pid=held["takeover_agent_pid"]))
         store.clear_takeover_lock(conn, work_item_id)
-        if recorded and forked is not None:
+        if session_id is not None and forked is not None:
             store.set_cli_session_id(conn, work_item_id, forked, session_id)
         events.append(
             conn,
             work_item_id,
             WorkItemEvent.TAKEOVER_ENDED,
-            {"recorded": recorded, "warnings": warnings},
+            {
+                "recorded": session_id is not None,
+                "warnings": warnings,
+                "in_place": in_place,
+                "session_id": session_id,
+            },
         )
         return True
 
     await db.write(end)
-    return Released(status=row["status"], recorded=recorded, warnings=warnings)
+    return Released(
+        status=row["status"],
+        recorded=session_id is not None,
+        warnings=warnings,
+        in_place=in_place,
+        session_id=session_id,
+    )

@@ -193,7 +193,13 @@ def test_takeover_calls_reach_the_takeover_route(wired, tmp_path):
         return await client.takeover_end(wid)
 
     ended = run_with_app(wired, scenario)
-    assert ended == {"status": "paused", "recorded": False, "warnings": []}
+    assert ended == {
+        "status": "paused",
+        "recorded": False,
+        "warnings": [],
+        "in_place": False,
+        "session_id": None,
+    }
 
 
 def test_retry_on_an_item_that_is_not_stopped_is_a_readable_409(wired, tmp_path):

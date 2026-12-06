@@ -598,15 +598,18 @@ async def test_live_releases_once_the_cli_and_the_agent_are_both_gone(item_on):
 
 
 @pytest.mark.parametrize(
-    ("resumed", "written", "recorded", "on"),
+    ("resumed", "written", "ran", "recorded", "on"),
     [
-        pytest.param(True, True, True, "claude", id="forked-and-written"),
-        pytest.param(True, False, False, "claude", id="forked-but-quit-before-a-turn"),
-        pytest.param(False, True, False, "claude", id="fresh"),
-        pytest.param(True, True, True, "claude-acp", id="acp-forked-and-written"),
+        pytest.param(True, True, True, True, "claude", id="forked-and-written"),
+        pytest.param(True, False, True, False, "claude", id="forked-but-quit-before-a-turn"),
+        pytest.param(False, True, True, False, "claude", id="fresh"),
+        pytest.param(True, True, False, False, "claude", id="agent-never-started"),
+        pytest.param(True, True, True, True, "claude-acp", id="acp-forked-and-written"),
     ],
 )
-async def test_release_records(item_on, tmp_path, monkeypatch, resumed, written, recorded, on):
+async def test_release_records(
+    item_on, tmp_path, monkeypatch, resumed, written, ran, recorded, on
+):
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     it = await _item(
@@ -620,17 +623,138 @@ async def test_release_records(item_on, tmp_path, monkeypatch, resumed, written,
         await _on_harness(it, on)
         _log_acp_session(it, "s0", "X")
     prepared = await _prepare(it)
+    if ran:
+        await _agent(it, pid_of=dead_pid())  # the agent ran, and has exited
     if written:
         write(home, f".claude/projects/some-folder/{prepared.session_id}.jsonl", "{}\n")
 
     released = await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
 
     assert released.recorded is recorded
+    assert released.session_id == (prepared.session_id if recorded else None)
+    assert released.in_place is False
     assert released.status == it.status()
     row = it.sessions()[0]
     assert row["cli_session_id"] == (prepared.session_id if recorded else None)
     assert _lock(it) is None
-    assert it.events("takeover_ended")[0]["payload"] == {"recorded": recorded, "warnings": []}
+    assert it.events("takeover_ended")[0]["payload"] == {
+        "recorded": recorded,
+        "warnings": [],
+        "in_place": False,
+        "session_id": prepared.session_id if recorded else None,
+    }
+
+
+async def test_release_of_an_in_place_takeover_records_the_workers_own_session_and_the_note_fires(
+    item_on,
+):
+    it = await _item(item_on)
+    _log_init(it, "s0", "X")
+    prepared = await _prepare(it, harnesses=_in_place_harnesses())
+    await _agent(it, pid_of=dead_pid())
+    assert prepared.session_id != "X"  # the token and the provider id differ
+
+    released = await takeover.release(it.database, it.run_dirs, it.id, _in_place_harnesses())
+
+    assert (released.recorded, released.in_place, released.session_id) == (True, True, "X")
+    assert it.sessions()[0]["cli_session_id"] == "X"
+    assert it.events("takeover_ended")[0]["payload"]["session_id"] == "X"
+    # A later resume continues that session and is told a person worked there.
+    row = it.row()
+    node = takeover._find_node(store.materialized_chain_of(row).chain.nodes, "work")
+    _, tasks = takeover._latest_agent_session(it.database, row, node)
+    resumed = dispatch._resumable_session(
+        it.database, it.id, node, tasks[TASK], harness.load(None).valid["claude"]
+    )
+    assert (resumed.session_id, resumed.provider_id, resumed.taken_over) == ("s0", "X", True)
+
+
+async def test_a_lock_taken_before_the_upgrade_is_released_as_v1_did(
+    item_on, tmp_path, monkeypatch
+):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    it = await _item(item_on)
+    _log_init(it, "s0", "X")
+    prepared = await _prepare(it)
+    # What v1 left: no in-place flag, no provider id, no agent process.
+    await it.database.write(
+        lambda c: c.execute(
+            "UPDATE work_items SET takeover_in_place = NULL, takeover_provider_id = NULL "
+            "WHERE id = ?",
+            (it.id,),
+        )
+    )
+    write(home, f".claude/projects/some-folder/{prepared.session_id}.jsonl", "{}\n")
+
+    released = await takeover.release(it.database, it.run_dirs, it.id, harness.load(None))
+
+    assert released.recorded is True
+    assert it.sessions()[0]["cli_session_id"] == prepared.session_id
+
+
+async def test_a_lock_taken_since_the_upgrade_looks_up_its_provider_id_not_its_token(
+    item_on, tmp_path, monkeypatch
+):
+    """`takeover_in_place` 0 is not legacy: the lookup uses the provider id, so a file under
+    the token proves nothing (a mutant treating `not in_place` as legacy finds it)."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    it = await _item(item_on)
+    _log_init(it, "s0", "X")
+    prepared = await _prepare(it)
+    await _agent(it, pid_of=dead_pid())  # the agent ran, and has exited
+    await it.database.write(
+        lambda c: c.execute(
+            "UPDATE work_items SET takeover_provider_id = 'P' WHERE id = ?", (it.id,)
+        )
+    )  # in_place stays 0: a new fork lock whose provider id is not the token
+    write(home, f".claude/projects/some-folder/{prepared.session_id}.jsonl", "{}\n")
+
+    released = await takeover.release(it.database, it.run_dirs, it.id, harness.load(None))
+
+    assert (released.recorded, released.session_id, released.in_place) == (False, None, False)
+    assert it.sessions()[0]["cli_session_id"] is None
+    assert _lock(it) is None
+
+
+async def test_release_refuses_while_the_agent_runs(item_on):
+    it = await _item(item_on)
+    await _prepare(it, pid_of=dead_pid())
+    await _agent(it, pid_of=ME)  # still running
+
+    with pytest.raises(takeover.TakeoverRefused, match="agent is still running"):
+        await takeover.release(it.database, it.run_dirs, it.id, harness.load(None))
+
+    assert _lock(it) is not None
+    assert not it.events("takeover_ended")
+
+
+async def test_release_refuses_an_agent_that_starts_between_its_read_and_the_write(
+    item_on, monkeypatch
+):
+    """The second `agent_live` check, inside the write that clears the lock: the pre-read
+    sees a marker and no pid; the pid lands before `end` runs."""
+    it = await _item(item_on)
+    await _prepare(it, pid_of=dead_pid())
+    await _agent(it)  # marker only: the pre-read finds no running agent
+    token = _lock(it)["takeover_session_id"]
+    real_write = it.database.write
+
+    async def racing_write(fn):
+        if fn.__name__ == "end":  # the agent starts after release's pre-read
+            await real_write(
+                lambda c: store.set_takeover_agent_pid(c, it.id, token, pid=ME[0], pid_start=ME[1])
+            )
+        return await real_write(fn)
+
+    monkeypatch.setattr(it.database, "write", racing_write)
+
+    with pytest.raises(takeover.TakeoverRefused, match="agent is still running"):
+        await takeover.release(it.database, it.run_dirs, it.id, harness.load(None))
+
+    assert _lock(it) is not None
+    assert not it.events("takeover_ended")
 
 
 def _uncommit(it):
