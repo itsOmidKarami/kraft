@@ -401,7 +401,7 @@ enforced-by: tests/adapters/test_subprocess_remote.py::test_an_acp_job_carries_t
 origin: src/kraft/remote/jobs.py
 
 ## REQ acp-clients-gate-address-never-reaches-the-agents-sandbox
-The system SHALL NOT give an agent in a sandbox the client's `KRAFT_HOST` or `KRAFT_PORT`. The agent may still reach Kraft through the sandbox's own egress channel (the `kraft` shim, `http://kraft`, the routes for its own session's `/permission` and `/mcp`, `KRAFT_SESSION_ID` and `KRAFT_WORK_ITEM_ID`), as in every harness; that is not a bypass, since the runtime backstop and the asks use the client's own records and the gate answers by policy. The invariant is the address, not "the agent never reaches Kraft".
+The system SHALL NOT give an agent in a sandbox the client's `KRAFT_HOST` or `KRAFT_PORT`. The invariant is the address, not that the agent never reaches Kraft: it still does through the sandbox's own egress channel (the `kraft` shim, `http://kraft`, the routes for its own session's `/permission` and `/mcp`, `KRAFT_SESSION_ID` and `KRAFT_WORK_ITEM_ID`), as in every harness, and the gate answers that by policy.
 enforced-by: tests/remote/test_sandboxed.py::test_the_clients_gate_address_never_reaches_the_agents_sandbox, tests/worker/backends/test_docker.py::test_the_acp_clients_gate_address_is_never_forwarded_into_the_container, tests/worker/backends/test_bwrap.py::test_the_launcher_never_keeps_the_acp_clients_gate_address
 origin: src/kraft/remote/sandboxed.py
 

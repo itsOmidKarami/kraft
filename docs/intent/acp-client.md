@@ -88,7 +88,7 @@ enforced-by: tests/acp/test_tools.py::test_a_tool_call_is_named_by_its_name_else
 origin: src/kraft/acp/tools.py
 
 ## REQ acp-asks-are-answered-allow-once-or-reject-once
-The client SHALL answer a permission ask only with a `allow_once` or `reject_once` option, never an `*_always` option.
+The client SHALL answer a permission ask only with an `allow_once` or `reject_once` option, never an `*_always` option.
 enforced-by: tests/acp/test_client_policy.py::test_an_allowing_ask_with_only_an_always_option_is_answered_cancelled_never_always, tests/acp/test_client_policy.py::test_an_ask_is_decided_by_the_gate_on_krafts_tool_names[named-and-denied]
 origin: src/kraft/acp/client.py
 
