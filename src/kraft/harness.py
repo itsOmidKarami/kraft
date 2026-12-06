@@ -318,6 +318,11 @@ class Harness:
                 continue
             if not cap.reader:
                 raise HarnessError(f"{where}: capability {name!r} needs a 'reader'")
+            if cap.reader == "acp":  # it reads Kraft's own ACP client log, which a cli never writes
+                raise HarnessError(
+                    f"{where}: capability {name!r} names reader 'acp', which only a kind: acp "
+                    "harness can use"
+                )
             if "structured_log" not in caps:
                 raise HarnessError(
                     f"{where}: capability {name!r} reads the log, so 'structured_log' "
@@ -423,12 +428,17 @@ class Harness:
                     "reports, asks_everything, tool_names, always_deny, settles_itself, "
                     "options, launch_env, network, proxy_aware, credentials and min_version"
                 )
+        given = {k: v for k in AcpOnlyInput.model_fields if (v := getattr(parsed, k)) is not None}
+        try:
+            acp = AcpOnlyInput.model_validate(given)
+        except ValidationError as exc:
+            raise HarnessError(f"{where}: {_shape_problem(exc)}") from exc
         entry = acp_entry.build(
-            parsed.asks_everything,
-            parsed.reports,
-            parsed.always_deny,
-            parsed.settles_itself,
-            parsed.options,
+            acp.asks_everything,
+            acp.reports,
+            acp.always_deny,
+            acp.settles_itself,
+            acp.options,
             where=where,
         )
         requires = _check_shared(parsed, where)
@@ -623,14 +633,26 @@ class HarnessInput(BaseModel):
     proxy_aware: StrictBool = True
     credentials: list[SandboxCredential] = []
     min_version: StrictStr | None = None
-    # `kind: acp` only (`acp/entry.py`); a cli harness carrying them ignores them, as
-    # it does any key it does not know.
+    # `kind: acp` only, shaped by `AcpOnlyInput` there: a cli harness carrying them ignores
+    # them in any shape, as it does any key it does not know.
+    asks_everything: object = None
+    reports: object = None
+    always_deny: object = None
+    settles_itself: object = None
+    options: object = None
+    interactive: InteractiveInput | None = None
+
+
+class AcpOnlyInput(BaseModel):
+    """The keys only a `kind: acp` file takes, as written (`acp/entry.py`)."""
+
+    model_config = ConfigDict(strict=True)
+
     asks_everything: AsksEverythingInput | None = None
     reports: list[StrictStr] = []
     always_deny: list[StrictStr] = []
     settles_itself: list[StrictStr] = []
     options: dict[StrictStr, OptionInput] = {}
-    interactive: InteractiveInput | None = None
 
 
 _VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")

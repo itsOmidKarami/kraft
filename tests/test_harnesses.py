@@ -415,6 +415,12 @@ _CAPS = "  context: { channel: prompt }\n  usage: { source: result_file }\n"
             + "  prompt: { cli: ['-p', '{value}'] }\n",
             "capability 'effort' 'always' must be a string or a list of strings",
         ),
+        (
+            "id: x\nkind: cli\ncommand: [x]\ncapabilities:\n"
+            "  context: { channel: prompt }\n  prompt: { cli: ['-p', '{value}'] }\n"
+            "  structured_log: { cli: ['--json'] }\n  usage: { source: envelope, reader: acp }\n",
+            "names reader 'acp', which only a kind: acp harness can use",
+        ),
     ],
 )
 def test_a_misshapen_harness_is_refused_in_prose_naming_the_key(tmp_path, body, expect):
@@ -423,6 +429,18 @@ def test_a_misshapen_harness_is_refused_in_prose_naming_the_key(tmp_path, body, 
     "Input should be a valid list"."""
     write(tmp_path, "harnesses/x.yaml", body)
     assert expect in harness.load(tmp_path / "harnesses").invalid["x"]
+
+
+def test_a_cli_harness_ignores_the_acp_only_keys_in_any_shape(tmp_path):
+    """They were unknown keys to a cli file before ACP, which a harness file ignores: one that
+    carries them in some other shape still loads after an upgrade."""
+    bundled = (harness.BUNDLED / "codex.yaml").read_text()
+    stray = (
+        "options: [a]\nreports: tokens\nasks_everything: 1\nalways_deny: x\nsettles_itself: {}\n"
+    )
+    write(tmp_path, "harnesses/codex.yaml", bundled + stray)
+    loaded = harness.load(tmp_path / "harnesses")
+    assert "codex" in loaded.valid and "codex" not in loaded.invalid
 
 
 def test_a_harness_is_built_from_its_input_model():
