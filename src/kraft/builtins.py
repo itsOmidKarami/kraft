@@ -25,7 +25,7 @@ from kraft.adapters import subprocess as _subprocess
 from kraft.adapters.forge import git, git_auth
 from kraft.config import ConfigError, RepoEntry, base_ignore_args, git_read
 from kraft.paths import RunDirs, default_run_dir
-from kraft.vocab import LimitEvent
+from kraft.vocab import ChainEvent, LimitEvent
 from kraft.worker import backends as _backends
 from kraft.worker import ca as _ca
 from kraft.worker import inject as _inject
@@ -2170,6 +2170,14 @@ async def mr_rebase(
     before = reviewed_head.tips(db, work_item_id, row, worktree)
     try:
         moved = await _rebase_members(db, work_item_id, Path(worktree), branch, base, remaining)
+        if moved and has_rebase_bounce:
+            # `base_ref` is the root's, so a member's move is held (`walk.run_once`):
+            # a step-mate's park, or the root's own stop below, cannot lose it.
+            await db.write(
+                lambda c: events.append(
+                    c, work_item_id, ChainEvent.BASE_MOVE_HELD, {"node_id": node_id, "before": ""}
+                )
+            )
         try:
             new_head = await (
                 inplace.rebase(run_dirs, row, base=base, timeout=remaining())

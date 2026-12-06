@@ -89,8 +89,10 @@ async def test_a_changed_member_is_rebased_and_the_root_repointed_at_it(
     assert (
         git_read(root, "log", "-1", "--format=%s") == "chore: repoint members after pre-MR rebase"
     )
-    # `base_ref` is the root's; the member's move is never written there.
+    # `base_ref` is the root's; the member's move is never written there, but held.
     assert _base_ref(database, row) == base_ref
+    held = database.read(lambda c: store.member_moves_held(c, row["id"], "draft_merge_request"))
+    assert held == (1 if bounce else 0)
 
 
 async def test_a_pending_member_whose_origin_has_not_moved_is_not_reported_as_moved(

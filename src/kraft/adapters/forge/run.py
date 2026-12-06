@@ -3337,8 +3337,10 @@ async def run_task(
     # over a root that is done or still waiting. A root that stopped, parked
     # or failed keeps its own outcome, and the move is held for the node's
     # next completion (`walk.run_once`): restarting now would re-verify into a
-    # rate limit, or hide why it stopped. Not over a drop from the merge
-    # queue, whose own restart reopens the gates.
+    # rate limit, or hide why it stopped. Held when reported too: a step-mate
+    # that parks outranks `BASE_MOVED` in the step's verdict, and the restart
+    # ends the hold. Not over a drop from the merge queue, whose own restart
+    # reopens the gates.
     from kraft.executor.context import (  # the executor imports this module
         BASE_MOVED,
         CHECKOUT_REFUSED,
@@ -3352,14 +3354,14 @@ async def run_task(
         return LANDED_UNREVIEWED
     if unreviewed:
         return UNREVIEWED_HEAD
-    if moved and has_rebase_bounce and recorded in ("done", "waiting"):
-        return BASE_MOVED
     if moved and has_rebase_bounce and recorded != "merge_rejected":
         await db.write(
             lambda c: events.append(
                 c, work_item_id, ChainEvent.BASE_MOVE_HELD, {"node_id": node_id, "before": ""}
             )
         )
+        if recorded in ("done", "waiting"):
+            return BASE_MOVED
     # The session ended unfinished; what the walk does next is park on the wait
     # scheduler, which re-enters with no steer and restarts nothing.
     return "waiting" if parked and recorded == "rate_limited" else recorded

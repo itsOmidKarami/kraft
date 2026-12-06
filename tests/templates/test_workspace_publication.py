@@ -335,7 +335,7 @@ async def test_a_members_conflict_is_rebased_onto_its_own_origin(
     assert _base_ref(database, row) == base_ref
     held = database.read(lambda c: events.read_after(c, 0, row["id"]))
     assert [e["payload"] for e in held if e["type"] == "base_move_held"] == (
-        [{"node_id": handler, "before": ""}] if root_fails else []
+        [{"node_id": handler, "before": ""}] if bounce else []
     )
 
 
