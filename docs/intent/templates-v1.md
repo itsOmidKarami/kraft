@@ -894,8 +894,8 @@ enforced-by: tests/store/test_forks.py::test_retry_reopens_downstream_gates_only
 ## REQ a-retry-closes-the-gate-it-waits-at
 
 WHEN a retry claims an item that waits at a gate, the system SHALL close that
-gate in the same write, so that nothing can approve it before the walk asks
-it again.
+gate in the same write, so that a door that checks for a pending gate after the
+claim finds none until the walk asks it again.
 enforced-by: tests/api/test_retry_paths.py::test_a_retry_at_a_pending_gate_closes_it
 origin: src/kraft/api/routes/lifecycle.py §_claim_closing_the_gate
 
