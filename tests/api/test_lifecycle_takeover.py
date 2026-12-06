@@ -34,6 +34,10 @@ EXEMPT = {
 }
 
 
+def _agent(client, wid, body):
+    return client.post(f"/api/work-items/{wid}/takeover/agent", json=body)
+
+
 def _lock(client, wid):
     with closing(sqlite3.connect(Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db")) as c:
         c.row_factory = sqlite3.Row
@@ -180,3 +184,45 @@ def test_a_stale_lock_is_released_by_the_next_door(client, repo):
 
     assert r.status_code == 200, r.text
     assert _lock(client, wid) is None
+
+
+def test_the_agent_marker_then_its_pid_land_on_the_lock(client, repo):
+    wid = _in_state(client, repo, STATE)
+    token = _take(client, wid)["session_id"]
+
+    r = _agent(client, wid, {"session_id": token})
+    assert (r.status_code, r.json()) == (200, {"agent": "starting"})
+    lock = _lock(client, wid)
+    assert (lock["takeover_agent_starting"], lock["takeover_agent_pid"]) == (1, None)
+
+    r = _agent(client, wid, {"session_id": token, "pid": 4242, "pid_start_time": 1.5})
+    assert (r.status_code, r.json()) == (200, {"agent": "running"})
+    lock = _lock(client, wid)
+    assert (lock["takeover_agent_pid"], lock["takeover_agent_pid_start"]) == (4242, 1.5)
+
+
+@pytest.mark.parametrize(
+    ("right_token", "extra", "status"),
+    [
+        pytest.param(False, {}, 409, id="wrong-token"),
+        pytest.param(True, {"pid": 1}, 422, id="pid-without-its-start-time"),
+    ],
+)
+def test_a_bad_agent_write_changes_nothing(client, repo, right_token, extra, status):
+    wid = _in_state(client, repo, STATE)
+    token = _take(client, wid)["session_id"]
+    body = {"session_id": token if right_token else "not-the-token", **extra}
+
+    r = _agent(client, wid, body)
+
+    assert r.status_code == status, r.text
+    lock = _lock(client, wid)
+    assert (lock["takeover_agent_starting"], lock["takeover_agent_pid"]) == (None, None)
+
+
+def test_an_agent_write_after_the_takeover_ended_is_refused(client, repo):
+    wid = _in_state(client, repo, STATE)
+    token = _take(client, wid)["session_id"]
+    assert client.delete(f"/api/work-items/{wid}/takeover").status_code == 200
+
+    assert _agent(client, wid, {"session_id": token}).status_code == 409

@@ -126,6 +126,15 @@ class Takeover(BaseModel):
     pid_start_time: float
 
 
+class TakeoverAgent(BaseModel):
+    #: The takeover's token: `session_id` of the begin answer. The write lands only on the
+    #: lock that handed it out.
+    session_id: str
+    #: Absent with `pid_start_time`: the agent is about to start. Both given: its process.
+    pid: int | None = None
+    pid_start_time: float | None = None
+
+
 class Steer(BaseModel):
     text: str
 
@@ -965,6 +974,29 @@ async def takeover_work_item(wid: str, body: Takeover, request: Request):
         "agent": prepared.agent,
         "env": prepared.env,
     }
+
+
+@api_router.post("/work-items/{wid}/takeover/agent")
+async def takeover_agent(wid: str, body: TakeoverAgent, request: Request):
+    """Record the person's agent on the lock: first that it is about to start, then its
+    own pid. A lock whose agent runs is not freed by the dead-lock sweep, so a CLI killed
+    hard can't leave a worker free to resume a session the agent is still writing."""
+    st = request.app.state
+    _takeover_caller(st, request, wid)
+    deps._work_item_row(st, wid)
+    if (body.pid is None) != (body.pid_start_time is None):
+        raise HTTPException(422, "pid and pid_start_time go together")
+
+    def write(conn) -> bool:
+        if body.pid is None:
+            return store.mark_takeover_agent_starting(conn, wid, body.session_id)
+        return store.set_takeover_agent_pid(
+            conn, wid, body.session_id, pid=body.pid, pid_start=body.pid_start_time
+        )
+
+    if not await st.db.write(write):
+        raise HTTPException(409, "this takeover is no longer held; nothing was recorded")
+    return {"agent": "starting" if body.pid is None else "running"}
 
 
 @api_router.delete("/work-items/{wid}/takeover")
