@@ -221,15 +221,8 @@ def _acp_view(h: harness_mod.Harness) -> dict:
         "command": list(h.command),
         "reports": sorted(e.reports),
         # How the agent is made to ask first, or None when the entry declares no way, which is
-        # exactly when a launch holding a tool limit refuses (`launch.tool_limit_refusal`). An
-        # unset `env` and `config` both build as {}, so `env` is the remaining case.
-        "asks_everything": None
-        if asks is None
-        else "mode"
-        if asks.mode is not None
-        else "config"
-        if asks.config
-        else "env",
+        # exactly when a launch holding a tool limit refuses (`launch.tool_limit_refusal`).
+        "asks_everything": None if asks is None else asks.via,
         "settles_itself": list(e.settles_itself),
         "always_deny": list(e.always_deny),
     }

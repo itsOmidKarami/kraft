@@ -352,6 +352,7 @@ def test_harness_status_lists_every_provider_with_whether_its_executable_is_foun
         ({"asks_everything": None}, None),
         # Declared, so a launch with a tool limit goes ahead: the page must not say it refuses.
         ({"asks_everything": {"env": {}}}, "env"),
+        ({"asks_everything": {"config": {}}}, "config"),
     ],
     ids=[
         "asks-through-env",
@@ -359,6 +360,7 @@ def test_harness_status_lists_every_provider_with_whether_its_executable_is_foun
         "asks-through-mode",
         "cannot-be-made-to-ask",
         "an-empty-switch-is-still-declared",
+        "an-empty-config-is-still-config",
     ],
 )
 def test_harness_status_says_what_an_acp_entry_declares(client, over, asks):

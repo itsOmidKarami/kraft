@@ -38,6 +38,7 @@ class AsksEverything:
     env: dict[str, str]
     config: dict[str, str]
     mode: str | None
+    via: str  # the one key the entry gave: `env`, `config` or `mode`, even when it is empty
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,7 @@ def build(
             env=dict(parsed_asks.env or {}),
             config=dict(parsed_asks.config or {}),
             mode=parsed_asks.mode,
+            via=given[0],
         )
     unknown = [k for k in options if k not in OPTIONS]
     if unknown:
