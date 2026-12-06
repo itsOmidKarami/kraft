@@ -261,6 +261,9 @@ def harness_entry_schema() -> dict:
     schema["$defs"].update(acp.pop("$defs"))
     acp["properties"]["reports"]["items"] = {"enum": list(acp_entry.REPORTS)}
     acp["properties"]["options"]["propertyNames"] = {"enum": list(acp_entry.OPTIONS)}
+    for key, prop in acp["properties"].items():
+        if "anyOf" not in prop:  # the loader drops a null ACP key before `AcpOnlyInput`
+            acp["properties"][key] = {"anyOf": [prop, {"type": "null"}]}
     props = schema["properties"]
     props["kind"] = {"enum": list(harness_mod.KINDS), "description": "`cli` or `acp`."}
     for key in acp["properties"]:

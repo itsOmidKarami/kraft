@@ -234,6 +234,13 @@ CLAUDE = yaml.safe_load((ROOT / "src/kraft/harnesses/claude.yaml").read_text())
         pytest.param({"id": "a", "command": ["x"]}, False, id="no-kind"),
         pytest.param({"id": "c", "kind": "cli", "command": ["c"]}, False, id="cli-no-capabilities"),
         pytest.param({**CLAUDE, "reports": ["x"]}, True, id="cli-ignores-acp-keys"),
+        pytest.param({**ACP, "command": "agent"}, True, id="command-as-a-string"),
+        pytest.param(
+            {**ACP, "reports": None, "always_deny": None, "settles_itself": None, "options": None},
+            True,
+            id="acp-null-keys",
+        ),
+        pytest.param({**ACP, "interactive": {}}, False, id="acp-empty-interactive"),
     ],
 )
 def test_the_harness_schema_branches_on_kind(entry, valid):
@@ -246,5 +253,4 @@ def test_the_harness_schema_branches_on_kind(entry, valid):
         loads = True
     except (HarnessError, ValueError):
         loads = False
-    if valid:
-        assert loads
+    assert loads is valid

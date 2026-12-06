@@ -208,20 +208,34 @@
       "description": "`interactive:` as written. Shape only, like the rest of the file.",
       "properties": {
         "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
           "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Command",
-          "type": "array"
+          "title": "Command"
         },
         "command_resume": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
           "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Command Resume",
-          "type": "array"
+          "title": "Command Resume"
         },
         "resume": {
           "anyOf": [
@@ -389,12 +403,19 @@
       "then": {
         "properties": {
           "always_deny": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Always Deny",
-            "type": "array"
+            "anyOf": [
+              {
+                "default": [],
+                "items": {
+                  "type": "string"
+                },
+                "title": "Always Deny",
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "asks_everything": {
             "anyOf": [
@@ -439,18 +460,25 @@
             ]
           },
           "options": {
-            "additionalProperties": {
-              "$ref": "#/$defs/OptionInput"
-            },
-            "default": {},
-            "propertyNames": {
-              "enum": [
-                "model",
-                "effort"
-              ]
-            },
-            "title": "Options",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/$defs/OptionInput"
+                },
+                "default": {},
+                "propertyNames": {
+                  "enum": [
+                    "model",
+                    "effort"
+                  ]
+                },
+                "title": "Options",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "permission_hook": {
             "description": "Not available on kind: acp: an ACP agent tells Kraft what it can do at initialize.",
@@ -467,23 +495,37 @@
             ]
           },
           "reports": {
-            "default": [],
-            "items": {
-              "enum": [
-                "tokens",
-                "cost"
-              ]
-            },
-            "title": "Reports",
-            "type": "array"
+            "anyOf": [
+              {
+                "default": [],
+                "items": {
+                  "enum": [
+                    "tokens",
+                    "cost"
+                  ]
+                },
+                "title": "Reports",
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "settles_itself": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Settles Itself",
-            "type": "array"
+            "anyOf": [
+              {
+                "default": [],
+                "items": {
+                  "type": "string"
+                },
+                "title": "Settles Itself",
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "unhooked_tools": {
             "description": "Not available on kind: acp: an ACP agent tells Kraft what it can do at initialize.",
@@ -534,20 +576,34 @@
       "type": "object"
     },
     "command": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
       "default": [],
-      "items": {
-        "type": "string"
-      },
-      "title": "Command",
-      "type": "array"
+      "title": "Command"
     },
     "command_resume": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
       "default": [],
-      "items": {
-        "type": "string"
-      },
-      "title": "Command Resume",
-      "type": "array"
+      "title": "Command Resume"
     },
     "config_dir": {
       "anyOf": [

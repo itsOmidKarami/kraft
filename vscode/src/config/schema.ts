@@ -13,7 +13,7 @@ interface YamlApi {
 
 const PROMPTED = "kraft.yamlPrompted";
 
-export async function registerSchemas(context: vscode.ExtensionContext, templatesDir: string): Promise<void> {
+export async function registerSchemas(context: vscode.ExtensionContext, templatesDir: string, home: string): Promise<void> {
   const ext = vscode.extensions.getExtension<YamlApi>("redhat.vscode-yaml");
   if (!ext) {
     if (!context.globalState.get(PROMPTED)) {
@@ -32,7 +32,7 @@ export async function registerSchemas(context: vscode.ExtensionContext, template
   yaml.registerContributor(
     "kraft",
     (resource) => {
-      const schema = schemaOf(vscode.Uri.parse(resource).fsPath, templatesDir);
+      const schema = schemaOf(vscode.Uri.parse(resource).fsPath, templatesDir, home);
       return schema ? `kraft://schemas/${schema}` : undefined;
     },
     (uri) => readFileSync(join(dir, vscode.Uri.parse(uri).path.replace(/^\//, "")), "utf8"),

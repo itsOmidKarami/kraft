@@ -59,14 +59,16 @@ export function configListing(names: readonly string[]): { configuration: string
 export const chainDescriptionOf = (text: string) => text.match(/^description:[ \t]*(?![ \t|>])["']?(.+?)["']?[ \t]*$/m)?.[1];
 
 export const schemaFor = (relative: string) => (relative.startsWith("chains/") ? "chain.schema.json" : relative.replace(/\.yaml$/, ".schema.json"));
-/** A harness file: the operator's overlay (`<config>/harnesses/*.yaml`) or a Kraft checkout's shipped ones. */
-const HARNESS = /(^harnesses|\/src\/kraft\/harnesses)\/[^/]+\.yaml$/;
+/** Kraft's harness overlay (`paths.default_harnesses_dir`): under the home, whatever config dir is named; 1.x kept it in `templates/`. */
+const OVERLAY = /^(config|templates)\/harnesses\/[^/]+\.yaml$/;
+/** The harnesses a Kraft checkout ships. */
+const SHIPPED = /\/src\/kraft\/harnesses\/[^/]+\.yaml$/;
 
 /** The schema the editor checks a file against: a config file's, a harness file's, or none. */
-export function schemaOf(fsPath: string, templatesDir: string): string | undefined {
+export function schemaOf(fsPath: string, templatesDir: string, home: string): string | undefined {
   const rel = configFile(fsPath, templatesDir);
   if (rel) return schemaFor(rel);
-  const harness = HARNESS.test(relative(fsPath, templatesDir)) || HARNESS.test(fsPath.split("\\").join("/"));
+  const harness = OVERLAY.test(relative(fsPath, home)) || SHIPPED.test(fsPath.split("\\").join("/"));
   return harness ? "harness.schema.json" : undefined;
 }
 

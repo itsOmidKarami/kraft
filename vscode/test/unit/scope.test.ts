@@ -35,17 +35,22 @@ it("names the schema for each file", () => {
 });
 
 describe("schemaOf", () => {
+  const H = "/home/u/.kraft";
   it.each([
-    [`${T}/policy.yaml`, "policy.schema.json"],
-    [`${T}/chains/default.yaml`, "chain.schema.json"],
-    [`${T}/harnesses/claude-acp.yaml`, "harness.schema.json"],
-    [`${T}/harnesses/nested/x.yaml`, undefined],
-    ["/src/kraft/src/kraft/harnesses/codex.yaml", "harness.schema.json"],
-    ["C:\\src\\kraft\\src\\kraft\\harnesses\\codex.yaml", "harness.schema.json"],
-    ["/elsewhere/harnesses/x.yaml", undefined],
-    [`${T}/other.yaml`, undefined],
-  ])("%s → %s", (path, want) => {
-    expect(schemaOf(path, T)).toBe(want);
+    [`${T}/policy.yaml`, T, "policy.schema.json"],
+    [`${T}/chains/default.yaml`, T, "chain.schema.json"],
+    [`${H}/config/harnesses/claude-acp.yaml`, T, "harness.schema.json"],
+    [`${H}/config/harnesses/nested/x.yaml`, T, undefined],
+    // A named config dir moves the config files, not the harness overlay.
+    [`${H}/config/harnesses/x.yaml`, "/etc/kraft", "harness.schema.json"],
+    ["/etc/kraft/harnesses/x.yaml", "/etc/kraft", undefined],
+    [`${H}/templates/harnesses/x.yaml`, T, "harness.schema.json"],
+    ["/src/kraft/src/kraft/harnesses/codex.yaml", T, "harness.schema.json"],
+    ["C:\\src\\kraft\\src\\kraft\\harnesses\\codex.yaml", T, "harness.schema.json"],
+    ["/elsewhere/harnesses/x.yaml", T, undefined],
+    [`${T}/other.yaml`, T, undefined],
+  ])("%s (config %s) → %s", (path, dir, want) => {
+    expect(schemaOf(path, dir, H)).toBe(want);
   });
 });
 

@@ -560,7 +560,12 @@ class HarnessSet:
 
 
 #: A command prefix, written as a string or a list of strings.
-Prefix = Annotated[list[StrictStr], BeforeValidator(lambda v: [v] if isinstance(v, str) else v)]
+Prefix = Annotated[
+    list[StrictStr],
+    BeforeValidator(
+        lambda v: [v] if isinstance(v, str) else v, json_schema_input_type=str | list[str]
+    ),
+]
 
 
 class CapabilityInput(BaseModel):
