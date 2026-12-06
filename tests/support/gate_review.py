@@ -31,8 +31,8 @@ def _claude_profile():
 
 
 def _reviewer(**extra):
-    """The gate's own declared reviewing task (`GateNode.auto_review`). Its
-    launch is monkeypatched out in every test here; `claude` is only what
+    """The gate's own declared reviewing task (`GateNode.auto_review`). Every
+    test that uses it monkeypatches its launch out; `claude` is only what
     `resolve_agent_task` resolves a command from."""
     return {"id": "reviewer", "kind": "agent", "harness": "claude", "prompt": "Review it.", **extra}
 

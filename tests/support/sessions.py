@@ -11,7 +11,7 @@ W1 = {"work_item_id": "w1"}
 
 @pytest.fixture
 async def database(database):
-    """Every test here starts from work item `w1` (`mk_item`)."""
+    """A test that takes it starts from work item `w1` (`mk_item`)."""
     await mk_item(database)
     return database
 

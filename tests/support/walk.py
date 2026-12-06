@@ -7,7 +7,7 @@ from kraft import executor, store
 from kraft import policy as _policy
 from support.harness import entry_of
 
-#: A repo that deliberately needs no preparation. Most tests here are about
+#: A repo that deliberately needs no preparation. Most walk tests are about
 #: chain walking, not environments.
 NO_SETUP = entry_of({"setup_command": ""})
 

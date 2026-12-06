@@ -11,7 +11,7 @@ import pytest
 _IMPLEMENT = "implementation.main.implement"
 
 
-# ponytail: the four "resumed item to complete" waits below run real git
+# ponytail: the four "resumed item to complete" waits in `tests/test_pause_resume.py` run real git
 # worktree/rebase ops -- CI-load-fragile (Kraft-6dqk, Kraft-x527: passes in
 # ~7s locally, ate the full prior 120s budget twice on a loaded shared
 # runner). Bumped to 300s rather than making the wait event-driven; revisit
