@@ -2450,6 +2450,15 @@ async def raise_budget(wid: str, body: RaiseBudget, request: Request):
         if item_wide
         else (lambda c: store.raise_budget(c, wid, body.budget_usd))
     )
+    if item_wide and stop.get("unknown_launches"):
+        # An item-wide stop on unknown spend comes from the policy's `budget_usd` or from
+        # the item's own cap (`budget.work_item_usd`), and only no cap on both passes it.
+        policy_write = write
+
+        def write(c):
+            policy_write(c)
+            store.raise_budget(c, wid, None)
+
     _refuse_a_retry_that_cannot_start(request, wid, row)
     await st.db.write(write)
     try:

@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -95,6 +99,14 @@ def test_raise_budget_on_unknown_spend_takes_only_no_cap(
         assert "raise-budget ID --usd none" in r.json()["detail"]
     detail = client.get(f"/api/work-items/{wid}").json()
     assert detail["policy_override"]["budget_usd"] == stored
+    # The same stop comes from the item's own cap (policy.yaml's work_item_usd), which
+    # the retry checks too: clearing only the policy's would stop it again.
+    db = Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db"
+    with closing(sqlite3.connect(db)) as conn:
+        own = conn.execute(
+            "SELECT budget_set, budget_usd FROM work_items WHERE id = ?", (wid,)
+        ).fetchone()
+    assert own == ((1, None) if status == 200 else (0, None))
 
 
 @pytest.mark.parametrize(
