@@ -132,7 +132,7 @@ fixture refuses to answer a `param == "bd"` request against the fake).
   (below) or mixes concerns. Its name says what it covers. A helper both
   halves need moves to `tests/support/` (a fixture may go to their
   directory's `conftest.py` instead): a file under `tests/` never imports
-  from another test file, and `just check-tests` says so.
+  from another test file, and `just check-tests` enforces it.
 - **A fixture in `tests/support/` that a test file imports and takes by
   name is defined as `fixture_<name>`,** registered with
   `@pytest.fixture(name="<name>")`. A test file imports it with
@@ -375,8 +375,8 @@ shape rules that don't, over both testpaths, `tests/` and
   numbers).
 - **(f)** no file under `tests/` imports from a test module or a
   `conftest.py`, at module level or inside a function: what two files share
-  lives in `tests/support/`. The kraft-lite plugin's tests are outside this
-  rule.
+  lives in `tests/support/` (or, for a fixture, a `conftest.py` nothing
+  imports). The kraft-lite plugin's tests are outside this rule.
 
 A parse failure in the checker is a failure, not a skip: a checker that
 can't read a file must not read as "passing" (this is the same bug class

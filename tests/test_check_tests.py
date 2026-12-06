@@ -636,6 +636,10 @@ class TestNoImportFromATestModule:
             pytest.param("from test_waits import walk\n", "tests/test_a.py", True, id="sibling"),
             pytest.param("from . import test_walk\n", "tests/x/test_a.py", True, id="module-name"),
             pytest.param("from .conftest import Cli\n", "tests/x/test_a.py", True, id="conftest"),
+            pytest.param(
+                "from executor import test_walk\n", "tests/test_a.py", True, id="from-package"
+            ),
+            pytest.param("from .walk_test import w\n", "tests/x/test_a.py", True, id="suffix-test"),
             pytest.param("import test_waits\n", "tests/test_a.py", True, id="plain-import"),
             pytest.param(
                 "def test_x():\n    from .test_skip import _at\n",
