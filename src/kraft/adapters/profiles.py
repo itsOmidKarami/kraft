@@ -65,7 +65,9 @@ def item_harnesses(
     so an update that lands mid-item never changes its `tool_names`."""
     from kraft.addons import harnesses as addon_harnesses
 
-    live = _harness.load(None)
+    # Without the lock's entries: a pinned store that cannot be read must leave its
+    # provider unknown, never fall back to the live version.
+    live = _harness.load(None, addons=False)
     found, broken = addon_harnesses.entries(
         addons_load.for_item(pins, config_dir(), repo_id=repo_id)
     )

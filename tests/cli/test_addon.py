@@ -317,6 +317,20 @@ def _a_harness_profile(home, tmp_path, capsys):
     return ["harnesses.yaml: harnesses.oc: provider 'release:opencode'"], undo
 
 
+def _a_profile_route(home, tmp_path, capsys):
+    """An agent profile routes a provider that is the add-on's ACP entry; dropping
+    the route lifts the refusal."""
+    path = home.config / "harnesses.yaml"
+    was = read_yaml(path)
+    route = {"providers": {"release:opencode": {"model": "m"}, "codex": {"model": "m"}}}
+    write_yaml(path, {**was, "profiles": {"strong": route}})
+
+    def undo():
+        write_yaml(path, was)
+
+    return ["harnesses.yaml: profiles.strong: providers 'release:opencode'"], undo
+
+
 def _a_child(home, tmp_path, capsys):
     """An installed, enabled child names the add-on as its parent; disabling
     the child, always allowed, lifts the refusal."""
@@ -338,6 +352,7 @@ def _a_child(home, tmp_path, capsys):
         pytest.param("disable", _a_child, id="child-disable"),
         pytest.param("uninstall", _a_harness_profile, id="acp-provider-uninstall"),
         pytest.param("disable", _a_harness_profile, id="acp-provider-disable"),
+        pytest.param("uninstall", _a_profile_route, id="acp-route-uninstall"),
     ],
 )
 def test_removing_a_referenced_addon_is_refused(installed, capsys, tmp_path, verb, refers):

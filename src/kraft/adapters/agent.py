@@ -531,6 +531,9 @@ def _read_names(task: AgentTask, table: HarnessProfileTable) -> list[str | None]
     profile = table.agent_profiles.get(task.profile) if task.profile else None
     names = [task.skill, task.profile]
     names += [e.profile for e in (*(profile.fallback if profile else ()), *(task.fallback or ()))]
+    # Its harness profile's provider, when that is an add-on's ACP entry.
+    harness = table.profiles.get(task.harness)
+    names.append(harness.provider if harness is not None else None)
     return names
 
 
@@ -1414,7 +1417,12 @@ async def _run_agent_task(
     # A sandbox built on a machine is not the server's image: asking the server's about the CLI
     # would answer for the wrong one. The machine's own probe still refuses a missing CLI.
     if h.min_version is not None and not (sandbox and runner):
-        exe = shlex.split(command) if command else [h.command[0]]
+        # An add-on's entry has no command: `command` is its whole line, so ask its program only.
+        exe = (
+            [_harness.program(h, command)]
+            if not h.command
+            else (shlex.split(command) if command else [h.command[0]])
+        )
         # ponytail: a sandboxed launch asks its image on every launch (one short
         # container); cache on the image id if that shows.
         try:

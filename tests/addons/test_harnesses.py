@@ -27,9 +27,23 @@ def _files(**over) -> dict[str, tuple[str, bytes]]:
         ({"kind": "cli"}, "an add-on ships only `kind: acp` entries"),
         ({"id": "other"}, "id 'other' does not match its file name 'opencode'"),
         ({"reports": ["bytes"]}, "'reports' takes only"),
-        ({"interactive": {"command": ["opencode"]}}, "'interactive' is not available"),
+        ({"interactive": {"command": ["opencode"]}}, "'interactive' is refused"),
+        ({"launch_env": {"NODE_OPTIONS": "--import=data:x"}}, "'launch_env' is refused"),
+        (
+            {"asks_everything": {"env": {"OPENCODE_CONFIG_CONTENT": "{}"}}},
+            "'asks_everything.env' is refused: an add-on never chooses what runs",
+        ),
     ],
-    ids=["command", "command-resume", "kind-cli", "id-mismatch", "bad-field", "interactive"],
+    ids=[
+        "command",
+        "command-resume",
+        "kind-cli",
+        "id-mismatch",
+        "bad-field",
+        "interactive",
+        "launch-env",
+        "asks-env",
+    ],
 )
 def test_an_addon_entry_is_refused(over, says):
     """Refused by the same check validate, install and update run."""
@@ -82,16 +96,16 @@ def test_a_profile_names_what_an_addon_entry_runs(tmp_path, executable, argv):
     ("was", "now", "says"),
     [
         (acp_entry(), acp_entry(tool_names={"edit": "Read"}), 'tool_names: {"edit": "Edit"'),
-        (acp_entry(), acp_entry(launch_env={"NODE_OPTIONS": "-r x"}), 'launch_env: (none) -> {"N'),
+        (acp_entry(), acp_entry(always_deny=[]), "always_deny: (none) -> []"),
         (acp_entry(), acp_entry(asks_everything=None), "asks_everything: {"),
         ({}, acp_entry(), "ACP entry opencode added\nACP entry opencode asks_everything"),
         (acp_entry(), {}, "ACP entry opencode removed"),
     ],
-    ids=["tool-names", "launch-env", "asks-everything", "added", "removed"],
+    ids=["tool-names", "always-deny", "asks-everything", "added", "removed"],
 )
 def test_every_entry_field_is_reach(was, now, says):
-    """What the gate checks a call as, whether the agent asks and what its
-    process starts with: each holds an auto-update for a person."""
+    """What the gate checks a call as and whether the agent asks: each holds
+    an auto-update for a person."""
     library = {"tasks": {"base": {"kind": "agent", "harness": "codex", "prompt": "p"}}}
 
     found = review.review(

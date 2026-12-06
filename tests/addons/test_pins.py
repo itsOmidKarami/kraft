@@ -254,6 +254,21 @@ def test_an_item_keeps_the_acp_entry_it_pinned(home):
     # What reads the lock (doctor, Settings, a new item's checks) sees the update.
     assert harness.load(None).valid["release:opencode"].tool_names["shell"] == ("Read",)
 
+    # The pinned store gone: the launch stops, never running the live entry; restored, it
+    # runs the pinned one again.
+    drop_store(addons_dir / "store" / in_flight["release"]["digest"].removeprefix("sha256:"))
+    assert "release:opencode" not in agent.item_harnesses(in_flight, None).valid
+    task = AgentTask.model_validate({"id": "t", **AGENT, "harness": "oc"})
+    for harnesses in (None, agent.item_harnesses(in_flight, None)):  # the lock's; dispatch's
+        with pytest.raises(agent.HarnessUnavailable, match="add-on release@acme 1.1.0 could not"):
+            agent.resolve_agent_task(task, None, steering={}, addons=in_flight, harnesses=harnesses)
+    (pinned,) = [
+        p for p in load.for_item(in_flight, config_dir, addons_dir, repo_id=None) if p.id == ID
+    ]
+    load.restore(pinned, config_dir, addons_dir)
+    entry = agent.item_harnesses(in_flight, None).valid["release:opencode"]
+    assert entry.tool_names["shell"] == ("Bash",)
+
 
 def test_a_pinned_version_that_is_gone_is_refused_not_delegated(home):
     """Its store was removed: the skill is not handed to the agent as another

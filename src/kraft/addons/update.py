@@ -648,6 +648,15 @@ def scoped_references(
                 if _qualifier(value) is not None:
                     where = f"{rel}: {at}" if at else rel
                     yield where, key, kind, value, _owner(at, owners)
+        if rel == "harnesses.yaml":
+            # An agent profile keys its route by provider, an add-on's ACP entry among them.
+            profiles = data.get("profiles") if isinstance(data, Mapping) else None
+            for name, body in (profiles if isinstance(profiles, Mapping) else {}).items():
+                for section in ("providers", "model"):
+                    keyed = body.get(section) if isinstance(body, Mapping) else None
+                    for provider in keyed if isinstance(keyed, Mapping) else ():
+                        if _qualifier(provider) is not None:
+                            yield f"{rel}: profiles.{name}", section, None, provider, None
 
 
 def scope_problems(

@@ -754,6 +754,15 @@ class HarnessProfileTable:
                     f"{path}: harnesses.{id}: {_first_error(exc)}"
                 ) from exc
             harness = harnesses.get(parsed.provider)
+            gone = next(
+                (a for a in addons if a.left_out and parsed.provider.startswith(f"{a.namespace}:")),
+                None,
+            )
+            if harness is None and gone is not None:
+                raise TemplateEnvironmentError(
+                    f"{path}: harnesses.{id}: provider {parsed.provider!r}: add-on "
+                    f"{gone.id} {gone.version} could not be read: {gone.left_out}"
+                )
             if harness is None:
                 raise TemplateEnvironmentError(
                     f"{path}: harnesses.{id}: provider {parsed.provider!r} is not an "

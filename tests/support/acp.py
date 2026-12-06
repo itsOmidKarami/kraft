@@ -213,7 +213,7 @@ ACP_ENTRY = {
     "id": "opencode",
     "kind": "acp",
     "reports": ["tokens", "cost"],
-    "asks_everything": {"env": {"OPENCODE_CONFIG_CONTENT": '{"permission":{"*":"ask"}}'}},
+    "asks_everything": {"mode": "ask"},
     "tool_names": {"read": "Read", "edit": "Edit", "shell": "Bash"},
 }
 

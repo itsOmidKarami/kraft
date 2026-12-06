@@ -116,8 +116,8 @@ OTHER = {"kraft": "2", "harnesses": ["codex"], "profiles": []}
             "ACP entry opencode tool_names",
         ),
         (
-            {"version": "1.1.0", "files": acp_entry(launch_env={"LD_PRELOAD": "/tmp/x.so"})},
-            "ACP entry opencode launch_env",
+            {"version": "1.1.0", "files": acp_entry(settles_itself=["Read"])},
+            "ACP entry opencode settles_itself",
         ),
         (
             {"version": "1.1.0", "files": acp_entry(asks_everything={"mode": "auto"})},
@@ -131,7 +131,7 @@ OTHER = {"kraft": "2", "harnesses": ["codex"], "profiles": []}
         "downgrade",
         "pre-release",
         "acp-tool-names",
-        "acp-launch-env",
+        "acp-settles-itself",
         "acp-asks-everything",
     ],
 )

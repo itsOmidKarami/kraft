@@ -1,11 +1,12 @@
 """An add-on's ACP entries: `harnesses/<name>.yaml`, served as provider
 `<namespace>:<name>`.
 
-An add-on never chooses an executable. Its entry is `kind: acp` and names no
-`command`; the operator's `harnesses.yaml` profile that selects it gives the
-whole command line in `executable:`. Everything else in the entry
-(`tool_names`, `asks_everything`, `launch_env` and the rest) is the add-on's,
-and the review shows each of those fields as Reach.
+An add-on never chooses what runs, by its argv or its environment. Its entry
+is `kind: acp` and names no `command`, `interactive`, `launch_env` or
+`asks_everything.env`; the operator's `harnesses.yaml` profile that selects it
+gives the whole command line in `executable:`. Everything else in the entry
+(`tool_names`, `asks_everything` by `config` or `mode`, and the rest) is the
+add-on's, and the review shows each of those fields as Reach.
 """
 
 from __future__ import annotations
@@ -41,10 +42,21 @@ def parse(text: str, rel: str) -> dict:
         raise EntryError(f"{rel}: expected a mapping")
     if data.get("kind") != "acp":
         raise EntryError(f"{rel}: an add-on ships only `kind: acp` entries")
-    if "command" in data or "command_resume" in data:
+    if "command" in data or "command_resume" in data or "interactive" in data:
+        key = next(k for k in ("command", "command_resume", "interactive") if k in data)
         raise EntryError(
-            f"{rel}: 'command' is refused: an add-on never chooses an executable; the "
+            f"{rel}: {key!r} is refused: an add-on never chooses an executable; the "
             "harnesses.yaml profile that selects this entry names it in `executable:`"
+        )
+    asks = data.get("asks_everything")
+    if "launch_env" in data or (isinstance(asks, dict) and "env" in asks):
+        # A variable chooses what runs as surely as argv: NODE_OPTIONS, PATH, LD_PRELOAD,
+        # or an agent's own config variable that names commands.
+        key = "launch_env" if "launch_env" in data else "asks_everything.env"
+        raise EntryError(
+            f"{rel}: {key!r} is refused: an add-on never chooses what runs, by its argv or "
+            "its environment; make the agent ask with `asks_everything` `config` or `mode`, "
+            "or write an entry that needs variables in your own config/harnesses/"
         )
     stem = PurePosixPath(rel).stem
     if data.get("id") != stem:

@@ -2080,9 +2080,6 @@ async def _dispatch_task_in(
     # profile lookup in `resolve_agent_task` raises `HarnessUnavailable`,
     # caught below, rather than a `ValueError` from `run_agent_task` that
     # would surface as a crash in whatever gathered this task.
-    harnesses = _agent.item_harnesses(
-        frozen_steering(work_item_row)["addons"], launch.item_repo_id if launch else None
-    )
     # Authorship travels with the note, not with the caller: a seeded
     # steer is Kraft's own recap of the last review's unresolved findings,
     # and the human templates in `steer_prefix` would tell the agent a
@@ -2171,6 +2168,10 @@ async def _dispatch_task_in(
     # Before the table is read: a pinned add-on's profile, and the `fallback:`
     # list it carries, are only there once its store is.
     await restore_pins(work_item_row)
+    # After the restore: a pinned add-on's ACP entry is read from its store.
+    harnesses = _agent.item_harnesses(
+        frozen_steering(work_item_row)["addons"], launch.item_repo_id if launch else None
+    )
     try:
         # A profile's own list is live configuration, like the profile body;
         # a file that does not load has none, and the launch below says why.
