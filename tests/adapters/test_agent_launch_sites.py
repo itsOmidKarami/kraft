@@ -51,3 +51,35 @@ def test_an_items_launch_passes_its_repository_id(site):
 def test_every_launch_site_is_listed():
     """A new launch site is a new row above, or one with no item."""
     assert {file for file, _ in _launches()} - _NO_ITEM == set(_SITES)
+
+
+#: The sites that launch an item's agent: each runs the ACP entry the item pinned.
+_ITEM_LAUNCHES = ["executor/dispatch.py", "gate_review.py", "escalate.py", "review_reply.py"]
+
+
+@pytest.mark.parametrize("site", _ITEM_LAUNCHES)
+def test_an_items_launch_runs_its_pinned_acp_entries(site):
+    """An add-on update that lands mid-item never changes the `tool_names` its
+    gate checks: the site builds its harnesses from the item's pins
+    (`item_harnesses`), and both the resolve and the launch use them."""
+    tree = ast.parse((Path(kraft.__file__).parent / site).read_text())
+    built = [
+        node.targets[0].id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Attribute)
+        and node.value.func.attr == "item_harnesses"
+        and isinstance(node.targets[0], ast.Name)
+    ]
+    assert built, f"{site} no longer builds the item's harnesses with item_harnesses"
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("resolve_agent_task", "run_agent_task")
+        ):
+            given = [k.value for k in node.keywords if k.arg == "harnesses"]
+            assert given and isinstance(given[0], ast.Name), (
+                f"{site}:{node.lineno} {node.func.attr} reads the lock's harnesses"
+            )

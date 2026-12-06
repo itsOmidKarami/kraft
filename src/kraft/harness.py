@@ -822,7 +822,11 @@ def program(h: Harness, executable: str | None) -> str | None:
     """The program a launch of `h` runs: the first word of a profile's
     `executable:` (for an add-on's ACP entry, which names no command, that is
     the whole command line's first word), else of the harness's command."""
-    if executable and (words := shlex.split(executable)):
+    try:
+        words = shlex.split(executable) if executable else []
+    except ValueError:
+        return None  # an unbalanced quote: the profile's own check refuses it
+    if words:
         return words[0]
     return h.command[0] if h.command else None
 

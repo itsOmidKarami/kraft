@@ -482,7 +482,8 @@ def _entry_lines(was: Mapping[str, dict], now: Mapping[str, dict]) -> list[str]:
             continue
         if before is None:
             out.append(f"ACP entry {name} added")
-        for key in sorted((before or {}).keys() | after.keys()):
+        # `id` is the file name and `kind` is always `acp`: neither says anything.
+        for key in sorted(((before or {}).keys() | after.keys()) - {"id", "kind"}):
             old, new = (before or {}).get(key), after.get(key)
             if old != new:
                 out.append(f"ACP entry {name} {key}: {_show(old)} -> {_show(new)}")

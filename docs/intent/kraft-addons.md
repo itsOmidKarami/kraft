@@ -57,14 +57,26 @@ origin: src/kraft/addons/harnesses.py §parse
 ## REQ an-addon-acp-entry-runs-the-profiles-executable
 
 WHEN a `harnesses.yaml` profile's `provider` is an add-on's ACP entry (`<namespace>:<name>`), the system SHALL run the profile's `executable:` as the entry's whole command line, SHALL refuse a profile that sets none with a message saying how `executable:` reads for an add-on's entry and for any other provider, and `kraft admin doctor` SHALL check and probe that command line and say on the row that it is the whole command.
-enforced-by: tests/addons/test_harnesses.py::test_an_entry_is_served_under_the_addons_namespace, tests/addons/test_harnesses.py::test_a_profile_names_what_an_addon_entry_runs[missing], tests/addons/test_harnesses.py::test_a_profile_names_what_an_addon_entry_runs[blank], tests/addons/test_harnesses.py::test_a_profile_names_what_an_addon_entry_runs[whole-command], tests/addons/test_harnesses.py::test_a_profile_names_what_an_addon_entry_runs[path-and-flags], tests/test_doctor_acp.py::test_an_addon_entry_runs_the_profiles_whole_executable[on-path], tests/test_doctor_acp.py::test_an_addon_entry_runs_the_profiles_whole_executable[missing]
+enforced-by: tests/api/test_harnesses.py::test_harness_status_lists_every_provider_with_whether_its_executable_is_found, tests/remote/test_check.py::test_git_and_one_agent_cli_pass_and_a_missing_credential_only_warns, tests/acp/test_conformance.py::test_the_probe_asks_for_an_addon_entrys_command_line, tests/cli/test_admin_acp_probe.py::test_an_addon_entry_without_executable_is_refused_naming_the_flag, tests/addons/test_harnesses.py::test_an_entry_is_served_under_the_addons_namespace, tests/addons/test_harnesses.py::test_a_profile_names_what_an_addon_entry_runs[missing], tests/addons/test_harnesses.py::test_a_profile_names_what_an_addon_entry_runs[blank], tests/addons/test_harnesses.py::test_a_profile_names_what_an_addon_entry_runs[whole-command], tests/addons/test_harnesses.py::test_a_profile_names_what_an_addon_entry_runs[path-and-flags], tests/test_doctor_acp.py::test_an_addon_entry_runs_the_profiles_whole_executable[on-path], tests/test_doctor_acp.py::test_an_addon_entry_runs_the_profiles_whole_executable[missing]
 origin: src/kraft/templates/environment.py §HarnessProfile.from_input
 
 ## REQ an-item-runs-the-acp-entry-it-pinned
 
-WHEN a work item's chain names a harness profile, in a task or a `fallback:` entry, whose provider is an add-on's ACP entry, the system SHALL pin that add-on, and every launch of the item SHALL run the pinned version's entry, whatever version is installed since, and SHALL stop, naming the add-on, when the pinned store cannot be read, never running the installed version's entry.
-enforced-by: tests/addons/test_pins.py::test_an_item_keeps_the_acp_entry_it_pinned
+WHEN a work item's chain names a harness profile, in a task or a `fallback:` entry, or `policy.yaml` names one as `escalation_harness`, whose provider is an add-on's ACP entry, the system SHALL pin that add-on, and every launch of the item SHALL run the pinned version's entry, whatever version is installed since, and SHALL stop, naming the add-on, when the pinned store cannot be read, never running the installed version's entry.
+enforced-by: tests/adapters/test_agent_launch_sites.py::test_an_items_launch_runs_its_pinned_acp_entries[executor/dispatch.py], tests/adapters/test_agent_launch_sites.py::test_an_items_launch_runs_its_pinned_acp_entries[gate_review.py], tests/adapters/test_agent_launch_sites.py::test_an_items_launch_runs_its_pinned_acp_entries[escalate.py], tests/adapters/test_agent_launch_sites.py::test_an_items_launch_runs_its_pinned_acp_entries[review_reply.py], tests/addons/test_pins.py::test_an_escalation_harness_pins_the_acp_entry_it_runs, tests/addons/test_pins.py::test_an_item_keeps_the_acp_entry_it_pinned
 origin: src/kraft/adapters/profiles.py §item_harnesses; src/kraft/templates/library.py §_addon_providers
+
+## REQ a-profile-for-an-uninstalled-acp-entry-waits
+
+WHILE a `harnesses.yaml` profile names an add-on's ACP entry that no installed add-on serves, the system SHALL load the rest of the file and SHALL stop only a task that selects that profile, saying the entry is not installed, so the profile can be written before the add-on that requires it is installed.
+enforced-by: tests/addons/test_harnesses.py::test_a_profile_written_before_the_install_waits_then_runs
+origin: src/kraft/templates/environment.py §HarnessProfileTable.from_mapping
+
+## REQ an-executable-that-does-not-split-is-refused
+
+IF a `harnesses.yaml` profile's `executable:` does not split as a command line, THEN the system SHALL refuse the profile with `executable: unbalanced quote`, and Settings and `kraft admin doctor` SHALL report that refusal instead of failing.
+enforced-by: tests/drafts/test_harnesses.py::test_an_unbalanced_quote_in_executable_is_a_problem_not_a_crash, tests/test_doctor_acp.py::test_an_unbalanced_quote_in_executable_is_a_failed_row
+origin: src/kraft/templates/environment.py §HarnessProfile.from_input
 
 ## REQ a-repo-library-ships-no-acp-entry
 
@@ -279,7 +291,7 @@ origin: src/kraft/addons/load.py §installed
 ## REQ a-broken-addon-affects-only-itself
 
 IF an add-on fails a load-time check, THEN the system SHALL leave only that add-on and its descendants out, report it under `invalid_templates`, and load the rest of the library.
-enforced-by: tests/addons/test_inherit.py::test_cascade[left-out-root], tests/addons/test_load.py::test_a_broken_addon_library_affects_only_that_addon, tests/addons/test_load.py::test_load_time_checks[requires-harness-removed], tests/addons/test_load.py::test_load_time_checks[repo-id-taken], tests/api/test_deps.py::test_health_names_an_addon_that_did_not_load[store-deleted], tests/addons/test_load.py::test_a_limit_above_a_lowered_maximum_leaves_the_addon_out
+enforced-by: tests/addons/test_inherit.py::test_cascade[left-out-root], tests/addons/test_load.py::test_a_broken_addon_library_affects_only_that_addon, tests/addons/test_load.py::test_load_time_checks[requires-harness-removed], tests/addons/test_load.py::test_load_time_checks[repo-id-taken], tests/api/test_deps.py::test_health_names_an_addon_that_did_not_load[store-deleted], tests/addons/test_load.py::test_a_limit_above_a_lowered_maximum_leaves_the_addon_out[plain]
 origin: src/kraft/addons/load.py §installed
 
 ## REQ a-hand-alias-or-ref-change-waits-for-update
@@ -345,7 +357,7 @@ origin: src/kraft/addons/review.py §render
 ## REQ an-addon-limit-above-maxima-is-refused
 
 IF an add-on's policy limit exceeds the instance's `maxima:`, THEN the system SHALL refuse the add-on.
-enforced-by: tests/addons/test_update.py::test_a_limit_above_the_instance_maxima_is_refused
+enforced-by: tests/addons/test_load.py::test_a_limit_above_a_lowered_maximum_leaves_the_addon_out[profile-runs-another-entry], tests/addons/test_update.py::test_a_limit_above_the_instance_maxima_is_refused
 origin: src/kraft/addons/update.py §breaks
 
 ## REQ a-left-out-addon-still-updates

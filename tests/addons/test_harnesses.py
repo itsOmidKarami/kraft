@@ -6,11 +6,20 @@ import json
 
 import pytest
 from support.acp import acp_entry
-from support.addons import addon_json, extracted, installed
+from support.addons import (
+    addon_json,
+    extracted,
+    installed,
+    instance,
+    make_collection,
+    update_addons,
+)
 
 from kraft import harness
 from kraft.acp import launch as acp_launch
-from kraft.addons import harnesses, manifest, review
+from kraft.adapters import agent
+from kraft.addons import harnesses, load, manifest, review
+from kraft.config import read_yaml, write_yaml
 from kraft.templates.environment import HarnessProfileTable, TemplateEnvironmentError
 
 
@@ -115,3 +124,37 @@ def test_every_entry_field_is_reach(was, now, says):
     )
 
     assert says in "\n".join(found.reach) and says not in "\n".join(found.content)
+    assert not [line for line in found.reach if " kind: " in line or " id: " in line]
+
+
+def test_a_profile_written_before_the_install_waits_then_runs(tmp_path):
+    """The documented order: write the profile that runs the add-on's entry, then
+    install. In between, the file still loads and only that profile waits."""
+    task = {"kind": "agent", "harness": "oc", "prompt": "p"}
+    spec = {
+        "library": {"tasks": {"base": task}},
+        "chains": {
+            "ship": {
+                "nodes": [{"id": "n", "kind": "exec", "tasks": [{"id": "t", "extends": "base"}]}]
+            }
+        },
+        "files": acp_entry(),
+        "manifest": {"requires": {"kraft": "2", "harnesses": ["oc"]}},
+    }
+    repo = make_collection(tmp_path, {"release": spec})
+    config_dir, addons_dir = instance(tmp_path, {"acme": {"git": repo.as_uri()}})
+    path = config_dir / "harnesses.yaml"
+    written = read_yaml(path)
+    written["harnesses"]["oc"] = {"provider": "release:opencode", "executable": "opencode acp"}
+    write_yaml(path, written)
+    known = harness.load(None, addons=False).valid
+
+    table = HarnessProfileTable.from_yaml(path, harnesses=known, addons=())
+    with pytest.raises(agent.HarnessUnavailable, match="no installed add-on 'release'"):
+        agent.select_profile(table.profiles, "oc", path)
+
+    update_addons(config_dir, addons_dir, ["release@acme"], install=True)
+
+    addons = load.installed(config_dir, addons_dir)
+    table = HarnessProfileTable.from_yaml(path, harnesses=known, addons=addons)
+    assert agent.select_profile(table.profiles, "oc", path).waiting is None

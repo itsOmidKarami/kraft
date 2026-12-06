@@ -99,6 +99,8 @@ def select_profile(profiles: dict[str, HarnessProfile], pid: str, path: Path) ->
     profile = profiles.get(pid)
     if profile is None:
         raise HarnessUnavailable(f"{path} defines no such profile; known are {sorted(profiles)}")
+    if profile.waiting:
+        raise HarnessUnavailable(f"profile {pid!r}: {profile.waiting}")
     if not profile.is_available():
         raise HarnessUnavailable(f"profile {pid!r} is disabled in {path}")
     unapplied = sorted(set(profile.defaults) - set(_PROFILE_DEFAULTS))

@@ -1294,7 +1294,8 @@ class TemplateLibrary:
     def _addon_providers(self, chain: object) -> list[str]:
         """The add-on providers (`<namespace>:<entry>`) of the `harnesses.yaml`
         profiles `chain` names in a `harness:`, its own or a `fallback:`
-        entry's, and those of the fallbacks of the profiles it selects. A
+        entry's, or `policy.yaml`'s `escalation_harness`,
+        and those of the fallbacks of the profiles it selects. A
         launch runs the entry of the version the item pinned, so an update
         that lands mid-item never changes its `tool_names`."""
         if self.library_path is None:
@@ -1307,6 +1308,13 @@ class TemplateLibrary:
         if not isinstance(profiles, Mapping):
             return []
         names = _key_values(chain, "harness")
+        try:  # an escalation turn runs on `policy.yaml`'s, too
+            names |= _key_values(
+                _read(self.library_path.parent / "policy.yaml").get("defaults"),
+                "escalation_harness",
+            )
+        except TemplateLibraryError:
+            pass  # no policy.yaml, or one whose own check says why
         if isinstance(agents, Mapping):
             for name in {*_profile_names(chain), *self._fallback_profiles(chain)}:
                 names |= _key_values(agents.get(name), "harness")

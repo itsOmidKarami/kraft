@@ -34,7 +34,9 @@ def acp_reports_nothing(monkeypatch, fake_agent):
     monkeypatch.setattr(
         harness,
         "load",
-        lambda *_: harness.HarnessSet(valid={**real.valid, "fake": acp}, invalid=real.invalid),
+        lambda *_, **__: harness.HarnessSet(
+            valid={**real.valid, "fake": acp}, invalid=real.invalid
+        ),
     )
     return fake_agent
 

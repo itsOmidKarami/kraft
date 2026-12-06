@@ -451,3 +451,14 @@ def test_set_harness_shows_in_resolve_and_changes_and_a_bad_default_is_a_problem
     change = next(c for c in body["changes"] if c["path"] == "harnesses.claude")
     assert (change["kind"], change["fields"]) == ("change", ["defaults", "enabled"])
     assert any("'x' is not a capability" in p["message"] for p in body["problems"])
+
+
+def test_an_unbalanced_quote_in_executable_is_a_problem_not_a_crash(client):
+    """A profile's `executable:` is split as a command line: one that does not split
+    is the table's own refusal, never a 500."""
+    body = resolved(
+        client, {"op": "set_harness", "id": "claude", "patch": {"executable": 'claude "x'}}
+    )
+    view = next(h for h in body["resolved"]["harnesses"] if h["id"] == "claude")
+    assert view["executable_found"] is False
+    assert any("executable: unbalanced quote" in p["message"] for p in body["problems"])

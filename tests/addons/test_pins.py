@@ -270,6 +270,23 @@ def test_an_item_keeps_the_acp_entry_it_pinned(home):
     assert entry.tool_names["shell"] == ("Bash",)
 
 
+def test_an_escalation_harness_pins_the_acp_entry_it_runs(home):
+    """An entry reached only through `escalation_harness` is pinned like one a
+    task runs on: an escalation turn launches on it too."""
+    repo, config_dir, addons_dir = home
+    publish(repo, "release", version="1.1.0", files=acp_entry())
+    update_addons(config_dir, addons_dir, [ID])
+    harnesses = yaml.safe_load((config_dir / "harnesses.yaml").read_text())
+    harnesses["harnesses"]["oc"] = {"provider": "release:opencode", "executable": "oc acp"}
+    (config_dir / "harnesses.yaml").write_text(yaml.safe_dump(harnesses))
+    (config_dir / "policy.yaml").write_text(
+        yaml.safe_dump({"defaults": {"escalation_harness": "oc"}})
+    )
+    (config_dir / "chains" / "plain.yaml").write_text(json.dumps(chain("base")))
+
+    assert list(resolve_chain(config_dir, addons_dir, "plain").addons) == ["release"]
+
+
 def test_a_pinned_version_that_is_gone_is_refused_not_delegated(home):
     """Its store was removed: the skill is not handed to the agent as another
     tool's, and not read from the newer version either."""

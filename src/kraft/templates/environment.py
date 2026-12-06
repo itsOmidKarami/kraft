@@ -12,6 +12,7 @@ profiles" and "Repositories, workspaces, and areas" sections for the YAML.
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -338,6 +339,9 @@ class HarnessProfile:
     enabled: bool
     executable: str | None
     defaults: dict[str, str]
+    #: Why it can't run yet: it names an add-on's ACP entry that no installed add-on
+    #: serves. Written before the install, it waits instead of breaking the file.
+    waiting: str | None = None
 
     @classmethod
     def from_input(
@@ -364,6 +368,12 @@ class HarnessProfile:
                 raise TemplateEnvironmentError(
                     f"harness profile {id!r}: {value!r} is not a valid value for {option!r}"
                 )
+        try:
+            shlex.split(parsed.executable or "")
+        except ValueError as exc:
+            raise TemplateEnvironmentError(
+                f"harness profile {id!r}: executable: unbalanced quote ({exc})"
+            ) from None
         if not harness.command and not (parsed.executable or "").strip():
             raise TemplateEnvironmentError(
                 f"harness profile {id!r}: provider {parsed.provider!r} is an add-on's ACP "
@@ -508,7 +518,8 @@ class AgentProfile:
             providers = {
                 p: ProviderEntry(m, parsed.effort) for p, m in (parsed.model or {}).items()
             }
-        unknown = sorted(set(providers) - set(harnesses))
+        # An add-on's entry not installed yet waits, like the harness profile that runs it.
+        unknown = sorted(p for p in set(providers) - set(harnesses) if ":" not in p)
         if unknown:
             raise TemplateEnvironmentError(
                 f"profiles.{id}: model names {unknown}, which is no installed provider; "
@@ -516,13 +527,19 @@ class AgentProfile:
             )
         if parsed.providers is not None:
             for p, entry in providers.items():
-                if entry.effort is not None and not harnesses[p].value_ok("effort", entry.effort):
+                if (
+                    entry.effort is not None
+                    and p in harnesses
+                    and not harnesses[p].value_ok("effort", entry.effort)
+                ):
                     raise TemplateEnvironmentError(
                         f"profiles.{id}.providers.{p}: effort {entry.effort!r} is not accepted "
                         f"by provider {p!r}"
                     )
-        elif parsed.effort is not None and not any(
-            harnesses[p].value_ok("effort", parsed.effort) for p in providers
+        elif (
+            parsed.effort is not None
+            and (installed := [p for p in providers if p in harnesses])
+            and not any(harnesses[p].value_ok("effort", parsed.effort) for p in installed)
         ):
             raise TemplateEnvironmentError(
                 f"profiles.{id}: effort {parsed.effort!r} is accepted by none of its providers "
@@ -763,6 +780,22 @@ class HarnessProfileTable:
                     f"{path}: harnesses.{id}: provider {parsed.provider!r}: add-on "
                     f"{gone.id} {gone.version} could not be read: {gone.left_out}"
                 )
+            namespace = parsed.provider.partition(":")[0]
+            if (
+                harness is None
+                and ":" in parsed.provider
+                and not any(a.namespace == namespace for a in addons)
+            ):
+                profiles[id] = HarnessProfile(
+                    id=id,
+                    provider=parsed.provider,
+                    enabled=parsed.enabled,
+                    executable=parsed.executable,
+                    defaults=dict(parsed.defaults),
+                    waiting=f"provider {parsed.provider!r} is an add-on's ACP entry, and "
+                    f"no installed add-on {namespace!r} serves it yet",
+                )
+                continue
             if harness is None:
                 raise TemplateEnvironmentError(
                     f"{path}: harnesses.{id}: provider {parsed.provider!r} is not an "

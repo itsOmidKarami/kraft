@@ -97,3 +97,15 @@ def test_an_addon_entry_runs_the_profiles_whole_executable(
     agent = rows["agent: fake-acp"]
     assert agent["ok"] is found and "`executable:` is its whole command line" in agent["detail"]
     assert ("acp: fake-acp" in rows and rows["acp: fake-acp"]["ok"]) is found
+
+
+def test_an_unbalanced_quote_in_executable_is_a_failed_row(app):
+    _arrange([sys.executable, str(FAKE)])
+    write_harness_profiles(
+        config_dir(), {"fake-acp": {"provider": "fake-acp", "executable": 'x "y'}}
+    )
+
+    rows = _rows()
+
+    assert not rows["harnesses.yaml"]["ok"]
+    assert "executable: unbalanced quote" in rows["harnesses.yaml"]["detail"]
