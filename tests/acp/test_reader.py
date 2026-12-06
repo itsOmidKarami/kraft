@@ -152,6 +152,44 @@ def test_a_known_cost_beside_no_tokens_is_no_invocation_unless_it_is_an_acp_logs
     assert usage.from_envelope({**envelope, usage.ACP_ENVELOPE: True}).cost_usd == 0.5
 
 
+def _prompt(id_=3):
+    return log.message("to_agent", {"jsonrpc": "2.0", "id": id_, "method": "session/prompt"})
+
+
+@pytest.mark.parametrize(
+    ("lines", "expect"),
+    [
+        ([_prompt(), _turn(**FULL)], (10, "big", 0.01)),
+        ([_prompt()], (0, None, None)),
+        ([_prompt(3), _turn(3, **FULL), _prompt(4)], (10, None, None)),
+        ([_prompt(), _update(cost={"amount": 0.02, "currency": "USD"})], (0, "big", 0.02)),
+    ],
+    ids=[
+        "answered-keeps-its-model",
+        "cut-off-before-any-usage-reached-a-prompt",
+        "cut-off-after-an-answered-turn",
+        "cut-off-with-a-reported-cost-keeps-it",
+    ],
+)
+def test_a_turn_cut_off_before_its_answer_is_unknown_spend_never_priced_as_free(
+    tmp_path, lines, expect
+):
+    """A stop, a time cap or the idle timeout kills the turn before the agent's answer, which is
+    what carries its usage: the session reached a prompt, so its spend is unknown, not $0."""
+    from kraft.store import sessions
+
+    session = log.event("session", session_id="s", model="big", resumed=None)
+    head = (
+        [session, _update(cost={"amount": 0.01, "currency": "USD"})]
+        if expect[2] == 0.01
+        else [session]
+    )
+    u = usage.from_envelope(READER.envelope(_write(tmp_path, *head, *lines)))
+    assert (u.tokens_in, u.model, u.cost_usd) == expect
+    if expect[2] is None:
+        assert sessions._settle_cost(u) == (None, 0)  # no model: nothing prices it at $0
+
+
 def test_context_size_is_never_counted_as_tokens_or_cost(tmp_path):
     path = _write(tmp_path, _update(used=999999, size=200000), _turn(**FULL))
     u = usage.from_envelope(READER.envelope(path))

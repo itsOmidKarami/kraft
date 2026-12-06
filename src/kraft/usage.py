@@ -294,6 +294,8 @@ def from_envelope(envelope: object) -> Usage | None:
     cost = envelope.get("total_cost_usd", envelope.get("cost_usd"))
     cost_known = isinstance(cost, int | float) and not isinstance(cost, bool)
     if u is None:
+        if envelope.get(ACP_ENVELOPE) is True and envelope.get(ACP_CUT_OFF) is True:
+            return Usage()  # reached a prompt, spent an unknown amount: never "no invocation"
         # An ACP cancelled turn can leave a cost and no prompt usage: the cost is still
         # known. Not for a CLI result line that reports nothing (its `usage` is zeroed and
         # its `modelUsage` empty, cost 0): that is no invocation (see `_combine`).
@@ -1149,6 +1151,11 @@ _ACP_MODEL = "\x00model"
 _ACP_COST = "cost:"
 #: Marks the envelope `_envelope_acp` builds, so `from_envelope` can tell it from a CLI's.
 ACP_ENVELOPE = "kraft_acp_envelope"
+#: Set on an ACP envelope whose last turn was cut off before the agent answered.
+ACP_CUT_OFF = "kraft_acp_cut_off"
+#: A `session/prompt` Kraft sent and the agent never answered, keyed by launch and id: its turn
+#: was cut off (a stop, a time cap, the idle timeout), so its spend is unknown.
+_ACP_UNANSWERED = "prompt:"
 _ACP_LAUNCH = "\x00launch"  # tokens_in counts the `starting` records seen: the launch ordinal
 
 
@@ -1185,9 +1192,17 @@ def _stream_acp(lines: Iterable[str], seen: dict[str, Usage]) -> Usage | None:
             if isinstance(model, str) and model:
                 seen[_ACP_MODEL] = Usage(model=model)
             continue
+        sent = rec.get("msg") if rec.get("dir") == "to_agent" else None
+        if isinstance(sent, dict) and sent.get("method") == "session/prompt":
+            launch = seen.get(_ACP_LAUNCH, Usage()).tokens_in
+            seen[f"{_ACP_UNANSWERED}{launch}:{sent.get('id')}"] = Usage()
+            continue
         msg = rec.get("msg") if rec.get("dir") == "from_agent" else None
         if not isinstance(msg, dict):
             continue
+        if "id" in msg and ("result" in msg or "error" in msg):
+            launch = seen.get(_ACP_LAUNCH, Usage()).tokens_in
+            seen.pop(f"{_ACP_UNANSWERED}{launch}:{msg.get('id')}", None)
         result = msg.get("result")
         if (
             isinstance(result, dict)
@@ -1223,14 +1238,22 @@ def _stream_acp(lines: Iterable[str], seen: dict[str, Usage]) -> Usage | None:
 
 
 def _envelope_acp(log_path: Path) -> dict | None:
+    seen: dict[str, Usage] = {}
     try:
-        u = _stream_acp(log_path.read_text().splitlines(), {})
+        u = _stream_acp(log_path.read_text().splitlines(), seen)
     except OSError:
         return None
+    cut_off = any(k.startswith(_ACP_UNANSWERED) for k in seen) and (u is None or u.cost_usd is None)
+    if cut_off:
+        # A turn cut off before its answer reached a prompt and spent an unknown amount: its
+        # tokens are written (zero if none came) and no model, so nothing prices what was seen
+        # as the whole, and the session is unknown spend under every dollar cap.
+        u = replace(u or Usage(), cost_usd=None, model=None)
     if u is None:
         return None
     envelope: dict = {
         ACP_ENVELOPE: True,
+        **({ACP_CUT_OFF: True} if cut_off else {}),
         "usage": {k: getattr(u, k) for k in KINDS},
         "model": u.model,
     }
