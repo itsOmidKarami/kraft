@@ -158,19 +158,20 @@ async def test_no_movement_and_no_declaration_mean_no_restart(item_on, script):
     assert not undeclared.events("base_change_restart")
 
 
+@pytest.mark.parametrize("step_mate", [True, False], ids=["step-mate-parks", "alone"])
 async def test_a_members_move_restarts_the_span_though_a_step_mate_parks_the_step(
-    database, run_dirs, tmp_path, monkeypatch
+    database, run_dirs, tmp_path, monkeypatch, step_mate
 ):
     """A workspace member's conflict rebase, by a CI wait sharing its step with a wait still
     pending: the step parks, and the move, which never reaches `base_ref`, still restarts the
-    node's declared span once the node completes. The forge adapter runs for real."""
+    node's declared span once the node completes. Alone, the wait reports the move and restarts
+    the span at once, and the hold it also leaves restarts nothing more. The forge adapter runs
+    for real."""
+    approval = {"id": "approval", "kind": "forge", "target": "mr.external_approval"}
     feedback = {
         "id": "feedback",
         "kind": "exec",
-        "tasks": [
-            {"id": "ci", "kind": "forge", "target": "mr.ci"},
-            {"id": "approval", "kind": "forge", "target": "mr.external_approval"},
-        ],
+        "tasks": [{"id": "ci", "kind": "forge", "target": "mr.ci"}, *([approval] * step_mate)],
         **RESTART,
     }
     nodes = [v1_node("verify", tasks=[_sub("check")]), _PUBLISH[0], feedback]

@@ -291,8 +291,8 @@ async def test_a_members_conflict_is_rebased_onto_its_own_origin(
     written there -- past a root still waiting, too: a root with changes
     of its own is read after its members, and its pipeline here is for another
     head, so it is still waiting. A root that stopped, parked or failed keeps
-    its own outcome, and the member's move is held for the node to restart on.
-    Kraft-tx0dz: a node with no base-change
+    its own outcome. Under a declared restart the move is held either way, so
+    a step-mate that parks the step cannot lose it. Kraft-tx0dz: a node with no base-change
     restart to re-verify the rebased head waits for that head's own CI
     instead -- the pipeline here still answers for the head before the rebase."""
     row, worktree, _ = await _publishable(
