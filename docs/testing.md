@@ -129,7 +129,9 @@ fixture refuses to answer a `param == "bd"` request against the fake).
   composes with another: pull, don't hope for order.
 
 - **One file, one concern.** Split a file when it passes the line budget
-  (below) or mixes concerns. Its name says what it covers.
+  (below) or mixes concerns. Its name says what it covers. A helper both
+  halves need moves to `tests/support/`: a test file never imports from
+  another.
 - **No behaviour pinned twice across files.** Before writing a test, search
   for an existing one covering the same branch.
 - **Frontend:** `it.each` / `describe.each`, and the render helpers and
