@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import sys
 
 import pytest
 from support.acp import PROBE_CALLS, probe_entry
@@ -265,6 +266,24 @@ def test_a_log_line_past_asyncios_default_limit_is_read_not_a_crash(monkeypatch)
     big = [{**PROBE_CALLS[0], "input": {"path": "x" * 100_000}}, *PROBE_CALLS[1:]]
     got = probe(monkeypatch, calls=big)
     assert got.ok, (got.problems, got.mismatches)
+
+
+def test_a_log_line_past_the_probes_own_limit_is_skipped_not_a_crash(monkeypatch):
+    """The client logs what it read escaped (a byte that is not UTF-8 becomes six), so its line
+    can outgrow even twice its limit: the probe skips that line and reads on."""
+    spec_for = conformance.launch.spec_for
+    monkeypatch.setattr(
+        conformance.launch,
+        "spec_for",
+        lambda *a, **k: spec_for(*a, **k).model_copy(update={"line_limit": 1000}),
+    )
+    monkeypatch.setattr(
+        conformance.launch,
+        "client_prefix",
+        lambda: [sys.executable, "-c", "print('x' * 5000); print('after')"],
+    )
+    got = asyncio.run(conformance.run(probe_entry()))
+    assert "after" in got.log and max(map(len, got.log)) <= 2000
 
 
 def test_the_probe_sends_no_host_access_enforces_no_policy_and_sets_no_model(monkeypatch, tmp_path):

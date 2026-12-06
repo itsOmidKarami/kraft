@@ -240,7 +240,13 @@ async def run(
         lines: list[str] = []
 
         async def pump() -> None:  # read as it comes, so a killed session keeps its partial log
-            async for raw in proc.stdout:
+            while True:
+                try:
+                    raw = await proc.stdout.readline()
+                except ValueError:  # past the limit (bytes the client logged escaped): skipped
+                    continue
+                if not raw:
+                    break
                 lines.append(raw.decode("utf-8", "replace").rstrip("\n"))
             await proc.wait()
 
