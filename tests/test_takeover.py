@@ -507,6 +507,51 @@ async def test_live_keeps_a_lock_whose_cli_is_running(item_on):
     assert _lock(it) is not None
 
 
+def _agent(it, *, pid_of=None, starting=True):
+    """What the CLI writes: the marker, then (when `pid_of`) the agent's pid."""
+    token = _lock(it)["takeover_session_id"]
+
+    def write(conn):
+        if starting:
+            store.mark_takeover_agent_starting(conn, it.id, token)
+        if pid_of is not None:
+            store.set_takeover_agent_pid(conn, it.id, token, pid=pid_of[0], pid_start=pid_of[1])
+
+    return it.database.write(write)
+
+
+async def test_live_keeps_a_lock_whose_agent_outlives_the_cli(item_on):
+    it = await _item(item_on)
+    await _prepare(it, pid_of=dead_pid())
+    await _agent(it, pid_of=ME)  # the agent is still running
+
+    assert await takeover.live(it.database, it.run_dirs, it.id, harness.load(None)) is not None
+    assert _lock(it) is not None
+    assert not it.events("takeover_ended")
+
+
+async def test_live_never_sweeps_a_lock_whose_agent_may_be_starting(item_on):
+    it = await _item(item_on)
+    await _prepare(it, pid_of=dead_pid())
+    await _agent(it)  # marker only: the CLI died before it wrote the pid
+
+    assert await takeover.live(it.database, it.run_dirs, it.id, harness.load(None)) is not None
+    assert _lock(it) is not None
+    # Only the person's explicit release frees it.
+    await takeover.release(it.database, it.run_dirs, it.id, harness.load(None))
+    assert _lock(it) is None
+
+
+async def test_live_releases_once_the_cli_and_the_agent_are_both_gone(item_on):
+    it = await _item(item_on)
+    await _prepare(it, pid_of=dead_pid())
+    await _agent(it, pid_of=dead_pid())
+
+    assert await takeover.live(it.database, it.run_dirs, it.id, harness.load(None)) is None
+    assert _lock(it) is None
+    assert it.events("takeover_ended")
+
+
 @pytest.mark.parametrize(
     ("resumed", "written", "recorded", "on"),
     [
@@ -622,14 +667,28 @@ def test_the_refusal_says_since_when_in_local_time(utc_plus_three, started, want
     assert takeover.since({"takeover_started_at": started}) == want
 
 
+def _row(cli=(None, None), *, agent=(None, None), starting=None):
+    return {
+        "takeover_pid": cli[0],
+        "takeover_pid_start": cli[1],
+        "takeover_agent_pid": agent[0],
+        "takeover_agent_pid_start": agent[1],
+        "takeover_agent_starting": starting,
+    }
+
+
 @pytest.mark.parametrize(
-    ("pid", "want"),
+    ("row", "want"),
     [
-        pytest.param((None, None), False, id="no-lock"),
-        pytest.param(ME, True, id="this-process"),
-        pytest.param("dead", False, id="dead-pid"),
+        pytest.param(_row(), False, id="no-lock"),
+        pytest.param(_row(ME), True, id="this-process"),
+        pytest.param(_row(dead_pid()), False, id="dead-pid"),
+        pytest.param(_row(dead_pid(), agent=ME, starting=1), True, id="agent-outlives-the-cli"),
+        pytest.param(_row(dead_pid(), starting=1), True, id="agent-may-be-starting"),
+        pytest.param(
+            _row(dead_pid(), agent=dead_pid(), starting=1), False, id="cli-and-agent-both-gone"
+        ),
     ],
 )
-def test_lock_live(pid, want):
-    pid, start = dead_pid() if pid == "dead" else pid
-    assert takeover.lock_live({"takeover_pid": pid, "takeover_pid_start": start}) is want
+def test_lock_live(row, want):
+    assert takeover.lock_live(row) is want

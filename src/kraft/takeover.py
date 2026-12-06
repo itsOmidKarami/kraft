@@ -1,6 +1,7 @@
 """A person takes over a stopped item's agent session (`kraft item takeover`).
 
-A takeover is a lock on the item's row, held by the CLI's own pid. The server
+A takeover is a lock on the item's row, held by the CLI's own pid and, once it
+runs, the agent's too (a killed CLI can leave the agent writing). The server
 checks and takes it in one write (`prepare`), the CLI runs the agent in the
 foreground on the person's terminal, and the lock is released when the CLI
 exits (`release`) -- or, when the CLI was killed hard, by the next check that
@@ -113,11 +114,28 @@ def since(lock) -> str:
     return since_text(started) if started else "earlier"
 
 
+def agent_live(lock) -> bool:
+    """Whether the agent's own process, as the CLI recorded it, is still running."""
+    pid = lock["takeover_agent_pid"]
+    return pid is not None and proc_identity.identity_ok(pid, lock["takeover_agent_pid_start"])
+
+
+def is_held(lock) -> bool:
+    """Whether a takeover lock still stands: its CLI runs, its agent runs, or the
+    agent may be running although its pid was never written (the CLI died after
+    marking it starting). A lock with none of these is stale. Read-only."""
+    cli = lock["takeover_pid"]
+    if cli is not None and proc_identity.identity_ok(cli, lock["takeover_pid_start"]):
+        return True
+    if agent_live(lock):
+        return True
+    return bool(lock["takeover_agent_starting"]) and lock["takeover_agent_pid"] is None
+
+
 def lock_live(row) -> bool:
-    """Whether the row's takeover lock is held by a CLI still running. Read-only:
-    a dead lock is left for `live` (or the start queue's sweep) to release."""
-    pid = row["takeover_pid"]
-    return pid is not None and proc_identity.identity_ok(pid, row["takeover_pid_start"])
+    """Whether the row carries a takeover lock that still stands (`is_held`).
+    Read-only: a stale lock is left for `live` (or the start queue's sweep) to release."""
+    return row["takeover_pid"] is not None and is_held(row)
 
 
 def _live_worker(conn: sqlite3.Connection, wid: str) -> bool:
@@ -270,13 +288,15 @@ async def prepare(
 
 
 async def live(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSet):
-    """The item's takeover lock when the CLI that took it is still running.
-    A lock whose pid is gone (a SIGKILLed CLI, a closed laptop) is released the
-    way the CLI would have, so it never wedges the item; None then."""
+    """The item's takeover lock while it is held (`is_held`): its CLI or its agent
+    runs, or the agent may be starting. A lock whose CLI and agent are both gone
+    (a SIGKILLed CLI, a closed laptop) is released the way the CLI would have, so
+    it never wedges the item; None then. One whose agent may be starting is never
+    swept: only the person's explicit release frees it."""
     lock = db.read(lambda c: store.takeover_lock(c, work_item_id))
     if lock is None:
         return None
-    if proc_identity.identity_ok(lock["takeover_pid"], lock["takeover_pid_start"]):
+    if is_held(lock):
         return lock
     await release(db, run_dirs, work_item_id, harnesses)
     return None
