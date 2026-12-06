@@ -2451,13 +2451,15 @@ async def raise_budget(wid: str, body: RaiseBudget, request: Request):
         else (lambda c: store.raise_budget(c, wid, body.budget_usd))
     )
     if item_wide and stop.get("unknown_launches"):
-        # An item-wide stop on unknown spend comes from the policy's `budget_usd` or from
-        # the item's own cap (`budget.work_item_usd`), and only no cap on both passes it.
+        # An item-wide stop on unknown spend comes from the policy's `budget_usd` or, for an
+        # ACP session's, from the item's own cap (`budget.work_item_usd`), and only no cap on
+        # both passes that. A `kind: cli` session's counts as $0 under the own cap: kept.
         policy_write = write
 
         def write(c):
             policy_write(c)
-            store.raise_budget(c, wid, None)
+            if store.unknown_acp_launches(c, wid)[0]:
+                store.raise_budget(c, wid, None)
 
     _refuse_a_retry_that_cannot_start(request, wid, row)
     await st.db.write(write)
