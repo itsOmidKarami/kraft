@@ -220,11 +220,16 @@ def _acp_view(h: harness_mod.Harness) -> dict:
     return {
         "command": list(h.command),
         "reports": sorted(e.reports),
-        # How the agent is made to ask first: `env`, `config` or `mode`. None when it can't be,
-        # which an empty `env` or `config` also is: it sets nothing.
-        "asks_everything": next(
-            (k for k in ("env", "config", "mode") if asks is not None and getattr(asks, k)), None
-        ),
+        # How the agent is made to ask first, or None when the entry declares no way, which is
+        # exactly when a launch holding a tool limit refuses (`launch.tool_limit_refusal`). An
+        # unset `env` and `config` both build as {}, so `env` is the remaining case.
+        "asks_everything": None
+        if asks is None
+        else "mode"
+        if asks.mode is not None
+        else "config"
+        if asks.config
+        else "env",
         "settles_itself": list(e.settles_itself),
         "always_deny": list(e.always_deny),
     }

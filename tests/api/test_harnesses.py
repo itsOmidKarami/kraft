@@ -347,10 +347,19 @@ def test_harness_status_lists_every_provider_with_whether_its_executable_is_foun
     ("over", "asks"),
     [
         ({"settles_itself": ["Read"], "always_deny": ["Monitor"]}, "env"),
+        ({"asks_everything": {"config": {"mode": "ask"}}}, "config"),
+        ({"asks_everything": {"mode": "ask"}}, "mode"),
         ({"asks_everything": None}, None),
-        ({"asks_everything": {"env": {}}}, None),
+        # Declared, so a launch with a tool limit goes ahead: the page must not say it refuses.
+        ({"asks_everything": {"env": {}}}, "env"),
     ],
-    ids=["declares-its-asking", "cannot-be-made-to-ask", "an-empty-switch-asks-nothing"],
+    ids=[
+        "asks-through-env",
+        "asks-through-config",
+        "asks-through-mode",
+        "cannot-be-made-to-ask",
+        "an-empty-switch-is-still-declared",
+    ],
 )
 def test_harness_status_says_what_an_acp_entry_declares(client, over, asks):
     entry = {k: v for k, v in {**PROBE_ENTRY, "id": "fake-acp", **over}.items() if v is not None}

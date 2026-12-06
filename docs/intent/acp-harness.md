@@ -60,6 +60,6 @@ enforced-by: tests/adapters/test_agent_acp.py::test_an_acp_launch_runs_the_clien
 origin: src/kraft/acp/launch.py
 
 ## REQ harness-status-says-what-an-acp-entry-declares
-WHEN the web UI reads the harness status, the system SHALL give each harness its `kind`, and a `kind: acp` harness its command, `reports`, how `asks_everything` makes it ask (none when it can't), `settles_itself` and `always_deny`.
-enforced-by: tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[declares-its-asking], tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[cannot-be-made-to-ask], tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[an-empty-switch-asks-nothing]
+WHEN the web UI reads the harness status, the system SHALL give each harness its `kind`, and a `kind: acp` harness its command, `reports`, how `asks_everything` makes it ask (none when the entry declares no way, as a launch with a tool limit judges it), `settles_itself` and `always_deny`.
+enforced-by: tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[asks-through-env], tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[asks-through-config], tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[asks-through-mode], tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[cannot-be-made-to-ask], tests/api/test_harnesses.py::test_harness_status_says_what_an_acp_entry_declares[an-empty-switch-is-still-declared]
 origin: src/kraft/api/routes/harnesses.py §harness_status
