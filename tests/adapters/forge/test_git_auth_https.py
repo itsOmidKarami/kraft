@@ -16,7 +16,7 @@ import pytest
 from fastapi import HTTPException
 from support import worktree as wtree
 from support.git_auth import TOK, acct, form
-from support.git_auth_https import (  # noqa: F401
+from support.git_auth_https import (  # noqa: F401 -- the fixtures
     _LFS_POINTER,
     OURS,
     _bare,

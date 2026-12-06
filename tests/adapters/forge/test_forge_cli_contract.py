@@ -14,7 +14,7 @@ import subprocess
 from datetime import UTC, datetime
 
 import pytest
-from support.forge_cli_contract import GH, GH_API, GLAB, GLAB_API, _contract_token  # noqa: F401
+from support.forge_cli_contract import GH, GH_API, GLAB, GLAB_API, _contract_token  # noqa: F401 -- autouse
 
 from kraft.adapters import forge
 from kraft.adapters.forge import gh as gh_adapter

@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 from support.api import _seed_session
-from support.board import _append, _seed_events, _seed_repo
-from support.board_stop import _paused_item, _run
+from support.api_board import _append, _seed_events, _seed_repo
+from support.api_board_stop import _paused_item, _run
 from support.harness import v1_chain
 
 from kraft import store

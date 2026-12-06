@@ -9,8 +9,8 @@ import json
 from pathlib import Path
 
 import pytest
+from support.forge_run_merge_queue import BRANCH, _on_branch, _open
 from support.harness import commit_all, git, write
-from support.run_merge_queue import BRANCH, _on_branch, _open
 
 from kraft import events
 from kraft.adapters import forge

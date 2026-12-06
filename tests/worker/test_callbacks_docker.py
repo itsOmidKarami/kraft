@@ -19,7 +19,7 @@ import pytest
 from support.api import _client, _force_node
 
 # Shared, not copied: the runtime under test, over each transport.
-from support.egress_docker import _pulled, fixture_probed, fixture_runtime, fixture_short_run  # noqa: F401
+from support.egress_docker import _pulled, fixture_probed, fixture_runtime, fixture_short_run  # noqa: F401 -- the fixtures
 from support.harness import own_files
 from support.permissions import PATH, seed_session, templates
 

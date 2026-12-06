@@ -3,8 +3,7 @@ be resolved reports as its own session rather than crashing the walk.
 
 Split out of `test_policy_enforcement.py` (Kraft-9ct4q's sandbox rows plus
 Kraft-jzdyp code review round 1's steering rows) to keep that file under the
-800-line budget; shares its fixtures, chains and helpers by import, the same
-way it already imports from `test_policy_tool_names`.
+800-line budget.
 """
 
 from __future__ import annotations

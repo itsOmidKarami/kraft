@@ -2,15 +2,13 @@
 bounded by the round's deadline, never by the CI wait's own timeout, and a red one still fails.
 Through `forge.run_task` against a `FakeForge`."""
 
-# ruff: noqa: F811 -- `on_branch` is an imported fixture, taken by name.
-
 from __future__ import annotations
 
 from datetime import timedelta
 
 import pytest
-from support.run_push import fixture_on_branch  # noqa: F401
-from support.run_reply_wait import _ended
+from support.forge_run_push import fixture_on_branch  # noqa: F401 -- the fixture
+from support.forge_run_reply_wait import _ended
 
 from kraft.adapters import forge
 from kraft.adapters.forge import run as forge_run

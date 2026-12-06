@@ -8,9 +8,9 @@ from __future__ import annotations
 import json
 
 import pytest
-from support.forge_cli_contract import GLAB_API, HEAD, _contract_token  # noqa: F401
+from support.forge_cli_contract import GLAB_API, HEAD, _contract_token  # noqa: F401 -- autouse
+from support.forge_run_description import _BOT, _OURS, gl_page
 from support.github_parity import ROWS as GITHUB_ROWS
-from support.run_description import _BOT, _OURS, gl_page
 from support.thread_io import _GLAB_NOTE_ANSWER, _GLAB_REPLY, _glab_thread
 
 from kraft.adapters import forge

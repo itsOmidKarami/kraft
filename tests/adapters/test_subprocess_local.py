@@ -6,7 +6,7 @@ from pathlib import Path
 
 import psutil
 import pytest
-from support.subprocess_adapter import _cancelled, _row, _running, fixture_docker, fixture_run  # noqa: F401
+from support.subprocess_adapter import _cancelled, _row, _running, fixture_docker, fixture_run  # noqa: F401 -- the fixtures
 
 from kraft.remote import local_link, protocol
 

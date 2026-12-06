@@ -11,7 +11,7 @@ import threading
 
 import pytest
 from support.addons import AGENT, publish
-from support.console_addons import ID, _asking, _rows, _shown, _toasts, fixture_acme  # noqa: F401
+from support.console_addons import ID, _asking, _rows, _shown, _toasts, fixture_acme  # noqa: F401 -- the fixture
 from support.console_board import _settled
 from textual.widgets import Button, Input, OptionList
 

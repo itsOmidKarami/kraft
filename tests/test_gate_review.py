@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from support.gate_review import (  # noqa: F401
+from support.gate_review import (  # noqa: F401 -- autouse
     _IN_PLACE,
     _chain2,
     _claude_profile,

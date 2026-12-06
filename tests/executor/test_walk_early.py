@@ -3,7 +3,7 @@ the measurement, a declined start continues it, and what it did not re-read is
 kept apart."""
 
 import pytest
-from support.walk_early import CLEAN, REAL, RED, _cycles, _found, _node, _walk, fixture_judge  # noqa: F401
+from support.walk_early import CLEAN, REAL, RED, _cycles, _found, _node, _walk, fixture_judge  # noqa: F401 -- the fixture
 
 from kraft import events
 from kraft.findings import Finding

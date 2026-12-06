@@ -19,7 +19,7 @@ from support.api import (
     _set_status,
     _wait_for_status,
 )
-from support.board import _append, _seed_events, _seed_repo
+from support.api_board import _append, _seed_events, _seed_repo
 
 from kraft import store
 

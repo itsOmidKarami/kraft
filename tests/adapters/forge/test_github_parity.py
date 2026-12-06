@@ -7,7 +7,7 @@ method but `push`."""
 from __future__ import annotations
 
 import pytest
-from support.forge_cli_contract import GH_API, HEAD, _contract_token  # noqa: F401
+from support.forge_cli_contract import GH_API, HEAD, _contract_token  # noqa: F401 -- autouse
 from support.github_parity import ROWS
 
 from .parity import assert_alike

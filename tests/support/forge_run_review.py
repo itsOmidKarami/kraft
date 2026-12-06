@@ -3,8 +3,8 @@ test files that import them."""
 
 from __future__ import annotations
 
+from support.forge_run_chain import _multi_repo_item, _with_origin
 from support.harness import commit_all, write
-from support.run_chain import _multi_repo_item, _with_origin
 
 
 async def _both_halves_changed(item_on, database, run_dirs, tmp_path, halves=("pkg", "root")):

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
-from support.waits import ON_A_FORGE, fixture_walk, forge_node  # noqa: F401
+from support.waits import ON_A_FORGE, fixture_walk, forge_node  # noqa: F401 -- the fixture
 
 from kraft import events, executor, waits
 from kraft.adapters import forge

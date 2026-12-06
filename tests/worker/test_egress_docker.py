@@ -21,7 +21,7 @@ gives it, the socket into this process. Only the proxy's last hop is a
 seam: `allowed.test` resolves to a private address its exact allow entry
 admits, and dialling that address reaches the fake server on this host."""
 
-from support.egress_docker import fixture_launch, fixture_probed, fixture_runtime, fixture_short_run  # noqa: F401
+from support.egress_docker import fixture_launch, fixture_probed, fixture_runtime, fixture_short_run  # noqa: F401 -- the fixtures
 
 _ISOLATION = """
 echo up: $(ip -o link show up | cut -d: -f2 | cut -d@ -f1 | xargs) > out

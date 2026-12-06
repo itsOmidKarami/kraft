@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 import yaml
-from support.harnesses import URL, access, ops
+from support.drafts_harnesses import URL, access, ops
 
 pytestmark = pytest.mark.api_client(default_setup=False)
 

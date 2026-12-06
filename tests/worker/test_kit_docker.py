@@ -24,8 +24,8 @@ from support import registry
 
 # Shared, not copied: the runtime under test, over each transport, and the
 # fake API that answers only the real key.
-from support.credentials_docker import IMAGE, REAL, fixture_api  # noqa: F401
-from support.egress_docker import (  # noqa: F401
+from support.credentials_docker import IMAGE, REAL, fixture_api  # noqa: F401 -- the fixture
+from support.egress_docker import (  # noqa: F401 -- the fixtures
     _pulled,
     _unavailable,
     fixture_launch,

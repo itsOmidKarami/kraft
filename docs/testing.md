@@ -130,8 +130,13 @@ fixture refuses to answer a `param == "bd"` request against the fake).
 
 - **One file, one concern.** Split a file when it passes the line budget
   (below) or mixes concerns. Its name says what it covers. A helper both
-  halves need moves to `tests/support/`: a test file never imports from
-  another.
+  halves need moves to `tests/support/`, and a fixture to their directory's
+  `conftest.py` when they share one: a file under `tests/` never imports
+  from another test file.
+- **A fixture in `tests/support/` is defined as `fixture_<name>`,**
+  registered with `@pytest.fixture(name="<name>")`. A test file imports it
+  with `# noqa: F401 -- the fixture` and takes it as `<name>`, so ruff
+  reads neither the import as unused nor the parameter as redefining it.
 - **No behaviour pinned twice across files.** Before writing a test, search
   for an existing one covering the same branch.
 - **Frontend:** `it.each` / `describe.each`, and the render helpers and
@@ -309,7 +314,7 @@ when `NEW` doesn't collect.
   `worker 'gwN' crashed while running '<test>'`; `<test>` is the one that
   hung, and the `Timeout` stack dump above says where. Its teardown never
   runs, so what it started outside the process stays. The sandbox e2e
-  fixture (`tests/worker/test_egress_docker.py`) removes the relays, volume
+  fixture (`tests/support/egress_docker.py`) removes the relays, volume
   and worker a killed run left at the next run, so a test's own wait must
   end well inside that timeout, or the test must raise its own with
   `@pytest.mark.timeout(N)`: a wait the timeout cuts short never gets to

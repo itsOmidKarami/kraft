@@ -6,7 +6,7 @@ import json
 
 import pytest
 from support.measurement import _NEEDS_CONTEXT_NODE
-from support.walk_early import (  # noqa: F401
+from support.walk_early import (  # noqa: F401 -- the walk's own rig, and its judge fixture
     CLEAN,
     LAUNCH,
     REAL,

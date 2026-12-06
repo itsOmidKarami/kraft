@@ -2,8 +2,6 @@
 reviewers reach the task (`dispatch._reviewers`), and where a task may name
 them. What each reviewer's read returns is test_automated_review.py."""
 
-# ruff: noqa: F811 -- `rig` is an imported fixture, taken by name.
-
 from __future__ import annotations
 
 import json
@@ -12,14 +10,14 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from support.forge_run_chain import RED, _run_task
+from support.forge_run_review import _both_halves_changed
 from support.harness import entry_of, v1_resolved
 from support.review_rig import A as _A
 from support.review_rig import B as _B
 from support.review_rig import feedback as _feedback
+from support.review_rig import fixture_rig  # noqa: F401 -- the fixture
 from support.review_rig import review_node as _review_node
-from support.review_rig import rig  # noqa: F401 -- the fixture
-from support.run_chain import RED, _run_task
-from support.run_review import _both_halves_changed
 
 from kraft import executor, store, waits
 from kraft.adapters import forge

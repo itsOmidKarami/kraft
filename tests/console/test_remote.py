@@ -5,7 +5,7 @@ ends a session, and what it will not do on this machine. The server is the
 from __future__ import annotations
 
 import pytest
-from support.console_addons import _shown, fixture_acme  # noqa: F401
+from support.console_addons import _shown, fixture_acme  # noqa: F401 -- the fixture
 from support.console_board import _text
 
 from kraft import cli, client

@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from support.git_auth_https import (  # noqa: F401
+from support.git_auth_https import (  # noqa: F401 -- the fixtures
     _LFS_POINTER,
     OURS,
     _fetch_and_push,

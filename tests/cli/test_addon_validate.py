@@ -6,9 +6,9 @@ import json
 import tempfile
 
 import pytest
-from support.addon import GOOD, TEAM
 from support.addons import chain, install, instance, make_collection, publish
 from support.addons import run_addon_cli as _run
+from support.cli_addon import GOOD, TEAM
 
 from kraft import update
 from kraft.addons import builtin

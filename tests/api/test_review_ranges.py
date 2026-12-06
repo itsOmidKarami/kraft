@@ -4,7 +4,7 @@ test_review.py, which is at its line budget."""
 from __future__ import annotations
 
 import pytest
-from support.api_review import _REVIEW, _new_thread, fixture_gated  # noqa: F401
+from support.api_review import _REVIEW, _new_thread, fixture_gated  # noqa: F401 -- the fixture
 
 
 @_REVIEW

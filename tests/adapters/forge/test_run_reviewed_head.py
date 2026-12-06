@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 from support.addons import with_origin
+from support.forge_run_merge_queue import _on_branch, _open
 from support.harness import commit_all, entry_of, git, write
-from support.run_merge_queue import _on_branch, _open
 from support.workspace import only_the_root_has_an_identity, publishable_item, run_forge_task
 
 from kraft import builtins as _builtins

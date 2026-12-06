@@ -17,7 +17,7 @@ from support.api import (
     _slow_at,
     _started,
 )
-from support.api_review import _REVIEW, _new_thread, _post, _worktree, fixture_gated  # noqa: F401
+from support.api_review import _REVIEW, _new_thread, _post, _worktree, fixture_gated  # noqa: F401 -- the fixture
 from support.permissions import add_session
 
 

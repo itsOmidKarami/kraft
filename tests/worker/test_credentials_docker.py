@@ -16,10 +16,10 @@ import shlex
 import subprocess
 
 import pytest
-from support.credentials_docker import IMAGE, REAL, fixture_api  # noqa: F401
+from support.credentials_docker import IMAGE, REAL, fixture_api  # noqa: F401 -- the fixture
 
 # Shared, not copied: the runtime under test, over each transport.
-from support.egress_docker import (  # noqa: F401
+from support.egress_docker import (  # noqa: F401 -- the fixtures
     _pulled,
     fixture_launch,
     fixture_probed,

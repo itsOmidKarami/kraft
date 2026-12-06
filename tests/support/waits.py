@@ -35,8 +35,8 @@ def fixture_walk(database, run_dirs, monkeypatch):
             database,
             run_dirs,
             work_item_id=it.id,
-            # No stuck escalation: these tests are about the stop, not what
-            # answers it.
+            # No stuck escalation: the tests that take it are about the stop,
+            # not what answers it.
             policy=policy.Policy(
                 loops={},
                 default=policy.Cap(attempts=3, wall_clock_s=3600),

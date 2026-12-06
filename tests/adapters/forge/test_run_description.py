@@ -4,7 +4,7 @@ wrote is not."""
 from __future__ import annotations
 
 import pytest
-from support.run_description import _BOT, _OURS, EDITED, KRAFT, gl_note, gl_page
+from support.forge_run_description import _BOT, _OURS, EDITED, KRAFT, gl_note, gl_page
 
 from kraft import events, store
 from kraft.adapters import forge

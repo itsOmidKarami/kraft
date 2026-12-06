@@ -1,9 +1,16 @@
 import pytest
-from support.sessions import W1, _exit, _reusable, _session, fixture_database  # noqa: F401
+from support.sessions import W1, _exit, _reusable, _session
 from support.store_fixtures import mk_item
 
 from kraft import db, events, store
 from kraft.usage import Usage
+
+
+@pytest.fixture
+async def database(database):
+    """Every test here starts from work item `w1` (`mk_item`)."""
+    await mk_item(database)
+    return database
 
 
 def _pause_usage(database, usage):

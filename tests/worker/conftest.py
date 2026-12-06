@@ -1,5 +1,5 @@
-"""Fixtures for the worker tests: a sandboxed worker in a real container, and
-the work item the reattach tests stand at."""
+"""Fixtures for the worker tests: a git image for the tests that run a sandboxed
+worker in a real container, and the reattach tests' work item."""
 
 import pytest
 from support.reattach import _CHAIN

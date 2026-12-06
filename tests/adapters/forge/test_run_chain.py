@@ -9,6 +9,7 @@ import shlex
 from pathlib import Path
 
 import pytest
+from support.forge_run_chain import NO_SETUP, RED, _multi_repo_item, _run_task, _with_origin
 from support.harness import (
     ALLOW_FILE,
     commit_all,
@@ -20,7 +21,6 @@ from support.harness import (
     v1_resolved,
     write,
 )
-from support.run_chain import NO_SETUP, RED, _multi_repo_item, _run_task, _with_origin
 from support.workspace import workspace_item
 
 from kraft import builtins as _builtins

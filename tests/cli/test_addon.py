@@ -7,15 +7,6 @@ import json
 import socket
 
 import pytest
-from support.addon import (  # noqa: F401
-    GOOD,
-    ID,
-    TWO,
-    _install_team,
-    fixture_added,
-    fixture_home,
-    fixture_installed,
-)
 from support.addons import (
     AGENT,
     a_terminal,
@@ -29,6 +20,15 @@ from support.addons import (
     repo_with_library,
 )
 from support.addons import run_addon_cli as _run
+from support.cli_addon import (  # noqa: F401 -- the fixtures
+    GOOD,
+    ID,
+    TWO,
+    _install_team,
+    fixture_added,
+    fixture_home,
+    fixture_installed,
+)
 
 from kraft import cli
 from kraft.addons import fetch

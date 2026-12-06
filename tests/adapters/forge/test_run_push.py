@@ -8,8 +8,8 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from support.forge_run_push import fixture_on_branch  # noqa: F401 -- the fixture
 from support.harness import commit_all, git, write
-from support.run_push import fixture_on_branch  # noqa: F401
 
 from kraft import waits
 from kraft.adapters import forge

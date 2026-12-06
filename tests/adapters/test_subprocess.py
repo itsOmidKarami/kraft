@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 from support.harness import entry_of, fails_once, own_files
-from support.subprocess_adapter import (  # noqa: F401
+from support.subprocess_adapter import (  # noqa: F401 -- the fixtures
     DOCKER,
     _cancelled,
     _row,

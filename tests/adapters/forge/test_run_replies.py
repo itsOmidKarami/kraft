@@ -2,15 +2,13 @@
 login Kraft writes as is read once per wait, and the collection marks Kraft's
 own notes. Through `forge.run_task` against a `FakeForge`."""
 
-# ruff: noqa: F811 -- `on_branch` is an imported fixture, taken by name.
-
 from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
 
 from support.bot_threads import VIEWER, bot_thread, kraft_note, note
-from support.run_push import fixture_on_branch  # noqa: F401
+from support.forge_run_push import fixture_on_branch  # noqa: F401 -- the fixture
 
 from kraft import item_paths, waits
 from kraft.adapters import forge

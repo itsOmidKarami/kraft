@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from support.gate_review import (  # noqa: F401
+from support.gate_review import (  # noqa: F401 -- autouse
     _IN_PLACE,
     POLICY,
     _chain2,

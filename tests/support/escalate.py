@@ -20,8 +20,8 @@ _NODE = {
 _CHAIN = v1_chain([_NODE], repo="/r")
 
 
-@pytest.fixture(autouse=True)
-def escalation_profile(tmp_path, monkeypatch):
+@pytest.fixture(autouse=True, name="escalation_profile")
+def fixture_escalation_profile(tmp_path, monkeypatch):
     """The profile `escalate.ESCALATION_TASK` selects, in the test's own
     templates dir: an escalation turn resolves its harness like any agent task,
     so without one every escalation turn would stop as a config error."""

@@ -4,7 +4,7 @@ and repository, and the ones its rounds picked and have not started."""
 from __future__ import annotations
 
 import pytest
-from support.board_stop import _exit_session, _paused_item, _run, _verified_item
+from support.api_board_stop import _exit_session, _paused_item, _run, _verified_item
 
 from kraft import events, store
 

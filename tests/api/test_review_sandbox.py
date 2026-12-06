@@ -4,7 +4,7 @@ review route promises about its reply agent."""
 from __future__ import annotations
 
 # Shared, not copied: the item parked at its gate, and a thread on it.
-from support.api_review import _REVIEW, _new_thread, fixture_gated  # noqa: F401
+from support.api_review import _REVIEW, _new_thread, fixture_gated  # noqa: F401 -- the fixture
 
 
 @_REVIEW

@@ -2,8 +2,6 @@
 node waits for the bot's answer, judges what is new and answers or fixes, a bounded number of
 times. Through the executor against a `FakeForge` with live bot threads (`support.live_bot`)."""
 
-# ruff: noqa: F811 -- `rig` is an imported fixture, taken by name.
-
 import json
 from dataclasses import replace
 
@@ -19,15 +17,15 @@ from support.reply_round_walks import (
     _round_records,
     _walk_answering,
 )
-from support.review_rig import (  # noqa: F401
+from support.review_rig import (  # noqa: F401 -- the fixture
     DECLINE,
     FLAG,
     bot_on,
     events_of,
     filed,
+    fixture_rig,
     report_of,
     review_node,
-    rig,
     t1,
     walk_to_completion,
 )

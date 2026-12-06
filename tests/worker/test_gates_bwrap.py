@@ -17,7 +17,7 @@ import psutil
 import pytest
 
 # Shared, not copied: the run dir short enough for a unix socket path.
-from support.egress_docker import _unavailable, fixture_short_run  # noqa: F401
+from support.egress_docker import _unavailable, fixture_short_run  # noqa: F401 -- the fixture
 from support.harness import git
 from support.os_gates import (
     WAIT_S,

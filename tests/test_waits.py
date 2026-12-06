@@ -16,7 +16,7 @@ from datetime import datetime
 
 import pytest
 from support.harness import entry_of, v1_chain, v1_item, v1_resolved
-from support.waits import ON_A_FORGE, fixture_walk, forge_node  # noqa: F401
+from support.waits import ON_A_FORGE, fixture_walk, forge_node  # noqa: F401 -- the fixture
 
 from kraft import events, executor, policy, store, waits
 from kraft.adapters import forge
