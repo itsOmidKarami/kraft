@@ -338,6 +338,8 @@ async def test_a_takeover_lock_round_trips_and_its_session_lands_on_the_worker_r
             pid=42,
             pid_start=1.5,
             session_id="U",
+            provider_id="P",
+            in_place=True,
             resumed_from="s0",
             branch="kraft/x",
             tip="abc",
@@ -345,6 +347,7 @@ async def test_a_takeover_lock_round_trips_and_its_session_lands_on_the_worker_r
     )
 
     lock = _lock(it)
+    assert (lock["takeover_provider_id"], lock["takeover_in_place"]) == ("P", 1)
     assert (lock["takeover_pid"], lock["takeover_pid_start"], lock["takeover_session_id"]) == (
         42,
         1.5,
@@ -358,6 +361,61 @@ async def test_a_takeover_lock_round_trips_and_its_session_lands_on_the_worker_r
     assert lock["takeover_started_at"]
     await db.write(lambda c: store.clear_takeover_lock(c, it.id))
     assert _lock(it) is None
+    cleared = it.database.read(
+        lambda c: c.execute(
+            "SELECT takeover_provider_id, takeover_in_place, takeover_agent_starting, "
+            "takeover_agent_pid, takeover_agent_pid_start FROM work_items WHERE id = ?",
+            (it.id,),
+        ).fetchone()
+    )
+    assert tuple(cleared) == (None,) * 5
+    # The call shape of the callers that name neither: a new lock is never NULL in the flag.
+    await db.write(
+        lambda c: store.take_takeover_lock(
+            c, it.id, pid=42, pid_start=1.5, session_id="U", resumed_from=None, branch="b", tip="t"
+        )
+    )
+    lock = _lock(it)
+    assert (lock["takeover_provider_id"], lock["takeover_in_place"]) == (None, 0)
+
+
+async def test_the_agents_marker_and_pid_land_only_on_the_lock_that_took_them(item_on):
+    it = await _item(item_on)
+    db = it.database
+    await db.write(
+        lambda c: store.take_takeover_lock(
+            c,
+            it.id,
+            pid=42,
+            pid_start=1.5,
+            session_id="U",
+            provider_id=None,
+            in_place=False,
+            resumed_from=None,
+            branch="b",
+            tip="t",
+        )
+    )
+
+    assert await db.write(lambda c: store.mark_takeover_agent_starting(c, it.id, "U")) is True
+    assert await db.write(lambda c: store.mark_takeover_agent_starting(c, it.id, "OTHER")) is False
+    assert (
+        await db.write(lambda c: store.set_takeover_agent_pid(c, it.id, "U", pid=7, pid_start=2.5))
+        is True
+    )
+    assert (
+        await db.write(
+            lambda c: store.set_takeover_agent_pid(c, it.id, "OTHER", pid=8, pid_start=3.5)
+        )
+        is False
+    )
+    lock = _lock(it)
+    assert (lock["takeover_agent_starting"], lock["takeover_agent_pid"]) == (1, 7)
+    assert lock["takeover_agent_pid_start"] == 2.5
+
+    await db.write(lambda c: store.clear_takeover_lock(c, it.id))
+    # A late write finds no lock with that token: it lands nowhere.
+    assert await db.write(lambda c: store.mark_takeover_agent_starting(c, it.id, "U")) is False
 
     await db.write(lambda c: store.set_cli_session_id(c, it.id, "s0", "U"))
     assert it.sessions()[0]["cli_session_id"] == "U"

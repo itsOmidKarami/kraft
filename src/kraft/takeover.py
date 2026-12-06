@@ -252,6 +252,8 @@ async def prepare(
             pid=pid,
             pid_start=pid_start,
             session_id=minted,
+            provider_id=minted,
+            in_place=False,
             resumed_from=resumed_from,
             branch=branch,
             tip=tip,
