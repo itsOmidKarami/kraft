@@ -44,6 +44,17 @@ JUDGED = """
     judge: {id: judge, kind: agent, harness: fake, prompt: Judge it.}
 """
 
+GATED = """
+- id: work
+  kind: exec
+  tasks:
+    - {id: impl, kind: agent, harness: fake, prompt: Build it.}
+- id: review
+  kind: gate
+  reject_to: work
+  auto_review: {id: check, kind: agent, harness: fake, prompt: Review it.}
+"""
+
 TASK = "work.main.impl"
 LAUNCH = executor.LaunchContext(repo_entry=None)
 ME = (os.getpid(), psutil.Process().create_time())
@@ -128,6 +139,12 @@ async def _only_the_judge_ran(it, monkeypatch):
     await it.session("j1", "work.fix_loop.judge", "done")
 
 
+async def _at_a_reviewed_gate(it, monkeypatch):
+    # The gate's agent review ran last; the gate itself has no step.
+    await it.database.write(lambda c: store.enter_node(c, it.id, "review"))
+    await it.session("r1", "review.auto_review", "done")
+
+
 async def _escalating(it, monkeypatch):
     await it.session("e1", "escalation", running=(1, 0.0))
 
@@ -174,6 +191,14 @@ async def _escalating(it, monkeypatch):
             "needs_human",
             "nothing has run on this step yet; resume it instead",
             id="only-the-judge-ran",
+        ),
+        pytest.param(
+            _at_a_reviewed_gate,
+            {},
+            GATED,
+            "needs_human",
+            "nothing has run on this step yet; resume it instead",
+            id="at-a-reviewed-gate",
         ),
         pytest.param(
             _gemini,
