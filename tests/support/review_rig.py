@@ -3,7 +3,9 @@ wait, the shipped triage after it, and (with `loop=True`) the recovery the
 shipped `post_draft_feedback` has. Import `fixture_rig` into the test module and
 take it as `rig` (it shadows `support.rig_fixtures`' remote `rig` there):
 
-    from support.review_rig import A, feedback, fixture_rig, review_node  # noqa: F401
+    from support.review_rig import (  # noqa: F401 -- the fixture
+        A, feedback, fixture_rig, review_node,
+    )
 
     async def test_x(rig):
         await rig(review_node(30, reviewers=(A,)),

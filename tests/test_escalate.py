@@ -16,7 +16,7 @@ from support.escalate import (
     _CHAIN,
     _NODE,
     _seed_needs_human,
-    fixture_escalation_profile,  # noqa: F401
+    fixture_escalation_profile,  # noqa: F401 -- autouse
 )
 from support.harness import entry_of, v1_chain, v1_resolved, write_harness_profiles
 from support.never_signal import NEVER_SIGNAL, NEVER_SIGNAL_TEXT

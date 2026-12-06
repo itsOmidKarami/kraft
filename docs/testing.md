@@ -130,13 +130,14 @@ fixture refuses to answer a `param == "bd"` request against the fake).
 
 - **One file, one concern.** Split a file when it passes the line budget
   (below) or mixes concerns. Its name says what it covers. A helper both
-  halves need moves to `tests/support/`, and a fixture to their directory's
-  `conftest.py` when they share one: a file under `tests/` never imports
-  from another test file.
-- **A fixture in `tests/support/` is defined as `fixture_<name>`,**
-  registered with `@pytest.fixture(name="<name>")`. A test file imports it
-  with `# noqa: F401 -- the fixture` and takes it as `<name>`, so ruff
-  reads neither the import as unused nor the parameter as redefining it.
+  halves need moves to `tests/support/` (a fixture may go to their
+  directory's `conftest.py` instead): a file under `tests/` never imports
+  from another test file, and `just check-tests` says so.
+- **A fixture in `tests/support/` that a test file imports and takes by
+  name is defined as `fixture_<name>`,** registered with
+  `@pytest.fixture(name="<name>")`. A test file imports it with
+  `# noqa: F401 -- the fixture` and takes it as `<name>`, so ruff reads
+  neither the import as unused nor the parameter as redefining it.
 - **No behaviour pinned twice across files.** Before writing a test, search
   for an existing one covering the same branch.
 - **Frontend:** `it.each` / `describe.each`, and the render helpers and
@@ -372,6 +373,10 @@ shape rules that don't, over both testpaths, `tests/` and
   sits more than a small margin above the real count fails until it's
   tightened (`just shape-report --print-helper-ceiling` prints the real
   numbers).
+- **(f)** no file under `tests/` imports from a test module or a
+  `conftest.py`, at module level or inside a function: what two files share
+  lives in `tests/support/`. The kraft-lite plugin's tests are outside this
+  rule.
 
 A parse failure in the checker is a failure, not a skip: a checker that
 can't read a file must not read as "passing" (this is the same bug class
