@@ -718,8 +718,14 @@ class Client:
         with suppress(OSError):
             if path.exists() and path.stat().st_size > 0:
                 return
+            # The folder is the sandbox's to write, and this client runs on the host: a link the
+            # agent planted at the temp name is removed, never followed (O_EXCL refuses one that
+            # reappears in between).
             tmp = path.with_name(f".{path.name}.acp")
-            tmp.write_text(json.dumps({"status": "failed", "error": message}))
+            tmp.unlink(missing_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            with os.fdopen(fd, "w") as out:
+                out.write(json.dumps({"status": "failed", "error": message}))
             os.replace(tmp, path)
 
     async def run(self) -> int:
