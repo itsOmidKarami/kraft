@@ -1,6 +1,7 @@
 """Kraft's client under a tool policy: the gate decides each ask, the backstop catches the rest
 (`kraft.acp.client`'s permission half, with the fake agent and a fake gate)."""
 
+import asyncio
 import json
 import signal
 
@@ -9,6 +10,7 @@ from pydantic import ValidationError
 from support.acp import client_process, fake_gate, recorded, run_inprocess
 from support.acp import events as _events
 
+from kraft.acp import client as client_mod
 from kraft.acp import log
 from kraft.acp.client import Client
 from kraft.acp.spec import LaunchSpec
@@ -470,6 +472,33 @@ def _violation(recs):
             {"allowlist": True, "flags": "ask_all,end_on_reject"},
             False,
         ),
+        (
+            [
+                {"id": "c1", "name": "shell", "kind": "execute"},
+                {"id": "c2", "name": "write", "kind": "edit", "ask": False, "end": "failed"},
+            ],
+            {"Bash": "deny", "Write": "deny"},
+            {},
+            True,
+        ),
+        (
+            [{"id": "c1", "name": "terminal", "kind": "execute", "ask": False}],
+            {"Bash": "deny"},
+            {},
+            True,
+        ),
+        (
+            [{"id": "c1", "name": "shell", "kind": "execute", "ask": False, "end": "in_progress"}],
+            {"Bash": "deny"},
+            {},
+            True,
+        ),
+        (
+            [{"id": "c1", "name": "read", "kind": "read", "ask": False, "end": "in_progress"}],
+            {"Bash": "deny"},
+            {},
+            False,
+        ),
     ],
     ids=[
         "unasked-and-denied",
@@ -486,6 +515,10 @@ def _violation(recs):
         "a-late-name-makes-an-allowed-call-another-tool",
         "a-late-name-that-is-the-same-tool",
         "unasked-and-cancelled-by-a-rejection-that-ended-the-turn",
+        "unasked-and-failed-after-a-rejection-in-a-turn-that-went-on",
+        "an-unmapped-name-is-held-by-its-kinds-names",
+        "unasked-and-never-seen-to-end",
+        "unasked-never-seen-to-end-but-allowed",
     ],
 )
 def test_the_backstop_ends_a_session_whose_agent_ran_what_the_policy_does_not_allow(
@@ -510,6 +543,83 @@ def test_the_backstop_ends_a_session_whose_agent_ran_what_the_policy_does_not_al
     if violated:
         # the agent's own result is never overwritten: the stop comes from the logged event
         assert json.loads((tmp_path / "result.json").read_text()) == {"status": "done"}
+
+
+def test_a_violation_cancels_the_turn_that_is_still_running(tmp_path, monkeypatch):
+    """The agent keeps working until told: the turn waits for `session/cancel` (`slow`)."""
+    code, _ = run_inprocess(
+        tmp_path,
+        monkeypatch,
+        "ask_all,slow",
+        ask=fake_gate({"Bash": "deny"}),
+        calls=[{"id": "c1", "name": "shell", "kind": "execute", "ask": False}],
+        policy=True,
+        tool_names=TOOLS,
+        timeout=30,
+    )
+    assert code == 77
+    assert any(m.get("method") == "session/cancel" for m in recorded(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("gate_s", "settle_s", "said"),
+    [(0.2, 6.0, "permission gate is unavailable"), (100.0, 0.2, "did not finish")],
+    ids=["the-gate-call-is-bounded", "a-check-still-running-at-the-end-is-a-violation"],
+)
+def test_a_check_the_gate_never_answers_is_a_denial(tmp_path, monkeypatch, gate_s, settle_s, said):
+    """The gate's own client bounds each read, not the whole answer: the client bounds it, and a
+    check still running when the session ends counts against it, never for it."""
+    monkeypatch.setattr(client_mod, "GATE_S", gate_s)
+    monkeypatch.setattr(client_mod, "SETTLE_S", settle_s)
+    code, recs = run_inprocess(
+        tmp_path,
+        monkeypatch,
+        "ask_all",
+        ask=fake_gate(delay=30),
+        calls=[{"id": "c1", "name": "read", "kind": "read", "ask": False}],
+        policy=True,
+        tool_names=TOOLS,
+        timeout=30,
+    )
+    assert code == 77 and said in _violation(recs)[0]["message"]
+
+
+def test_a_pause_answers_the_asks_still_waiting_cancelled(tmp_path, monkeypatch):
+    """ACP: after `session/cancel`, every pending ask is answered `cancelled`."""
+    decide = Client.decide
+
+    async def pause_while_deciding(self, call):
+        self.interrupted.set()
+        await asyncio.sleep(3)
+        return await decide(self, call)
+
+    monkeypatch.setattr(Client, "decide", pause_while_deciding)
+    code, _ = run_inprocess(
+        tmp_path,
+        monkeypatch,
+        "ask_all",
+        ask=fake_gate(),
+        calls=[{"id": "c1", "name": "read", "kind": "read"}],
+        policy=True,
+        tool_names=TOOLS,
+        timeout=30,
+    )
+    assert code == 130
+    assert [a["result"]["outcome"]["outcome"] for a in _answers(tmp_path)] == ["cancelled"]
+
+
+def test_replayed_history_is_never_held_to_this_launchs_policy(tmp_path, monkeypatch):
+    """`session/load` replays the calls of an earlier launch, which ran under its own check."""
+    code, recs = run_inprocess(
+        tmp_path,
+        monkeypatch,
+        "ask_all,no_resume,replay",
+        ask=fake_gate({"Bash": "deny"}),
+        policy=True,
+        tool_names=TOOLS,
+        resume="old-session",
+    )
+    assert code == 0 and not _violation(recs)
 
 
 @pytest.mark.parametrize("precreated", [False, True], ids=["absent", "pre-created-empty"])

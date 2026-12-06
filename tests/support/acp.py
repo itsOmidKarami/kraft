@@ -143,8 +143,11 @@ def fake_gate(decisions=None, seen=None, *, default="allow", delay=0.0, message=
             await asyncio.sleep(delay)
         finally:
             inside -= 1
+        # As the real gate does: denied when any name the call is (`also`) is denied.
+        names = (tool, *kw.get("also", ()))
+        denied = any((decisions or {}).get(n) == "deny" for n in names)
         return {
-            "behavior": (decisions or {}).get(tool, default),
+            "behavior": "deny" if denied else (decisions or {}).get(tool, default),
             "message": message or f"{tool}: decided",
         }
 

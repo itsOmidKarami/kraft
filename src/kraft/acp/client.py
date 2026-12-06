@@ -24,6 +24,7 @@ CONFIG_ERROR_EXIT = 78  # EX_CONFIG; `agent._resolve_status` reads the logged ev
 CLIENT_ENV = "KRAFT_ACP_CLIENT"
 POLICY_VIOLATION_EXIT = 77  # EX_NOPERM; `agent._resolve_status` reads the logged event, not this
 SETTLE_S = 6.0  # a backstop check in flight may wait the gate's 5 s timeout
+GATE_S = 5.5  # the gate's answer, whole: its client bounds each read, not the total
 INTERRUPTED_EXIT = 130  # what a shell reports for SIGINT: a pause
 TERMINATED_EXIT = 143  # ... and for SIGTERM
 PUMP_DRAIN_S = 1.0  # how long the readers get, after the agent is gone, to finish what is buffered
@@ -79,6 +80,9 @@ class Client:
         self.continuations = 0  # prompts sent after a rejection ended a turn (`conversation`)
         self._asks: dict = {}  # request id -> the task answering that ask
         self._checked: set[str] = set()  # tool calls the backstop has looked at
+        #: Unasked calls that failed after a rejection this turn: cancelled with the turn only if
+        #: the rejection ends it (`resolve_turn`).
+        self._deferred: set[str] = set()
         self._backstops: set[asyncio.Future] = set()
         self.violation: str | None = None
         self.violated = asyncio.Event()
@@ -201,19 +205,21 @@ class Client:
     def watch(self, update) -> None:
         """The runtime backstop's eyes (spec §6.5): every tool_call notification."""
         kind = update.get("sessionUpdate") if isinstance(update, dict) else None
-        if kind not in ("tool_call", "tool_call_update"):
-            return
+        if kind not in ("tool_call", "tool_call_update") or self.replay:
+            return  # replayed history ran in an earlier launch, under that launch's check
         self.remember(update)
         cid, status = update.get("toolCallId"), update.get("status")
         if (
             not self.spec.policy
-            or self.replay
             or status not in ("completed", "failed")  # a call that ran can still end failed
             or not isinstance(cid, str)
             or cid in self._checked
             or self.settled(cid, status)
         ):
             return
+        self.check(cid)
+
+    def check(self, cid: str) -> None:
         self._checked.add(cid)
         task = asyncio.ensure_future(self.backstop(cid))
         self._backstops.add(task)
@@ -224,12 +230,33 @@ class Client:
         verdict = self.verdicts.get(cid)
         if verdict == "allow":  # for the names it was asked on: a late `name` can change them
             return self._decided_on.get(cid) == self.names(cid)
-        # asked and rejected, then failed: it did not run (a *completed* one did, `backstop`). So
-        # did a call never asked about that fails once Kraft rejected a tool in this turn: the
-        # agent ends the turn on the rejection and cancels what it had queued ("declined").
-        return status == "failed" and (
-            verdict == "deny" or cid in self._asked or bool(self._turn_rejects)
-        )
+        # asked and rejected, then failed: it did not run (a *completed* one did, `backstop`).
+        if status == "failed" and (verdict == "deny" or cid in self._asked):
+            return True
+        # A call never asked about that fails once Kraft rejected a tool this turn did not run
+        # only if the agent ended the turn on the rejection, cancelling what it had queued
+        # ("declined"): `resolve_turn` decides once the turn's end is known.
+        if status == "failed" and self._turn_rejects:
+            self._deferred.add(cid)
+            return True
+        return False
+
+    def resolve_turn(self, cancelled_by_rejection: bool) -> None:
+        """The turn is over. The calls left undecided -- failed after a rejection, or seen running
+        and never seen to end (a lost update, a line past the limit) -- were cancelled with it
+        when a rejection ended it, and are checked otherwise."""
+        running = {
+            cid
+            for cid, info in self.calls.items()
+            if info.get("status") == "in_progress" and cid not in self._asked
+        }
+        undecided = (self._deferred | running) - self._checked - set(self.verdicts)
+        self._deferred = set()
+        if cancelled_by_rejection or not self.spec.policy:
+            self._checked |= undecided
+            return
+        for cid in sorted(undecided):
+            self.check(cid)
 
     def names(self, cid: str) -> tuple[str, ...]:
         return tools.resolve(self.calls.get(cid, {"toolCallId": cid}), self.spec.tool_names).names
@@ -267,6 +294,8 @@ class Client:
         live = [t for t in self._backstops if not t.done()]
         if live:
             await asyncio.wait(live, timeout=SETTLE_S)
+        if any(not t.done() for t in live):  # fail closed: an unfinished check is not an allow
+            self.violate("a backstop check did not finish before the session ended")
 
     def fail_policy(self, message: str) -> int:
         self.emit(log.event("policy_violation", message=message))
@@ -320,7 +349,7 @@ class Client:
         cid = call.get("toolCallId")
         if isinstance(cid, str):
             known = self.calls.setdefault(cid, {"toolCallId": cid})
-            for key in ("name", "kind", "title", "rawInput"):
+            for key in ("name", "kind", "title", "rawInput", "status"):
                 if call.get(key):
                     known[key] = call[key]
 
@@ -348,15 +377,18 @@ class Client:
             return False, f"{hit} is always denied on this harness"
         raw, cid = call.get("rawInput"), call.get("toolCallId")
         try:
-            got = await self.gate(
-                tool.names[0],
-                raw if isinstance(raw, dict) else {},
-                cid if isinstance(cid, str) else None,
-                also=tool.names[1:],
-                mode="enforce",
-                harness=spec.harness_id or None,
-                cli_tool=tool.key,
-                fail_closed=True,
+            got = await asyncio.wait_for(
+                self.gate(
+                    tool.names[0],
+                    raw if isinstance(raw, dict) else {},
+                    cid if isinstance(cid, str) else None,
+                    also=tool.names[1:],
+                    mode="enforce",
+                    harness=spec.harness_id or None,
+                    cli_tool=tool.key,
+                    fail_closed=True,
+                ),
+                GATE_S,
             )
             behavior, message = got.get("behavior"), str(got.get("message") or "")
         except Exception as exc:  # noqa: BLE001 -- whatever broke, the answer is a denial
@@ -476,6 +508,7 @@ class Client:
                 return got
             reason = got.get("stopReason")
             self.emit(log.event("stop", stop_reason=reason))
+            self.resolve_turn(reason == "cancelled" and bool(self._turn_rejects))
             # OpenCode ends the turn `cancelled` once Kraft rejects a tool (spec §10): the task is
             # not over, so the same session is prompted again, naming what is not available.
             if reason != "cancelled" or not self._turn_rejects:
@@ -654,6 +687,11 @@ class Client:
     async def cancel(self, sid: str, prompt) -> int:
         """A pause: `session/cancel`, then the turn's answer (its usage) if it comes in time."""
         await self.notify("session/cancel", {"sessionId": sid})
+        # ACP: after `session/cancel` the client answers every pending ask `cancelled`, or an
+        # agent that waits on them never ends the turn and its usage never lands.
+        for fut in self._withdrawn.values():
+            if not fut.done():
+                fut.set_result(True)
         try:
             result = await asyncio.wait_for(prompt, self.spec.cancel_wait_s)
         except TimeoutError:
@@ -669,8 +707,7 @@ class Client:
         try:  # EOF means it is exiting; a failed pump leaves it running, so end it after the grace
             await asyncio.wait_for(self.proc.wait(), self.spec.grace_s)
         except TimeoutError:
-            with suppress(ProcessLookupError):
-                self.proc.terminate()
+            await self.end()  # terminate, then kill: an agent that ignores SIGTERM must not hang us
         rc = _code(await self.proc.wait())
         # Whatever the agent exits with, a signal sent to Kraft's group is why: SIGTERM is a stop,
         # SIGINT a pause, and a pause is never a failed result.
@@ -770,6 +807,7 @@ class Client:
         finally:
             for task in list(self._asks.values()):
                 task.cancel()
+            self.resolve_turn(False)  # a turn that never answered: what it left running is checked
             await self.settle()
             await self.end()
             # The agent is gone: what it wrote last (a crash's traceback) may still be buffered.
