@@ -249,8 +249,9 @@ class Client:
     def resolve_turn(self, ended: str | None) -> None:
         """The turn is over, with this `stopReason` (None: the session ended without one). The
         calls left undecided -- failed after a rejection, or never seen to end (a lost update, a
-        line past the limit) -- are checked, except, when the turn was cut off or cancelled, a
-        call the agent never reported running: it was queued, and went with the turn."""
+        line past the limit) -- are checked, except, when the turn ended other than `end_turn` (cut
+        off, cancelled, out of tokens, refused), a call the agent never reported running: it was
+        queued, and went with the turn."""
         undecided = {
             cid
             for cid, info in self.calls.items()
@@ -263,7 +264,7 @@ class Client:
         if not self.spec.policy:
             self._checked |= undecided
             return
-        if ended in (None, "cancelled"):
+        if ended != "end_turn":  # cut off or cancelled: a call left queued never ran
             self._waved |= undecided - self._ran
             undecided &= self._ran
         for cid in sorted(undecided):

@@ -605,16 +605,29 @@ def test_the_backstop_ends_a_session_whose_agent_ran_what_the_policy_does_not_al
 
 
 @pytest.mark.parametrize(
-    ("late", "violated"),
-    [("completed", True), ("failed", False), ("in_progress", True)],
-    ids=["ran-after-all", "never-ran", "ran-in-a-later-turn-and-never-seen-to-end"],
+    ("ended", "late", "violated"),
+    [
+        ("cancelled", "completed", True),
+        ("cancelled", "failed", False),
+        ("cancelled", "in_progress", True),
+        ("end_turn", None, True),
+        ("max_tokens", None, False),
+        ("refusal", None, False),
+    ],
+    ids=[
+        "cancelled-then-ran-after-all",
+        "cancelled-and-never-ran",
+        "cancelled-then-ran-in-a-later-turn-and-never-seen-to-end",
+        "the-agent-finished-its-turn-so-the-end-was-lost",
+        "out-of-tokens-mid-output",
+        "refused-mid-output",
+    ],
 )
-async def test_a_call_a_cancelled_turn_took_with_it_is_checked_if_it_completes_later(
-    tmp_path, late, violated
+async def test_a_call_left_queued_when_its_turn_ends_is_checked_by_how_the_turn_ended(
+    tmp_path, ended, late, violated
 ):
-    """A call still queued when a rejection cancelled its turn went with the turn, unless the
-    agent later says it ran: an update can arrive after the prompt's answer, and a call can run
-    in the next turn and lose its end."""
+    """Only `end_turn` says a queued call ended (its end was lost); any other end took it along,
+    unless the agent later says it ran, after the answer or in the next turn."""
     client = Client(
         LaunchSpec.model_validate_json(spec(tmp_path, policy=True, tool_names=TOOLS).read_text()),
         io.StringIO(),
@@ -622,8 +635,9 @@ async def test_a_call_a_cancelled_turn_took_with_it_is_checked_if_it_completes_l
     )
     call = {"toolCallId": "c1", "name": "shell", "kind": "execute"}
     client.watch({"sessionUpdate": "tool_call", "status": "pending", **call})
-    client.resolve_turn("cancelled")
-    client.watch({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": late})
+    client.resolve_turn(ended)
+    if late:
+        client.watch({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": late})
     client.resolve_turn("end_turn")  # the next turn ends
     await client.settle()
     assert bool(client.violation) is violated
