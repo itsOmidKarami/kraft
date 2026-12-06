@@ -231,3 +231,8 @@ origin: src/kraft/remote/runs.py
 The system SHALL keep the launch spec file, which holds the agent's argv as a sandbox wrapped it (env literals among them, a proxy URL's credentials too), at `0600` in the session's own folder, which is written by the host and never mounted into a sandbox; the argv the log shows is the one before the wrap. The copy shipped to a machine holds the argv before any wrap, so it carries no env literal from a sandbox; the machine writes its own `0600` copy, with the wrapped argv, in the job's folder on that machine, and the shipped one travels only in the job's file archive over the machine's authenticated connection and is not given a mode of its own there.
 enforced-by: tests/acp/test_launch.py::test_the_launch_spec_names_a_marker_and_a_sandbox_rewrite_keeps_the_unwrapped_argv, tests/remote/test_jobs.py::test_an_acp_step_runs_the_machines_own_client_over_a_spec_with_the_machines_paths
 origin: src/kraft/acp/launch.py
+
+## REQ acp-session-is-handed-no-mcp-servers
+The ACP client and `kraft admin doctor`'s ACP handshake SHALL each open a session with an empty `mcpServers` list.
+enforced-by: tests/acp/test_client.py::test_one_launch_is_one_session_one_prompt_and_exit_zero, tests/acp/test_probe.py::test_the_probe_sends_no_host_access_and_an_empty_mcp_server_list
+origin: src/kraft/acp/client.py §conversation; src/kraft/acp/probe.py
