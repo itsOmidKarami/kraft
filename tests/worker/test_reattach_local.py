@@ -24,11 +24,6 @@ from kraft.remote import local_link
 from kraft.worker import reattach
 
 
-@pytest.fixture
-async def item(item_on):
-    return await item_on(_CHAIN, "implementation")
-
-
 async def test_live_local_session_is_adopted_when_the_worker_holds_it(item, database, run_dirs):
     link = ScriptedLink([True])
     local_link.install(link)

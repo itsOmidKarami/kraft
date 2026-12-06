@@ -107,9 +107,9 @@ LINE_BUDGET = 800
 #: held to LINE_BUDGET from the day it's added.
 LINE_BUDGET_ALLOWLIST: dict[str, int] = {
     "tests/adapters/test_agent.py": 856,
-    "tests/executor/test_gates.py": 880,
-    "tests/executor/test_dispatch.py": 898,
-    "tests/executor/test_walk.py": 1199,
+    "tests/executor/test_gates.py": 843,
+    "tests/executor/test_dispatch.py": 864,
+    "tests/executor/test_walk.py": 1161,
 }
 
 #: How far an allowlisted ceiling may sit above the file's real current size
@@ -186,7 +186,7 @@ EXPECTATION_ALLOWLIST: set[str] = {
 #: and the message names every copy so the new one is easy to find. A ceiling
 #: that sits more than its margin above the real count is stale: tighten it.
 #: Re-seed with `just shape-report --print-helper-ceiling`; hand-edit only to tighten.
-DUPLICATE_HELPER_CEILING = {"groups": 70, "copies": 162}
+DUPLICATE_HELPER_CEILING = {"groups": 70, "copies": 161}
 DUPLICATE_HELPER_STALE_MARGIN = {"groups": 1, "copies": 2}
 
 

@@ -36,12 +36,6 @@ _ENVELOPE = json.dumps(
 )
 
 
-@pytest.fixture
-async def item(item_on):
-    """Work item `w1` standing at `implementation`."""
-    return await item_on(_CHAIN, "implementation")
-
-
 def _held_open():
     """A child that lives until its stdin closes: a timed sleep raced the scan
     under a loaded parallel run, and the row tore down instead."""
