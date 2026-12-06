@@ -311,8 +311,15 @@ async def test_a_machine_step_whose_hook_the_machine_cannot_trust_is_refused_and
 
 
 async def test_an_acp_step_pinned_to_a_machine_without_the_client_cap_is_refused_with_the_reason(
-    rig_offline, tmp_path
+    rig_offline, tmp_path, monkeypatch
 ):
+    needs, real = [], launch.claim
+
+    async def spy(*args, **kwargs):
+        needs.append(dict(kwargs.get("needs") or {}))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(launch, "claim", spy)
     await attach(rig_offline.hub, rig_offline.machine, caps=protocol.CAPS - {protocol.ACP_CLIENT})
     files = rig_offline.files("s1")
     files.folder.mkdir(parents=True, exist_ok=True)
@@ -323,6 +330,7 @@ async def test_an_acp_step_pinned_to_a_machine_without_the_client_cap_is_refused
     assert status == "config_error"
     assert "ACP agent" in files.log.read_text()
     assert rig_offline.hub.slots_used("gpu") == 0
+    assert protocol.ACP_CLIENT in needs[0]  # placement is told, not only the check after it
 
 
 # ── the machine's own limit: the slot is asked for before the session exists ──

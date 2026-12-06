@@ -156,7 +156,7 @@ def fake_gate(decisions=None, seen=None, *, default="allow", delay=0.0, message=
 
 
 def run_inprocess(
-    tmp_path, monkeypatch, flags="", *, ask=None, calls=None, env=None, timeout=280, **fields
+    tmp_path, monkeypatch, flags="", *, ask=None, calls=None, env=None, timeout=60, **fields
 ):
     """Kraft's client in this process, against the fake agent, with `ask` as the gate;
     `(exit code, log records)`. The in-process route is how the unit tier reaches the gate seam."""

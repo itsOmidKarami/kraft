@@ -31,8 +31,15 @@ def _answers(tmp_path):
         ({"id": "c1", "name": "shell", "kind": "execute"}, {"Bash": "deny"}, "no", "Bash"),
         ({"id": "c1", "kind": "execute"}, {}, "once", "Bash"),
         ({"id": "c1", "name": "Read", "kind": "read"}, {}, "once", "Read"),
+        ({"id": "c1", "name": "read", "kind": "read"}, {"Read": "no_opinion"}, "once", "Read"),
     ],
-    ids=["named-and-allowed", "named-and-denied", "keyed-on-kind", "kraft-name-passes-through"],
+    ids=[
+        "named-and-allowed",
+        "named-and-denied",
+        "keyed-on-kind",
+        "kraft-name-passes-through",
+        "no-opinion-is-an-allow",
+    ],
 )
 def test_an_ask_is_decided_by_the_gate_on_krafts_tool_names(
     tmp_path, monkeypatch, call, decisions, answer, gate_saw
@@ -348,18 +355,23 @@ def test_the_same_launch_without_asks_everything_makes_no_ask(tmp_path, monkeypa
     assert _answers(tmp_path) == []
 
 
+@pytest.mark.parametrize(
+    ("flags", "mode"),
+    [("mode_option", "paranoid"), ("refuse_mode", "default")],
+    ids=["config-option-refused", "set-mode-refused"],
+)
 def test_an_agent_that_refuses_the_asking_mode_ends_the_launch_as_config_error(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, flags, mode
 ):
     code, recs = run_inprocess(
         tmp_path,
         monkeypatch,
-        "mode_option",
+        flags,
         ask=fake_gate(),
         calls=CALL,
         policy=True,
         tool_names=TOOLS,
-        asks_mode="paranoid",
+        asks_mode=mode,
     )
     assert code == 78 and "asks_everything mode" in _events(recs, "config_error")[0]["message"]
 

@@ -1,4 +1,5 @@
 import pytest
+from support.harness import write
 
 from kraft import harness
 
@@ -91,3 +92,15 @@ def test_a_command_given_as_one_string_is_one_word_not_split():
 def test_a_malformed_acp_entry_is_refused_naming_the_key(patch, expect):
     with pytest.raises(harness.HarnessError, match=expect):
         harness.Harness.from_mapping({**ACP, **patch}, where="t")
+
+
+def test_a_cli_harness_ignores_the_acp_only_keys_in_any_shape(tmp_path):
+    """They were unknown keys to a cli file before ACP, which a harness file ignores: one that
+    carries them in some other shape still loads after an upgrade."""
+    bundled = (harness.BUNDLED / "codex.yaml").read_text()
+    stray = (
+        "options: [a]\nreports: tokens\nasks_everything: 1\nalways_deny: x\nsettles_itself: {}\n"
+    )
+    write(tmp_path, "harnesses/codex.yaml", bundled + stray)
+    loaded = harness.load(tmp_path / "harnesses")
+    assert "codex" in loaded.valid and "codex" not in loaded.invalid

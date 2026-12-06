@@ -8,7 +8,7 @@ of flags (see `tests/acp/test_client.py` and `tests/support/acp.py`):
   ask fs stray long replay no_cost no_usage no_resume no_load no_system_prompt slow term die
   refuse_config noresult auth die_after_init hang deaf die_on_int exit_on_int kill noisy late
   slow_init mute badreq die_stderr ask_all only_always end_on_reject mode_option refuse_mode
-  slow_continue outlive
+  slow_continue outlive mute_new
 
 `ask_all`: the agent asks before every scripted tool call (as if `asks_everything` had been
 applied); the same switch is `FAKE_ACP_ASK_ALL=1` in the environment. `only_always`: an ask
@@ -19,8 +19,8 @@ the turn waits for `session/cancel` as `slow` does. `outlive` (with `slow`): whe
 agent ignores SIGTERM and sleeps two minutes instead of finishing, as an agent that outlives its
 client does; only a kill of the whole process group stops it.
 `mode_option`: the session offers a `mode` config option (`default` makes the agent ask);
-`refuse_mode`: `session/set_mode` fails. `KRAFT_FAKE_ACP_CALLS` is a JSON list of scripted tool
-calls, see `run_calls`.
+`refuse_mode`: `session/set_mode` fails. `mute_new`: `session/new` is never answered.
+`KRAFT_FAKE_ACP_CALLS` is a JSON list of scripted tool calls, see `run_calls`.
 
 `KRAFT_FAKE_ACP_RECORD` is a path: every line read from stdin is appended to it, so a test sees
 exactly what the client sent. `KRAFT_FAKE_ACP_STATUS` is the status written to
@@ -452,6 +452,8 @@ def main() -> None:
             if "die_after_init" in FLAGS:
                 os._exit(3)
         elif method == "session/new":
+            if "mute_new" in FLAGS:
+                continue  # never answers
             if "auth" in FLAGS:
                 fail(id_, -32000, "Authentication required")
             else:

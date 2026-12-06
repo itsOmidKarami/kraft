@@ -184,11 +184,18 @@ def test_a_line_past_the_limit_is_skipped_logged_and_the_turn_still_ends(tmp_pat
     assert _events(recs, "stop")[0]["stop_reason"] == "end_turn"
 
 
-def test_an_agent_that_never_answers_initialize_fails_with_a_reason_not_a_hang(tmp_path):
-    done, recs = run_client(tmp_path, "mute", handshake_timeout_s=1.0, timeout=20)
+@pytest.mark.parametrize(
+    ("flag", "method"),
+    [("mute", "initialize"), ("mute_new", "session/new")],
+    ids=["initialize", "session-new"],
+)
+def test_an_agent_that_never_answers_the_handshake_fails_with_a_reason_not_a_hang(
+    tmp_path, flag, method
+):
+    done, recs = run_client(tmp_path, flag, handshake_timeout_s=1.0, timeout=20)
     assert done.returncode == 1
-    assert "did not answer initialize within 1s" in _events(recs, "error")[0]["message"]
-    assert "initialize" in json.loads((tmp_path / "result.json").read_text())["error"]
+    assert f"did not answer {method} within 1s" in _events(recs, "error")[0]["message"]
+    assert method in json.loads((tmp_path / "result.json").read_text())["error"]
     assert "session/prompt" not in [m.get("method") for m in recorded(tmp_path)]
 
 

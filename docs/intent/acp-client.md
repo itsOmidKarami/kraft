@@ -19,7 +19,7 @@ origin: src/kraft/acp/client.py
 
 ## REQ acp-client-bounds-the-handshake
 IF the agent does not answer `initialize`, `session/new`, `session/resume`, `session/load` or `session/set_config_option` within the launch's handshake timeout, THEN the client SHALL fail the launch naming the request, and SHALL drop a late answer to any request it has stopped waiting for.
-enforced-by: tests/acp/test_client.py::test_an_agent_that_never_answers_initialize_fails_with_a_reason_not_a_hang, tests/acp/test_client.py::test_a_late_answer_after_the_cancel_wait_is_dropped_not_a_reader_failure
+enforced-by: tests/acp/test_client.py::test_an_agent_that_never_answers_the_handshake_fails_with_a_reason_not_a_hang[initialize], tests/acp/test_client.py::test_an_agent_that_never_answers_the_handshake_fails_with_a_reason_not_a_hang[session-new], tests/acp/test_client.py::test_a_late_answer_after_the_cancel_wait_is_dropped_not_a_reader_failure
 origin: src/kraft/acp/client.py
 
 ## REQ acp-client-logs-and-survives-what-an-agent-should-not-send
@@ -84,7 +84,7 @@ origin: src/kraft/acp/client.py
 
 ## REQ acp-asks-are-decided-by-the-gate-on-kraft-tool-names
 WHEN the agent asks permission and the launch holds a tool policy, the client SHALL name the tool from the call's `name`, else its `kind`, through the entry's `tool_names`, adding the names its `kind` maps to when the entry does not map its `name`, and ask the permission gate as this session.
-enforced-by: tests/acp/test_tools.py::test_a_tool_call_is_named_by_its_name_else_its_kind[named], tests/acp/test_tools.py::test_a_tool_call_is_named_by_its_name_else_its_kind[kind-only], tests/acp/test_client_policy.py::test_an_ask_is_decided_by_the_gate_on_krafts_tool_names[named-and-allowed], tests/acp/test_client_policy.py::test_an_ask_is_decided_by_the_gate_on_krafts_tool_names[named-and-denied], tests/acp/test_client_policy.py::test_an_ask_is_decided_by_the_gate_on_krafts_tool_names[keyed-on-kind], tests/acp/test_client_policy.py::test_the_backstop_ends_a_session_whose_agent_ran_what_the_policy_does_not_allow[an-unmapped-name-is-held-by-its-kinds-names]
+enforced-by: tests/acp/test_tools.py::test_a_tool_call_is_named_by_its_name_else_its_kind[named], tests/acp/test_tools.py::test_a_tool_call_is_named_by_its_name_else_its_kind[kind-only], tests/acp/test_client_policy.py::test_an_ask_is_decided_by_the_gate_on_krafts_tool_names[named-and-allowed], tests/acp/test_client_policy.py::test_an_ask_is_decided_by_the_gate_on_krafts_tool_names[named-and-denied], tests/acp/test_client_policy.py::test_an_ask_is_decided_by_the_gate_on_krafts_tool_names[keyed-on-kind], tests/acp/test_client_policy.py::test_an_ask_is_decided_by_the_gate_on_krafts_tool_names[no-opinion-is-an-allow], tests/acp/test_client_policy.py::test_the_backstop_ends_a_session_whose_agent_ran_what_the_policy_does_not_allow[an-unmapped-name-is-held-by-its-kinds-names]
 origin: src/kraft/acp/tools.py
 
 ## REQ acp-asks-are-answered-allow-once-or-reject-once
@@ -114,7 +114,7 @@ origin: src/kraft/acp/client.py
 
 ## REQ acp-refused-asking-mode-is-a-config-error
 IF the agent refuses the entry's `asks_everything` mode or config option, THEN the launch SHALL end as `config_error` naming it.
-enforced-by: tests/acp/test_client_policy.py::test_an_agent_that_refuses_the_asking_mode_ends_the_launch_as_config_error
+enforced-by: tests/acp/test_client_policy.py::test_an_agent_that_refuses_the_asking_mode_ends_the_launch_as_config_error[config-option-refused], tests/acp/test_client_policy.py::test_an_agent_that_refuses_the_asking_mode_ends_the_launch_as_config_error[set-mode-refused]
 origin: src/kraft/acp/client.py
 
 ## REQ acp-withdrawn-ask-is-answered-cancelled
