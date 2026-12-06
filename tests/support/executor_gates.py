@@ -6,6 +6,13 @@ from kraft import policy as _policy
 from kraft.executor import gates as gates_module
 
 
+def _no_review(monkeypatch, why):
+    def _boom(*a, **kw):
+        raise AssertionError(why)
+
+    monkeypatch.setattr(gates_module.gate_review, "review", _boom)
+
+
 def _exec(node_id, task_id="run"):
     return {
         "id": node_id,

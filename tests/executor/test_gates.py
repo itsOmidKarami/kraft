@@ -12,6 +12,7 @@ from support.executor_gates import (
     _agent_task,
     _cap,
     _exec,
+    _no_review,
     _requested,
     _resolved,
     _review,
@@ -58,13 +59,6 @@ def _fake_state(it):
 
 def _evt(t, **payload):
     return {"type": t, "payload": payload, "created_at": "2026-09-12T00:00:00+00:00"}
-
-
-def _no_review(monkeypatch, why):
-    def _boom(*a, **kw):
-        raise AssertionError(why)
-
-    monkeypatch.setattr(gates_module.gate_review, "review", _boom)
 
 
 def _launch_review(it, node=None, launch=NO_SETUP):

@@ -47,6 +47,17 @@ BUNDLED = Path(__file__).parent / "harnesses"
 #: Protocol agent, run through Kraft's client (`kraft.acp`).
 KINDS = ("cli", "acp")
 
+#: The keys a `kind: acp` entry refuses when set: ACP tells Kraft these at `initialize`.
+CLI_ONLY = (
+    "capabilities",
+    "command_resume",
+    "permission_hook",
+    "permission_rules",
+    "container_permission_mode",
+    "unhooked_tools",
+    "config_dir",
+)
+
 #: Every capability Kraft knows how to ask for. A harness answers these; it
 #: does not invent new names.
 KNOWN = (
@@ -409,24 +420,14 @@ class Harness:
         says what it can do at `initialize`."""
         if not parsed.command:
             raise HarnessError(f"{where}: 'command' must be a non-empty string or list")
-        cli_only = {
-            "capabilities": parsed.capabilities,
-            "command_resume": parsed.command_resume,
-            "permission_hook": parsed.permission_hook,
-            "permission_rules": parsed.permission_rules,
-            "container_permission_mode": parsed.container_permission_mode,
-            "unhooked_tools": parsed.unhooked_tools,
-            "config_dir": parsed.config_dir,
-            # Takeover would resume the session outside Kraft's client and its gate.
-            "interactive": parsed.interactive,
-        }
-        for key, value in cli_only.items():
-            if value:
+        for key in CLI_ONLY:
+            if getattr(parsed, key):
                 raise HarnessError(
                     f"{where}: {key!r} is not available on kind 'acp': an ACP agent tells "
                     "Kraft what it can do at initialize; an entry declares only command, "
                     "reports, asks_everything, tool_names, always_deny, settles_itself, "
-                    "options, launch_env, network, proxy_aware, credentials and min_version"
+                    "options, interactive, launch_env, network, proxy_aware, credentials and "
+                    "min_version"
                 )
         given = {k: v for k in AcpOnlyInput.model_fields if (v := getattr(parsed, k)) is not None}
         try:
@@ -458,6 +459,9 @@ class Harness:
             credentials=tuple(parsed.credentials),
             min_version=parsed.min_version,
             acp=entry,
+            # Takeover runs the agent's own CLI on the ACP session id, outside Kraft's
+            # client and its gate: the person is the policy, as on a cli takeover.
+            interactive=_interactive(parsed.interactive, where),
         )
 
     def managed_credentials(
@@ -558,7 +562,12 @@ class HarnessSet:
 
 
 #: A command prefix, written as a string or a list of strings.
-Prefix = Annotated[list[StrictStr], BeforeValidator(lambda v: [v] if isinstance(v, str) else v)]
+Prefix = Annotated[
+    list[StrictStr],
+    BeforeValidator(
+        lambda v: [v] if isinstance(v, str) else v, json_schema_input_type=str | list[str]
+    ),
+]
 
 
 class CapabilityInput(BaseModel):
@@ -915,6 +924,11 @@ def build_argv(
     return argv
 
 
+def no_takeover(h: Harness) -> str:
+    """Why takeover refuses a harness with no `interactive:` block."""
+    return f"takeover isn't supported for {h.id} yet: its harness file declares no `interactive:`"
+
+
 def build_interactive_argv(h: Harness, *, session_id: str, resume: str | None) -> list[str]:
     """The command line a person's own terminal runs for `kraft item takeover`.
 
@@ -925,7 +939,7 @@ def build_interactive_argv(h: Harness, *, session_id: str, resume: str | None) -
     """
     i = h.interactive
     if i is None:
-        raise HarnessError(f"takeover isn't supported for {h.id} yet")
+        raise HarnessError(no_takeover(h))
     if resume is not None and i.resume is None:
         raise HarnessError(f"{h.id} can't resume a session interactively")
     via_prefix = resume is not None and i.resume is not None and i.resume.via == "command_resume"
