@@ -19,9 +19,10 @@ origin: src/kraft/takeover.py §prepare
 
 IF a person already has the session open, a worker session or the item's walk
 is still stopping, the start queue has claimed the item, an escalation
-turn is running, or another in-place item is working in the same checkout,
+turn is running, or another in-place item is working in the same checkout
+or is taken over,
 THEN the system SHALL refuse the takeover and take no lock.
-enforced-by: tests/test_takeover.py::test_prepare_refuses[already-live], tests/test_takeover.py::test_prepare_refuses[live-worker], tests/test_takeover.py::test_prepare_refuses[walk-running], tests/test_takeover.py::test_prepare_refuses[start-queue], tests/test_takeover.py::test_prepare_refuses[escalation], tests/test_takeover.py::test_prepare_refuses_a_checkout_another_item_uses
+enforced-by: tests/test_takeover.py::test_prepare_refuses[already-live], tests/test_takeover.py::test_prepare_refuses[live-worker], tests/test_takeover.py::test_prepare_refuses[walk-running], tests/test_takeover.py::test_prepare_refuses[start-queue], tests/test_takeover.py::test_prepare_refuses[escalation], tests/test_takeover.py::test_prepare_refuses_a_checkout_another_item_uses[its-agent-works], tests/test_takeover.py::test_prepare_refuses_a_checkout_another_item_uses[a-person-took-it-over]
 origin: src/kraft/takeover.py §prepare
 
 ## REQ takeover-lock-goes-to-one-of-two-concurrent-callers

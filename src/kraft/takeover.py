@@ -239,6 +239,13 @@ async def prepare(
         if (holder := store.checkout_holder(conn, wid)) is not None:
             title = store.checkout_reason(conn, holder)["held_by_title"]
             raise TakeoverRefused(f"the checkout is in use by {title}; try again when it stops")
+        if store.is_in_place(row):
+            for other in store.folder_takeovers(conn, row["repo"], wid):
+                if lock_live(other):
+                    raise TakeoverRefused(
+                        f"the checkout is in use by {other['title']}, which a person has "
+                        "taken over; try again when they're done"
+                    )
         store.take_takeover_lock(
             conn,
             wid,

@@ -272,14 +272,27 @@ async def test_prepare_refuses(item_on, monkeypatch, setup, kwargs, chain, statu
     assert not it.events("takeover_started")
 
 
-async def test_prepare_refuses_a_checkout_another_item_uses(item_on):
+@pytest.mark.parametrize(
+    ("status", "setup", "message"),
+    [
+        ("active", None, "the checkout is in use by the parser; try"),
+        # Neither a status nor a session row says a person holds it: the lock does.
+        ("paused", _taken, "the checkout is in use by the parser, which a person has taken over"),
+    ],
+    ids=["its-agent-works", "a-person-took-it-over"],
+)
+async def test_prepare_refuses_a_checkout_another_item_uses(item_on, status, setup, message):
     """Two in-place items share one checkout: a person's session and the other
-    item's agent would edit the same folder at once."""
-    await item_on(CHAIN, "work", wid="a", target=IN_PLACE, status="active", title="the parser")
+    item's agent, or another person's session, would edit one folder at once."""
+    other = await item_on(
+        CHAIN, "work", wid="a", target=IN_PLACE, status=status, title="the parser"
+    )
+    if setup is not None:
+        await setup(other, None)
     it = await item_on(CHAIN, "work", wid="b", target=IN_PLACE, status="paused")
     await it.session("s0", TASK, "paused")
 
-    with pytest.raises(takeover.TakeoverRefused, match="the checkout is in use by the parser"):
+    with pytest.raises(takeover.TakeoverRefused, match=message):
         await _prepare(it)
 
     assert _lock(it) is None
