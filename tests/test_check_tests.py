@@ -639,7 +639,6 @@ class TestNoImportFromATestModule:
             pytest.param(
                 "from executor import test_walk\n", "tests/test_a.py", True, id="from-package"
             ),
-            pytest.param("from .walk_test import w\n", "tests/x/test_a.py", True, id="suffix-test"),
             pytest.param("import test_waits\n", "tests/test_a.py", True, id="plain-import"),
             pytest.param(
                 "def test_x():\n    from .test_skip import _at\n",
@@ -652,6 +651,12 @@ class TestNoImportFromATestModule:
             ),
             pytest.param(
                 "from support.walk import _walk\n", "tests/x/test_a.py", False, id="support"
+            ),
+            pytest.param(
+                "from kraft.api.routes.settings import notify_test\n",
+                "tests/a/test_s.py",
+                False,
+                id="source-name-ending-test",
             ),
             pytest.param(
                 "from .nodes import FAIL\n", "tests/x/test_a.py", False, id="helper-module"

@@ -975,7 +975,7 @@ def check_duplicate_helper_ceiling_is_current(counts: dict[str, int]) -> list[st
 
 def _is_test_module(dotted: str) -> bool:
     last = dotted.rpartition(".")[2]
-    return last.startswith("test_") or last.endswith("_test") or last == "conftest"
+    return last.startswith("test_") or last == "conftest"
 
 
 def check_no_import_from_a_test_module(tree: ast.Module, relpath: str) -> list[str]:
@@ -992,12 +992,11 @@ def check_no_import_from_a_test_module(tree: ast.Module, relpath: str) -> list[s
             named = [a.name for a in node.names]
         else:
             continue
-        out += [
-            f"{relpath}:{node.lineno}: imports from test module `{name}`; "
-            "move what it shares to tests/support/"
-            for name in named
-            if _is_test_module(name)
-        ]
+        hit = next((name for name in named if _is_test_module(name)), None)
+        if hit:
+            out.append(
+                f"{relpath}:{node.lineno}: imports test-named `{hit}`; share through tests/support/"
+            )
     return out
 
 
