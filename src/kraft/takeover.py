@@ -19,11 +19,14 @@ import sqlite3
 import subprocess
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
-from kraft import escalate, events, proc_identity, store
+from kraft import escalate, events, item_paths, proc_identity, store
 from kraft import harness as _harness
+from kraft import usage as _usage
+from kraft.adapters import agent as _agent
+from kraft.adapters import hook_install as _hook_install
 from kraft.executor import dispatch
 from kraft.remote import placement
 from kraft.takeover_lookup import LOOKUPS, LookupRequest
@@ -51,8 +54,10 @@ class Prepared:
     in_place: bool
     #: The agent's name as the CLI says it.
     agent: str
-    #: Extra environment for the person's agent (none yet).
+    #: Extra environment for the person's agent (Cursor's private config folder).
     env: dict[str, str]
+    #: Things a person should know before the agent starts.
+    warnings: list[str]
 
 
 @dataclass(frozen=True)
@@ -68,9 +73,9 @@ class Released:
     session_id: str | None
 
 
-#: What a person reads for each agent; an unlisted harness shows its id. Parts 2-4 add
+#: What a person reads for each agent; an unlisted harness shows its id. Parts 3-4 add
 #: their own names here.
-_AGENT_NAMES = {"claude": "Claude Code"}
+_AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex", "cursor": "Cursor"}
 
 
 def agent_name(h: _harness.Harness) -> str:
@@ -176,6 +181,27 @@ def _tip_of(cwd: Path, branch: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+#: What of Cursor's config folder a takeover shares with the workers: the chats, so
+#: `agent --resume X` finds the worker's chat. Never the folder root or `cli-config.json`.
+#: Task 6's test 1 decides whether this is enough; see the plan's decisions.
+_SHARED_ENTRIES = ("chats",)
+
+
+def _private_config(run_dirs, h: _harness.Harness, wid: str, token: str) -> dict[str, str]:
+    """The env that points the person's CLI at a config folder of this takeover's own:
+    Kraft's config files written there, and a link to each shared entry. The caller holds
+    the item's takeover lock, so any folder already under `takeover-config/` is a stale
+    one (a crashed takeover's) and goes first. Raises OSError."""
+    item_paths.remove_tree(item_paths.takeover_configs(run_dirs, wid))
+    dest = item_paths.takeover_config(run_dirs, wid, token)
+    env = _agent._config_dir(run_dirs, h, f"takeover-{wid}", dest=dest)
+    shared = run_dirs.base / "harness-config" / h.id
+    for entry in _SHARED_ENTRIES:
+        (shared / entry).mkdir(parents=True, exist_ok=True)
+        (dest / entry).symlink_to(shared / entry, target_is_directory=True)
+    return env
+
+
 async def prepare(
     db,
     run_dirs,
@@ -253,6 +279,12 @@ async def prepare(
     branch = store.branch_for(row)
     tip = await asyncio.to_thread(_tip_of, cwd, branch)
     minted = str(uuid.uuid4())
+    warnings = (
+        [w]
+        if h.permission_hook == "cursor"
+        and (w := await asyncio.to_thread(_hook_install.broken_cursor_hook, cwd))
+        else []
+    )
     argv = _harness.build_interactive_argv(
         h, session_id=minted, resume=resumed[1] if resumed else None
     )
@@ -307,6 +339,31 @@ async def prepare(
         )
 
     await db.write(take)
+    env: dict[str, str] = {}
+    if h.interactive.private_config:
+        try:
+            env = await asyncio.to_thread(_private_config, run_dirs, h, wid, minted)
+        except OSError as exc:
+            await asyncio.to_thread(
+                item_paths.remove_tree, item_paths.takeover_config(run_dirs, wid, minted)
+            )
+
+            def abandon(conn: sqlite3.Connection) -> None:
+                held = store.takeover_lock(conn, wid)
+                if held is None or held["takeover_session_id"] != minted:
+                    return  # not ours any more: nothing to end
+                store.clear_takeover_lock(conn, wid)
+                events.append(
+                    conn,
+                    wid,
+                    WorkItemEvent.TAKEOVER_ENDED,
+                    {"recorded": False, "warnings": [], "in_place": in_place, "session_id": None},
+                )
+
+            await db.write(abandon)  # the lock cleared and TAKEOVER_STARTED matched, in one commit
+            raise TakeoverRefused(
+                f"could not make the takeover's private config folder: {exc}"
+            ) from exc
     return Prepared(
         argv=argv,
         cwd=str(cwd),
@@ -314,7 +371,8 @@ async def prepare(
         resumed_from=resumed_from,
         in_place=in_place,
         agent=agent_name(h),
-        env={},
+        env=env,
+        warnings=warnings,
     )
 
 
@@ -365,9 +423,34 @@ def _warnings(cwd: Path, lock) -> list[str]:
 _AGENT_RUNNING = "the agent is still running (pid {pid}): quit it, or kill it, then release again"
 
 
-def _session_used(h: _harness.Harness | None, lock, legacy: bool) -> str | None:
+def _source_provider_id(h: _harness.Harness | None, source) -> str | None:
+    """The provider id of the session `prepare` forked (X in `codex fork X`), derived as
+    `dispatch._resumable_session` derives it: the id a previous takeover left on the row
+    (`cli_session_id`, the second takeover of one session), else the id its log names.
+    Reads one file; `source` is the `worker_sessions` row `takeover_resumed_from` names."""
+    if source is None:
+        return None
+    if source["cli_session_id"]:
+        return source["cli_session_id"]
+    reader = _agent.log_reader(h) if h else None
+    if reader is None or not source["log_path"]:
+        return None
+    return _usage.READERS[reader].session_id(Path(source["log_path"]))
+
+
+def _session_used(
+    h: _harness.Harness | None,
+    lock,
+    legacy: bool,
+    *,
+    source,
+    cwd: Path,
+    notes: list[str],
+) -> str | None:
     """The provider id of the session the person used, or None when it can't be
-    told. Reads files only: this runs on the start queue's tick."""
+    told. Reads files only: this runs on the start queue's tick. `source` is the
+    worker row that was forked (None when nothing was), `cwd` the item's folder, and
+    `notes` collects why a lookup recorded nothing."""
     if not legacy and lock["takeover_in_place"]:
         return lock["takeover_provider_id"]  # the worker's own, known since prepare
     interactive = h.interactive if h else None
@@ -375,7 +458,19 @@ def _session_used(h: _harness.Harness | None, lock, legacy: bool) -> str | None:
     if lookup is None:
         return None
     provider = lock["takeover_session_id"] if legacy else lock["takeover_provider_id"]
-    return lookup(LookupRequest(pattern=interactive.session_file, provider_id=provider))
+    started = lock["takeover_started_at"]
+    return lookup(
+        LookupRequest(
+            pattern=interactive.session_file,
+            provider_id=provider,
+            source_id=_source_provider_id(h, source),
+            cwd=str(cwd),
+            since=datetime.fromisoformat(started).astimezone(UTC) if started else None,
+            until=datetime.now(UTC),
+            agent_started=lock["takeover_agent_pid"] is not None,
+            notes=notes,
+        )
+    )
 
 
 async def release(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSet) -> Released:
@@ -401,7 +496,8 @@ async def release(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSe
     forked = lock["takeover_resumed_from"]
     legacy = lock["takeover_in_place"] is None  # taken before the upgrade: v1's path
     in_place = bool(lock["takeover_in_place"])
-    warnings = await asyncio.to_thread(_warnings, cwd_of(db, run_dirs, row), lock)
+    cwd = cwd_of(db, run_dirs, row)
+    warnings = await asyncio.to_thread(_warnings, cwd, lock)
     # An in-place lock taken since the upgrade with no agent pid: the agent never
     # started, or its pid was lost, and the session it would continue is the worker's
     # own, so there is nothing to tell. A fork needs no pid: a spawn that failed has no
@@ -411,12 +507,17 @@ async def release(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSe
     if forked is not None and ran:
         source = db.read(
             lambda c: c.execute(
-                "SELECT harness FROM worker_sessions WHERE work_item_id = ? AND id = ?",
+                "SELECT harness, cli_session_id, log_path FROM worker_sessions "
+                "WHERE work_item_id = ? AND id = ?",
                 (work_item_id, forked),
             ).fetchone()
         )
         h = harnesses.valid.get((source["harness"] if source else None) or _DEFAULT_HARNESS)
-        session_id = await asyncio.to_thread(_session_used, h, lock, legacy)
+        notes: list[str] = []
+        session_id = await asyncio.to_thread(
+            _session_used, h, lock, legacy, source=source, cwd=cwd, notes=notes
+        )
+        warnings.extend(notes)
 
     def end(conn: sqlite3.Connection) -> bool:
         held = store.takeover_lock(conn, work_item_id)
@@ -441,6 +542,11 @@ async def release(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSe
         return True
 
     await db.write(end)
+    # Whether or not `end` ended a lock: a token is unique to one takeover, so this can't
+    # touch another's folder.
+    await asyncio.to_thread(
+        item_paths.remove_tree, item_paths.takeover_config(run_dirs, work_item_id, token)
+    )
     return Released(
         status=row["status"],
         recorded=session_id is not None,
