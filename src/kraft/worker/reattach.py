@@ -6,7 +6,7 @@ import logging
 import os
 import signal
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -60,6 +60,10 @@ from kraft.worker.env import worker_env
 from kraft.worker.inject import InjectRule
 
 logger = logging.getLogger(__name__)
+
+#: Runs a coroutine as its work item's own task (`api.deps.spawn`), where a
+#: door sees it and stops it.
+Spawn = Callable[[str, Coroutine], None]
 
 #: Only a session started this recently gets the grace retry below --
 #: Kraft-s7c04.51. The live incident this fixes was 13.6s old
@@ -299,6 +303,8 @@ async def _resume_adopted_escalation(
     launch_factory: Callable[[str], LaunchContext] | None,
     bd_cwd: str | None,
     on_approve: OnApprove | None,
+    #: False for a turn a person stopped: its merge-node hold stands, its self-retry does not.
+    retry: bool = True,
 ) -> None:
     """`_adopt` just recorded this escalation session's exit, but a deferred
     self-retry request it may have left on the timeline
@@ -343,6 +349,12 @@ async def _resume_adopted_escalation(
     )
     if sent is None:
         return  # not an escalation turn this item's timeline knows about
+    if not retry:
+        from kraft.executor import walk  # local: walk imports gates, as gates imports it
+
+        turn = db.read(lambda c: events.read_after(c, sent["seq"] - 1, work_item_id))
+        await walk.hold_after_escalation(db, run_dirs, work_item_id, turn)
+        return
     row = db.read(
         lambda c: c.execute("SELECT repo FROM work_items WHERE id = ?", (work_item_id,)).fetchone()
     )
@@ -579,6 +591,8 @@ async def _adopt(
     #: Called once its process is gone, before anything is resolved from what it left: the
     #: moment its local slot is free again.
     on_gone: Callable[[], None] = lambda: None,
+    #: Where an escalation's self-retry runs; None awaits it here.
+    spawn: Spawn | None = None,
 ) -> None:
     row = db.read(
         lambda c: c.execute(
@@ -685,7 +699,12 @@ async def _adopt(
     if row["hook_point"] == ESCALATION_HOOK and run_dirs is not None:
         # Checked before the retry it may have asked for is consumed.
         await _sweep_after(db, run_dirs, row, launch_factory)
-        await _resume_adopted_escalation(
+        # Stopped by a person (a door's stop, or Stop agent): the turn hands on no retry, as a
+        # live one the door cancels does not, and the door waiting on this task goes first.
+        stopped = SessionStatus.PAUSED == db.read(
+            lambda c: store.session_status(c, session_id, work_item_id=work_item_id)
+        )
+        resume = _resume_adopted_escalation(
             db,
             run_dirs,
             work_item_id=row["work_item_id"],
@@ -694,7 +713,14 @@ async def _adopt(
             launch_factory=launch_factory,
             bd_cwd=bd_cwd,
             on_approve=on_approve,
+            retry=not stopped,
         )
+        if spawn is None or stopped:
+            await resume
+        else:
+            # The walk its self-retry starts is the item's own, not this session's task: a
+            # pause, retry or abandon stops it, and no second walk starts beside it.
+            spawn(row["work_item_id"], resume)
 
 
 #: How long a capped adopted session's group gets after SIGTERM before
@@ -768,6 +794,7 @@ async def _guarded_adopt(
     #: The test scope's `concurrency_group` the session held: held again, so the next scope
     #: of that group waits for it.
     concurrency_group: str | None = None,
+    spawn: Spawn | None = None,
 ) -> None:
     """`_adopt`, but a crash marks the work item needs_human instead of
     vanishing. `reattach` hands its tasks to the caller directly rather than
@@ -796,6 +823,7 @@ async def _guarded_adopt(
             bd_cwd=bd_cwd,
             on_approve=on_approve,
             on_gone=(lambda: link.release(key)) if link is not None else (lambda: None),
+            spawn=spawn,
         )
         adopted = True
     except asyncio.CancelledError:
@@ -994,6 +1022,9 @@ async def reattach(
     launch_factory: Callable[[str], LaunchContext] | None = None,
     bd_cwd: str | None = None,
     on_approve: OnApprove | None = None,
+    #: Runs an adopted escalation's self-retry as its item's own task (`_adopt`); None runs
+    #: it in the session's adopted task.
+    spawn: Spawn | None = None,
     #: Overridable so a test exercising the retry *logic* doesn't also pay
     #: the real delay -- every dead-pid test seeds its session moments
     #: before calling this, so it is always "young" by construction and
@@ -1135,6 +1166,7 @@ async def reattach(
                     concurrency_group=None
                     if r["runner"]
                     else _concurrency_group(db, r, launch_factory),
+                    spawn=spawn,
                 )
             )
             summary.adopted.append(ids.session_ref(r["work_item_id"], sid))
@@ -1214,18 +1246,20 @@ async def reattach(
 
     for pending in pending_escalation_resumes:
         sid = pending["session_id"]
-        adopted_tasks[ids.qualified(pending["work_item_id"], sid)] = asyncio.create_task(
-            _guarded_resume_adopted_escalation(
-                db,
-                run_dirs,
-                work_item_id=pending["work_item_id"],
-                node_id=pending["node_id"],
-                session_id=sid,
-                policy=policy,
-                launch_factory=launch_factory,
-                bd_cwd=bd_cwd,
-                on_approve=on_approve,
-            )
+        resume = _guarded_resume_adopted_escalation(
+            db,
+            run_dirs,
+            work_item_id=pending["work_item_id"],
+            node_id=pending["node_id"],
+            session_id=sid,
+            policy=policy,
+            launch_factory=launch_factory,
+            bd_cwd=bd_cwd,
+            on_approve=on_approve,
         )
+        if spawn is None:
+            adopted_tasks[ids.qualified(pending["work_item_id"], sid)] = asyncio.create_task(resume)
+        else:
+            spawn(pending["work_item_id"], resume)
 
     return summary, adopted_tasks

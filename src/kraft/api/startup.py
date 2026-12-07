@@ -243,6 +243,18 @@ async def lifespan(app: FastAPI):
         app.state.local_link_task = None
 
 
+def _spawn_escalation_retry(app: FastAPI, database: Database, wid: str, coro) -> None:
+    """An adopted escalation's self-retry, as the item's own task (the slot a
+    live escalation's runs in), once the session has exited. Refused when a
+    door's walk already holds the slot (the item has moved on, and the retry
+    would be dropped anyway) or an update waits for a free board: the item
+    stays as it stopped, for a person."""
+    try:
+        deps.spawn(app, wid, deps.guard(database, wid, coro))
+    except (deps.AlreadyRunning, when_free.Claimed):
+        logger.warning("did not run %s's escalation retry: its walk could not start", wid)
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     # Before anything can run git: every git Kraft (or a worker it spawns)
@@ -419,6 +431,7 @@ async def _lifespan(app: FastAPI):
         launch_factory=lambda repo: deps.launch(app.state, repo),
         bd_cwd=deps.bd_cwd(),
         on_approve=deps._on_approve(app.state),
+        spawn=partial(_spawn_escalation_retry, app, database),
     )
     # After reattach: a session it adopted is live, and keeps its copy.
     try:
