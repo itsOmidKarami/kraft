@@ -187,7 +187,7 @@ you approved asks again, and so does the gate you retried. Your steer is for
 that gate and the work after it, so the node before it doesn't get it; Kraft
 reports it undelivered when the gate asks again.
 
-A gate before that node keeps its approval over what the agent changed, which is why the final review's document opens with a section from Kraft that names the node and the files both the base and your branch changed: look at those first.
+A gate before that node keeps its approval over what the agent changed, which is why the final review's document opens with a section from Kraft that names the node and the files both the base and your branch changed: look at those first. If Kraft can't write that section, for example because the review has no document or its document is in the worktree, the item's concerns name the node instead.
 
 The same goes for a retry through `retry_work_item` or `kraft item retry`. A node's own `on_conflict` still wins. These still stop for you:
 
