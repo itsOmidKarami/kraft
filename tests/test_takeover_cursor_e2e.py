@@ -22,6 +22,7 @@ import fcntl
 import json
 import os
 import pty
+import pwd
 import re
 import select
 import shlex
@@ -42,8 +43,9 @@ from kraft.adapters import agent, hook_install
 from kraft.paths import RunDirs
 
 #: `agent` and `cursor-agent` are one executable. The real-binary guard names it by its resolved
-#: path, so a test that runs `agent` must be let through under both names.
-pytestmark = pytest.mark.e2e("agent", "cursor-agent")
+#: path, so a test that runs `agent` must be let through under both names. Cursor also asks
+#: `gh` about the repo's pull requests on its own, so the real `gh` is let through too.
+pytestmark = [pytest.mark.e2e("agent", "cursor-agent", "gh"), pytest.mark.timeout(600)]
 
 #: Two halves, so the history Cursor shows on resume never holds the word the answer does.
 REMEMBER = "Remember the word made by joining PINE and APPLE, in capitals, no space. Reply OK."
@@ -52,12 +54,18 @@ ANSWER = "PINEAPPLE"
 _ANSI = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[=>()]\w?")
 
 
+#: The suite runs on an empty temp `HOME`, where `agent` has no login. The person's own home
+#: is what their shell has, so every `agent` here runs on it.
+_REAL_HOME = pwd.getpwuid(os.getuid()).pw_dir
+
+
 @cache
 def _signed_in() -> bool:
     with tempfile.TemporaryDirectory() as cwd:
         done = subprocess.run(
             ["agent", "-p", "--trust", "--", "Reply OK"],
             cwd=cwd,
+            env={**os.environ, "HOME": _REAL_HOME},
             capture_output=True,
             text=True,
             timeout=120,
@@ -87,7 +95,7 @@ def world(tmp_path):
 def _env(extra: dict[str, str]) -> dict[str, str]:
     """What a person's shell has: no worker variables."""
     kept = {k: v for k, v in os.environ.items() if not k.startswith("KRAFT_")}
-    return {**kept, **extra}
+    return {**kept, "HOME": _REAL_HOME, **extra}
 
 
 def _headless(env, cwd, *args, timeout=180):
@@ -146,7 +154,9 @@ def _drive(argv, cwd, env, prompt, *, answer, limit=120.0) -> str:
             os.write(fd, b"a")  # the workspace-trust prompt's "trust" key
             settle()
         mark = len(out)
-        os.write(fd, prompt.encode() + b"\r")
+        os.write(fd, prompt.encode())
+        pump(1.5)  # typed on its own, or the CLI takes the Enter as part of a paste
+        os.write(fd, b"\r")
         pump(limit, lambda text: answer in _ANSI.sub("", out[mark:].decode(errors="replace")))
         return _ANSI.sub("", out[mark:].decode(errors="replace"))
     finally:
@@ -155,14 +165,19 @@ def _drive(argv, cwd, env, prompt, *, answer, limit=120.0) -> str:
                 os.write(fd, byte)
             except OSError:
                 break
-            time.sleep(0.5)
+            pump(0.5)
+        # Keep reading while it exits: on macOS a process closing its terminal waits for the
+        # output to drain, so one nobody reads never finishes dying, even after SIGKILL.
         for _ in range(20):
             if os.waitpid(pid, os.WNOHANG)[0]:
                 break
-            time.sleep(0.25)
+            pump(0.25)
+            time.sleep(0.05)
         else:
             os.kill(pid, signal.SIGKILL)
-            os.waitpid(pid, 0)
+            while not os.waitpid(pid, os.WNOHANG)[0]:
+                pump(0.25)
+                time.sleep(0.05)
         os.close(fd)
 
 
