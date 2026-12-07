@@ -411,6 +411,11 @@ def _rebased_then_detached(member):
     git(member, "checkout", "-q", "--detach", "HEAD")
 
 
+def _rebased_with_the_root_detached(member):
+    _rebased(member)
+    git(member.parents[1], "checkout", "-q", "--detach", "HEAD")
+
+
 #: What the conflict handler does in the member, and the status it reports.
 _IN_THE_MEMBER = {
     "resolves": (_rebased, "done"),
@@ -418,6 +423,7 @@ _IN_THE_MEMBER = {
     "leaves-it-paused": (_paused_on_its_conflict, "done"),
     "leaves-it-off-its-branch": (_rebased_then_detached, "done"),
     "does-not-rebase": (lambda _m: None, "done"),
+    "leaves-the-root-off-its-branch": (_rebased_with_the_root_detached, "done"),
 }
 
 #: The span a declared `restart_from: verify` reruns after the member's
@@ -464,6 +470,7 @@ async def _workspace_at(database, run_dirs, tmp_path, fields):
         ("resume", _with_handler(), "leaves-it-paused", "needs_human", _STOPPED),
         ("resume", _with_handler(), "leaves-it-off-its-branch", "needs_human", _STOPPED),
         ("resume", _with_handler(), "does-not-rebase", "needs_human", _STOPPED),
+        ("resume", _with_handler(), "leaves-the-root-off-its-branch", "needs_human", _STOPPED),
     ],
     ids=[
         "a-declared-handler",
@@ -474,6 +481,7 @@ async def _workspace_at(database, run_dirs, tmp_path, fields):
         "a-rebase-left-under-way",
         "the-member-left-off-its-branch",
         "the-member-not-rebased",
+        "the-root-left-off-its-branch",
     ],
 )
 async def test_a_workspace_members_conflict_goes_to_the_nodes_handler(

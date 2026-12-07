@@ -1364,8 +1364,11 @@ async def _resolve_member_conflict(
         )
     root_base = await _builtins.base_branch(db, work_item_id, Path(row["repo"]))
     try:
+        # A commit in the root after an agent ran there: the guard every
+        # other host write after a sandboxed session passes (the straggler sweep's).
+        stops.refuse_planted_repos(row, launch, Path(worktree))
         _builtins.repoint_member(Path(worktree), sub, rel, branch, base, root_base)
-    except _git.UnsafeWorktree as exc:
+    except (_git.UnsafeWorktree, RuntimeError) as exc:
         return await stop(
             f"{stopped}; the conflict handler rebased {rel}, but Kraft could not repoint "
             f"the root at it: {exc} {advice(base)}"

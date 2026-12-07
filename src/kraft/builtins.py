@@ -47,7 +47,8 @@ class RebaseConflict(RuntimeError):
     `paths` are the files git left unmerged, read before the abort; `member`
     is the workspace member's mount path when the conflict was a member's
     (`_rebase_members`), None for the root's own, and `base` that member's
-    own base branch, which the stop names (Kraft-uf9ul)."""
+    own base branch, which the walk's conflict handler is briefed on and a
+    stop names (Kraft-uf9ul)."""
 
     def __init__(
         self,
@@ -2358,9 +2359,9 @@ async def _rebase_members(
                     force=force,
                 )
             except RebaseConflict as exc:
-                # Named, so the walk does not brief the root's conflict handler
-                # on a member's conflict (Kraft-4s56z), and with the member's
-                # own base, so the stop can say what to rebase onto.
+                # Named, with the member's own base, so the walk briefs the
+                # node's conflict handler on the member, not the root, and
+                # checks it there (Kraft-uf9ul).
                 raise RebaseConflict(str(exc), exc.paths, member=rel, base=sub_base) from None
             # `refresh_worktree_base` now reports `sub_base`'s head even when
             # the member's branch already contained it as an ancestor
