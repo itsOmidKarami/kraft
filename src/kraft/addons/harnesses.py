@@ -2,8 +2,8 @@
 `<namespace>:<name>`.
 
 An add-on never chooses what runs, by its argv or its environment. Its entry
-is `kind: acp` and names no `command`, `interactive`, `launch_env` or
-`asks_everything.env`; the operator's `harnesses.yaml` profile that selects it
+is `kind: acp` and names no `command`, `interactive`, `launch_env`,
+`asks_everything.env` or `credentials`; the operator's `harnesses.yaml` profile that selects it
 gives the whole command line in `executable:`. Everything else in the entry
 (`tool_names`, `asks_everything` by `config` or `mode`, and the rest) is the
 add-on's, and the review shows each of those fields as Reach.
@@ -47,6 +47,12 @@ def parse(text: str, rel: str) -> dict:
         raise EntryError(
             f"{rel}: {key!r} is refused: an add-on never chooses an executable; the "
             "harnesses.yaml profile that selects this entry names it in `executable:`"
+        )
+    if "credentials" in data:
+        # It tells the egress proxy to put a named secret into requests to a named host.
+        raise EntryError(
+            f"{rel}: 'credentials' is refused: an add-on never decides where a secret goes; "
+            "declare them in an entry of your own in config/harnesses/"
         )
     asks = data.get("asks_everything")
     if "launch_env" in data or (isinstance(asks, dict) and "env" in asks):

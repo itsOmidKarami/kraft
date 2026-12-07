@@ -454,3 +454,23 @@ def test_an_unbalanced_quote_in_executable_is_a_problem_not_a_crash(client):
     view = next(h for h in body["resolved"]["harnesses"] if h["id"] == "claude")
     assert view["executable_found"] is False
     assert any("executable: unbalanced quote" in p["message"] for p in body["problems"])
+
+
+def test_a_profile_for_an_uninstalled_addon_entry_waits_in_the_draft(client):
+    """Written before its add-on is installed, the profile and an agent profile's
+    route for it resolve; nothing else in the draft is held up."""
+    text = yaml.safe_dump(
+        {
+            **written(client, "harnesses.yaml"),
+            "harnesses": {
+                **written(client, "harnesses.yaml")["harnesses"],
+                "oc": {"provider": "release:opencode", "executable": "oc acp"},
+            },
+        }
+    )
+    assert client.put(f"{URL}/files/harnesses.yaml", json={"text": text}).status_code == 200
+    route = {"providers": {"release:opencode": {"model": "m"}, "codex": {"model": "m"}}}
+    body = resolved(client, {"op": "set_profile", "name": "fast", "patch": route})
+
+    assert {h["id"] for h in body["resolved"]["harnesses"]} >= {"oc", "codex"}
+    assert not [p for p in body["problems"] if "release:opencode" in p["message"]]

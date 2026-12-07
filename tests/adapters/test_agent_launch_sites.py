@@ -64,15 +64,16 @@ def test_an_items_launch_runs_its_pinned_acp_entries(site):
     (`item_harnesses`), and both the resolve and the launch use them."""
     tree = ast.parse((Path(kraft.__file__).parent / site).read_text())
     built = [
-        node.targets[0].id
+        node.value
         for node in ast.walk(tree)
         if isinstance(node, ast.Assign)
         and isinstance(node.value, ast.Call)
         and isinstance(node.value.func, ast.Attribute)
         and node.value.func.attr == "item_harnesses"
-        and isinstance(node.targets[0], ast.Name)
     ]
     assert built, f"{site} no longer builds the item's harnesses with item_harnesses"
+    for call in built:  # from the item's own pins, never none
+        assert "frozen_steering" in ast.unparse(call.args[0]), f"{site}:{call.lineno}"
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Call)

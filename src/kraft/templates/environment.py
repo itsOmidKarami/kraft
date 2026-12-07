@@ -311,6 +311,34 @@ class WorkItemTarget(BaseModel):
         )
 
 
+def _split_executable(id: str, executable: str | None) -> None:
+    try:
+        shlex.split(executable or "")
+    except ValueError as exc:
+        raise TemplateEnvironmentError(
+            f"harness profile {id!r}: executable: unbalanced quote ({exc})"
+        ) from None
+
+
+def _unavailable(parsed: HarnessProfileInput, addons: Sequence[InstalledAddon]) -> str:
+    """Why an add-on provider is not in a table's view: no add-on holds its
+    namespace, the one that does is left out, or its version ships no such entry."""
+    provider = parsed.provider
+    namespace, _, name = provider.partition(":")
+    addon = next((a for a in reversed(addons) if a.namespace == namespace), None)
+    if addon is None:
+        return (
+            f"provider {provider!r} is an add-on's ACP entry, and no installed add-on "
+            f"{namespace!r} serves it"
+        )
+    if addon.left_out:
+        return (
+            f"provider {provider!r}: add-on {addon.id} {addon.version} is not loaded: "
+            f"{addon.left_out}"
+        )
+    return f"provider {provider!r}: add-on {addon.id} {addon.version} ships no ACP entry {name!r}"
+
+
 class HarnessProfileInput(BaseModel):
     """One `harnesses.yaml` entry: a configured instance of a provider, never
     provider command syntax or result parsing
@@ -368,12 +396,7 @@ class HarnessProfile:
                 raise TemplateEnvironmentError(
                     f"harness profile {id!r}: {value!r} is not a valid value for {option!r}"
                 )
-        try:
-            shlex.split(parsed.executable or "")
-        except ValueError as exc:
-            raise TemplateEnvironmentError(
-                f"harness profile {id!r}: executable: unbalanced quote ({exc})"
-            ) from None
+        _split_executable(id, parsed.executable)
         if not harness.command and not (parsed.executable or "").strip():
             raise TemplateEnvironmentError(
                 f"harness profile {id!r}: provider {parsed.provider!r} is an add-on's ACP "
@@ -387,6 +410,18 @@ class HarnessProfile:
             enabled=parsed.enabled,
             executable=parsed.executable,
             defaults=dict(parsed.defaults),
+        )
+
+    @classmethod
+    def waiting_for(cls, id: str, parsed: HarnessProfileInput, why: str) -> HarnessProfile:
+        _split_executable(id, parsed.executable)
+        return cls(
+            id=id,
+            provider=parsed.provider,
+            enabled=parsed.enabled,
+            executable=parsed.executable,
+            defaults=dict(parsed.defaults),
+            waiting=why,
         )
 
     def is_available(self) -> bool:
@@ -756,9 +791,13 @@ class HarnessProfileTable:
         from kraft.addons import builtin
         from kraft.addons import harnesses as addon_harnesses
 
-        # The add-ons this table reads (an item's pins among them) serve their own
-        # ACP entries, over whatever versions `harnesses` holds.
-        harnesses = {**harnesses, **addon_harnesses.entries(addons)[0]}
+        # The add-ons this table reads (an item's pins among them) serve their own ACP
+        # entries: a namespace they hold is read from them alone, never from another
+        # version of it in `harnesses`.
+        held = {a.namespace for a in addons}
+        harnesses = {
+            k: v for k, v in harnesses.items() if ":" not in k or k.partition(":")[0] not in held
+        } | addon_harnesses.entries(addons)[0]
         filled_harnesses = builtin.filled_harnesses(data)
         data, filled = builtin.harness_fallback(data)
         path = Path(path)
@@ -771,30 +810,9 @@ class HarnessProfileTable:
                     f"{path}: harnesses.{id}: {_first_error(exc)}"
                 ) from exc
             harness = harnesses.get(parsed.provider)
-            gone = next(
-                (a for a in addons if a.left_out and parsed.provider.startswith(f"{a.namespace}:")),
-                None,
-            )
-            if harness is None and gone is not None:
-                raise TemplateEnvironmentError(
-                    f"{path}: harnesses.{id}: provider {parsed.provider!r}: add-on "
-                    f"{gone.id} {gone.version} could not be read: {gone.left_out}"
-                )
-            namespace = parsed.provider.partition(":")[0]
-            if (
-                harness is None
-                and ":" in parsed.provider
-                and not any(a.namespace == namespace for a in addons)
-            ):
-                profiles[id] = HarnessProfile(
-                    id=id,
-                    provider=parsed.provider,
-                    enabled=parsed.enabled,
-                    executable=parsed.executable,
-                    defaults=dict(parsed.defaults),
-                    waiting=f"provider {parsed.provider!r} is an add-on's ACP entry, and "
-                    f"no installed add-on {namespace!r} serves it yet",
-                )
+            if harness is None and ":" in parsed.provider:
+                # Not in this view: it waits, and only a task that selects it stops.
+                profiles[id] = HarnessProfile.waiting_for(id, parsed, _unavailable(parsed, addons))
                 continue
             if harness is None:
                 raise TemplateEnvironmentError(
@@ -844,7 +862,10 @@ class HarnessProfileTable:
                 if entry.harness is not None:
                     target = profiles.get(entry.harness)
                     provider = harnesses.get(target.provider) if target is not None else None
-                    if provider is not None and provider.kind == "acp":
+                    # An add-on's entry is always `kind: acp`, served or waiting.
+                    if (provider is not None and provider.kind == "acp") or (
+                        target is not None and ":" in target.provider
+                    ):
                         raise TemplateEnvironmentError(
                             f"{path}: profiles.{p.id}.fallback[{n}]: harness {entry.harness!r} "
                             "is an ACP agent, which has no rate-limit signal and cannot be a "

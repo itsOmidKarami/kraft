@@ -283,18 +283,24 @@ def _a_harness_profile(home, tmp_path, capsys):
     return ["harnesses.yaml: harnesses.oc: provider 'release:opencode'"], undo
 
 
-def _a_profile_route(home, tmp_path, capsys):
-    """An agent profile routes a provider that is the add-on's ACP entry; dropping
-    the route lifts the refusal."""
-    path = home.config / "harnesses.yaml"
-    was = read_yaml(path)
-    route = {"providers": {"release:opencode": {"model": "m"}, "codex": {"model": "m"}}}
-    write_yaml(path, {**was, "profiles": {"strong": route}})
+def _route(key, route):
+    def refers(home, tmp_path, capsys):
+        """An agent profile routes a provider that is the add-on's ACP entry, under
+        `providers:` or the older `model:`; dropping the route lifts the refusal."""
+        path = home.config / "harnesses.yaml"
+        was = read_yaml(path)
+        write_yaml(path, {**was, "profiles": {"strong": route}})
+        return [f"harnesses.yaml: profiles.strong: {key} 'release:opencode'"], lambda: write_yaml(
+            path, was
+        )
 
-    def undo():
-        write_yaml(path, was)
+    return refers
 
-    return ["harnesses.yaml: profiles.strong: providers 'release:opencode'"], undo
+
+_a_profile_route = _route(
+    "providers", {"providers": {"release:opencode": {"model": "m"}, "codex": {"model": "m"}}}
+)
+_a_model_route = _route("model", {"model": {"release:opencode": "m", "codex": "m"}})
 
 
 def _a_child(home, tmp_path, capsys):
@@ -319,6 +325,8 @@ def _a_child(home, tmp_path, capsys):
         pytest.param("uninstall", _a_harness_profile, id="acp-provider-uninstall"),
         pytest.param("disable", _a_harness_profile, id="acp-provider-disable"),
         pytest.param("uninstall", _a_profile_route, id="acp-route-uninstall"),
+        pytest.param("disable", _a_profile_route, id="acp-route-disable"),
+        pytest.param("uninstall", _a_model_route, id="acp-model-route-uninstall"),
     ],
 )
 def test_removing_a_referenced_addon_is_refused(installed, capsys, tmp_path, verb, refers):

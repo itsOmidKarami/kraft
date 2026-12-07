@@ -786,6 +786,9 @@ def _agent_checks() -> list[dict]:
         if profile is None:
             checks.append(_check(f"agent: {pid}", False, "no such profile in harnesses.yaml"))
             continue
+        if profile.waiting:
+            checks.append(_check(f"agent: {pid}", False, profile.waiting))
+            continue
         provider = harnesses.valid.get(profile.provider)
         if provider is None:
             checks.append(

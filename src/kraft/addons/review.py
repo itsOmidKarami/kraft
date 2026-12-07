@@ -472,8 +472,9 @@ def local_changes(
 def _entry_lines(was: Mapping[str, dict], now: Mapping[str, dict]) -> list[str]:
     """A Reach line for every field of an ACP entry that is new, gone or
     changed: `tool_names` decides what the gate checks a call as,
-    `asks_everything` whether the agent asks at all, `launch_env` what its
-    process starts with. An entry names no command (`addons.harnesses`)."""
+    `asks_everything` whether the agent asks at all, `network.requires` where
+    it may reach. An entry names no command, variable or credential
+    (`addons.harnesses`)."""
     out = []
     for name in sorted(was.keys() | now.keys()):
         before, after = was.get(name), now.get(name)

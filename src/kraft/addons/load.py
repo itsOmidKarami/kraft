@@ -555,23 +555,6 @@ def _content_problem(
         harnesses = read_yaml(config_dir / "harnesses.yaml")
     except ConfigError:
         return None  # that file's own check says why
-    # A profile that runs another add-on's ACP entry is that add-on's to judge: this table
-    # reads only `chain`'s entries.
-    own = {f"{a.namespace}:" for a in chain}
-    profiles = harnesses.get("harnesses")
-    if isinstance(profiles, dict):
-        harnesses = {
-            **harnesses,
-            "harnesses": {
-                k: v
-                for k, v in profiles.items()
-                if not (
-                    isinstance(v, dict)
-                    and ":" in str(v.get("provider", ""))
-                    and not str(v["provider"]).startswith(tuple(own))
-                )
-            },
-        }
     # Its own files and its ancestors', read without the rest: an add-on that
     # does not load must not take the library or the profile table down with it.
     try:

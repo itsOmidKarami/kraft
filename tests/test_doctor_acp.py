@@ -109,3 +109,16 @@ def test_an_unbalanced_quote_in_executable_is_a_failed_row(app):
 
     assert not rows["harnesses.yaml"]["ok"]
     assert "executable: unbalanced quote" in rows["harnesses.yaml"]["detail"]
+
+
+def test_a_profile_whose_addon_entry_is_not_installed_is_its_own_failed_row(app):
+    """It waits: its agent row says why, and the file and every other row still load."""
+    _arrange([sys.executable, str(FAKE)])
+    write_harness_profiles(
+        config_dir(), {"fake-acp": {"provider": "absent:opencode", "executable": "x"}}
+    )
+
+    rows = _rows()
+
+    assert "no installed add-on 'absent'" in rows["agent: fake-acp"]["detail"]
+    assert not rows["agent: fake-acp"]["ok"] and "harnesses.yaml" not in rows  # it loads

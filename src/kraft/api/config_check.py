@@ -751,6 +751,8 @@ def route_problem_detail(
 ) -> PairingProblem | None:
     """Why `task`'s route (its agent profile, or its own model/effort) cannot
     run on `harness`, or None."""
+    if harness.waiting:
+        return PairingProblem(None, harness.provider, None, harness.waiting)
     if task.profile is not None:
         return table.pairing_detail(task.profile, harness, providers)
     for option in ("model", "effort"):

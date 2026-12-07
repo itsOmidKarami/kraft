@@ -3,11 +3,14 @@
 profile gives."""
 
 import json
+from dataclasses import replace
 
 import pytest
 from support.acp import acp_entry
 from support.addons import (
+    AGENT,
     addon_json,
+    chain,
     extracted,
     installed,
     instance,
@@ -19,8 +22,10 @@ from kraft import harness
 from kraft.acp import launch as acp_launch
 from kraft.adapters import agent
 from kraft.addons import harnesses, load, manifest, review
+from kraft.api import config_check
 from kraft.config import read_yaml, write_yaml
 from kraft.templates.environment import HarnessProfileTable, TemplateEnvironmentError
+from kraft.templates.models import AgentTask
 
 
 def _files(**over) -> dict[str, tuple[str, bytes]]:
@@ -42,6 +47,10 @@ def _files(**over) -> dict[str, tuple[str, bytes]]:
             {"asks_everything": {"env": {"OPENCODE_CONFIG_CONTENT": "{}"}}},
             "'asks_everything.env' is refused: an add-on never chooses what runs",
         ),
+        (
+            {"credentials": [{"env": "OPENAI_API_KEY", "service": "x", "sentinel": "s"}]},
+            "'credentials' is refused: an add-on never decides where a secret goes",
+        ),
     ],
     ids=[
         "command",
@@ -52,6 +61,7 @@ def _files(**over) -> dict[str, tuple[str, bytes]]:
         "interactive",
         "launch-env",
         "asks-env",
+        "credentials",
     ],
 )
 def test_an_addon_entry_is_refused(over, says):
@@ -146,15 +156,92 @@ def test_a_profile_written_before_the_install_waits_then_runs(tmp_path):
     path = config_dir / "harnesses.yaml"
     written = read_yaml(path)
     written["harnesses"]["oc"] = {"provider": "release:opencode", "executable": "opencode acp"}
+    # A local task that falls back onto it: lint walks into the waiting profile.
     write_yaml(path, written)
+    write_yaml(
+        config_dir / "library.yaml", {"tasks": {"base": {**AGENT, "fallback": [{"harness": "oc"}]}}}
+    )
+    write_yaml(config_dir / "chains" / "mine.yaml", chain("base"))
     known = harness.load(None, addons=False).valid
 
     table = HarnessProfileTable.from_yaml(path, harnesses=known, addons=())
     with pytest.raises(agent.HarnessUnavailable, match="no installed add-on 'release'"):
         agent.select_profile(table.profiles, "oc", path)
+    report = config_check.lint_report(config_dir, addons=load.installed(config_dir, addons_dir))
+    assert any("no installed add-on 'release'" in i["message"] for i in report["issues"])
 
     update_addons(config_dir, addons_dir, ["release@acme"], install=True)
 
     addons = load.installed(config_dir, addons_dir)
     table = HarnessProfileTable.from_yaml(path, harnesses=known, addons=addons)
     assert agent.select_profile(table.profiles, "oc", path).waiting is None
+
+
+def _unavailable(tmp_path, cause):
+    """The add-ons a table reads, with `release:opencode` unavailable for `cause`."""
+    if cause == "not-installed":
+        return ()
+    if cause == "no-such-entry-in-the-pinned-release":
+        return (installed(tmp_path, "release", files={"skills/x/SKILL.md": "x"}),)
+    why = {
+        "left-out": "sets budget_usd 8 > the administrator maximum 5",
+        "pinned-store-unreadable": "the version this item started with is gone",
+    }[cause]
+    return (replace(installed(tmp_path, "release", files=acp_entry()), left_out=why),)
+
+
+@pytest.mark.parametrize(
+    ("cause", "says"),
+    [
+        ("not-installed", "no installed add-on 'release' serves it"),
+        ("left-out", "release@acme 1.0.0 is not loaded: sets budget_usd 8"),
+        ("pinned-store-unreadable", "is not loaded: the version this item started with is gone"),
+        ("no-such-entry-in-the-pinned-release", "release@acme 1.0.0 ships no ACP entry"),
+    ],
+    ids=[
+        "not-installed",
+        "left-out",
+        "pinned-store-unreadable",
+        "no-such-entry-in-the-pinned-release",
+    ],
+)
+def test_a_profile_whose_entry_is_unavailable_waits(tmp_path, cause, says):
+    """Whatever makes an add-on's entry unavailable in the view at hand, the
+    table loads: only a task selecting that profile stops, naming the cause, and
+    every other profile, a task's `fallback:` into it and an agent profile's
+    routes for it (`providers:` and `model:`) still read."""
+    data = {
+        "harnesses": {
+            "codex": {"provider": "codex"},
+            "oc": {"provider": "release:opencode", "executable": "oc acp"},
+        },
+        "profiles": {
+            "routed": {"providers": {"release:opencode": {"model": "m"}, "codex": {"model": "m"}}},
+            "older": {"model": {"release:opencode": "m", "codex": "m"}, "effort": "low"},
+        },
+    }
+    path = tmp_path / "harnesses.yaml"
+    known = harness.load(None, addons=False).valid
+
+    table = HarnessProfileTable.from_mapping(
+        data, path, harnesses=known, addons=_unavailable(tmp_path, cause)
+    )
+
+    assert agent.select_profile(table.profiles, "codex", path).provider == "codex"
+    with pytest.raises(agent.HarnessUnavailable, match=says):
+        agent.select_profile(table.profiles, "oc", path)
+
+    def task(harness_id, **more):
+        return AgentTask.model_validate({"id": "t", **AGENT, "harness": harness_id, **more})
+
+    selected = [("on-oc", "t", task("oc")), ("on-codex", "t", task("codex"))]
+    selected.append(("falls", "t", task("codex", fallback=[{"harness": "oc"}])))
+    problems = config_check.launch_problems(selected, table, path, known)
+    assert says in problems["on-oc", "t"] and ("on-codex", "t") not in problems
+    assert says in problems["falls", "t fallback[0]"]
+    # A profile's own `fallback:` onto an add-on's entry is the file's mistake, available or not.
+    data["profiles"]["falls"] = {"model": {"codex": "m"}, "fallback": [{"harness": "oc"}]}
+    with pytest.raises(TemplateEnvironmentError, match="cannot be a fallback"):
+        HarnessProfileTable.from_mapping(
+            data, path, harnesses=known, addons=_unavailable(tmp_path, cause)
+        )
