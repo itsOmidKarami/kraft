@@ -501,19 +501,27 @@ def test_a_skipped_gate_is_no_longer_pending_on_the_board(client, repo, walked):
     assert listed() is None
 
 
-@pytest.mark.parametrize("window", ["while-its-reviewer-pauses", "while-it-claims"])
+@pytest.mark.parametrize(
+    "window", ["while-its-reviewer-pauses", "while-it-claims", "while-a-task-skip-claims"]
+)
 def test_a_skip_a_retry_overtook_is_refused(client, repo, monkeypatch, window):
     """A skip reads the item's status, then (at the final gate) pauses the
     agent still at work there, then claims the item. A retry may claim it in
     either write: the skip must not pause the retry's re-run, nor claim it
-    over the retry and record the node skipped under it."""
+    over the retry and record the node (or a task) skipped under it, nor stop
+    the item the retry now owns."""
     from support.api_gates import _create_running_session
 
     from kraft import reviewed_head, store
     from kraft.api.routes.lifecycle import _claim_closing_the_gate
 
-    wid = _post_default(client, repo)
-    _poll_events(client, wid, "gate_requested")
+    if window == "while-a-task-skip-claims":
+        wid = _stopped_in_verification(client, repo)
+        body = {"path": "verification.review.code_review"}
+    else:
+        wid = _post_default(client, repo)
+        _poll_events(client, wid, "gate_requested")
+        body = {}
     db, real_write = client.app.state.db, client.app.state.db.write
     terminated = []
 
@@ -525,17 +533,18 @@ def test_a_skip_a_retry_overtook_is_refused(client, repo, monkeypatch, window):
     if window == "while-its-reviewer-pauses":
         monkeypatch.setattr(reviewed_head, "final_gate", lambda row: "spec_approval")
         _create_running_session(wid, "r1", "spec_approval", pid=4242)
+    if "path" not in body:
+        body = {"head": client.get(f"/api/work-items/{wid}").json()["review_head"]}
     monkeypatch.setattr(db, "write", claim_queued_ahead_of)
     monkeypatch.setattr(
         "kraft.api.routes.lifecycle._terminate", lambda pid, **_: terminated.append(pid)
     )
 
-    head = client.get(f"/api/work-items/{wid}").json()["review_head"]
-    r = client.post(f"/api/work-items/{wid}/skip", json={"head": head})
+    r = client.post(f"/api/work-items/{wid}/skip", json=body)
 
-    assert r.status_code == 409, r.text
+    assert r.status_code == 409 and "took the item first" in r.text, r.text
     types = [e["type"] for e in client.get(f"/api/work-items/{wid}/events").json()]
-    assert "node_skipped" not in types and "pause_requested" not in types
+    assert not {"node_skipped", "scope_skipped", "pause_requested"} & set(types)
     stopped = ([4242], True) if window == "while-its-reviewer-pauses" else ([], False)
     assert (terminated, "worker_session_paused" in types) == stopped
     # The retry's claim stands: the refused skip stopped nothing it did not own.

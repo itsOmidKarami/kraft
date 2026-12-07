@@ -254,6 +254,9 @@ def chain_or_409(row):
 
 #: The routes' seam: tests stub this name to record what a door signals.
 _terminate = reattach.interrupt_group
+#: A skip's refusal when something else (a retry, most often) moved the item's
+#: status after the skip read it: sending the skip again would act on that.
+TAKEN_FIRST = "a retry or another action took the item first; look at it again before skipping"
 
 
 def _kill_orphans_under(worktree: Path) -> list[int]:
@@ -347,9 +350,7 @@ async def _stop_live_sessions(
         for s in sessions:
             _terminate(s["pid"], started=s["pid_start_time"])
     if overtaken:
-        raise HTTPException(
-            409, f"gate {gate!r} is not pending" if gate else "work item status changed; try again"
-        )
+        raise HTTPException(409, f"gate {gate!r} is not pending" if gate else TAKEN_FIRST)
     return ids
 
 
@@ -2727,14 +2728,16 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
         # be spawned yet) or a checkout holder refused it, and either way this
         # request owns nothing to stop. An item a restart left claimed with no
         # walk is read `active` above and claimed from it, so it is still walked.
-        claimed = False
+        # None until the claim answers: a request cancelled while its claim
+        # commits has claimed, and the bracket must still stop that.
+        claimed = None
         async with stops.claimed_or_stopped(
             st.db,
             wid,
             node_id,
             reason="skip could not start a walk for the node after the skipped one",
             # A refused claim claimed nothing: whoever moved the status owns the item.
-            handed_off=lambda: not claimed or deps.task_is_live(request.app, wid),
+            handed_off=lambda: claimed is False or deps.task_is_live(request.app, wid),
         ):
             claimed = await st.db.write(
                 lambda c: store.claim_for_run(
@@ -2742,9 +2745,7 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
                 )
             )
             if not claimed:
-                raise checkout_refusal(st, wid) or HTTPException(
-                    409, "work item status changed; try again"
-                )
+                raise checkout_refusal(st, wid) or HTTPException(409, TAKEN_FIRST)
             note = (body.note or "").strip() or None
             session_ids = [s["id"] for s in sessions]
             # mark first, then signal: same race pause_work_item guards against —
@@ -2840,12 +2841,15 @@ async def _skip_within_node(st, request: Request, wid: str, row, target: ChainPa
             _terminate(s["pid"], started=s["pid_start_time"])
         await _clear_outputs(st, wid, row, target.node.id, target.path)
         return deps.work_item_answer(st, wid)
+    # As the node skip's: a refused claim claimed nothing, and whoever moved
+    # the status (a retry, whose walk may not be spawned yet) owns the item.
+    claimed = None
     async with stops.claimed_or_stopped(
         st.db,
         wid,
         target.node.id,
         reason="skip could not start a walk past the skipped scope",
-        handed_off=lambda: deps.task_is_live(request.app, wid),
+        handed_off=lambda: claimed is False or deps.task_is_live(request.app, wid),
     ):
         claimed = await st.db.write(
             lambda c: store.claim_for_run(
@@ -2853,9 +2857,7 @@ async def _skip_within_node(st, request: Request, wid: str, row, target: ChainPa
             )
         )
         if not claimed:
-            raise checkout_refusal(st, wid) or HTTPException(
-                409, "work item status changed; try again"
-            )
+            raise checkout_refusal(st, wid) or HTTPException(409, TAKEN_FIRST)
         await st.db.write(lambda c: store.skip_scope(c, wid, target.path, note))
         await _clear_outputs(st, wid, row, target.node.id, target.path)
         try:
