@@ -1,0 +1,388 @@
+---
+title: Harness definition files and harness profiles
+description: "The YAML file that describes one harness: its capabilities, argv fragments, constraints and allowlists. Also the harness profiles in harnesses.yaml that configure an instance of one."
+---
+
+A [harness](/concepts/vocabulary#harness) file maps Kraft's capabilities onto one CLI's flags. This page lists the fields of that file and the sixteen capabilities it can declare, then the [harness profiles](#harness-profiles) in `harnesses.yaml` that configure an instance of one.
+
+```yaml [config/harnesses/mytool.yaml]
+id: mytool
+kind: cli
+command: [mytool]
+capabilities:
+  prompt:  { cli: ["-p", "{value}"] }
+  context: { channel: prompt }
+  usage:   { source: result_file }
+  model:   { cli: ["--model", "{value}"] }
+  effort:  { cli: ["--effort", "{value}"], values: [low, high] }
+```
+
+A file in `$KRAFT_HOME/config/harnesses/` with the same name as a shipped harness overrides it. A file with a new name adds a harness. That directory isn't seeded on first run, so it exists only once you put a file in it. To write one, follow [Add or override a harness](/guides/harnesses/adding-a-harness).
+
+## Required fields
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `id` | string | required | Must match the file name without `.yaml`. |
+| `kind` | string | required | `cli` or `acp`. _Added in next_ |
+| `command` | string or list of strings | required | The argv prefix, such as `[mytool]`. |
+| `capabilities.prompt` | mapping | required | A `cli:` argv fragment. |
+| `capabilities.context` | mapping | required | `channel: prompt`, or `channel: system_prompt` with a `cli:` fragment. |
+| `capabilities.usage` | mapping | required | `source: result_file`, or `source: envelope` with the name of a `reader:`. |
+
+## Capabilities
+
+Every capability other than `prompt`, `context` and `usage` is optional. A task or a `harnesses.yaml` [harness profile](/concepts/vocabulary#harness-profile) that sets an option whose capability the file omits is rejected when the chain or `harnesses.yaml` loads (`kraft admin templates lint` shows it). A repository's `models:` entry that does is refused at launch, naming this file.
+
+A task's YAML never names a CLI flag. It asks for a capability, and the harness file maps it to whatever the CLI calls it.
+
+| Capability | Kind | Meaning | Shipped on |
+|---|---|---|---|
+| `prompt` | Required, sent | The task's instruction. | all seven |
+| `context` | Required, sent | Kraft's context for the session. `channel: system_prompt` is out of band; `channel: prompt` folds it into the prompt text. | all seven; `system_prompt` on `claude` and `codex` |
+| `usage` | Required, read back | The session's tokens and cost, from the result file or from the log. | all seven |
+| `structured_log` | Sent | The flag that makes the CLI write the log a `reader:` parses. | all seven |
+| `model` | Sent | The model. | all but `amp` |
+| `effort` | Sent | The reasoning effort. On `amp`, its mode (`-m`). | `claude`, `codex`, `antigravity`, `amp` |
+| `permission_mode` | Sent | The CLI's approval or [sandbox](/concepts/vocabulary#sandbox) mode: `--permission-mode` on Claude, `-c sandbox_mode=` on Codex, `--approval-mode` on Gemini, `--auto-review` or `--force` on Cursor. | all but `amp` |
+| `deny_tools`, `allowed_tools` | Sent, or enforced by a hook or rules | The task's tool lists. See [Constraints and alternate bindings](#constraints-and-alternate-bindings). | all but `gemini` and `antigravity` |
+| `restrict_tools` | Sent | The CLI's own flag for which built-in tools exist. See [Allowlists](#allowlists). | `claude` |
+| `approval_channel` | Sent | Hands the CLI's permission asks to Kraft's MCP permission tool. | `claude` |
+| `resume` | Sent | Continues an earlier session by ID. | all but `gemini` |
+| `autocompact` | Filled by Kraft | The CLI's own context auto-compaction. Kraft sets it on an [escalation turn](/concepts/vocabulary#escalation-turn). | `claude` |
+| `rate_limit_signal` | Read back | Tells Kraft a launch was rate-limited. See [Fallback and escalation](/reference/harnesses/fallback-and-escalation). | `claude`, `codex`, `opencode`, `antigravity` |
+| `writable_dirs` | Filled by Kraft | Directories outside the [worktree](/concepts/vocabulary#worktree) that the [worker](/concepts/vocabulary#worker) must write. See [`writable_dirs`](#writable_dirs). | `codex` |
+| `mcp_config` | Filled by Kraft | The CLI's MCP servers for a sandboxed launch with `network:`. See [`mcp_config`](#mcp_config). | `claude` |
+| `extra_mcp_config` | Filled by Kraft | MCP servers added to the CLI's own, for an in-place agent working in a copy of your checkout. See [`mcp_config`](#mcp_config). _Added in 2.5_ | `claude` |
+
+Two capabilities need no argv: `usage` and `rate_limit_signal` describe what Kraft reads back, so they are legal with no `cli:` binding.
+
+### writable_dirs
+
+Kraft fills `writable_dirs` for a launch, and a task never sets it. It lists the directories outside the worktree that a worker must write:
+
+- the session's `out/` folder, which holds the launch's `$KRAFT_RESULT_PATH` and its summary (`$KRAFT_HOME/run/items/<work item id>/sessions/<session id>/out`). Never the session folder itself, which holds the log and exit code Kraft trusts;
+- the item's `docs/` folder, where it writes a document it was asked for (`$KRAFT_DOCS_DIR`);
+- the worktree's git common dir, where every commit writes. For a linked worktree that is the main checkout's `.git`. Kraft asks git for it (`git rev-parse --git-common-dir`) and leaves it out when git has none.
+
+`{value}` is one JSON array of absolute paths, such as `["/home/me/.kraft/run/items/ID/sessions/SID/out","/home/me/.kraft/run/items/ID/docs","/home/me/src/app/.git"]`, with the work item's ID for `ID` and the session's for `SID`. A harness that doesn't declare `writable_dirs` gets nothing extra.
+
+Only Codex confines its writes to a list it can be given, so only it declares `writable_dirs`. Every other shipped harness writes the result file, its summary and `docs/` outside the worktree the way it always wrote the result file: Claude through the [permission gate](/reference/permissions), OpenCode through its `external_directory` ask, which `--auto` approves, and the rest under a permission mode that doesn't confine a path.
+
+An escalation thread started before one folder per item keeps the grant it started with, `$KRAFT_HOME/run/results`, until it ends.
+
+Codex binds it to `-c sandbox_workspace_write.writable_roots={value}`. Its `workspace-write` sandbox writes only the workspace and `/tmp`, so without the grant a Codex worker on a default install (`~/.kraft`) could write neither its result file, its documents nor a commit. Kraft grants these directories outright, because Codex's automatic reviewer isn't relied on for any of them.
+
+### mcp_config
+
+Kraft fills `mcp_config` only for a [sandboxed](/reference/configuration/sandbox) launch with `network:`. It is the CLI's MCP servers as one JSON object:
+
+```json
+{"mcpServers": {"kraft": {"type": "http", "url": "http://kraft/mcp"}}}
+```
+
+That is Kraft's own server for the session, reached through the sandbox's route out, because the MCP server registered on your machine is out of the container's reach. Claude binds it to `--strict-mcp-config --mcp-config {value}`, so that server is its only one and its `approval_channel` tool is answered there.
+
+Kraft fills `extra_mcp_config` for an [in-place](/guides/run/run-items-in-place) agent that works in a throwaway copy of your checkout. It holds the servers Claude keys by your checkout's folder, which the copy's folder doesn't get: your local-scope servers for it, and `kraft` from its `.mcp.json`.
+
+`{value}` is the path of a file holding them in the same shape, which only your user can read, because a server's settings can hold a token. Claude binds it to `--mcp-config {value}`, so they load beside the servers that load anywhere.
+
+A harness file of your own that lacks `extra_mcp_config` can't hand the copy anything. When `kraft` is registered for the repo (at local scope or in its `.mcp.json`), Kraft refuses that launch and says what to add. With `kraft` registered anywhere else, the launch goes ahead without your local-scope servers.
+
+## ACP entries
+_Added in next_
+
+A `kind: acp` harness runs an agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) over its stdin and stdout. It has no `capabilities:`, because the agent tells Kraft what it offers when a session starts. The file goes in `$KRAFT_HOME/config/harnesses/`, like any other harness file. Kraft never installs an agent or a bridge: the agent's program must already be on the worker's `PATH`.
+
+[Claude over ACP, compared](/reference/harnesses/claude-over-acp) shows two example entries, `claude-acp` and `opencode-acp`, to copy. [`kraft admin acp-probe`](/reference/cli/server#admin-acp-probe) runs one session against an entry and checks what it declares.
+
+| Field | Meaning |
+|---|---|
+| `command` | The agent's argv in ACP mode, **a list** such as `[opencode, acp]`. A bare string is one word and doesn't run. `kraft admin doctor` and `min_version` target this command. |
+| `reports` | What the agent sends: `tokens`, `cost`, both or neither. A cap Kraft can't count against it refuses the launch. See [ACP agents](/reference/harnesses/cost-reporting#acp-agents). |
+| `options` | Maps Kraft's `model` and `effort` to the agent's session config option ID (`model: { config: model }`). |
+| `asks_everything` | How to make the agent ask before every tool call: `env` (set for the agent only), `config` (session config options) or `mode`. Kraft applies it on **every** launch, with or without a tool policy. |
+| `tool_names` | Maps the agent's tool `name`, else its `kind`, to Kraft's bare tool names. A name it doesn't list passes through as itself; a kind it doesn't list, and `other`, name no tool. |
+| `always_deny` | Tools the client rejects whatever the task's policy. They count as a tool policy. |
+| `settles_itself` | Kraft tool names the agent runs without asking. A task whose policy denies one refuses to start. |
+| `launch_env`, `network`, `proxy_aware`, `credentials`, `min_version` | As for a `kind: cli` file. |
+
+An ACP file can also carry [`interactive`](#interactive), which [`kraft item takeover`](/reference/cli/item#item-takeover) uses. There `{value}` is the ACP session ID that Kraft logged, so the agent's own CLI must accept that ID. Takeover runs that CLI, not Kraft's client: neither the permission gate nor the entry's `asks_everything` applies until the item resumes in Kraft's client.
+
+At `initialize` Kraft learns the rest from the agent: whether it can resume a session or load one, whether it takes a system prompt and which config options it offers. `kraft admin doctor` shows them in an `acp: <profile>` row.
+
+Kraft hands an ACP session no MCP servers. The only part of the `kraft` MCP server Kraft relies on is a `kind: cli` harness's permission tool, and over ACP Kraft's client answers each permission ask itself. The agent reaches Kraft through the `kraft` command, as any worker does. An agent can still load MCP servers from its own settings.
+
+### What a launch on an ACP harness refuses
+
+A launch that asks for more than the client can hold stops before the agent starts, as `could not start ...`.
+
+| The reason says | Why | Remove |
+|---|---|---|
+| `permission_mode` | A `permission_mode` is a `kind: cli` harness's own mode. An ACP agent's asking is its entry's `asks_everything`. | The mode, at the layer that sets it. |
+| `named grant(s)` | The task holds a grant *and* a limit that denies `Bash`. A grant matches a shell call's text, which over ACP is only the agent's description. | The grant or the limit. A grant with no such limit isn't refused: an escalation turn, which carries the default git grants, still runs unless the task's limit denies `Bash`. |
+| `declares no asks_everything` | The task holds a tool policy, and Kraft can't make this agent ask before each call. | The policy, or add `asks_everything` to the entry. |
+| `cannot tell them apart` | One `tool_names` key that is an ACP tool kind covers several Kraft tools that the policy treats differently. | Treat them alike, or map each by its own `name`. |
+| `runs <tool> without asking` | The entry's `settles_itself` names a tool that the policy denies or leaves out of an allowlist. | The denial, or the tool from the allowlist. |
+
+An ACP harness can't be a `fallback:` target, so a rate limit never switches to one.
+
+### ACP in a sandbox or on a machine
+_Added in next_
+
+An ACP launch runs in a sandbox or on a remote machine like any other. Kraft's client always runs outside the sandbox, and only the agent's own command is wrapped in it.
+
+- **The agent or bridge must be in the image** (or visible to `kind: os`). An image needs no Kraft: the client isn't in it. A bridge that is a Node script needs `node` and its own package there.
+- **The sandbox needs `network:`**, as for every harness. Without it the launch refuses, unless you accept an unrestricted network.
+- **The agent can still reach Kraft** through the sandbox's egress channel: the `kraft` shim and the routes for its own session's permission and MCP calls. Every harness has that channel, and it isn't a bypass, because the gate answers by policy. The agent never gets the client's own address for the gate, `KRAFT_HOST` and `KRAFT_PORT`.
+- **A remote machine needs a Kraft that lists `acp_client`.** Update Kraft on the machine, or the step refuses naming the reason. In a group, a member without it is passed over.
+- **Under `kind: os` the launcher ignores the client's `SIGTERM`**, so an agent ends at the kill step: the sandbox dies with the launcher on Linux, and Kraft sweeps it on macOS when the session closes.
+- **A Node script under `kind: os` on macOS** is shown its package root and its interpreter. A bridge laid out some other way needs its package's directory in the sandbox's `expose:` list.
+- **`opencode acp` can attach to an OpenCode service running outside the sandbox**, which the sandbox doesn't isolate: check that yours doesn't before you call the launch isolated.
+
+### How a tool limit is held over ACP
+_Added in next_
+
+A task's `allowed_tools` and `deny_tools` hold on an ACP harness, or the launch refuses with a reason (the table above).
+
+- Kraft makes the agent ask before every tool call, by `asks_everything`.
+- Every ask goes to Kraft's permission gate as this session, on Kraft's tool names, resolved through `tool_names`.
+- The client answers `allow_once` or `reject_once`, never an `always` option.
+- A gate that can't be reached, or can't read the task's policy, rejects.
+- Under an allowlist, an ask Kraft can't name (a `kind: other` call with no `name`) is rejected.
+- A deny list holds for tools the entry's `tool_names` maps, by `name` or by `kind`, and for those the agent already names in Kraft's terms (`Bash`, `Read`). Kraft checks a name the entry doesn't map both as itself and as whatever its `kind` maps to, so `deny_tools: [Bash]` stops a call named `terminal` of kind `execute` once `tool_names` maps `execute` to `Bash`. With neither mapped, Kraft checks the name alone.
+- An agent may end its turn when Kraft rejects a tool (OpenCode does). Kraft then prompts the same session again, up to three times per launch, naming the tool and the gate's reason and saying it isn't available, and the task goes on without it. A pause still ends the launch at once. If the agent still ends its turn, the launch ends `config_error` with `the agent ended its turn after Kraft rejected <tool> (<limit>) <N> times`.
+- Without a tool policy, the client answers `allow_once` and logs it.
+
+The **backstop** is detection after the fact, not prevention. A call that completes, or ends `failed`, without an allowing ask, and that the policy doesn't allow, ends the session as `config_error` with `tool policy violated: ...`. When a turn ends, Kraft checks the same way each call it never saw end. It counts a check it can't finish before the session ends as a violation: `a backstop check did not finish before the session ended`.
+
+A tool the entry lists under `settles_itself` isn't flagged. Nor is a call the agent never reported running that ends `failed` after Kraft rejected a tool in its turn, or never ends, when the turn ended any way but `end_turn` or was cut off: it was queued, and went with the turn, unless the agent later reports it running. A call the agent reported running is checked even then.
+
+OpenCode reports a call running just before it asks, so a session cut off in that instant can stop for a call that never ran; retry it.
+
+While an ask waits, the log gets a `heartbeat` line every minute, so `idle_s` doesn't fire. Kraft gives the gate 5.5 s for its whole answer and rejects the ask if none comes by then.
+
+### How a launch ends
+
+A **pause** signals the whole process group. The agent gets the interrupt as well as Kraft's `session/cancel`, and may exit before it answers. Kraft answers `cancelled` to every ask still waiting. The pause still lands, and the usage the log already holds is counted.
+
+When a stop, a time cap, the idle timeout or a pause the agent doesn't answer within 1.5 s cuts a turn off, that turn's spend is unknown, and a dollar cap stops on it: see [ACP agents](/reference/harnesses/cost-reporting#acp-agents).
+
+A refused option, a missing agent program and a missing login stop as `config_error` or `failed`, as the client logs them. A call that completed without an allowing ask, and that the policy doesn't allow, ends the session `config_error`, with the reason `... stopped: tool policy violated: ...`, never `done`. An agent that dies on a bad flag before any session exists ends `failed` with its own exit code.
+
+The same rules apply when Kraft settles a session from its files after a server restart.
+
+## Capability keys
+
+These keys sit under a capability.
+
+| Key | Type | Default | Applies to | Meaning |
+|---|---|---|---|---|
+| `cli` | list of strings | `[]` | any invocable capability | The argv fragment. See [Argv fragments and placeholders](#argv-fragments-and-placeholders). |
+| `via` | string | unset | `resume`, `deny_tools`, `allowed_tools` | Binds the capability to something other than a flag: `command_resume`, `permission_hook` or `permission_rules`. See [Constraints and alternate bindings](#constraints-and-alternate-bindings). |
+| `values` | list of strings | `[]` | any capability with a value | A closed vocabulary the CLI itself would reject, as `re.fullmatch` patterns. Codex's `effort` is `minimal, low, medium, high, xhigh`; Claude's is `low, medium, high, xhigh, max`. |
+| `always` | string or list of strings | unset | any capability | The value Kraft uses when nothing else is supplied. Gemini's `permission_mode` is `yolo`, since a headless worker has nobody to answer an approval prompt. |
+| `under_allowlist` | string | unset | `permission_mode` | The mode a launch runs in under `allowed_tools`. See [Allowlists](#allowlists). |
+| `channel` | string | unset | `context` | `prompt` or `system_prompt`. |
+| `source` | string | unset | `usage` | `envelope` or `result_file`. |
+| `reader` | string | unset | `usage`, `rate_limit_signal` | The name of one of Kraft's [log readers](#log-readers). |
+
+## Optional top-level keys
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `command_resume` | string or list of strings | `[]` | The argv prefix for a resume, when it differs from `command` (see [below](#constraints-and-alternate-bindings)). |
+| `permission_hook` | string | unset | The translator (`cursor` or `codex`) for a capability bound `via: permission_hook`. |
+| `tool_names` | mapping | `{}` | Maps the CLI's tool names to Kraft's (`Shell: Bash`). |
+| `unhooked_tools` | list of strings | `[]` | Kraft tool names that never reach the hook (`[WebFetch, WebSearch]`). A launch whose policy would have to deny one is refused. |
+| `permission_rules` | string | unset | The renderer (`opencode` or `amp`) for a capability bound `via: permission_rules`. |
+| `config_dir` | mapping of `env` and `files` | unset | The CLI's config-directory variable (`env:`) and the JSON files Kraft writes into that directory before each launch (`files:`). |
+| `launch_env` | mapping of strings | `{}` | Variables set on every launch of the CLI, over a repository's `env:`. The shipped `claude` sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"`, so neither a Bash command nor a sub-agent runs in the background. _Added in 2.6_ |
+| `network.requires` | list of strings | `[]` | The hosts the CLI itself reaches (`[api.anthropic.com]`). Kraft adds them to the `runtime` allow list of a sandbox with a [network policy](/reference/configuration/sandbox/network-policy), but not to a [Kit](/reference/configuration/sandbox/kits), which lists its own. Checked as network-policy hosts when the file loads. |
+| `proxy_aware` | boolean | `true` | `false` for a CLI that ignores `HTTP(S)_PROXY`. Under a network policy its only route is Kraft's proxy, so Kraft refuses such a harness before launch. |
+| `credentials` | list of mappings | `[]` | How Kraft's egress proxy can hold each credential the CLI reads. See [credentials](#credentials). |
+| `min_version` | string | unset | The oldest release (`N.N.N`) of the CLI this file's argv works with. See [min_version](#min_version). |
+| `interactive` | mapping | unset | How a person runs the CLI themselves, for [`kraft item takeover`](/reference/cli/item#item-takeover). See [interactive](#interactive). _Added in next_ |
+| `container_permission_mode` | string | unset | The `permission_mode` a launch gets under Kraft's [Docker sandbox](/reference/configuration/sandbox), unless it chose a mode other than the capability's `always:`. For a CLI whose own sandbox can't start in a container (`codex`: `danger-full-access`). Checked against `permission_mode`'s `values:` at load. |
+
+### credentials
+
+The shipped `claude`, `codex` and `gemini` files declare credentials:
+
+| Harness | Variable | Header | Host |
+|---|---|---|---|
+| Claude | `ANTHROPIC_API_KEY` | `x-api-key` | `api.anthropic.com` |
+| Claude | `CLAUDE_CODE_OAUTH_TOKEN` | `Authorization: Bearer` | `api.anthropic.com` |
+| Codex | `CODEX_API_KEY` | `Authorization: Bearer` | `api.openai.com` |
+| Gemini | `GEMINI_API_KEY` | `x-goog-api-key` | `generativelanguage.googleapis.com` |
+
+Codex's variable is `CODEX_API_KEY` because `codex exec` doesn't send an `OPENAI_API_KEY`. The `ANTHROPIC_API_KEY`, `CODEX_API_KEY` and `GEMINI_API_KEY` pairings work in a Docker and a Podman sandbox. Kraft hasn't confirmed the `CLAUDE_CODE_OAUTH_TOKEN` pairing.
+
+Each credential declares:
+
+- `env`
+- `service`
+- `sentinel`: the value the container sees instead (shaped like a real key where the CLI may check).
+- `inject`: a list of `domain`, `header` and optional `format` (`Bearer %s`).
+
+The rules:
+
+- Each `domain` must be one of `network.requires`.
+- `phase` and `source` are a repository's to set, and refused here.
+- Kraft uses a declaration only for a variable a repository lists under [`sandbox.credentials`](/reference/configuration/sandbox/credentials).
+
+### interactive
+
+_Added in next_
+
+The command line [`kraft item takeover`](/guides/day-to-day/take-over-an-item) runs on a person's terminal. A harness without the block can't be taken over. A `kind: cli` file and an [ACP file](#acp-entries) both take it. It has none of the headless flags: no prompt, structured log, approval channel, tool lists or context, because the person is the policy.
+
+```yaml
+interactive:
+  command: [claude]
+  resume: { cli: ["--resume", "{value}", "--fork-session"] }
+  session_id: { cli: ["--session-id", "{value}"] }
+  session_file: "~/.claude/projects/*/{value}.jsonl"
+```
+
+| Key | Meaning |
+|---|---|
+| `command` | The argv prefix. Required. |
+| `command_resume` | The prefix for a resume, when it differs from `command`. |
+| `resume` | A `cli:` fragment, or `via: command_resume`, that continues the paused session. `{value}` is the CLI's own session ID. |
+| `session_id` | A `cli:` fragment that names the new session with an ID Kraft minted, so Kraft knows it without reading the CLI's output. |
+| `session_file` | A glob, with `{value}` the minted ID, for the file that proves the session was written. |
+| `fork` | `true` by default. `false` for an agent that can't fork: the takeover continues the worker's own session in place, and the block then takes neither `lookup` nor `session_file`. |
+<<<<<<< HEAD
+| `lookup` | The name of the function that finds the session you used when the agent forked. `session_file` is the shorthand for `glob`. `codex_rollout` finds a `codex fork` by the rollout Codex wrote. Needs one of the two unless `fork` is `false`. |
+=======
+| `lookup` | The name of the function that finds the session you used when the agent forked. `session_file` is the shorthand for `glob`. Needs one of the two unless `fork` is `false`. |
+| `config_dir` | `private`, for an agent whose CLI keeps its config in a folder Kraft owns: your CLI gets the variable the file's own `config_dir.env` names, pointed at a folder of this takeover's. No shipped file sets it yet. _Added in next_ |
+>>>>>>> a2ae1d767e (docs(takeover): the interactive config_dir key and the begin answer's warnings (task 7))
+
+`claude`, `codex`, `opencode`, `amp` and `antigravity` ship the block, the last three with `fork: false`. Of the ACP examples, `claude-acp` has it and `opencode-acp` doesn't: see [Claude over ACP](/reference/harnesses/claude-over-acp#takeover). An operator's own copy of any of these files replaces the shipped one whole, so a copy made before this release has none and takeover refuses until you add it.
+
+### min_version
+
+Each launch runs `<command> --version` (in the image, when sandboxed) and refuses an older one by name. An answer with no version in it lets the launch go ahead.
+
+The shipped `opencode` needs `2.0.0`: npm's `opencode-ai` 1.x refuses `--standalone` and `--log-level error`, so install 2.x from opencode.ai or Homebrew's `anomalyco/tap/opencode-v2`.
+
+### Log readers
+
+The `reader:` in a `usage` or `rate_limit_signal` capability names one of Kraft's log readers: `claude-stream-json`, `codex-json`, `cursor-stream-json`, `opencode-json`, `amp-stream-json` or `antigravity-stream-json`. A reader reads the log, so the file must also declare `structured_log`.
+
+## Argv fragments and placeholders
+
+A capability needs a `cli:` argv fragment unless it is `usage` or `rate_limit_signal`, or it is `context` with `channel: prompt`, which Kraft folds into the prompt text. `{value}` and `{csv}` are the whole placeholder language: `{value}` is one substituted string and `{csv}` a comma-joined list.
+
+Kraft builds the command line in the order the capabilities are declared. A capability whose fragment is a bare `{value}` (a positional argument) must be declared last.
+
+## Constraints and alternate bindings
+
+- `values:` is a list of `re.fullmatch` patterns. A value outside them fails at load, not at launch.
+- `always:` is the value Kraft uses when a binding supplies none. For a list capability, Kraft merges it with what a binding supplies. Kraft checks it against `values:` too.
+- `resume` can bind `via: command_resume` instead of `cli:`, when a resume needs its own command prefix. `codex.yaml` uses `command_resume: [codex, exec, resume, "{value}"]`.
+- `deny_tools` and `allowed_tools` can bind `via: permission_hook`: no flag, and Kraft's pre-tool hook enforces the lists. This needs a top-level `permission_hook:` naming the translator (`cursor` or `codex`), and `tool_names:` mapping the CLI's tool names to Kraft's (`Shell: Bash`).
+- The same two capabilities can bind `via: permission_rules`, for a CLI with no hook. A top-level `permission_rules:` names the renderer (`opencode` or `amp`) that writes the tool lists into the CLI's own permission config at launch. A policy name that no CLI tool maps to refuses the launch.
+
+## Allowlists
+
+A launch whose policy sets `allowed_tools` (an empty list included) must not let a tool outside the list run. A harness meets that in one of three ways:
+
+- It declares `restrict_tools` (the CLI's own flag for which built-in tools exist, such as Claude's `--tools`) and a `permission_mode` with an `under_allowlist:` mode that asks the approval channel about everything else (Claude's `manual`). A harness missing either refuses to launch under an allowlist, and so does a launch whose own `permission_mode` differs from that mode.
+- It has a `permission_hook`, which denies every tool the list doesn't name, fail-closed.
+- It has `permission_rules`, which deny every tool the list doesn't name.
+
+## Harness profiles
+
+A harness file describes one CLI. A harness profile is an entry under `harnesses:` in `harnesses.yaml`: a configured instance of a harness's provider. The same file's optional `profiles:` section holds the [agent profiles](/reference/harnesses/agent-profiles), the model tiers a task selects with `profile:`.
+
+Kraft reads the file again at each agent launch, so an edit reaches the next launch without a restart. A task whose harness profile is missing or disabled, or whose `harnesses.yaml` can't be read, stops and waits for you, with the reason in its session log. Kraft never falls back to another harness profile unless the task declares a [`fallback:`](/reference/harnesses/fallback-and-escalation) list.
+
+A harness profile is a configured instance of an agent-runtime provider: the executable to run and the runtime options to start from. A harness profile selects only from what its provider supports. Every agent task's `harness:` names a harness profile here, never a provider directly.
+
+```yaml [config/harnesses.yaml]
+harnesses:
+  codex:
+    provider: codex
+    enabled: true
+    executable: codex
+    defaults:
+      effort: medium
+
+  claude:
+    provider: claude
+    enabled: true
+    executable: claude
+    defaults:
+      model: sonnet
+```
+
+| Field | Type | Required | Default | Meaning |
+|---|---|---|---|---|
+| `<harness id>` | string | yes | — | The name a task's `harness:` selects: a lowercase letter, then lowercase letters, digits, `_` and `-`. |
+| `provider` | string | yes | — | The provider this harness profile configures: `claude`, `codex`, `cursor`, `opencode`, `gemini`, `antigravity` or `amp`. See [Agent harnesses](/reference/harnesses). |
+| `enabled` | boolean | no | `true` | `false` takes the harness profile out of service, and a task selecting it stops and waits for you. |
+| `executable` | string | no | the provider's own command | The command to launch when it differs from the provider's default; the provider's own subcommand (`codex exec`) is kept after it. |
+| `defaults` | mapping: `model`, `effort`, `permission_mode` | no | `{}` | The lowest-precedence runtime options. See [`defaults`](#defaults). |
+
+### `defaults`
+
+`defaults` takes `model`, `effort` and `permission_mode`. Two refusals apply to any other key:
+
+- Kraft refuses the file when it reads it if the provider doesn't declare the key, or doesn't accept the value.
+- A key the provider declares but Kraft doesn't apply stops the task that selects the harness profile, and the task waits for you.
+
+Which options each provider declares is listed in [Agent harnesses](/reference/harnesses) and [Harness definition files](/reference/harnesses/harness-files).
+
+### Inspect and edit
+
+- `kraft admin harnesses` lists every harness profile with its provider and the library tasks that select it, then each agent profile.
+- `kraft admin harnesses ID` shows one harness profile.
+- Settings › Harnesses shows each harness with whether its CLI is installed, who may use it (its access), its executable and defaults, and what its provider accepts, and each agent profile with one lane per provider.
+- Settings › Harnesses edits one harness or agent profile at a time: a harness's access, executable and defaults, and an agent profile's provider entries (model and effort). It also renames, copies and removes an agent profile.
+
+Kraft refuses a save that would stop an agent task of any chain that loads today from launching, and writes nothing. A save writes only what it changed: the file's comments and layout stay.
+
+### Names from the package
+
+_Added in 2.6_
+
+Kraft's built-in `kraft-default` add-on needs the harness `claude` and the
+agent profiles `strong` and `fast`. When your `harnesses.yaml` lacks one, Kraft
+fills in that name from the `harnesses.yaml` it ships, for every reader: filing,
+launching, `doctor` and the add-ons built on `kraft-default`. It never replaces a
+name you define, and it writes nothing to your file.
+
+Settings › Harnesses lists a profile filled in this way with the label **From
+Kraft's package**, and offers no Rename, Copy or Remove for it. An edit to one
+through the API answers 422 `<name> comes from Kraft's package; define it in
+harnesses.yaml to change it`. To change it, define the profile in
+`harnesses.yaml`; your definition then wins. `kraft admin doctor`'s
+`kraft-default` row says which names came from the package.
+
+### A harness's access
+
+A harness's access, named **Who may use it** in Settings › Harnesses, is one of three values. It is set by where the harness is listed in the two `allowed_harnesses` lists of [policy.yaml](/reference/configuration/policy#defaults-and-maxima):
+
+| Access | Where the harness is listed |
+|---|---|
+| Available | In `defaults` and `maxima`. |
+| Override | Only in `maxima`; a task may use it only if its own `policy:` widens it. |
+| Never | In neither. |
+
+## Checking harness files
+
+`kraft admin doctor` runs one `PATH` check per harness profile that the live library's chains select, not every declared one. It adds a failure row for any harness file that failed to load. For an ACP harness it adds an `acp:` row and, if the entry reports no cost, an `acp-cost:` warning: see [Doctor failures](/troubleshooting/doctor-failures#agents-and-registration).
+
+### In the editor
+_Added in next_
+
+The [VS Code extension](/guides/day-to-day/vscode#edit-config-files) checks a harness file in `$KRAFT_HOME/config/harnesses/` as you type, with [Red Hat YAML](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml) installed. It branches on `kind`: a `kind: acp` file is checked against [ACP entries](#acp-entries) and told which `kind: cli` keys it can't take, and a `kind: cli` file needs `capabilities`. It catches a file's shape, not whether the CLI is installed, which `kraft admin doctor` checks.
+
+## Related
+
+- [Agent harnesses](/reference/harnesses): the seven shipped harnesses side by side.
+- [Add or override a harness](/guides/harnesses/adding-a-harness): write a file step by step.
+- [Agent profiles](/reference/harnesses/agent-profiles): the `profiles:` section of `harnesses.yaml`.
