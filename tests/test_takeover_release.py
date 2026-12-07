@@ -3,8 +3,6 @@ and warns of."""
 
 from __future__ import annotations
 
-import os
-import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -21,6 +19,7 @@ from support.takeover import (
     _log_init,
     _on_harness,
     _prepare,
+    fixture_utc_plus_three,  # noqa: F401 -- the `utc_plus_three` fixture
 )
 
 from kraft import harness, store, takeover
@@ -307,20 +306,6 @@ async def test_release_of_a_clean_return_warns_of_nothing(item_on):
     released = await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
 
     assert released.warnings == []
-
-
-@pytest.fixture
-def utc_plus_three():
-    """The machine's local zone pinned to UTC+3, so a UTC time reads differently."""
-    old = os.environ.get("TZ")
-    os.environ["TZ"] = "Etc/GMT-3"  # POSIX: the sign is inverted
-    time.tzset()
-    yield
-    if old is None:
-        del os.environ["TZ"]
-    else:
-        os.environ["TZ"] = old
-    time.tzset()
 
 
 NOW = datetime(2026, 11, 27, 18, 0, tzinfo=timezone(timedelta(hours=3)))

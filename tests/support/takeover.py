@@ -6,9 +6,11 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import time
 from pathlib import Path
 
 import psutil
+import pytest
 
 from kraft import executor, harness, store, takeover
 from kraft.acp import log as acp_log
@@ -36,6 +38,20 @@ async def _item(item_on, *, status="paused", chain=CHAIN, session="paused", work
     if worktree:
         git(it.repo, "worktree", "add", "-q", "-b", store.branch_for(it.row()), str(it.worktree))
     return it
+
+
+@pytest.fixture(name="utc_plus_three")
+def fixture_utc_plus_three():
+    """The machine's local zone pinned to UTC+3, so a UTC time reads differently."""
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = "Etc/GMT-3"  # POSIX: the sign is inverted
+    time.tzset()
+    yield
+    if old is None:
+        del os.environ["TZ"]
+    else:
+        os.environ["TZ"] = old
+    time.tzset()
 
 
 def _log_init(it, sid, provider_id):
