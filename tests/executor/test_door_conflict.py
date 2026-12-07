@@ -4,6 +4,10 @@ on a retry at a node that declares none, to the library's resolver
 (Kraft-fese8) -- also when the conflict comes from the retried node's own
 task, past a door that skipped the pushed branch (Kraft-o2yfb)."""
 
+import contextlib
+import subprocess
+from pathlib import Path
+
 import pytest
 from support.base_change import (
     _chain,
@@ -14,13 +18,15 @@ from support.base_change import (
     _upstream_moves,
     _with_handler,
 )
-from support.harness import NO_SETUP, commit_all, git, v1_node, write
+from support.harness import NO_SETUP, Item, commit_all, git, v1_node, write
 from support.item_walk import approve
+from support.workspace import repositories, workspace_item
 
 from kraft import builtins as _builtins
 from kraft import events, executor, item_paths, store
 from kraft import policy as _policy
 from kraft.addons import load
+from kraft.config import git_read
 from kraft.templates import revision
 from kraft.templates.library import TemplateLibrary
 from kraft.templates.models import RecoveryPlan
@@ -391,57 +397,169 @@ async def test_the_final_review_names_a_conflict_the_lent_resolver_resolved(item
     assert "node `rebase`, by the library's resolver" in text and "`shared.txt`" in text
 
 
-@pytest.mark.parametrize(
-    ("door", "fields"),
-    [
-        ("retry", {}),
-        ("resume", _with_handler()),
-        ("resume", {**_with_handler(), "fix_loop": {"tasks": [_sub("fix")]}}),
-    ],
-    ids=["the-lent-resolver", "a-declared-handler", "a-node-with-a-fix-loop"],
-)
-async def test_a_workspace_members_conflict_stops_for_a_person(item_on, script, door, fields):
-    """Kraft-4s56z: a conflict handler is briefed on, and checked in, the
-    root's checkout, so a workspace member's conflict never reaches one, lent
-    or declared: the item stops naming the member and its files, and the
-    steer waits on the row. The stop names the member's own base."""
-    it = await item_on(_chain(**fields), "rebase")
-    await _prepared(it)
+def _paused_on_its_conflict(member):
+    with contextlib.suppress(subprocess.CalledProcessError):
+        git(member, "rebase", "origin/main")
 
-    async def conflicts(_row):
-        raise _builtins.RebaseConflict(
-            "repos/pkg: CONFLICT (content): calc.py",
-            ("calc.py",),
-            member="repos/pkg",
-            base="develop",
+
+def _rebased(member):
+    git(member, "rebase", "-q", "-X", "theirs", "origin/main")
+
+
+def _rebased_then_detached(member):
+    _rebased(member)
+    git(member, "checkout", "-q", "--detach", "HEAD")
+
+
+#: What the conflict handler does in the member, and the status it reports.
+_IN_THE_MEMBER = {
+    "resolves": (_rebased, "done"),
+    "fails": (lambda _m: None, "failed"),
+    "leaves-it-paused": (_paused_on_its_conflict, "done"),
+    "leaves-it-off-its-branch": (_rebased_then_detached, "done"),
+    "does-not-rebase": (lambda _m: None, "done"),
+}
+
+#: The span a declared `restart_from: verify` reruns after the member's
+#: resolution, and the node rerunning itself after the lent resolver's.
+_SPAN = ["sync", "resolve", "check", "sync", "open", "publish"]
+_STOPPED = ["sync", "resolve"]
+
+
+async def _workspace_at(database, run_dirs, tmp_path, fields):
+    """A workspace item on `_chain(**fields)` standing at `rebase`: its member
+    `repos/pkg` changed `calc.py` on the item's branch, its pointer committed
+    in the root, and the member's own origin changed it too. Returns the item
+    and the member's checkout."""
+    row, _, root = await workspace_item(database, run_dirs, tmp_path, [], nodes=_chain(**fields))
+    member = root / "repos" / "pkg"
+    write(member, "calc.py", "ours\n")
+    commit_all(member, "member change")
+    git(root, "add", "repos/pkg")
+    git(root, "commit", "-qm", "wip: uncommitted work from t")
+    write(tmp_path / "pkg", "calc.py", "theirs\n")
+    commit_all(tmp_path / "pkg", "the member's main moves")
+    await database.write(lambda c: store.load_chain(c, row["id"], "rebase"))
+    await database.write(lambda c: store.enter_node(c, row["id"], "rebase"))
+    chain = store.materialized_chain_of(row)
+    return Item(database, run_dirs, row["id"], chain, Path(row["repo"])), member
+
+
+@pytest.mark.parametrize(
+    ("door", "fields", "handler", "status", "calls"),
+    [
+        ("resume", _with_handler(), "resolves", "completed", _SPAN),
+        # The node declares none: a retry lends the library's, and the node
+        # reruns itself.
+        ("retry", {}, "resolves", "completed", ["sync", *_ITSELF]),
+        (
+            "resume",
+            {**_with_handler(), "fix_loop": {"tasks": [_sub("fix")]}},
+            "resolves",
+            "completed",
+            _SPAN,
+        ),
+        ("resume", _with_handler(), "fails", "needs_human", _STOPPED),
+        ("retry", {}, "fails", "needs_human", _STOPPED),
+        ("resume", _with_handler(), "leaves-it-paused", "needs_human", _STOPPED),
+        ("resume", _with_handler(), "leaves-it-off-its-branch", "needs_human", _STOPPED),
+        ("resume", _with_handler(), "does-not-rebase", "needs_human", _STOPPED),
+    ],
+    ids=[
+        "a-declared-handler",
+        "the-lent-resolver",
+        "a-node-with-a-fix-loop",
+        "the-handler-fails",
+        "the-lent-resolver-fails",
+        "a-rebase-left-under-way",
+        "the-member-left-off-its-branch",
+        "the-member-not-rebased",
+    ],
+)
+async def test_a_workspace_members_conflict_goes_to_the_nodes_handler(
+    database, run_dirs, tmp_path, script, door, fields, handler, status, calls
+):
+    """Kraft-uf9ul: a workspace member's conflict goes to the handler a root
+    conflict would, lent or declared, briefed on the member's checkout, the
+    item's branch there and the member's own base. It is believed only when
+    the member holds a finished rebase onto that base, on the item's branch:
+    then the root is repointed at the member's rebased head and the span
+    restarts, and `base_ref`, the root's, stays. Otherwise the item stops
+    naming the member, its base and its files."""
+    it, member = await _workspace_at(database, run_dirs, tmp_path, fields)
+    branch = store.branch_for(it.row())
+    base_ref = it.row()["base_ref"]
+    effect, reports = _IN_THE_MEMBER[handler]
+    pointers = []
+
+    async def sync(row):
+        # `mr_rebase`'s own member pass: a real conflict the first time,
+        # nothing left to move on the restart, whose repoint would cover
+        # for a resolution that made none: the pointer is read first.
+        pointers.append(git_read(it.worktree, "rev-parse", "HEAD:repos/pkg"))
+        await _builtins._rebase_members(
+            database, row["id"], it.worktree, branch, "main", lambda: 60
         )
 
-    script.effects = {"sync": conflicts}
+    async def resolve(_row):
+        effect(member)
 
-    stopped = await _enter_with_conflict(
-        it, door, steer="mind the auth", resolver=_RESOLVER, conflict=None
+    script.effects = {"sync": sync, "resolve": resolve}
+    script.plan = {"resolve": [reports]}
+
+    ended = await _enter_with_conflict(
+        it,
+        door,
+        steer="mind the auth",
+        resolver=_RESOLVER,
+        conflict=None,
+        repositories=repositories(tmp_path, "pkg"),
     )
 
-    assert stopped == "needs_human"
-    assert script.calls == ["sync"]
-    assert not it.events("node_recovery_started")
+    assert (ended, it.status()) == (status, status)
+    assert script.calls == calls
+    note = script.steers["resolve"][0].take()
+    assert "workspace member repos/pkg, not in the root" in note
+    assert f"checked out at {member} on branch {branch}" in note
+    assert "own base origin/main" in note and "in the member: calc.py" in note
+    # A retry's steer is for the node it retried, never the lent resolver's.
+    assert ("mind the auth" in note) == (door == "resume")
+    assert it.row()["base_ref"] == base_ref
+    if status == "completed":
+        [resolved] = it.events("rebase_conflict_resolved")
+        assert resolved["payload"] == {
+            "node_id": "rebase",
+            "files": ["repos/pkg/calc.py"],
+            "lent": door == "retry",
+            "member": "repos/pkg",
+        }
+        # Repointed by the resolution, before the restart's own member pass.
+        assert pointers[1] == git_read(member, "rev-parse", "HEAD")
+        assert git(it.worktree, "status", "--porcelain") == ""
+        return
     payload = it.events("work_item_needs_human")[-1]["payload"]
     assert "workspace member repos/pkg" in payload["reason"]
-    # The member's own base, which need not be the root's (Kraft-uf9ul).
-    assert "in repos/pkg onto origin/develop" in payload["reason"]
-    assert payload["facts"] == {"resolved": [], "unresolved": ["repos/pkg/calc.py"]}
+    assert "in repos/pkg onto origin/main" in payload["reason"]
+    assert payload["facts"]["unresolved"] == ["repos/pkg/calc.py"]
     assert it.row()["stop_kind"] == "conflict"
-    assert it.row()["pending_steer_context"] == "mind the auth"
+    assert not it.events("rebase_conflict_resolved")
+    # ...which waits on the row when the lent resolver stops.
+    assert (it.row()["pending_steer_context"] == "mind the auth") == (door == "retry")
 
 
-async def _enter_with_conflict(it, door, steer=None, resolver=None, conflict="rebase failed for x"):
+async def _enter_with_conflict(
+    it, door, steer=None, resolver=None, conflict="rebase failed for x", repositories=None
+):
     """What `/retry` and `/resume` hand the walk once their refresh conflicted,
     with `resolver` as the library's rebase-conflict resolver (`conflict=None`:
     the refresh was clean, or skipped a pushed branch). `retry:<node>`
     retries at that node instead of `rebase`; `agents-retry` is one no person
-    asked for, `escalated` an escalation agent's own."""
+    asked for, `escalated` an escalation agent's own. `repositories`: a
+    workspace item's connected members."""
     launch = executor.LaunchContext(
-        repo_entry=NO_SETUP, rebase_conflict_handler=lambda _chain, _repo: resolver
+        repo_entry=NO_SETUP,
+        rebase_conflict_handler=lambda _chain, _repo: resolver,
+        repositories=repositories or {},
     )
     kwargs = dict(
         policy=_policy.Policy(loops={}, default=_policy.Cap(3, 3600)),

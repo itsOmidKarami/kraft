@@ -2391,6 +2391,31 @@ async def _rebase_members(
     return moved
 
 
+def member_checkout(db, work_item_id: str, rel: str) -> Path | None:
+    """The checkout of `work_item_id`'s workspace member mounted at `rel`, or
+    None when the item has no such member."""
+    found = db.read(
+        lambda c: c.execute(
+            "SELECT repo_path FROM work_item_repos WHERE work_item_id = ? "
+            "AND role = 'submodule' AND submodule_path = ?",
+            (work_item_id, rel),
+        ).fetchone()
+    )
+    return Path(found["repo_path"]) if found is not None else None
+
+
+def repoint_member(root: Path, sub: Path, rel: str, branch: str, sub_base: str, base: str) -> None:
+    """Commit the root's gitlink for member `rel` at the member's HEAD, as
+    `_rebase_members` does after a move, when the root had committed another
+    head of the member's branch (`_root_pointer_stale`): the repoint after a
+    conflict handler rebased the member (Kraft-uf9ul). Raises
+    `git.UnsafeWorktree` when the root is not on `branch`."""
+    head = git_read(sub, "rev-parse", "HEAD")
+    if _root_pointer_stale(root, sub, rel, head, sub_base):
+        git.assert_on_branch(root, branch)
+        _commit_paths(root, [rel], "chore: repoint member after its rebase conflict", base)
+
+
 def _root_pointer_stale(root: Path, sub: Path, rel: str, head: str, sub_base: str) -> bool:
     """Whether the root's committed gitlink for member `rel` is a head of the
     member's branch other than `head`, its current one: a commit the member's
