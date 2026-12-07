@@ -664,7 +664,7 @@ class TestNoImportFromATestModule:
             pytest.param(
                 "from .test_trim import _t\n",
                 "plugins/kraft-lite/tests/test_a.py",
-                False,
+                True,
                 id="plugin-tests",
             ),
         ],

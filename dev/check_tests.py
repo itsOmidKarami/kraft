@@ -67,10 +67,10 @@ Six checks, over both testpaths (`tests/` and `plugins/kraft-lite/tests/`):
       not); a ceiling more than DUPLICATE_HELPER_STALE_MARGIN above the real
       count is stale. Rule (c) is satisfied by splitting a file; this is
       what makes a split safe.
-  (f) no file under `tests/` imports from a test module or a conftest: a
-      helper two files share lives in `tests/support/` (or, for a fixture, a
-      `conftest.py` nothing imports). The kraft-lite plugin's tests are
-      outside this rule.
+  (f) no test file imports from a test module or a conftest: a helper two
+      files share lives in a `support/` package (`tests/support/`, or the
+      kraft-lite plugin's own), or, for a fixture, a `conftest.py` nothing
+      imports.
 
 A file this script cannot parse is a failure, not a skip: a checker that
 reads a parse error as "nothing to check here" is the exact bug this
@@ -982,8 +982,6 @@ def check_no_import_from_a_test_module(tree: ast.Module, relpath: str) -> list[s
     """`from .test_x import y`, `from worker.test_x import y`, `from worker
     import test_x`, `from .conftest import y` and `import test_x` each make a
     test module a support module nothing marks as shared."""
-    if not relpath.startswith(f"{TESTS.as_posix()}/"):
-        return []
     out = []
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
