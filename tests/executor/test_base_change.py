@@ -5,6 +5,7 @@ attempt; and a rebase conflict is resolved only by the node's explicit
 
 import shlex
 import subprocess
+from pathlib import Path
 
 import pytest
 from support.harness import IN_PLACE, NO_SETUP, commit_all, git, v1_node, write
@@ -410,31 +411,70 @@ async def test_a_conflict_handler_s_concerns_do_not_stop_its_resolved_rebase(ite
     assert it.row()["base_ref"] == upstream["sha"]
 
 
+_UNFINISHED = (
+    "the conflict handler in node rebase reported success but left the rebase unfinished: "
+)
+
+
 @pytest.mark.parametrize(
-    ("ending", "reason", "kind", "facts"),
+    ("ending", "leaves", "reason", "kind", "facts"),
     [
         (
             "done",
+            "one-file-staged",
             "the conflict handler in node rebase finished without rebasing onto",
             "conflict",
             {"resolved": ["file_a.txt"], "unresolved": ["file_b.txt"]},
         ),
         (
             "failed",
+            "one-file-staged",
             "the conflict handler in node rebase could not resolve it: ",
             "conflict",
             {"resolved": ["file_a.txt"], "unresolved": ["file_b.txt"]},
         ),
-        ("needs_context", "needs_context: ", "question", None),
+        ("needs_context", "one-file-staged", "needs_context: ", "question", None),
+        # Kraft-bih7g: a rebase paused on its conflict leaves HEAD detached on
+        # the new base, which `--is-ancestor` alone took for a finished one.
+        (
+            "done",
+            "a-paused-rebase",
+            _UNFINISHED,
+            "conflict",
+            {"resolved": [], "unresolved": ["upstream.txt"]},
+        ),
+        (
+            "done",
+            "head-detached-on-the-base",
+            _UNFINISHED,
+            "conflict",
+            {"resolved": [], "unresolved": []},
+        ),
+        # Rebased onto the base, on the branch, a rebase's state still in its git dir.
+        (
+            "done",
+            "rebase-state-left-behind",
+            _UNFINISHED,
+            "conflict",
+            {"resolved": [], "unresolved": []},
+        ),
     ],
-    ids=["did-not-rebase", "failed", "asked"],
+    ids=[
+        "did-not-rebase",
+        "failed",
+        "asked",
+        "rebase-left-paused",
+        "head-left-detached",
+        "rebase-state-left",
+    ],
 )
 async def test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human(
-    item_on, script, ending, reason, kind, facts
+    item_on, script, ending, leaves, reason, kind, facts
 ):
     """A handler reporting success is believed only once the worktree sits on
-    the upstream tip; one that failed stops naming the conflict, and one that
-    asked stops with its question.
+    the upstream tip, on the item's branch, with no rebase still under way;
+    one that failed stops naming the conflict, and one that asked stops with
+    its question.
 
     B7: a real conflict in two files, where the handler clears one of them
     (`git add`) before answering -- the stop's `facts` tell the file it
@@ -442,8 +482,9 @@ async def test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human(
     `facts` (B7's rule): it is not naming conflicted files, it is asking."""
     it = await item_on(_chain(**_with_handler()))
     await _prepared(it)
-    _unmerge(it.worktree, "file_a.txt", "ours a", "theirs a")
-    _unmerge(it.worktree, "file_b.txt", "ours b", "theirs b")
+    if leaves == "one-file-staged":
+        _unmerge(it.worktree, "file_a.txt", "ours a", "theirs a")
+        _unmerge(it.worktree, "file_b.txt", "ours b", "theirs b")
     script.plan = {"sync": ["conflict"], "resolve": [ending]}
     landed = []
 
@@ -452,7 +493,21 @@ async def test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human(
             landed.append(await _upstream_moves(it))
 
     async def record(_row):
-        git(it.worktree, "add", "file_a.txt")
+        if leaves == "one-file-staged":
+            git(it.worktree, "add", "file_a.txt")
+        elif leaves == "a-paused-rebase":
+            write(it.worktree, "upstream.txt", "the item's own\n")
+            commit_all(it.worktree, "the item writes upstream.txt too")
+            done = subprocess.run(
+                ["git", "rebase", landed[0]], cwd=it.worktree, capture_output=True, text=True
+            )
+            assert done.returncode != 0, "the rebase was meant to stop on its conflict"
+        elif leaves == "head-detached-on-the-base":
+            git(it.worktree, "checkout", "-q", "--detach", landed[0])
+        else:
+            git(it.worktree, "rebase", "-q", landed[0])
+            gitdir = git(it.worktree, "rev-parse", "--absolute-git-dir").strip()
+            (Path(gitdir) / "rebase-merge").mkdir()
         await it.session("s-resolve", "rebase.on_base_changed.on_conflict.main.resolve", ending)
 
     script.effects = {"check": land_upstream, "resolve": record}

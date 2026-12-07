@@ -18,6 +18,7 @@ from kraft.acp import log as _acp_log
 from kraft.adapters import beads
 from kraft.adapters import forge as forge_mod
 from kraft.adapters import subprocess as _subprocess
+from kraft.adapters.forge import git as _git
 from kraft.executor import dispatch, entry, gates, prompts, stops
 from kraft.executor import read_only as _read_only
 from kraft.executor import replies as _replies
@@ -939,6 +940,17 @@ def _conflicted_paths(worktree) -> list[str] | None:
     return out.splitlines() if out is not None else None
 
 
+def _unfinished_rebase(worktree, branch: str) -> str | None:
+    """Why `worktree` is not a finished rebase of `branch` -- an operation
+    still under way in its own git dir, or HEAD off the branch -- or None.
+    The words are `forge.git`'s, which say how to recover without aborting."""
+    try:
+        _git.assert_on_branch(Path(worktree), branch)
+    except _git.UnsafeWorktree as exc:
+        return str(exc)
+    return None
+
+
 def _conflict_detail(db, work_item_id: str, node: ResolvedNode, conflicted, excs) -> str:
     """What git said about a conflict: a raised `RebaseConflict`'s message, or
     the first line of the conflicted task's own log."""
@@ -1056,7 +1068,16 @@ async def _resolve_conflict(
     stop = await _sentinel_stop(db, work_item_id, node, verdict, failed, budget)
     if stop is not None:
         return stop
-    if verdict == "ok":
+    if verdict == "ok" and (unfinished := _unfinished_rebase(worktree, store.branch_for(row))):
+        # A rebase paused on its conflict leaves HEAD detached on the new base,
+        # which the ancestry check below would take for a finished one
+        # (Kraft-bih7g). Kraft never finishes or aborts it: a worker can plant one.
+        reason = (
+            f"the conflict handler in node {node.id} reported success but left the "
+            f"rebase unfinished: {unfinished}"
+        )
+        kind = StopKind.CONFLICT
+    elif verdict == "ok":
         moved = new_base is not None and (
             _config.git_read(
                 Path(worktree),
