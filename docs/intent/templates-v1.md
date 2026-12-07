@@ -1510,8 +1510,36 @@ origin: src/kraft/templates/models.py §Chain -- `mr.merge` answers `conflict` w
 
 The system SHALL attempt automatic rebase-conflict resolution only when the
 relevant execution node's `on_base_changed` configuration declares an explicit
-`on_conflict` handler.
-enforced-by: tests/executor/test_base_change.py::test_a_conflict_without_an_explicit_handler_is_an_ordinary_failure, tests/executor/test_base_change.py::test_a_conflict_handler_that_rebases_restarts_the_declared_span[worktree], tests/executor/test_base_change.py::test_a_conflict_handler_that_rebases_restarts_the_declared_span[in-place], tests/executor/test_base_change.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human, tests/api/test_retry_paths.py::test_a_refresh_conflict_at_the_door_is_handed_to_the_walk[retry], tests/api/test_retry_paths.py::test_a_refresh_conflict_at_the_door_is_handed_to_the_walk[resume]
+`on_conflict` handler, or when a retry's own refresh of the worktree conflicts
+(`a-retry-hands-its-conflict-to-the-library-resolver`).
+enforced-by: tests/executor/test_base_change.py::test_a_conflict_without_an_explicit_handler_is_an_ordinary_failure, tests/executor/test_base_change.py::test_a_conflict_handler_that_rebases_restarts_the_declared_span[worktree], tests/executor/test_base_change.py::test_a_conflict_handler_that_rebases_restarts_the_declared_span[in-place], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-resume], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-with-no-resolver], tests/api/test_retry_paths.py::test_a_refresh_conflict_at_the_door_is_handed_to_the_walk[retry], tests/api/test_retry_paths.py::test_a_refresh_conflict_at_the_door_is_handed_to_the_walk[resume]
+
+## REQ a-retry-hands-its-conflict-to-the-library-resolver
+
+WHEN a retry's refresh of the worktree hits a rebase conflict and the node the
+retry starts at declares no `on_conflict` handler, the system SHALL hand the
+conflict to the library's `resolve_rebase_conflict` and, once it is resolved,
+rerun that node on the new base, unless a `chain_finalized` gate comes before
+that node; a resume SHALL NOT take it.
+enforced-by: tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry-takes-the-librarys-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-resume], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-with-no-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-past-the-final-gate], tests/api/test_retry_paths.py::test_a_refresh_conflict_at_the_door_is_handed_to_the_walk[retry], tests/test_base_branch.py::test_an_escalations_self_retry_hands_its_conflict_to_the_retry
+origin: src/kraft/executor/walk.py §_door_conflict -- Omid's decision (Kraft-fese8): a retry is someone choosing to go on, so the retry resolves the conflict; the default chain names no handler and keeps naming none.
+
+## REQ an-unfinished-rebase-is-not-a-resolved-conflict
+
+IF a conflict handler reports success while the worktree holds a git operation
+in progress or its HEAD is off the item's branch, THEN the system SHALL stop the
+item with a conflict stop instead of restarting its span.
+enforced-by: tests/executor/test_base_change.py::test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human[rebase-left-paused], tests/executor/test_base_change.py::test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human[head-left-detached], tests/executor/test_base_change.py::test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human[rebase-state-left]
+origin: src/kraft/executor/walk.py §_resolve_conflict -- Kraft-bih7g: a rebase paused on its conflict leaves HEAD detached on the new base, which the ancestry check alone took for a finished one.
+
+## REQ a-ci-wait-conflict-stop-names-its-files
+
+WHEN a forge task's forced rebase conflicts in a fix-loop node with no
+`on_conflict` handler, the system SHALL stop the item as a conflict naming the
+files git left unmerged, in its reason and its facts, and SHALL NOT take a
+pipeline's line for the cause.
+enforced-by: tests/executor/test_walk_forge_cause.py::test_an_in_process_blind_failure_opens_no_fix_cycle_of_its_own[a-rebase-conflict-in-the-ci-wait], tests/executor/test_walk_forge_cause.py::test_an_in_process_blind_failure_opens_no_fix_cycle_of_its_own[a-ci-wait-rebase-that-rebased-nothing]
+origin: src/kraft/executor/walk.py §walk_node -- Kraft-eamnc: the stop named a pipeline line and a reinstall for a merge conflict.
 
 ## REQ resolved-conflict-restarts-from-base-change-target
 
@@ -2060,7 +2088,7 @@ with the reason `base_changed`; the restarted walk SHALL pass over each other on
 after an explicit conflict handler resolved a rebase conflict SHALL reopen every
 approved gate in its span, whether the conflict arose inside the walk or when
 `/retry` or `/resume` refreshed the worktree.
-enforced-by: tests/executor/test_default_chain.py::test_a_rebase_in_post_draft_feedback_retests_and_rereviews_the_rebased_head[completes], tests/executor/test_base_change.py::test_a_clean_restart_passes_every_approved_gate_in_its_span[approved], tests/executor/test_base_change.py::test_a_clean_restart_passes_every_approved_gate_in_its_span[a-refused-rewind], tests/executor/test_base_change.py::test_a_clean_restart_passes_every_approved_gate_in_its_span[but-the-final-gate], tests/executor/test_base_change.py::test_a_resolved_conflict_reopens_the_approved_gates_in_its_span, tests/executor/test_base_change.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry], tests/executor/test_base_change.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[resume]
+enforced-by: tests/executor/test_default_chain.py::test_a_rebase_in_post_draft_feedback_retests_and_rereviews_the_rebased_head[completes], tests/executor/test_base_change.py::test_a_clean_restart_passes_every_approved_gate_in_its_span[approved], tests/executor/test_base_change.py::test_a_clean_restart_passes_every_approved_gate_in_its_span[a-refused-rewind], tests/executor/test_base_change.py::test_a_clean_restart_passes_every_approved_gate_in_its_span[but-the-final-gate], tests/executor/test_base_change.py::test_a_resolved_conflict_reopens_the_approved_gates_in_its_span, tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[resume]
 origin: src/kraft/executor/walk.py §_restart_for_base_change -- Omid's decision: a clean rebase, the forge's forced rebase included, changes nothing a gate saw; a resolved conflict changed code no gate saw, so a human approves again. Distinct from `retry-reopens-invalidated-gates`: a restart is the walk's answer to a moved base, not an operator's retry.
 
 ## REQ optional-pre-draft-gate-keeps-work-local

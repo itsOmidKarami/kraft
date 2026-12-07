@@ -167,7 +167,23 @@ overrides:
             extends: kraft-default:resolve_rebase_conflict
 ```
 
-If the agent reports `failed`, or aborts the rebase, the item stops with a `conflict` stop and git's rebase output in its reason. A `needs_context` answer stops it with the agent's question.
+If the agent reports `failed`, or aborts the rebase, the item stops with a `conflict` stop and git's rebase output in its reason. It stops the same way when the agent reports success with the rebase still under way, or with the worktree off the item's branch. A `needs_context` answer stops it with the agent's question.
+
+### When a retry hits a conflict
+
+_Added in next_
+
+A retry first rebases the item onto its base branch. When that rebase conflicts and the node the retry starts at has no `on_conflict` of its own, Kraft hands the conflict to `resolve_rebase_conflict`: your library's, else `kraft-default`'s. A retry is you choosing to go on, so the conflict doesn't stop for you first.
+
+If the agent resolves it, that node runs again on the new base, and the gates after it ask again as the walk reaches them. If it can't, the item stops with a `conflict` stop.
+
+The same goes for a retry an escalation agent asks for, and for one through `retry_work_item` or `kraft item retry`. A node's own `on_conflict` still wins. These still stop for you:
+
+- a resume, and a conflict nobody retried;
+- a retry at a node after a `chain_finalized` gate, whose approval would let the agent's resolution reach the merge unseen;
+- a library with no `resolve_rebase_conflict`.
+
+A branch that was already pushed isn't rebased by a retry, so a conflict Kraft's own rebase hit while it waited on CI comes back after a retry: escalate it instead. The shipped chains don't change, and none of them names `on_conflict`.
 
 ## on_merge_rejected
 
