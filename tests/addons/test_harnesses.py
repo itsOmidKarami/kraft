@@ -293,3 +293,29 @@ def test_an_update_that_leaves_a_profile_waiting_is_refused(tmp_path):
 
     assert result.outcome == "refused"
     assert any("harnesses.oc would stop running" in p for p in result.problems), result.problems
+
+
+def test_a_shared_effort_only_an_addon_entry_takes_fails_no_file(tmp_path):
+    """`deep` shares `effort: max`, which codex refuses and the add-on's entry takes:
+    the file loads, a task on codex is refused that pairing, one on the entry runs.
+    All-local with none taking it still refuses the file (`test_agent_profiles`)."""
+    entry = acp_entry(options={"model": {"config": "model"}, "effort": {"config": "effort"}})
+    addon = installed(tmp_path, "release", files=entry)
+    data = {
+        "harnesses": {
+            "codex": {"provider": "codex"},
+            "oc": {"provider": "release:opencode", "executable": "oc acp"},
+        },
+        "profiles": {
+            "deep": {"model": {"codex": "gpt-5", "release:opencode": "m"}, "effort": "max"}
+        },
+    }
+    path = tmp_path / "harnesses.yaml"
+
+    table = HarnessProfileTable.from_mapping(
+        data, path, harnesses=harness.load(None, addons=False).valid, addons=[addon]
+    )
+
+    with pytest.raises(agent.ProfileUnavailable, match="takes no effort 'max'"):
+        agent.resolve_profile("deep", table.profiles["codex"], table)
+    assert agent.resolve_profile("deep", table.profiles["oc"], table) == ("m", "max")

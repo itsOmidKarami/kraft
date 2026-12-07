@@ -469,7 +469,8 @@ def resolve_agent_task(
         raise HarnessUnavailable(
             f"its policy's allowed_harnesses {sorted(allowed)!r} does not include it"
         )
-    harnesses = harnesses if harnesses is not None else _harness.load(None)
+    # Unless a caller hands its own, the item's view: the add-on versions it pinned.
+    harnesses = harnesses if harnesses is not None else item_harnesses(addons, repo_id)
     table, path = harness_table(harnesses, addons, repo_id)
     known = addons_load.for_item(addons, path.parent, repo_id=repo_id)
     for addon in known:

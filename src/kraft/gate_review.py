@@ -20,11 +20,10 @@ import os
 from pathlib import Path
 
 from kraft import caps, events, executor, inplace, item_paths, store
-from kraft import harness as _harness
 from kraft import overrides as _overrides
 from kraft.adapters import agent as _agent
 from kraft.adapters import subprocess as _subprocess
-from kraft.adapters.profiles import HarnessUnavailable, harness_table
+from kraft.adapters.profiles import HarnessUnavailable, harness_table, item_harnesses
 from kraft.executor import read_only
 from kraft.executor.fallback import fallback_list
 from kraft.remote import placement as _placement
@@ -211,7 +210,7 @@ def _profile_fallback_refusal(
         return None
     try:
         # The item's pinned add-on versions: the profile the launch will use.
-        table, _path = harness_table(_harness.load(None), pins, repo_id)
+        table, _path = harness_table(item_harnesses(pins, repo_id), pins, repo_id)
     except HarnessUnavailable:
         # The launch a moment later hits the identical problem and reports
         # it; nothing here needs to say it twice.

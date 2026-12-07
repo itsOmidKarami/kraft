@@ -571,7 +571,8 @@ class AgentProfile:
                     )
         elif (
             parsed.effort is not None
-            and local
+            # An add-on's provider may take it: that pairing is judged on selection.
+            and len(local) == len(providers)
             and not any(harnesses[p].value_ok("effort", parsed.effort) for p in local)
         ):
             raise TemplateEnvironmentError(
