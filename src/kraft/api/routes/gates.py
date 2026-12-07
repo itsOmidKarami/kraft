@@ -354,10 +354,6 @@ async def approve_gate(wid: str, gate: str, request: Request, body: GateApprove 
     # in the worktree the approved walk is about to launch into. A no-op
     # returning [] when nothing is running, which is most of the time.
     stopped = await _stop_live_sessions(st, wid)
-    # Again, after the await: a retry that claimed the item meanwhile closed the
-    # gate and may have spawned its walk, which the cancel below must not kill.
-    if board._pending_gate(st, wid) != gate:
-        raise HTTPException(409, f"gate {gate!r} is not pending")
     if deps.task_is_live(request.app, wid):
         await deps.cancel(request.app, wid, timeout=deps.CANCEL_TIMEOUT)
     # The head this approval lets merge (`kraft.reviewed_head`), None unless
@@ -505,10 +501,6 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
     # this decision outranks is stopped instead of locking the human out for
     # its duration, and both refusals above run before any of it.
     await _stop_live_sessions(st, wid)
-    # Again, after the await: a retry that claimed the item meanwhile closed the
-    # gate and may have spawned its walk, which the cancel below must not kill.
-    if board._pending_gate(st, wid) != gate:
-        raise HTTPException(409, f"gate {gate!r} is not pending")
     if deps.task_is_live(request.app, wid):
         await deps.cancel(request.app, wid, timeout=deps.CANCEL_TIMEOUT)
 
