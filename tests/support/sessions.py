@@ -34,7 +34,9 @@ def _reusable(database, node_id="verify", hook_point="on.test.run", sha="sha-a")
     return database.read(lambda c: store.reusable_session(c, "w1", node_id, hook_point, 0, sha))
 
 
-async def _adopted(app, wid, session_id="x1", *, status="paused", exit_path=None):
+async def _adopted(
+    app, wid, session_id="x1", *, status="paused", hook_point="gate_review", exit_path=None
+):
     """A session of `wid` a restart adopted, its row `status` (`paused`: a door
     stopped it) and its adopted task, keyed as `startup` keys one, running
     `exit_path` (never finishing, by default). Returns the task; undo it with
@@ -44,9 +46,9 @@ async def _adopted(app, wid, session_id="x1", *, status="paused", exit_path=None
     await app.state.db.write(
         lambda c: c.execute(
             "INSERT INTO worker_sessions (id, work_item_id, node_id, hook_point, log_path, "
-            "result_path, status, created_at) VALUES (?, ?, 'spec_approval', 'gate_review', "
+            "result_path, status, created_at) VALUES (?, ?, 'spec_approval', ?, "
             "'x', 'x', ?, datetime('now'))",
-            (session_id, wid, status),
+            (session_id, wid, hook_point, status),
         )
     )
     task = asyncio.ensure_future(exit_path or asyncio.Event().wait())

@@ -351,8 +351,11 @@ async def _stop_live_sessions(
             _terminate(s["pid"], started=s["pid_start_time"])
     if overtaken:
         raise HTTPException(409, f"gate {gate!r} is not pending" if gate else TAKEN_FIRST)
-    # One a restart adopted still closes, syncs and sweeps once its process ends.
-    await deps.refuse_while_a_stopped_session_exits(st, wid)
+    if pause_item:
+        # One a restart adopted still closes, syncs and sweeps once its process
+        # ends. A refusal here leaves the item paused, as `_moved_under_refusal`
+        # does. The retry waits itself, once it has cancelled the walk too.
+        await deps.refuse_while_a_stopped_session_exits(st, wid)
     return ids
 
 
@@ -2119,6 +2122,7 @@ async def _retry(wid: str, body: Retry, request: Request):
         # spawns the replacement walk itself, so the old task has to be gone
         # rather than merely cancelled-and-unwinding, or `spawn` refuses it.
         await deps.cancel(request.app, wid)
+        await deps.refuse_while_a_stopped_session_exits(st, wid)
         running = None
     if running is not None:
         # The escalation agent calling `kraft item retry` on itself: its own

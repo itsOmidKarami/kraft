@@ -426,11 +426,17 @@ async def refuse_while_a_stopped_session_exits(st, wid: str) -> None:
     door starts work in the worktree. An adopted session runs as its own task
     (`ids.qualified`, never `wid`), and once its process ends that task still
     closes its sandbox, syncs its refs and sweeps the worktree. 409 when one
-    is still at it after `STOPPED_EXIT_S`: the door has started nothing, and
-    sending it again waits again."""
+    is still at it after `STOPPED_EXIT_S`: the door starts nothing (a stop it
+    already made stands), and sending it again waits again."""
+    # Not an escalation's: its adopted task goes on to consume a self-retry
+    # (`gates.resume_after_escalation`), which runs a whole walk, and waiting on
+    # that would hold every door for the walk's length (or deadlock the retry of
+    # the escalation that walk dispatches).
     rows = st.db.read(
         lambda c: c.execute(
-            "SELECT id, status FROM worker_sessions WHERE work_item_id = ?", (wid,)
+            "SELECT id, status FROM worker_sessions WHERE work_item_id = ? "
+            "AND hook_point != 'escalation'",
+            (wid,),
         ).fetchall()
     )
     exiting = [
