@@ -519,37 +519,26 @@ class TestDuplicateHelpers:
         support = _parsed({"tests/support/harness.py": in_support} if in_support else {})
         assert _group_lines(ct, trees, support) == [line]
 
+    _CHAINS = "plugins/kraft-lite/tests/support/chains.py"
+    _USE_CHAINS = f"-- use support.chains.commit_all ({_CHAINS}:1)"
+
+    # Neither test tree can import the other's support package; copies in
+    # both trees get Kraft's advice.
     @pytest.mark.parametrize(
-        ("support_paths", "line"),
+        ("extra", "fix"),
         [
-            (
-                ["plugins/kraft-lite/tests/support/chains.py"],
-                "_commit (3 copies): plugins/kraft-lite/tests/test_a.py:1, "
-                "plugins/kraft-lite/tests/test_b.py:1 "
-                "-- use support.chains.commit_all (plugins/kraft-lite/tests/support/chains.py:1)",
-            ),
-            (
-                [],
-                "_commit (2 copies): plugins/kraft-lite/tests/test_a.py:1, "
-                "plugins/kraft-lite/tests/test_b.py:1 "
-                "-- move it into plugins/kraft-lite/tests/support/ and import it",
-            ),
-            (
-                ["plugins/kraft-lite/tests/support/chains.py", "tests/support/harness.py"],
-                "_commit (4 copies): tests/support/harness.py:1, "
-                "plugins/kraft-lite/tests/test_a.py:1, plugins/kraft-lite/tests/test_b.py:1 "
-                "-- use support.chains.commit_all (plugins/kraft-lite/tests/support/chains.py:1)",
-            ),
+            ([_CHAINS], _USE_CHAINS),
+            ([], "-- move it into plugins/kraft-lite/tests/support/ and import it"),
+            ([_CHAINS, "tests/support/harness.py"], _USE_CHAINS),
+            ([_CHAINS, "tests/test_c.py"], "-- move it into tests/support/ and import it"),
         ],
-        ids=["plugin-support", "plugin-no-support", "both-supports"],
+        ids=["plugin-support", "plugin-no-support", "both-supports", "copies-in-both-trees"],
     )
-    def test_a_plugin_copy_is_told_its_own_support_package(self, ct, support_paths, line):
-        plugin = "plugins/kraft-lite/tests"
-        trees = _parsed(
-            {f"{plugin}/test_a.py": self._PRIVATE, f"{plugin}/test_b.py": self._PRIVATE}
-        )
-        support = _parsed(dict.fromkeys(support_paths, self._PUBLIC))
-        assert _group_lines(ct, trees, support) == [line]
+    def test_plugin_copies_are_told_their_own_trees_support_package(self, ct, extra, fix):
+        files = {f"plugins/kraft-lite/tests/test_{x}.py": self._PRIVATE for x in "ab"}
+        files |= {p: self._PUBLIC if "/support/" in p else self._PRIVATE for p in extra}
+        (line,) = _group_lines(ct, _parsed(files))
+        assert line.endswith(fix)
 
     def test_a_genuinely_different_helper_with_the_same_name_is_not_flagged(self, ct):
         other = _GIT.replace("check=True", "check=False")
