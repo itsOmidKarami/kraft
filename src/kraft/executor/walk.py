@@ -1262,27 +1262,35 @@ def _lost_commits(sub: Path, old_base, old_tip, new_base) -> list[str]:
     that its HEAD no longer has (Kraft-uf9ul): no commit reachable from HEAD
     with the same patch (`git cherry`, which also clears a commit the new base
     already carried), and none in `new_base..HEAD` with the same author, date
-    and message, as a rebase that resolved a conflict in it leaves it. A
-    handler that reset the member to its base keeps none. One that git cannot
-    compare keeps none either: unknown is never kept."""
+    and message that touches the same files, as a rebase that resolved a
+    conflict in it leaves it. A handler that reset the member to its base
+    keeps none, nor one that recommitted a message without its changes. One
+    that git cannot compare keeps none either: unknown is never kept."""
     unknown = ["(Kraft could not read the member's commits)"]
     if not (old_base and old_tip and new_base):
         return unknown
     if _config.git_read(sub, "rev-parse", "HEAD", expected_failure=True) == new_base:
         return [old_tip]
     cherry = _config.git_read(sub, "cherry", "HEAD", old_tip, old_base, expected_failure=True)
-    kept = _config.git_read(
-        sub, "log", f"--format={_IDENTITY}", f"{new_base}..HEAD", expected_failure=True
-    )
-    if cherry is None or kept is None:
+    since = _config.git_read(sub, "rev-list", f"{new_base}..HEAD", expected_failure=True)
+    if cherry is None or since is None:
         return unknown
-    have = {k.strip() for k in kept.split("\x1e") if k.strip()}
+    have = {_kept_as(sub, sha) for sha in since.split()}
     lost = []
     for sha in (ln[2:] for ln in cherry.splitlines() if ln.startswith("+ ")):
-        ident = _config.git_read(sub, "log", "-1", f"--format={_IDENTITY}", sha)
-        if ident.strip().removesuffix("\x1e").strip() not in have:
+        if _kept_as(sub, sha) not in have:
             lost.append(_config.git_read(sub, "log", "-1", "--format=%h %s", sha))
     return lost
+
+
+def _kept_as(sub: Path, sha: str) -> tuple[str, frozenset[str]]:
+    """Commit `sha`'s identity and the files it touches: a resolved conflict
+    changes its patch but neither of these."""
+    ident = _config.git_read(sub, "log", "-1", f"--format={_IDENTITY}", sha)
+    files = _config.git_read(
+        sub, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root", sha
+    )
+    return ident.strip().removesuffix("\x1e").strip(), frozenset(filter(None, files.split("\0")))
 
 
 async def _resolve_member_conflict(
@@ -1427,7 +1435,7 @@ async def _resolve_member_conflict(
     try:
         root_base = await _builtins.base_branch(db, work_item_id, Path(row["repo"]))
         _builtins.repoint_member(Path(worktree), sub, rel, branch, base, root_base)
-    except (_git.ForgeError, RuntimeError) as exc:
+    except RuntimeError as exc:
         return await stop(
             f"{stopped}; the conflict handler rebased {rel}, but Kraft could not repoint "
             f"the root at it: {exc} {advice(base)}"

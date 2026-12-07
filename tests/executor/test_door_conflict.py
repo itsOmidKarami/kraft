@@ -495,6 +495,14 @@ def _rebased_dropping_a_commit(it, member):
     git(member, "reset", "-q", "--hard", "HEAD~1")
 
 
+def _reset_then_recommitted_empty(_it, member):
+    """The item's messages kept, their changes gone."""
+    old = git(member, "rev-list", "--reverse", "origin/develop..HEAD").split()
+    _reset_to_the_base(_it, member)
+    for sha in old:
+        git(member, "commit", "-q", "--allow-empty", "-C", sha)
+
+
 async def _asks(it, _member):
     _, _, result = await it.session(
         "s-ask", "rebase.on_base_changed.on_conflict.main.resolve", "needs_context"
@@ -513,6 +521,7 @@ _IN_THE_MEMBER = {
     "does-not-rebase": (lambda _it, _m: None, "done"),
     "resets-it-to-the-base": (_reset_to_the_base, "done"),
     "drops-a-commit": (_rebased_dropping_a_commit, "done"),
+    "recommits-its-messages-empty": (_reset_then_recommitted_empty, "done"),
     "leaves-the-root-off-its-branch": (_rebased_with_the_root_detached, "done"),
     "leaves-the-roots-index-locked": (_rebased_with_the_roots_index_locked, "done"),
     "asks": (_asks, "needs_context"),
@@ -587,6 +596,7 @@ _HANDLER = _with_handler()
         ("resume", _HANDLER, "does-not-rebase", "needs_human", _STOPPED, _BOTH),
         ("resume", _HANDLER, "resets-it-to-the-base", "needs_human", _STOPPED, _BOTH),
         ("resume", _HANDLER, "drops-a-commit", "needs_human", _STOPPED, _BOTH),
+        ("resume", _HANDLER, "recommits-its-messages-empty", "needs_human", _STOPPED, _BOTH),
         ("resume", _HANDLER, "leaves-the-root-off-its-branch", "needs_human", _STOPPED, _BOTH),
         ("resume", _HANDLER, "leaves-the-roots-index-locked", "needs_human", _STOPPED, _BOTH),
         ("resume", _HANDLER, "asks", "needs_human", _STOPPED, "question"),
@@ -604,6 +614,7 @@ _HANDLER = _with_handler()
         "the-member-not-rebased",
         "the-member-reset-to-its-base",
         "a-member-commit-dropped",
+        "the-member-recommitted-empty",
         "the-root-left-off-its-branch",
         "the-repoint-did-not-land",
         "the-handler-asks",
