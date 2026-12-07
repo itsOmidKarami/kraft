@@ -966,6 +966,66 @@ keep that writer's outputs for later readers, however its process then ends.
 enforced-by: tests/worker/test_reattach_outputs.py::test_a_writer_a_person_stopped_keeps_nothing
 origin: src/kraft/worker/reattach.py §_exit_from_file
 
+## REQ a-node-skip-is-durable-when-it-returns
+
+WHEN a node skip returns, the system SHALL have moved the item's cursor to the node after the skipped
+one, so that a pause, cancel or restart before the next walk runs does not rerun the skipped node. The
+chain's last node has no next node: its skip leaves the cursor, and a resume then stops the item for a
+person.
+enforced-by: tests/api/test_skip.py::test_a_node_skip_moves_the_cursor_before_its_walk_runs[paused], tests/api/test_skip.py::test_a_node_skip_moves_the_cursor_before_its_walk_runs[restarted]
+origin: src/kraft/store/chain.py §skip_node
+
+## REQ a-node-skip-walks-on-once-its-stopped-sessions-have-left
+
+WHEN a node skip stops sessions a restart adopted, the system SHALL hold the item's slot for the walk past
+the node at once and SHALL start that walk only once those sessions' tasks have finished leaving the
+worktree, whether or not a resumed walk was waiting on them.
+enforced-by: tests/api/test_skip.py::test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left[no-walk-behind-it], tests/api/test_skip.py::test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left[its-resumed-walk], tests/api/test_deps_stopped_exits.py::test_a_held_walk_starts_when_the_tasks_finish_and_surfaces_how_they_end[crash]
+origin: src/kraft/api/routes/lifecycle.py §skip_work_item
+
+## REQ a-node-skip-with-no-adopted-session-starts-its-walk-at-once
+
+WHEN a node skip finds no session a restart adopted still leaving, the system SHALL start the walk past the
+node without waiting.
+enforced-by: tests/api/test_skip.py::test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left[no-adopted-session]
+origin: src/kraft/api/routes/lifecycle.py §skip_work_item
+
+## REQ a-resumed-walk-is-stopped-by-its-adopted-sessions-crash
+
+WHILE a resumed walk waits for a session a restart adopted, a door that cancels the walk SHALL NOT cancel
+that session's task, and an error that task raises SHALL still reach the walk.
+enforced-by: tests/executor/test_resuming.py::test_cancelling_the_resumed_walk_leaves_an_adopted_sessions_task_running, tests/executor/test_resuming.py::test_an_adopted_sessions_crash_reaches_the_resumed_walk
+origin: src/kraft/executor/resuming.py §reconcile_current_node
+
+## REQ a-gate-decision-waits-for-a-stopped-session-leaving
+
+WHEN a person approves or rejects a gate while a session a restart adopted and a door stopped is still
+leaving the worktree, the system SHALL answer 409 after the wait and SHALL decide nothing.
+enforced-by: tests/api/test_deps_stopped_exits.py::test_approve_and_reject_wait_for_a_stopped_session_nothing_live_hides[approve-body0], tests/api/test_deps_stopped_exits.py::test_approve_and_reject_wait_for_a_stopped_session_nothing_live_hides[reject-body1]
+origin: src/kraft/api/routes/gates.py §approve_gate
+
+## REQ a-takeover-is-refused-while-a-stopped-session-leaves
+
+IF a session a restart adopted and a door stopped is still leaving the item's worktree, THEN the system SHALL
+refuse a takeover as the item's last session still stopping.
+enforced-by: tests/test_takeover.py::test_prepare_refuses[adopted-task-leaving], tests/api/test_lifecycle_takeover.py::test_takeover_is_refused_while_a_stopped_adopted_session_still_leaves
+origin: src/kraft/takeover.py §prepare
+
+## REQ a-queued-start-waits-while-a-stopped-session-leaves
+
+WHILE a session a restart adopted and a door stopped is still leaving an item's worktree, the system SHALL NOT
+replay a start queued for that item and SHALL keep its place.
+enforced-by: tests/test_start_queue.py::test_a_queued_start_waits_while_a_stopped_session_of_its_item_leaves[retry], tests/test_start_queue.py::test_a_queued_start_waits_while_a_stopped_session_of_its_item_leaves[resume], tests/test_start_queue.py::test_a_queued_start_waits_while_a_stopped_session_of_its_item_leaves[continue], tests/test_start_queue.py::test_a_queued_start_waits_while_a_stopped_session_of_its_item_leaves[start], tests/test_start_queue.py::test_a_queued_start_waits_while_a_stopped_session_of_its_item_leaves[self_retry], tests/test_start_queue.py::test_a_queued_start_waits_while_a_stopped_session_of_its_item_leaves[escalate], tests/test_start_queue.py::test_a_queued_start_waits_while_a_stopped_session_of_its_item_leaves[follow_up], tests/test_start_queue.py::test_a_queued_start_waits_while_a_stopped_session_of_its_item_leaves[reply]
+origin: src/kraft/start_queue.py §tick
+
+## REQ ending-an-item-first-ends-its-adopted-sessions
+
+WHEN abandon or archive removes an item's worktree or folders, the system SHALL first kill the process group
+of any adopted session whose process still runs (whatever its row's status), wait a bounded time for the adopted tasks to finish (cancelling any still running) and for
+their in-flight thread work, so none writes into what is removed.
+enforced-by: tests/api/test_archive.py::test_archiving_or_abandoning_ends_a_stopped_sessions_exit_first[archive], tests/api/test_archive.py::test_archiving_or_abandoning_ends_a_stopped_sessions_exit_first[abandon], tests/api/test_deps_stopped_exits.py::test_ending_adopted_sessions_kills_a_live_ones_group_before_cancelling_its_task[live-row], tests/api/test_deps_stopped_exits.py::test_ending_adopted_sessions_kills_a_live_ones_group_before_cancelling_its_task[stopped-row], tests/api/test_deps_stopped_exits.py::test_ending_adopted_sessions_waits_for_thread_work_a_cancel_cannot_stop, tests/api/test_deps_stopped_exits.py::test_ending_adopted_sessions_waits_for_a_task_inside_unregistered_thread_work
+origin: src/kraft/api/deps.py §end_adopted
+
 ## REQ an-adopted-session-a-person-stopped-is-killed
 
 WHEN a person stops a local session a restart adopted and its process is
@@ -1559,9 +1619,20 @@ over that node (a pushed branch the refresh skipped, rebased by
 `on_conflict` handler, the system SHALL hand the conflict to the library's `resolve_rebase_conflict` and, once it is resolved,
 rerun that node, or the span its `restart_from` names, on the new base, under
 the node's and the item's caps, unless a `chain_finalized` gate comes before
-that node; a resume SHALL NOT take it, nor a retry at a gate, nor an
-escalation's own retry, which no person may be behind. Readers of a session's
-task path (the permission gate, an adopted session's caps, the straggler sweep
+that node; a resume SHALL NOT take it, nor an escalation's own retry, which
+no person may be behind. WHEN the retry is at a gate, the system SHALL hand
+the conflict to the execution node before that gate under the same rules,
+rerun that node, reopen any approved gate between the two, and ask the
+retried gate again (Kraft-np3sh), but SHALL NOT when a slice group comes
+before the gate or a `chain_finalized` gate lies between them; no task of a
+node before the gate SHALL take the retry's steer. WHEN the item
+stopped on a rebase conflict and the retry would lend the resolver, its
+refresh SHALL rebase the branch even once it is pushed (Kraft-fa14l), so a
+conflict the CI wait reported reaches the resolver; it SHALL NOT force that
+rebase for any other stop, nor where the resolver would not be lent. A forced
+rebase that moves the base cleanly SHALL be held for the retried node, whose
+walk then restarts its `on_base_changed` span as its own rebase would.
+Readers of a session's task path (the permission gate, an adopted session's caps, the straggler sweep
 after a re-adoption) SHALL find the resolver's tasks under the node's and the
 item's policy, and no other path the snapshot does not hold SHALL be taken for
 the resolver's. The retry's steer SHALL go to the retried node, not to the
@@ -1572,7 +1643,7 @@ only itself, and no final review would show a person what the resolver
 changed. A workspace member's conflict in the pre-MR rebase SHALL be lent it,
 or reach a handler the node declares, under the same rules
 (`a-workspace-members-conflict-goes-to-the-nodes-handler`).
-enforced-by: tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry-takes-the-librarys-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry-restarts-the-declared-span], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry-runs-the-shipped-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-resume], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-with-no-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-past-the-final-gate], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-at-a-gate], tests/test_permissions.py::test_permission_request_answers_a_retrys_conflict_resolver_from_its_nodes_policy[node-sets-no-allowlist], tests/test_permissions.py::test_permission_request_answers_a_retrys_conflict_resolver_from_its_nodes_policy[outside-the-nodes-allowlist], tests/api/test_retry_paths.py::test_a_refresh_conflict_at_the_door_is_handed_to_the_walk[retry], tests/api/test_lifecycle.py::test_a_rebase_conflict_does_not_escalate_when_disarmed[retry], tests/test_base_branch.py::test_an_escalations_self_retry_that_cannot_rebase_stops_infra[a-conflict], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[an-escalations-own-retry], tests/executor/test_door_conflict.py::test_a_resolved_conflict_past_its_restart_cap_keeps_the_steer[at-the-door], tests/executor/test_door_conflict.py::test_a_resolved_conflict_past_its_restart_cap_keeps_the_steer[in-the-walk-rerunning-the-node], tests/executor/test_door_conflict.py::test_a_resolved_conflict_past_its_restart_cap_keeps_the_steer[in-the-walk-restarting-the-span], tests/executor/test_time_cap_launches.py::test_a_session_adopted_after_a_restart_is_killed_at_its_caps_deadline[a-chain-task], tests/worker/test_reattach_sweep.py::test_an_agent_task_that_ended_across_a_restart_is_swept[a-retrys-conflict-resolver], tests/executor/test_time_cap_launches.py::test_only_a_retrys_resolver_runs_under_caps_the_snapshot_does_not_hold[a-retrys-resolver], tests/executor/test_time_cap_launches.py::test_only_a_retrys_resolver_runs_under_caps_the_snapshot_does_not_hold[outside-the-resolvers-shape], tests/executor/test_time_cap_launches.py::test_only_a_retrys_resolver_runs_under_caps_the_snapshot_does_not_hold[no-such-resolver-task-ran], tests/executor/test_time_cap_launches.py::test_only_a_retrys_resolver_runs_under_caps_the_snapshot_does_not_hold[on-a-node-that-declares-on_conflict], tests/executor/test_time_cap_launches.py::test_only_a_retrys_resolver_runs_under_caps_the_snapshot_does_not_hold[not-exactly-the-resolvers-shape], tests/executor/test_door_conflict.py::test_a_retrys_steer_reaches_the_node_its_resolved_conflict_reruns[a-retrys-steer], tests/executor/test_door_conflict.py::test_a_retrys_steer_reaches_the_node_its_resolved_conflict_reruns[after-a-rejection], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[a-retry-lends-the-resolver], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[a-resume], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[an-escalations-own-retry], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[a-retry-at-an-earlier-node], tests/executor/test_door_conflict.py::test_a_resolved_conflicts_restart_resets_cap_counters_only_for_a_person[an-agents-retry-keeps-them-in-the-walk], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[a-retry-restarts-the-declared-span], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[the-lent-resolver-fails], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[a-lent-node-fails-with-no-conflict], tests/executor/test_door_conflict.py::test_a_conflict_the_door_resolved_is_the_retrys_one_lend, tests/executor/test_door_conflict.py::test_a_resolved_conflicts_restart_resets_cap_counters_only_for_a_person[an-agents-retry-keeps-them-rerunning-the-node], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-after-a-gate-with-no-final-review-ahead], tests/executor/test_door_conflict.py::test_a_workspace_members_conflict_goes_to_the_nodes_handler[the-lent-resolver], tests/executor/test_door_conflict.py::test_a_workspace_members_conflict_goes_to_the_nodes_handler[a-declared-handler], tests/executor/test_door_conflict.py::test_a_workspace_members_conflict_goes_to_the_nodes_handler[a-node-with-a-fix-loop], tests/test_builtins_rebase_members.py::test_a_member_conflict_stops_the_item_naming_the_member
+enforced-by: tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry-takes-the-librarys-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry-restarts-the-declared-span], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry-runs-the-shipped-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-resume], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-with-no-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-past-the-final-gate], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[a-retry-at-a-gate], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-at-a-gate-after-a-slice-group], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-at-a-gate-past-the-final-gate], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-at-a-gate-with-no-resolver], tests/executor/test_door_conflict.py::test_a_retrys_steer_reaches_the_node_its_resolved_conflict_reruns[a-retry-at-a-gate], tests/executor/test_door_conflict.py::test_a_retrys_steer_reaches_the_node_its_resolved_conflict_reruns[a-retry-at-a-gate-past-a-declared-handler], tests/api/test_retry_paths.py::test_a_retry_of_a_conflict_stop_rebases_the_pushed_branch[a-conflict-stop], tests/api/test_retry_paths.py::test_a_retry_of_a_conflict_stop_rebases_the_pushed_branch[a-conflict-stop-in-place], tests/api/test_retry_paths.py::test_a_retry_of_a_conflict_stop_rebases_the_pushed_branch[a-conflict-stop-at-a-gate], tests/api/test_retry_paths.py::test_a_retry_of_a_conflict_stop_rebases_the_pushed_branch[a-clean-rebase-holds-the-move], tests/api/test_retry_paths.py::test_a_retry_of_a_conflict_stop_rebases_the_pushed_branch[another-stop], tests/api/test_retry_paths.py::test_a_retry_of_a_conflict_stop_rebases_the_pushed_branch[past-the-final-review], tests/test_permissions.py::test_permission_request_answers_a_retrys_conflict_resolver_from_its_nodes_policy[node-sets-no-allowlist], tests/test_permissions.py::test_permission_request_answers_a_retrys_conflict_resolver_from_its_nodes_policy[outside-the-nodes-allowlist], tests/api/test_retry_paths.py::test_a_refresh_conflict_at_the_door_is_handed_to_the_walk[retry], tests/api/test_lifecycle.py::test_a_rebase_conflict_does_not_escalate_when_disarmed[retry], tests/test_base_branch.py::test_an_escalations_self_retry_that_cannot_rebase_stops_infra[a-conflict], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[an-escalations-own-retry], tests/executor/test_door_conflict.py::test_a_resolved_conflict_past_its_restart_cap_keeps_the_steer[at-the-door], tests/executor/test_door_conflict.py::test_a_resolved_conflict_past_its_restart_cap_keeps_the_steer[in-the-walk-rerunning-the-node], tests/executor/test_door_conflict.py::test_a_resolved_conflict_past_its_restart_cap_keeps_the_steer[in-the-walk-restarting-the-span], tests/executor/test_time_cap_launches.py::test_a_session_adopted_after_a_restart_is_killed_at_its_caps_deadline[a-chain-task], tests/worker/test_reattach_sweep.py::test_an_agent_task_that_ended_across_a_restart_is_swept[a-retrys-conflict-resolver], tests/executor/test_time_cap_launches.py::test_only_a_retrys_resolver_runs_under_caps_the_snapshot_does_not_hold[a-retrys-resolver], tests/executor/test_time_cap_launches.py::test_only_a_retrys_resolver_runs_under_caps_the_snapshot_does_not_hold[outside-the-resolvers-shape], tests/executor/test_time_cap_launches.py::test_only_a_retrys_resolver_runs_under_caps_the_snapshot_does_not_hold[no-such-resolver-task-ran], tests/executor/test_time_cap_launches.py::test_only_a_retrys_resolver_runs_under_caps_the_snapshot_does_not_hold[on-a-node-that-declares-on_conflict], tests/executor/test_time_cap_launches.py::test_only_a_retrys_resolver_runs_under_caps_the_snapshot_does_not_hold[not-exactly-the-resolvers-shape], tests/executor/test_door_conflict.py::test_a_retrys_steer_reaches_the_node_its_resolved_conflict_reruns[a-retrys-steer], tests/executor/test_door_conflict.py::test_a_retrys_steer_reaches_the_node_its_resolved_conflict_reruns[after-a-rejection], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[a-retry-lends-the-resolver], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[a-resume], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[an-escalations-own-retry], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[a-retry-at-an-earlier-node], tests/executor/test_door_conflict.py::test_a_resolved_conflicts_restart_resets_cap_counters_only_for_a_person[an-agents-retry-keeps-them-in-the-walk], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[a-retry-restarts-the-declared-span], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[the-lent-resolver-fails], tests/executor/test_door_conflict.py::test_a_retried_nodes_own_conflict_goes_to_the_library_resolver[a-lent-node-fails-with-no-conflict], tests/executor/test_door_conflict.py::test_a_conflict_the_door_resolved_is_the_retrys_one_lend, tests/executor/test_door_conflict.py::test_a_resolved_conflicts_restart_resets_cap_counters_only_for_a_person[an-agents-retry-keeps-them-rerunning-the-node], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-after-a-gate-with-no-final-review-ahead], tests/test_builtins_rebase_members.py::test_a_member_conflict_stops_the_item_naming_the_member, tests/executor/test_door_conflict.py::test_a_workspace_members_conflict_goes_to_the_nodes_handler[the-lent-resolver], tests/executor/test_door_conflict.py::test_a_workspace_members_conflict_goes_to_the_nodes_handler[a-declared-handler], tests/executor/test_door_conflict.py::test_a_workspace_members_conflict_goes_to_the_nodes_handler[a-node-with-a-fix-loop]
 origin: src/kraft/executor/walk.py §_door_conflict -- Omid's decision (Kraft-fese8): a retry is someone choosing to go on, so the retry resolves the conflict; the default chain names no handler and keeps naming none.
 
 ## REQ final-review-names-a-conflict-no-approval-covers

@@ -680,6 +680,8 @@ async def abandon_work_item(wid: str, request: Request, body: AbandonWorkItem | 
         raise HTTPException(409, "work item is active; pause it before abandoning")
     if store.group_unjoined(row):
         await _end_family(request, row, "abandon", reason or "the parent was abandoned")
+    # Sessions a restart adopted, still leaving: not into what goes.
+    await deps.end_adopted(st, wid)
     # An already-abandoned item is a cancelled one (cancel stores `abandoned`
     # and keeps everything) or a second call: either way it is reclaimed
     # again, without a second `work_item_abandoned`. A second call finds
@@ -767,6 +769,8 @@ async def _archive_one(app, row, by: str, *, reason: str | None = None) -> dict:
         if current is None or current["archived_at"]:
             # `archived_by` so the route answers who did archive it, not "you".
             return {"worktree_removed": False, "archived_by": current and current["archived_by"]}
+        # Sessions a restart adopted, still leaving: not into what goes.
+        await deps.end_adopted(st, wid)
         repo, branch = Path(row["repo"]), store.branch_for(row)
         members = _connected_members(st, row)
         in_place = inplace.is_in_place(row)
@@ -1005,6 +1009,7 @@ async def takeover_work_item(wid: str, body: Takeover, request: Request):
             pid_start=body.pid_start_time,
             starting=start_queue.starting(request.app),
             walk_running=deps.task_is_live(request.app, wid),
+            leaving=bool(deps.leaving(st, wid)),
         )
     except takeover.TakeoverRefused as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -1794,6 +1799,7 @@ async def refresh_base(
     node_id: str | None,
     *,
     stopped: str = _STOPPED_DURING_REFRESH,
+    force: bool = False,
 ) -> str | None:
     """`builtins_mod.refresh_worktree_base` for `wid`'s worktree, run as the
     item's own task (`deps.run_stoppable`) under the tightest time cap its item
@@ -1802,7 +1808,8 @@ async def refresh_base(
     request forever. Answers 409 when the item was paused or ended meanwhile -- a stop
     that landed between the claim and here is not a reason to rebase. An
     in-place item goes through `inplace.rebase`, which waits a stop out
-    rather than kill git in the person's checkout.
+    rather than kill git in the person's checkout. `force` rebases a branch
+    already pushed too (`refresh_worktree_base`'s own `force`).
 
     None, and nothing rebased, for a slice's child and for a parent whose group
     is unjoined: their base never moves, since the fork commit is what the
@@ -1831,10 +1838,15 @@ async def refresh_base(
     # No await between this read and the spawn: a stop from here on finds the task.
     active()
     rebasing = (
-        inplace.rebase(st.run_dirs, row, base=base, timeout=timeout)
+        inplace.rebase(st.run_dirs, row, base=base, force=force, timeout=timeout)
         if inplace.is_in_place(row)
         else builtins_mod.refresh_worktree_base(
-            st.run_dirs.worktrees / wid, repo, store.branch_for(row), base=base, timeout=timeout
+            st.run_dirs.worktrees / wid,
+            repo,
+            store.branch_for(row),
+            base=base,
+            force=force,
+            timeout=timeout,
         )
     )
     try:
@@ -2259,15 +2271,21 @@ async def _retry(wid: str, body: Retry, request: Request):
         # Not item_folder: an in-place item is never sandboxed, and
         # `refresh_base` rebases it through `inplace.rebase`.
         worktree = st.run_dirs.worktrees / wid
-        conflict = None
+        conflict, force = None, False
         try:
             # The refresh runs host git in the worktree and its members (Kraft-ju36l).
             stops.refuse_planted_repos(row, deps.launch(st, row["repo"]), worktree)
+            # A conflict stop is the branch's to rebase, pushed or not, where
+            # the walk will lend it the library's resolver (Kraft-fa14l): never
+            # past a final review, whose approval would stand over the result.
+            force = row["stop_kind"] == StopKind.CONFLICT and walk.lends_resolver(
+                row, node_id, deps.launch(st, row["repo"])
+            )
             # Left to a node that rebases itself (`walk.rebases_itself`).
             new_base = (
                 None
                 if walk.rebases_itself(row, node_id)
-                else await refresh_base(request, wid, row, node_id)
+                else await refresh_base(request, wid, row, node_id, force=force)
             )
         except builtins_mod.RebaseConflict as exc:
             # The retry still forks; the walk hands the conflict to the
@@ -2307,7 +2325,18 @@ async def _retry(wid: str, body: Retry, request: Request):
                     node_id=node_id,
                 )
             )
-            await st.db.write(lambda c: store.set_base_ref(c, wid, new_base))
+
+            def moved(c) -> None:
+                store.set_base_ref(c, wid, new_base)
+                if force and walk.restarts_on_base_change(row, node_id):
+                    # The move the node's own forced rebase would have made:
+                    # held for it, so its walk still restarts the span its
+                    # `on_base_changed` names, as it would have (R11E-06). A
+                    # gate has none: it asks again, on the moved branch.
+                    before = {"node_id": node_id, "before": row["base_ref"] or ""}
+                    events.append(c, wid, ChainEvent.BASE_MOVE_HELD, before, node_id=node_id)
+
+            await st.db.write(moved)
 
         # Computed ahead of `spawn`, which only schedules the walk task: a
         # session for it may or may not exist by the time this request
@@ -2791,32 +2820,40 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
             # a SIGTERM landing before the row says 'paused' resolves as 'failed'.
             await st.db.write(
                 lambda c: store.skip_node(
-                    c, wid, node_id, gate, note, session_ids=session_ids, tips=tips
+                    c,
+                    wid,
+                    node_id,
+                    gate,
+                    note,
+                    session_ids=session_ids,
+                    tips=tips,
+                    next_node_id=node_ids[node_index + 1]
+                    if node_index + 1 < len(node_ids)
+                    else None,
                 )
             )
             for s in sessions:
                 _terminate(s["pid"], started=s["pid_start_time"])
             await _clear_outputs(st, wid, row, node_id)
 
+            run = executor.run(
+                st.db,
+                st.run_dirs,
+                work_item_id=wid,
+                bd_cwd=deps.bd_cwd(),
+                start_index=node_index + 1,
+                policy=st.policy,
+                launch=deps.launch(st, row["repo"]),
+                on_approve=deps._on_approve(st),
+            )
+            if exiting := deps.leaving(st, wid):
+                # Sessions a restart adopted, which this skip just stopped: their tasks still close,
+                # sync and sweep in the worktree. The walk holds the slot meanwhile, so every door
+                # sees it, and starts once they have left. A pause cancels it; the cursor
+                # (`skip_node`) already stands past the skipped node.
+                run = deps.hold(exiting, run)
             try:
-                deps.spawn(
-                    request.app,
-                    wid,
-                    deps.guard(
-                        st.db,
-                        wid,
-                        executor.run(
-                            st.db,
-                            st.run_dirs,
-                            work_item_id=wid,
-                            bd_cwd=deps.bd_cwd(),
-                            start_index=node_index + 1,
-                            policy=st.policy,
-                            launch=deps.launch(st, row["repo"]),
-                            on_approve=deps._on_approve(st),
-                        ),
-                    ),
-                )
+                deps.spawn(request.app, wid, deps.guard(st.db, wid, run))
             except deps.AlreadyRunning:
                 raise HTTPException(409, "a walk is already running for this work item") from None
             return deps.work_item_answer(st, wid)
