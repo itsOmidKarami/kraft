@@ -13,6 +13,7 @@ import pytest
 from support.api import (
     _budget_stopped_item,
     _force_node,
+    _paused,
     _poll_events,
     _post_default,
     _set_status,
@@ -312,6 +313,71 @@ def test_a_refresh_conflict_at_the_door_is_handed_to_the_walk(client, repo, monk
     assert seen["conflict"] == "rebase failed for x"
     [task] = seen["resolver"].tasks
     assert task.id == "resolve"
+
+
+#: The base a forced rebase that conflicts with nothing moves the item to.
+_MOVED = "f" * 40
+
+
+@pytest.mark.parametrize(
+    ("kind", "node_id", "in_place", "outcome"),
+    [
+        ("conflict", "merge_request_feedback", False, "conflict"),
+        ("conflict", "merge_request_feedback", True, "conflict"),
+        ("conflict", "local_review", False, "conflict"),
+        ("conflict", "merge_request_feedback", False, "moved"),
+        ("failed", "merge_request_feedback", False, None),
+        ("conflict", "mark_ready", False, None),
+    ],
+    ids=[
+        "a-conflict-stop",
+        "a-conflict-stop-in-place",
+        "a-conflict-stop-at-a-gate",
+        "a-clean-rebase-holds-the-move",
+        "another-stop",
+        "past-the-final-review",
+    ],
+)
+def test_a_retry_of_a_conflict_stop_rebases_the_pushed_branch(
+    client, repo, monkeypatch, walked, kind, node_id, in_place, outcome
+):
+    """Kraft-fa14l: once the draft merge request is open, the door's refresh
+    skips the pushed branch. A retry of a conflict stop forces the rebase
+    wherever the walk would lend the library's resolver (a gate's, the node
+    before it), and the conflict rides into the walk; not for another stop,
+    and not past the final review, whose approval would stand over what it
+    changed. A forced rebase that moves the base cleanly is held for the
+    retried node, whose walk then restarts its `on_base_changed` span as its
+    own rebase would have made it."""
+    import kraft.builtins as builtins_mod
+    from kraft import inplace
+
+    async def refresh(*args, force=False, **kwargs):
+        # A pushed branch: only a forced rebase gets as far as the base.
+        if not force:
+            return None
+        if outcome == "moved":
+            return _MOVED
+        raise builtins_mod.RebaseConflict("rebase failed for x")
+
+    monkeypatch.setattr(builtins_mod, "refresh_worktree_base", refresh)
+    monkeypatch.setattr(inplace, "rebase", refresh)
+    wid = _paused(client, repo, chain_template="default", in_place=in_place)
+    _force_node(wid, node_id, "needs_human")
+    db = Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        store.mark_needs_human(conn, wid, node_id, "rebase onto main failed", kind=kind)
+
+    assert client.post(f"/api/work-items/{wid}/retry", json={}).status_code == 200
+    _wait_for(lambda: "conflict" in walked)
+    assert walked["conflict"] == ("rebase failed for x" if outcome == "conflict" else None)
+    [_fork], row = _forks(client, wid)
+    nodes = [n.id for n in walk.chain_of(row).chain.nodes]
+    rerun = frozenset(nodes[nodes.index("verification") + 1 : nodes.index(node_id) + 1])
+    with closing(sqlite3.connect(db)) as conn:
+        conn.row_factory = sqlite3.Row
+        held = store.held_base_move(conn, wid, node_id, rerun)
+    assert (held, row["base_ref"]) == (("", _MOVED) if outcome == "moved" else (None, None))
 
 
 def _escalation_running(wid, sid="s-esc"):

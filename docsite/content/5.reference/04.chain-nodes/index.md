@@ -173,7 +173,9 @@ If the agent reports `failed`, or aborts the rebase, the item stops with a `conf
 
 _Added in next_
 
-A retry first rebases the item onto its base branch, but not once the draft merge request is open. When that rebase conflicts and the node the retry starts at has no `on_conflict` of its own, Kraft hands the conflict to `resolve_rebase_conflict`: your library's, else `kraft-default`'s. A retry is you choosing to go on, so the conflict doesn't stop for you first.
+A retry first rebases the item onto its base branch. Once the draft merge request is open, it does so only when a rebase conflict stopped the item, and the next push rewrites the merge request's branch. If that rebase is clean, the node's `on_base_changed` span still runs again.
+
+When that rebase conflicts and the node the retry starts at has no `on_conflict` of its own, Kraft hands the conflict to `resolve_rebase_conflict`: your library's, else `kraft-default`'s. A retry is you choosing to go on, so the conflict doesn't stop for you first.
 
 The same goes for a conflict that node's own tasks hit as the retry runs it: `draft_merge_request` rebasing a pushed branch after a gate rejection, or a CI wait rebasing it.
 

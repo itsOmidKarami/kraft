@@ -3507,6 +3507,16 @@ def _door_node(nodes, index: int) -> int | None:
     return before
 
 
+def lends_resolver(row, node_id: str, launch: LaunchContext | None) -> bool:
+    """Whether a retry at `node_id` lends the library's resolver to the node
+    its door conflict goes to (`_door_node`, `_with_fallback_handler`): the
+    retry door's own question before it forces a rebase of a pushed branch."""
+    nodes = chain_of(row).chain.nodes
+    index = next((i for i, n in enumerate(nodes) if n.id == node_id), None)
+    at = None if index is None else _door_node(nodes, index)
+    return at is not None and _with_fallback_handler(nodes, at, row, launch) is not None
+
+
 def _with_fallback_handler(nodes, index: int, row, launch: LaunchContext | None):
     """`nodes[index]` with the library's rebase-conflict resolver as its
     `on_conflict`, at the path a declared one takes, or None: not an execution

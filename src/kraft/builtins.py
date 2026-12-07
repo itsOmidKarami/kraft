@@ -1449,8 +1449,10 @@ async def refresh_worktree_base(
     `force=True` skips the "already pushed, don't touch it" guard where a
     rewrite is what was asked for, not an accident: `mr_checks`'s
     conflict-triggered rebase (`mr_rebase_forced` below), which read the merge
-    request back and confirmed it cannot land as-is, and `mr_rebase` re-run
-    after a gate rejection (`store.rejected_since_completed`).
+    request back and confirmed it cannot land as-is, `mr_rebase` re-run
+    after a gate rejection (`store.rejected_since_completed`), and `/retry` of
+    an item a rebase conflict stopped, where the walk lends the library's
+    resolver (`walk.lends_resolver`).
 
     `timeout` (seconds) bounds only the `git rebase` subprocess itself --
     only `mr_rebase` passes one, from its own time cap; the other three
