@@ -144,28 +144,35 @@ async def test_a_conflict_at_the_door_with_no_handler_stops_for_a_human(
 
 
 @pytest.mark.parametrize(
-    ("door", "in_the_walk", "kept"),
+    ("door", "in_the_walk", "itself", "kept"),
     [
-        ("retry", False, False),
-        ("agents-retry", False, True),
-        ("retry", True, False),
-        ("agents-retry", True, True),
+        ("retry", False, False, False),
+        ("agents-retry", False, False, True),
+        ("retry", True, False, False),
+        ("agents-retry", True, False, True),
+        ("retry", True, True, False),
+        ("agents-retry", True, True, True),
     ],
     ids=[
         "a-persons-retry-clears-them",
         "an-agents-retry-keeps-them",
         "a-persons-retry-clears-them-in-the-walk",
         "an-agents-retry-keeps-them-in-the-walk",
+        "a-persons-retry-clears-them-rerunning-the-node",
+        "an-agents-retry-keeps-them-rerunning-the-node",
     ],
 )
 async def test_a_resolved_conflicts_restart_resets_cap_counters_only_for_a_person(
-    item_on, script, door, in_the_walk, kept
+    item_on, script, door, in_the_walk, itself, kept
 ):
     """`only-a-person-resets-a-cap-counter`: the span a resolved door conflict
     restarts gets fresh fix-loop counters on a person's retry, and keeps them
     on one an assistant asked for -- also when the conflict is the retried
     node's own task's (Kraft-o2yfb)."""
-    it = await item_on(_gated(**_RESTART), "rebase")
+    # A node that declares no span reruns itself: its own loop's counter.
+    fields = {"fix_loop": {"tasks": [_sub("fix")]}} if itself else _RESTART
+    counter = "rebase.fix_loop" if itself else "verify.fix_loop"
+    it = await item_on(_gated(**fields), "rebase")
     await approve(it, "review")
     await _prepared(it)
     sha = await _upstream_moves(it)
@@ -173,14 +180,14 @@ async def test_a_resolved_conflicts_restart_resets_cap_counters_only_for_a_perso
     if in_the_walk:
         script.plan = {"sync": ["conflict", "done"]}
     cap = _policy.Cap(3, 3600)
-    await it.database.write(lambda c: store.bump_counter(c, it.id, "verify.fix_loop", cap))
+    await it.database.write(lambda c: store.bump_counter(c, it.id, counter, cap))
 
     conflict = None if in_the_walk else "rebase failed for x"
     await _enter_with_conflict(it, door, resolver=_RESOLVER, conflict=conflict)
     assert it.events("node_recovery_started")
 
     counts = it.database.read(lambda c: store.cap_counts(c, it.id))
-    assert ("verify.fix_loop" in counts) == kept, counts
+    assert (counter in counts) == kept, counts
 
 
 async def test_a_resolved_conflict_past_its_restart_cap_keeps_the_steer(item_on, script):
@@ -237,42 +244,50 @@ async def test_a_retrys_steer_reaches_the_node_its_resolved_conflict_reruns(
     assert not it.events("steer_undelivered")
 
 
+_SELF = ["sync", "resolve", "sync", "open", "publish"]
+
+
 @pytest.mark.parametrize(
-    ("door", "loop", "ends", "calls"),
+    ("door", "fields", "plan", "ends", "calls"),
     [
-        ("retry", False, "completed", ["sync", "resolve", "sync", "open", "publish"]),
-        ("retry", True, "completed", ["sync", "resolve", "sync", "open", "publish"]),
-        ("resume", False, "needs_human", ["sync"]),
-        ("escalated", False, "needs_human", ["sync"]),
-        ("retry:verify", False, "needs_human", ["check", "sync"]),
+        ("retry", {}, {}, "completed", _SELF),
+        ("retry", {"fix_loop": {"tasks": [_sub("fix")]}}, {}, "completed", _SELF),
+        ("retry", _RESTART, {}, "completed", ["sync", "resolve", "check", *_SELF[2:]]),
+        ("retry", {}, {"resolve": ["failed"]}, "needs_human", ["sync", "resolve"]),
+        ("retry", {}, {"sync": ["failed"]}, "needs_human", ["sync"]),
+        ("resume", {}, {}, "needs_human", ["sync"]),
+        ("escalated", {}, {}, "needs_human", ["sync"]),
+        ("retry:verify", {}, {}, "needs_human", ["check", "sync"]),
     ],
     ids=[
         "a-retry-lends-the-resolver",
-        "a-retry-of-a-ci-wait-with-a-fix-loop",
+        "a-retry-of-a-node-with-a-fix-loop",
+        "a-retry-restarts-the-declared-span",
+        "the-lent-resolver-fails",
+        "a-lent-node-fails-with-no-conflict",
         "a-resume",
         "an-escalations-own-retry",
         "a-retry-at-an-earlier-node",
     ],
 )
 async def test_a_retried_nodes_own_conflict_goes_to_the_library_resolver(
-    item_on, script, door, loop, ends, calls
+    item_on, script, door, fields, plan, ends, calls
 ):
     """Kraft-o2yfb: the retry door's refresh skips a pushed branch, so the
     forced rebase a gate rejection asks of `draft_merge_request`, or the one a
     CI wait makes, conflicts in the walk, not at the door. A retry lends the
     node it retried the library's resolver there too, on that first walk of it
-    only, and the node reruns itself on the new base; the retry's steer reaches
-    the node's own agent, not the resolver. A resume, an escalation's own
-    retry, and a node the retry only walks on to stop for a human as before."""
+    only, and the node reruns itself, or the span it declares, on the new base.
+    The retry's steer reaches the node's own agent, not the resolver, and waits
+    on the item if the resolver fails. A resume, an escalation's own retry, and
+    a node the retry only walks on to stop for a human as before."""
     agent = {"id": "open", "kind": "agent", "harness": "fake", "prompt": "Open it."}
-    verify, rebase, publish = _chain()
+    verify, rebase, publish = _chain(**fields)
     rebase = {**rebase, "steps": [rebase["steps"][0], {"id": "open", "tasks": [agent]}]}
-    if loop:
-        rebase["fix_loop"] = {"tasks": [_sub("fix")]}
     it = await item_on([verify, rebase, publish], "rebase")
     await _prepared(it)
     sha = await _upstream_moves(it)
-    script.plan = {"sync": ["conflict", "done"]}
+    script.plan = {"sync": ["conflict", "done"], **plan}
     script.effects = {"resolve": lambda _row: _rebase_onto(it, sha)}
     resolver = RecoveryPlan.model_validate({"tasks": [{**agent, "id": "resolve"}]})
 
@@ -282,14 +297,33 @@ async def test_a_retried_nodes_own_conflict_goes_to_the_library_resolver(
 
     assert stopped == ends
     assert script.calls == calls
-    if ends == "completed":
+    if "resolve" in calls:
         [told] = script.taken["resolve"]
         assert "mind the auth" not in told
+        assert not it.events("steer_undelivered")
+    if ends == "completed":
         assert script.taken["open"] == ["mind the auth"]
         assert it.row()["base_ref"] == sha
+    elif "resolve" in calls:
+        assert it.row()["pending_steer_context"] == "mind the auth"
     else:
         assert not it.events("node_recovery_started")
         assert it.row()["stop_kind"] == "failed"
+        assert it.row()["pending_steer_context"] is None
+
+
+async def test_a_conflict_the_door_resolved_is_the_retrys_one_lend(item_on, script):
+    """A retry whose door conflict the library's resolver resolved does not
+    lend it again when the rerun node's own task conflicts: that stops."""
+    it = await item_on(_chain(), "rebase")
+    await _prepared(it)
+    sha = await _upstream_moves(it)
+    script.plan = {"sync": ["conflict"]}
+    script.effects = {"resolve": lambda _row: _rebase_onto(it, sha)}
+
+    assert await _enter_with_conflict(it, "retry", resolver=_RESOLVER) == "needs_human"
+    assert script.calls == ["resolve", "sync"]
+    assert len(it.events("node_recovery_started")) == 1
 
 
 async def _rebase_onto(it, sha):

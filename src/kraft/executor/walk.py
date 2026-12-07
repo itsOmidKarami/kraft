@@ -1044,10 +1044,29 @@ async def _resolve_conflict(
     (`resolved-conflict-restarts-from-base-change-target`), reopening the
     span's approved gates.
     """
-    if _lent(node):
+    if _lent(node) and steer:
         # The person's steer is for the node they retried, not for a resolver
-        # they never named: it waits for the rerun, as at the door.
-        steer = None
+        # they never named: it waits for the rerun, or on the item if the
+        # resolver stops, as at the door.
+        result = await _resolve_conflict(
+            db,
+            run_dirs,
+            work_item_id,
+            node,
+            row,
+            worktree,
+            conflicted,
+            detail,
+            steer=None,
+            launch=launch,
+            budget=budget,
+            round=round,
+            loop_severities=loop_severities,
+        )
+        if result == "needs_human":
+            text = steer.take()
+            await db.write(lambda c: store.set_steer(c, work_item_id, text))
+        return result
     before_conflicted = _conflicted_paths(worktree)
     old_base = dispatch._current_base_ref(db, work_item_id)
     try:
@@ -3677,7 +3696,8 @@ async def run_once(
         )
         if isinstance(target, str):
             return target
-        i, step, preserve = target, 0, frozenset()
+        # The door's conflict was this retry's one lend: a second conflict stops.
+        i, step, preserve, lend_at = target, 0, frozenset(), None
     while i < len(nodes):
         # Kraft-e7pm: a session verdict of "paused" is not the only way a walk
         # has to stop. Pausing between two nodes' dispatches leaves no live
@@ -3986,11 +4006,13 @@ async def run_once(
             if target is None:
                 await _report_if_undelivered(db, work_item_id, carried)
                 return "needs_human"
-            # `carried` is about to be replaced by Kraft's own drift note -- if
-            # the original steer survived this far untaken, report it before
-            # it is overwritten (Kraft-s7c04.50).
-            await _report_if_undelivered(db, work_item_id, carried)
-            carried = await _drift_steer(db, row, worktree, pre_base, new_base)
+            if not (lent and result == CONFLICT_RESOLVED and carried):
+                # `carried` is about to be replaced by Kraft's own drift note -- if
+                # the original steer survived this far untaken, report it before
+                # it is overwritten (Kraft-s7c04.50). A retry's steer the lent
+                # resolver was kept from goes on to the rerun instead, as at the door.
+                await _report_if_undelivered(db, work_item_id, carried)
+                carried = await _drift_steer(db, row, worktree, pre_base, new_base)
             i = target
             continue
         # Only reached after `node` *completed* -- every stop above already
