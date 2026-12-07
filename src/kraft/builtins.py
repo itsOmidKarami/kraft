@@ -2044,7 +2044,8 @@ def _remove_rebase_leftovers(worktree: Path, before: set[str], onto: str) -> lis
 
 
 def _with_note(error: RebaseConflict | RebaseTimedOut, note: str) -> RuntimeError:
-    """`error`'s own class, with `note` after its message (and its paths)."""
+    """`error`'s own class, with `note` after its message (and its paths).
+    Drops a conflict's `member` and `base`: `_rebase_members` re-wraps with them."""
     if isinstance(error, RebaseConflict):
         return RebaseConflict(f"{error}\n{note}", error.paths)
     return type(error)(f"{error}\n{note}")
@@ -2396,12 +2397,17 @@ def _root_pointer_stale(root: Path, sub: Path, rel: str, head: str, sub_base: st
     base `origin/<sub_base>` does not contain. A pointer still at the base's
     own pin is one the root never took, and stays the root's business.
 
-    Two inputs it reads as stale whatever the root meant: a member with no
-    `origin/<sub_base>` ref, and a root pin that is not on the member's base
-    branch at all."""
+    Not stale when git cannot tell: the member has no `origin/<sub_base>` ref,
+    or `recorded` is no commit it has. Only a real "not an ancestor" is. A root
+    pin that is not on the member's base branch at all still reads as stale."""
     recorded = git_read(root, "rev-parse", f"HEAD:{rel}", expected_failure=True)
     if recorded is None or recorded == head:
         return False
+    for ref in (recorded, f"origin/{sub_base}"):
+        if not git_read(
+            sub, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", expected_failure=True
+        ):
+            return False
     return (
         git_read(
             sub,

@@ -2073,14 +2073,16 @@ current one (one the member's base does not contain), whether the member moved
 in this call or a person rebased it by hand, the system SHALL commit the root's
 pointer to the member's current head before rebasing the root, so the root is
 left clean, and SHALL stop for a person instead when that member is off the
-item's branch. A pointer the root never took SHALL be left alone. A member's move SHALL NOT be written to
-the item's `base_ref`, SHALL be reported as a base change to a node that
-declares `on_base_changed`, and SHALL be held for that node until it next
-completes, even when a later member or the root then stops it. A member's
+item's branch. A pointer the root never took SHALL be left alone, as SHALL one
+git cannot judge (the member has no `origin/<base>` ref, or lacks the commit).
+A member's move SHALL NOT be written to the item's `base_ref`, SHALL be
+reported as a base change to a node that declares `on_base_changed`, and SHALL
+be held for that node until it next completes, even when a later member or the
+root then stops it. A member's
 conflict SHALL stop the item as the root's would, naming the member and its
 own base branch, without losing the root pointer commit for a member that had
 already moved.
-enforced-by: tests/test_builtins_rebase_members.py::test_a_changed_member_is_rebased_and_the_root_repointed_at_it[False-done], tests/test_builtins_rebase_members.py::test_a_changed_member_is_rebased_and_the_root_repointed_at_it[True-base_moved], tests/test_builtins_rebase_members.py::test_an_unchanged_member_is_not_touched, tests/test_builtins_rebase_members.py::test_a_member_conflict_stops_the_item_naming_the_member, tests/test_builtins_rebase_members.py::test_the_root_commits_no_pointer_it_had_not_committed, tests/test_builtins_rebase_members.py::test_a_later_members_conflict_keeps_the_earlier_members_repoint[person-commits-pointer], tests/test_builtins_rebase_members.py::test_a_later_members_conflict_keeps_the_earlier_members_repoint[retry-repoints], tests/test_builtins_rebase_members.py::test_a_later_members_conflict_keeps_the_earlier_members_repoint[member-left-off-its-branch], tests/test_builtins_rebase_members.py::test_a_member_that_runs_past_the_time_cap_stops_before_the_root, tests/test_builtins_rebase_members.py::test_a_root_file_conflict_gets_no_gitlink_sentence
+enforced-by: tests/test_builtins_rebase_members.py::test_a_changed_member_is_rebased_and_the_root_repointed_at_it[False-done], tests/test_builtins_rebase_members.py::test_a_changed_member_is_rebased_and_the_root_repointed_at_it[True-base_moved], tests/test_builtins_rebase_members.py::test_an_unchanged_member_is_not_touched, tests/test_builtins_rebase_members.py::test_a_member_conflict_stops_the_item_naming_the_member, tests/test_builtins_rebase_members.py::test_the_root_commits_no_pointer_it_had_not_committed[member-origin], tests/test_builtins_rebase_members.py::test_the_root_commits_no_pointer_it_had_not_committed[no-member-origin], tests/test_builtins_rebase_members.py::test_a_later_members_conflict_keeps_the_earlier_members_repoint[person-commits-pointer], tests/test_builtins_rebase_members.py::test_a_later_members_conflict_keeps_the_earlier_members_repoint[retry-repoints], tests/test_builtins_rebase_members.py::test_a_later_members_conflict_keeps_the_earlier_members_repoint[member-left-off-its-branch], tests/test_builtins_rebase_members.py::test_a_member_that_runs_past_the_time_cap_stops_before_the_root, tests/test_builtins_rebase_members.py::test_a_root_file_conflict_gets_no_gitlink_sentence
 origin: src/kraft/builtins.py §_rebase_members -- Kraft-ei38e. A member's branch is cut from the root's pinned gitlink, and nothing rebased it before its draft opened; only a conflict at `ci_poll`/`merge` ever did (`_rebase_conflict_away`). The root's pointer commit keeps `assert_clean` from refusing the root's own draft over a gitlink left at the member's pre-rebase head. `scope: once` is kept: the builtin walks the members itself, so the library, templates and seeded homes need no change. Kraft-uf9ul: after a member's conflict stop, the person rebases the member by hand; the retry then saw no move and never repointed the root, whose gitlink still sat at the member's old head. The repoint now follows the root's recorded pointer, not this call's move.
 
 ## REQ a-root-gitlink-conflict-is-explained

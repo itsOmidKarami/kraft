@@ -177,12 +177,18 @@ async def test_a_pushed_member_is_rebased_only_after_a_gate_rejection(
     assert _porcelain(root) == ""
 
 
-async def test_the_root_commits_no_pointer_it_had_not_committed(database, run_dirs, tmp_path):
+@pytest.mark.parametrize("origin", [True, False], ids=["member-origin", "no-member-origin"])
+async def test_the_root_commits_no_pointer_it_had_not_committed(
+    database, run_dirs, tmp_path, origin
+):
     """Only a gitlink the root had committed at the member's old head is moved
-    for it: a pointer the root never took stays the root's own business."""
+    for it: a pointer the root never took stays the root's own business, also
+    when the member has no `origin/<base>` to tell the two apart by."""
     row, root, _ = await _workspace(database, run_dirs, tmp_path, root_commits_pointer=False)
     before = git_read(root, "rev-parse", "HEAD")
     _move_member_origin(tmp_path)
+    if not origin:
+        git(tmp_path / "pkg-connected", "remote", "remove", "origin")
 
     await _mr_rebase(database, run_dirs, row, root)
 
