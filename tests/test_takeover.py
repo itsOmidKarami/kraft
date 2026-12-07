@@ -4,6 +4,7 @@ what refuses it, and what the exit leaves behind."""
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 
 import pytest
@@ -16,6 +17,7 @@ from support.takeover import (
     _item,
     _lock,
     _log_acp_session,
+    _log_codex_thread,
     _log_init,
     _on_harness,
     _prepare,
@@ -367,6 +369,20 @@ async def test_the_agents_marker_and_pid_land_only_on_the_lock_that_took_them(it
     assert it.sessions()[0]["cli_session_id"] == "U"
 
 
+async def test_prepare_forks_a_codex_session_and_names_no_session_id(item_on):
+    it = await _item(item_on)
+    await _on_harness(it, "codex")
+    _log_codex_thread(it, "s0", "X")
+
+    prepared = await _prepare(it)
+
+    assert prepared.argv == ["codex", "fork", "X"]
+    assert (prepared.in_place, prepared.agent, prepared.resumed_from) == (False, "Codex", "s0")
+    lock = _lock(it)
+    assert lock["takeover_provider_id"] is None  # Codex picks its own id; release finds it
+    assert lock["takeover_in_place"] == 0
+
+
 async def test_prepare_forks_the_paused_session(item_on):
     it = await _item(item_on)
     _log_init(it, "s0", "X")
@@ -411,17 +427,135 @@ async def test_prepare_forks_an_acp_session_in_the_agents_own_cli(item_on):
     assert prepared.cwd == str(it.worktree)
 
 
-async def test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork(item_on):
+OPENCODE_LOG = {"type": "step_start", "sessionID": "X"}  # opencode-json
+AMP_LOG = {"type": "system", "subtype": "init", "session_id": "X"}  # amp-stream-json
+AGY_LOG = {"type": "init", "conversation_id": "X"}  # antigravity-stream-json
+
+
+@pytest.mark.parametrize(
+    ("agent", "seed", "argv"),
+    [
+        pytest.param(None, "claude-log", ["claude", "--resume", "X"], id="claude"),
+        pytest.param(
+            "opencode", "row", ["opencode", "--session", "X"], id="opencode-id-on-the-row"
+        ),
+        pytest.param("amp", "row", ["amp", "threads", "continue", "X"], id="amp-id-on-the-row"),
+        pytest.param("antigravity", "row", ["agy", "--conversation", "X"], id="agy-id-on-the-row"),
+        pytest.param(
+            "opencode", OPENCODE_LOG, ["opencode", "--session", "X"], id="opencode-id-from-the-log"
+        ),
+        pytest.param("amp", AMP_LOG, ["amp", "threads", "continue", "X"], id="amp-id-from-the-log"),
+        pytest.param(
+            "antigravity", AGY_LOG, ["agy", "--conversation", "X"], id="agy-id-from-the-log"
+        ),
+    ],
+)
+async def test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork(
+    item_on, agent, seed, argv
+):
     it = await _item(item_on)
-    _log_init(it, "s0", "X")
+    if agent is None:
+        _log_init(it, "s0", "X")
+        harnesses = _in_place_harnesses()
+    else:
+        await _on_harness(it, agent)
+        harnesses = None  # the shipped set
+        if seed == "row":
+            await it.database.write(lambda c: store.set_cli_session_id(c, it.id, "s0", "X"))
+        else:  # cli_session_id stays NULL: the log names the provider id
+            (it.run_dirs.logs / "s0.log").write_text(json.dumps(seed))
 
-    prepared = await _prepare(it, harnesses=_in_place_harnesses())
+    prepared = await _prepare(it, harnesses=harnesses)
 
-    assert prepared.argv == ["claude", "--resume", "X"]  # the worker's own id, no new one named
+    assert prepared.argv == argv  # the worker's own id, no new one named
     assert (prepared.in_place, prepared.resumed_from) == (True, "s0")
     lock = _lock(it)
     assert (lock["takeover_in_place"], lock["takeover_provider_id"]) == (1, "X")
     assert lock["takeover_session_id"] != "X"  # the token is Kraft's own, not the provider's
+
+
+async def test_prepare_of_cursor_gives_the_person_a_private_config_folder(item_on):
+    it = await _item(item_on)
+    await _on_harness(it, "cursor")
+    _log_init(it, "s0", "X")
+
+    prepared = await _prepare(it)
+
+    private = it.run_dirs.base / "items" / it.id / "takeover-config" / prepared.session_id
+    shared = it.run_dirs.base / "harness-config" / "cursor"
+    assert prepared.argv == ["agent", "--resume", "X"]
+    assert (prepared.agent, prepared.in_place) == ("Cursor", True)
+    assert prepared.env == {"CURSOR_CONFIG_DIR": str(private)}
+    assert (private / "cli-config.json").is_file()
+    assert not (private / "cli-config.json").is_symlink()
+    assert (private / "chats").is_symlink()
+    assert (private / "chats").resolve() == (shared / "chats").resolve()
+    assert sorted(p.name for p in private.iterdir()) == ["chats", "cli-config.json"]
+    assert not (shared / "cli-config.json").exists()  # the shared config is never written here
+
+
+async def test_prepare_warns_of_a_broken_cursor_hook(item_on):
+    it = await _item(item_on)
+    await _on_harness(it, "cursor")
+    _log_init(it, "s0", "X")
+    (it.worktree / ".cursor").mkdir()
+    (it.worktree / ".cursor" / "hooks.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "hooks": {
+                    "preToolUse": [
+                        {
+                            "command": "/gone/python -I -m kraft admin permission-hook cursor",
+                            "failClosed": True,
+                        }
+                    ]
+                },
+            }
+        )
+    )
+
+    prepared = await _prepare(it)
+
+    assert len(prepared.warnings) == 1
+    assert "/gone/python" in prepared.warnings[0]
+
+
+async def test_prepare_of_claude_has_no_warnings(item_on):
+    it = await _item(item_on)
+    _log_init(it, "s0", "X")
+
+    assert (await _prepare(it)).warnings == []
+
+
+async def test_prepare_clears_a_crashed_takeovers_stale_folder_first(item_on):
+    it = await _item(item_on)
+    await _on_harness(it, "cursor")
+    _log_init(it, "s0", "X")
+    stale = it.run_dirs.base / "items" / it.id / "takeover-config" / "crashed-token"
+    stale.mkdir(parents=True)
+    (stale / "left-over").write_text("x")
+
+    prepared = await _prepare(it)
+
+    root = it.run_dirs.base / "items" / it.id / "takeover-config"
+    assert [p.name for p in root.iterdir()] == [prepared.session_id]
+
+
+async def test_a_failed_private_folder_clears_the_lock_and_ends_the_takeover(item_on, monkeypatch):
+    it = await _item(item_on)
+    await _on_harness(it, "cursor")
+    _log_init(it, "s0", "X")
+
+    def boom(*a, **kw):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(takeover, "_private_config", boom)
+    with pytest.raises(takeover.TakeoverRefused, match="private config folder"):
+        await _prepare(it)
+
+    assert _lock(it) is None
+    assert len(it.events("takeover_started")) == len(it.events("takeover_ended")) == 1
 
 
 async def test_prepare_of_an_in_place_agent_with_nothing_to_resume_starts_fresh(item_on):
