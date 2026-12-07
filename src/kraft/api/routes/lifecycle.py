@@ -2853,7 +2853,7 @@ async def _skip_within_node(st, request: Request, wid: str, row, target: ChainPa
     ):
         claimed = await st.db.write(
             lambda c: store.claim_for_run(
-                c, wid, from_statuses=[s for s in admitting(Verb.SKIP) if s not in HOLDS_SLOT]
+                c, wid, from_statuses=[s for s in admitting(Verb.SKIP) if s == row["status"]]
             )
         )
         if not claimed:

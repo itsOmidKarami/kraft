@@ -551,3 +551,24 @@ def test_a_skip_a_retry_overtook_is_refused(client, repo, monkeypatch, window):
     assert client.get(f"/api/work-items/{wid}").json()["status"] == "active"
     assert "work_item_needs_human" not in types
     assert client.portal.call(lambda: db.read(lambda c: store.gate_waiting(c, wid))) is None
+
+
+@pytest.mark.parametrize("path", [None, "verification.review.code_review"], ids=["node", "task"])
+def test_a_skip_whose_claim_landed_unanswered_still_stops_the_item(client, repo, monkeypatch, path):
+    """A request can lose its claim's answer after the claim committed (a
+    cancel, a crash in between): the skip owns the item then, with no walk
+    behind it, so it is stopped rather than left `active`."""
+    wid = _stopped_in_verification(client, repo)
+    db, real_write = client.app.state.db, client.app.state.db.write
+
+    async def claim_then_lose_the_answer(fn):
+        monkeypatch.setattr(db, "write", real_write)
+        await real_write(fn)
+        raise RuntimeError("the answer never came back")
+
+    monkeypatch.setattr(db, "write", claim_then_lose_the_answer)
+
+    with pytest.raises(RuntimeError):
+        client.post(f"/api/work-items/{wid}/skip", json={"path": path} if path else {})
+
+    assert client.get(f"/api/work-items/{wid}").json()["status"] == "needs_human"
