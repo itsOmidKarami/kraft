@@ -74,6 +74,7 @@ async def test_a_reattached_turn_on_a_merge_node_is_held_when_it_committed(
         (True, "spawned"),
         (False, "spawned"),
         (True, "stopped"),
+        (False, "hold-crashes"),
     ],
     ids=[
         "adopted",
@@ -81,6 +82,7 @@ async def test_a_reattached_turn_on_a_merge_node_is_held_when_it_committed(
         "adopted-as-the-items-task",
         "resolved-from-file-as-the-items-task",
         "adopted-stopped-by-a-person",
+        "resolved-from-file-whose-hold-crashes",
     ],
 )
 async def test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn(
@@ -102,7 +104,8 @@ async def test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn
     run it: only the merge-node hold, first, so a refused hand-on still leaves
     the turn's commit held. An adopted one is handed on after its task's last
     ref sync. A turn a person stopped hands on no retry: its hold is all that
-    runs, in the adopted task the door waits on."""
+    runs, in the adopted task the door waits on. A hold that crashed at boot
+    has stopped the item, and hands on nothing."""
     from kraft.executor import walk
 
     walk_calls, handed, holds, order = [], [], [], []
@@ -116,6 +119,8 @@ async def test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn
 
     async def hold(*a):
         holds.append(1)
+        if how == "hold-crashes":
+            raise ValueError("boom")
         return await real_hold(*a)
 
     monkeypatch.setattr(walk, "hold_after_escalation", hold)
@@ -184,6 +189,11 @@ async def test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn
             await adopted["w1-esc1"]
 
     assert (summary.adopted if alive else summary.resolved_from_file) == ["w1/esc1"]
+    if how == "hold-crashes":
+        # Stopped once, by the hold's own crash: a retry handed on would crash and stop it again.
+        assert (walk_calls, handed, holds) == ([], [], [1])
+        assert len(item.events("work_item_needs_human")) == 2
+        return
     if how == "stopped":
         assert (walk_calls, handed, holds) == ([], [], [1])
         assert "work_item_retried" not in [e["type"] for e in item.events()]

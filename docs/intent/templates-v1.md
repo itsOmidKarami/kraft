@@ -957,7 +957,7 @@ WHEN an escalation turn a restart adopted ends having asked to retry its
 item, the system SHALL run that retry as the item's own walk, which a pause,
 retry, abandon or other door stops and beside which no second walk starts.
 WHEN a person stopped that turn, the system SHALL NOT run its retry.
-enforced-by: tests/api/test_startup.py::test_an_adopted_escalations_retry_runs_as_its_items_own_task, tests/worker/test_reattach_escalation.py::test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn[adopted-as-the-items-task], tests/worker/test_reattach_escalation.py::test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn[resolved-from-file-as-the-items-task], tests/worker/test_reattach_escalation.py::test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn[adopted-stopped-by-a-person]
+enforced-by: tests/api/test_startup.py::test_an_adopted_escalations_retry_runs_as_its_items_own_task, tests/worker/test_reattach_escalation.py::test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn[adopted-as-the-items-task], tests/worker/test_reattach_escalation.py::test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn[resolved-from-file-as-the-items-task], tests/worker/test_reattach_escalation.py::test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn[adopted-stopped-by-a-person], tests/worker/test_reattach_escalation.py::test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn[resolved-from-file-whose-hold-crashes]
 origin: src/kraft/api/startup.py §_spawn_escalation_retry
 
 ## REQ retry-overrides-are-policy-bounded
