@@ -353,7 +353,7 @@ async def approve_gate(wid: str, gate: str, request: Request, body: GateApprove 
     # restart leaves the row, not the task), and that agent is still writing
     # in the worktree the approved walk is about to launch into. A no-op
     # returning [] when nothing is running, which is most of the time.
-    stopped = await _stop_live_sessions(st, wid)
+    stopped = await _stop_live_sessions(st, wid, gate=gate)
     if deps.task_is_live(request.app, wid):
         await deps.cancel(request.app, wid, timeout=deps.CANCEL_TIMEOUT)
     # The head this approval lets merge (`kraft.reviewed_head`), None unless
@@ -399,16 +399,27 @@ async def approve_gate(wid: str, gate: str, request: Request, body: GateApprove 
     # claim -- verbatim the shape `stops.claimed_or_stopped` exists for, and the
     # one `dev/check_claim_handoff.py` could not see until `CLAIMS` stopped
     # being hand-written.
+    overtaken = False
     async with stops.claimed_or_stopped(
         st.db,
         wid,
         row["current_node_id"],
         reason="gate approval cleared the gate but could not start a walk",
-        handed_off=lambda: deps.task_is_live(request.app, wid),
+        # A refused approval claimed nothing: the retry that closed the gate owns the item.
+        handed_off=lambda: overtaken or deps.task_is_live(request.app, wid),
     ):
-        approval = await st.db.write(
-            lambda c: store.approve_gate(c, wid, gate, by=_decided_by(request), tips=tips)
-        )
+
+        def approve(c):
+            # Again, in the write: a retry that claimed the item since the
+            # door's check closed the gate, and the approval would land over its re-run.
+            if store.gate_waiting(c, wid) != gate:
+                return None
+            return store.approve_gate(c, wid, gate, by=_decided_by(request), tips=tips)
+
+        approval = await st.db.write(approve)
+        if approval is None:
+            overtaken = True
+            raise HTTPException(409, f"gate {gate!r} is not pending")
         if isinstance(approval, str):
             # Approved, and queued to go on once the checkout frees.
             return held_answer(st, wid, approval)
@@ -489,7 +500,7 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
     # Same reasoning, and same ordering, as approve_gate above: the review
     # this decision outranks is stopped instead of locking the human out for
     # its duration, and both refusals above run before any of it.
-    await _stop_live_sessions(st, wid)
+    await _stop_live_sessions(st, wid, gate=gate)
     if deps.task_is_live(request.app, wid):
         await deps.cancel(request.app, wid, timeout=deps.CANCEL_TIMEOUT)
 
@@ -503,12 +514,14 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
     # walk behind it". The approve half was bracketed a round before this one; the
     # f-string SQL in `store.reject_gate` is why `dev/check_claim_handoff.py`
     # could not see this half until its derivation learned to read a `JoinedStr`.
+    overtaken = False
     async with stops.claimed_or_stopped(
         st.db,
         wid,
         row["current_node_id"],
         reason="gate rejection reopened the gate but could not start a walk",
-        handed_off=lambda: deps.task_is_live(request.app, wid),
+        # A refused rejection claimed nothing: the retry that closed the gate owns the item.
+        handed_off=lambda: overtaken or deps.task_is_live(request.app, wid),
     ):
         try:
             target = await executor.apply_rejection(
@@ -523,7 +536,12 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
                 # A person only ever rejects; `fixed` is a gate-reviewer verdict and
                 # has no door here (Kraft-s7c04.16).
                 verdict="reject",
+                # Again, in the write: see approve_gate's.
+                while_pending=True,
             )
+        except executor.GateNotPending:
+            overtaken = True
+            raise HTTPException(409, f"gate {gate!r} is not pending") from None
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if target is None:

@@ -126,6 +126,15 @@ class Takeover(BaseModel):
     pid_start_time: float
 
 
+class TakeoverAgent(BaseModel):
+    #: The takeover's token: `session_id` of the begin answer. The write lands only on the
+    #: lock that handed it out.
+    session_id: str
+    #: Absent with `pid_start_time`: the agent is about to start. Both given: its process.
+    pid: int | None = None
+    pid_start_time: float | None = None
+
+
 class Steer(BaseModel):
     text: str
 
@@ -285,7 +294,9 @@ def _kill_orphans_under(worktree: Path) -> list[int]:
     return killed
 
 
-async def _stop_live_sessions(st, wid: str, *, pause_item: bool = True) -> list[str]:
+async def _stop_live_sessions(
+    st, wid: str, *, pause_item: bool = True, gate: str | None = None
+) -> list[str]:
     """Pause and SIGTERM every session running on the item's current node.
 
     The one thing that can be live on an `awaiting_gate`/`needs_human` item a
@@ -298,12 +309,28 @@ async def _stop_live_sessions(st, wid: str, *, pause_item: bool = True) -> list[
     instead of resolving as a crash. A no-op, returning `[]`, when nothing is
     running on this node -- the common case at both call sites, since most
     gates and stops have nothing auto-dispatched onto them at all.
+
+    `gate` (a gate door's) pauses the item only while that gate still waits,
+    checked in the pause's own write: a retry whose claim landed first closed
+    the gate, and a pause over it would leave the retry's re-run `paused`. The
+    sessions are still stopped then, without the item (the retry stops only an
+    escalation turn, never a gate's reviewer), and the door is refused.
     """
     sessions = st.db.read(lambda c: store.running_sessions_for_node(c, wid))
     ids = [s["id"] for s in sessions]
+    overtaken = False
     if ids:
         if pause_item:
-            await st.db.write(lambda c: store.pause_work_item(c, wid, ids))
+
+            def pause(c) -> bool:
+                if gate is not None and store.gate_waiting(c, wid) != gate:
+                    for sid in ids:
+                        store.stop_escalation_session(c, wid, sid)
+                    return False
+                store.pause_work_item(c, wid, ids)
+                return True
+
+            overtaken = not await st.db.write(pause)
         else:
             # `retry` stops the turn without moving the item: it goes on to
             # claim the item out of `needs_human` itself, and a status left
@@ -314,6 +341,8 @@ async def _stop_live_sessions(st, wid: str, *, pause_item: bool = True) -> list[
                 await st.db.write(lambda c, sid=sid: store.stop_escalation_session(c, wid, sid))
         for s in sessions:
             _terminate(s["pid"], started=s["pid_start_time"])
+    if overtaken:
+        raise HTTPException(409, f"gate {gate!r} is not pending")
     return ids
 
 
@@ -938,7 +967,7 @@ async def takeover_work_item(wid: str, body: Takeover, request: Request):
     """Take the lock a person's own agent session holds on a stopped item, and
     answer with the command to run. The CLI runs it on its terminal and ends the
     takeover with `DELETE`. The item's status does not change; no secret crosses:
-    the answer is a command line, a folder and two ids."""
+    the answer is a command line, a folder, the ids and the extra environment."""
     st = request.app.state
     _takeover_caller(st, request, wid)
     row = deps._live_work_item_row(st, wid)
@@ -961,7 +990,33 @@ async def takeover_work_item(wid: str, body: Takeover, request: Request):
         "cwd": prepared.cwd,
         "session_id": prepared.session_id,
         "resumed_from": prepared.resumed_from,
+        "in_place": prepared.in_place,
+        "agent": prepared.agent,
+        "env": prepared.env,
     }
+
+
+@api_router.post("/work-items/{wid}/takeover/agent")
+async def takeover_agent(wid: str, body: TakeoverAgent, request: Request):
+    """Record the person's agent on the lock: first that it is about to start, then its
+    own pid. A lock whose agent runs is not freed by the dead-lock sweep, so a CLI killed
+    hard can't leave a worker free to resume a session the agent is still writing."""
+    st = request.app.state
+    _takeover_caller(st, request, wid)
+    deps._work_item_row(st, wid)
+    if (body.pid is None) != (body.pid_start_time is None):
+        raise HTTPException(422, "pid and pid_start_time go together")
+
+    def write(conn) -> bool:
+        if body.pid is None:
+            return store.mark_takeover_agent_starting(conn, wid, body.session_id)
+        return store.set_takeover_agent_pid(
+            conn, wid, body.session_id, pid=body.pid, pid_start=body.pid_start_time
+        )
+
+    if not await st.db.write(write):
+        raise HTTPException(409, "this takeover is no longer held; nothing was recorded")
+    return {"agent": "starting" if body.pid is None else "running"}
 
 
 @api_router.delete("/work-items/{wid}/takeover")
@@ -969,15 +1024,21 @@ async def end_takeover(wid: str, request: Request):
     """End the item's takeover: free it, and leave the person's session for the
     next `resume` to continue when one was written. Also the way out of a lock a
     crashed CLI left (`kraft item takeover ID --release`). Answers 200 with
-    nothing recorded when no takeover holds the item."""
+    nothing recorded when no takeover holds the item, and 409 while the agent
+    still runs."""
     st = request.app.state
     _takeover_caller(st, request, wid)
     deps._work_item_row(st, wid)
-    released = await takeover.release(st.db, st.run_dirs, wid, harness_mod.load(None))
+    try:
+        released = await takeover.release(st.db, st.run_dirs, wid, harness_mod.load(None))
+    except takeover.TakeoverRefused as exc:
+        raise HTTPException(409, str(exc)) from exc
     return {
         "status": released.status,
         "recorded": released.recorded,
         "warnings": released.warnings,
+        "in_place": released.in_place,
+        "session_id": released.session_id,
     }
 
 
@@ -1915,7 +1976,7 @@ def _claim_closing_the_gate(c, wid: str, limit) -> bool:
     during the re-run, and the approve door cancels the walk to do it."""
     if not store.claim_for_run(c, wid, from_statuses=admitting(Verb.RETRY), limit=limit):
         return False
-    if gate := gates.pending_gate(None, wid, events.read_after(c, 0, wid)):
+    if gate := store.gate_waiting(c, wid):
         events.append(c, wid, GateEvent.SUPERSEDED, {"gate": gate, "by": "retry"})
     return True
 
