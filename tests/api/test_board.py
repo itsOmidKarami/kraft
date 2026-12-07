@@ -237,8 +237,9 @@ def test_get_work_item_survives_an_invalid_policy(client, repo):
 
 
 _UNFLAGGED = (
-    "Kraft could not name in this review's document a rebase conflict an agent "
-    "resolved since a person last approved it, in node `rebase`: look at what it changed."
+    "An agent resolved a rebase conflict in node `rebase` since a person last approved "
+    "this review, and the review has no document Kraft could name it in: look at what "
+    "it changed."
 )
 
 
@@ -268,15 +269,28 @@ _UNFLAGGED = (
             ],
             [],
         ),
+        (
+            [
+                ("gate_requested", {"gate": "final_review", "unflagged_conflicts": ["rebase"]}),
+                ("gate_superseded", {"gate": "final_review"}),
+            ],
+            [],
+        ),
     ],
-    ids=["a-sessions-concern", "a-resolution-the-review-could-not-name", "named-since"],
+    ids=[
+        "a-sessions-concern",
+        "a-resolution-the-review-could-not-name",
+        "named-since",
+        "no-longer-waiting-at-that-gate",
+    ],
 )
 def test_concerns_reach_the_detail_payload(client, repo, seeded, concerns):
     """`done_with_concerns` text rides `worker_session_exited` (written by
     adapters.subprocess.run_task at session exit) — read from the event log,
     the same shape as `deferred_findings`, one entry per session that reported
     a concern. Kraft's own joins them: the newest gate request's resolved
-    conflicts its document could not name (Kraft-ikp81)."""
+    conflicts its document could not name, while the item still waits there
+    (Kraft-ikp81)."""
     wid = client.post(
         "/api/work-items",
         json={"autostart": True, "repo": str(repo), "title": "t", "chain_template": "default"},
