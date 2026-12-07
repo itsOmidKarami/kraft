@@ -961,9 +961,12 @@ def _concerns(st, wid: str) -> list[str]:
         }
     )
     out: list[str] = []
+    unflagged = None
     for e in reversed(st.db.read(lambda c: events.read_after(c, 0, wid))):
         if e["type"] in (GateEvent.APPROVED, GateEvent.REJECTED):
             break
+        if e["type"] == GateEvent.REQUESTED and unflagged is None:
+            unflagged = e["payload"].get("unflagged_conflicts") or []
         if (
             e["type"] == SessionEvent.WORKER_SESSION_EXITED
             and e["payload"].get("concerns")
@@ -971,6 +974,14 @@ def _concerns(st, wid: str) -> list[str]:
         ):
             out.append(e["payload"]["concerns"])
     out.reverse()  # oldest first
+    if unflagged:
+        # Kraft's own: the final review's document should have named these
+        # (`gates.flag_resolved_conflicts`) and could not (Kraft-ikp81).
+        nodes = ", ".join(f"`{n}`" for n in unflagged)
+        out.append(
+            "Kraft could not name in this review's document a rebase conflict an agent "
+            f"resolved since a person last approved it, in node {nodes}: look at what it changed."
+        )
     return out
 
 

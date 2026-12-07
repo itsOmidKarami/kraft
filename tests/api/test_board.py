@@ -236,24 +236,56 @@ def test_get_work_item_survives_an_invalid_policy(client, repo):
     assert resp.json()["id"] == wid
 
 
-def test_concerns_reach_the_detail_payload(client, repo):
+_UNFLAGGED = (
+    "Kraft could not name in this review's document a rebase conflict an agent "
+    "resolved since a person last approved it, in node `rebase`: look at what it changed."
+)
+
+
+@pytest.mark.parametrize(
+    ("seeded", "concerns"),
+    [
+        (
+            [
+                (
+                    "worker_session_exited",
+                    {"session_id": "s1", "status": "done_with_concerns", "concerns": "untested"},
+                )
+            ],
+            ["untested"],
+        ),
+        (
+            [
+                ("gate_requested", {"gate": "final_review", "unflagged_conflicts": ["verify"]}),
+                ("gate_requested", {"gate": "final_review", "unflagged_conflicts": ["rebase"]}),
+            ],
+            [_UNFLAGGED],
+        ),
+        (
+            [
+                ("gate_requested", {"gate": "final_review", "unflagged_conflicts": ["rebase"]}),
+                ("gate_requested", {"gate": "final_review"}),
+            ],
+            [],
+        ),
+    ],
+    ids=["a-sessions-concern", "a-resolution-the-review-could-not-name", "named-since"],
+)
+def test_concerns_reach_the_detail_payload(client, repo, seeded, concerns):
     """`done_with_concerns` text rides `worker_session_exited` (written by
     adapters.subprocess.run_task at session exit) — read from the event log,
     the same shape as `deferred_findings`, one entry per session that reported
-    a concern."""
+    a concern. Kraft's own joins them: the newest gate request's resolved
+    conflicts its document could not name (Kraft-ikp81)."""
     wid = client.post(
         "/api/work-items",
-        json={"autostart": True, "repo": str(repo), "title": "t", "chain_template": "quick-task"},
+        json={"autostart": True, "repo": str(repo), "title": "t", "chain_template": "default"},
     ).json()["id"]
-    _seed_events(
-        client,
-        wid,
-        [{"session_id": "s1", "status": "done_with_concerns", "concerns": "untested path"}],
-        event_type="worker_session_exited",
-    )
+    for kind, payload in seeded:
+        _seed_events(client, wid, [payload], event_type=kind)
 
     body = client.get(f"/api/work-items/{wid}").json()
-    assert body["concerns"] == ["untested path"]
+    assert body["concerns"] == concerns
 
 
 def test_gate_rounds_reach_the_detail_payload(client, repo):

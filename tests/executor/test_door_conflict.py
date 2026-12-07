@@ -381,6 +381,7 @@ _SHARED = "shared ø.txt"
         ("retry", {}, "renames", [_SHARED]),
         ("retry", {}, "lost-base", []),
         ("agents-retry", {}, "capped", [_SHARED]),
+        ("retry", {}, "no-brief", [_SHARED]),
     ],
     ids=[
         "the-lent-resolver",
@@ -388,6 +389,7 @@ _SHARED = "shared ø.txt"
         "the-branch-renamed-what-the-base-changed",
         "the-old-base-is-unreachable",
         "the-restart-cap-is-spent",
+        "the-brief-is-missing",
     ],
 )
 async def test_the_final_review_names_a_conflict_a_resolver_resolved(
@@ -397,7 +399,8 @@ async def test_the_final_review_names_a_conflict_a_resolver_resolved(
     approved over what the resolver changed; the final review's brief names
     the node, which handler resolved it, and the files both the base and the
     branch changed: a rename by its old name too, and with none it can read,
-    it says so. The record stands when the restart it asks for is capped."""
+    it says so. The record stands when the restart it asks for is capped.
+    With no brief to name them in, the gate's request does (Kraft-ikp81)."""
     verify, review, rebase, publish = _gated(**fields)
     final = {**_FINAL, "artifact": "review_brief"}
     it = await item_on([verify, review, rebase, publish, final], "rebase")
@@ -415,7 +418,8 @@ async def test_the_final_review_names_a_conflict_a_resolver_resolved(
     sha = commit_all(it.repo, "the base's change")
     script.effects = {"resolve": lambda _row: _rebase_onto(it, sha)}
     brief = item_paths.document_name(it.id, "review_brief")
-    write(*item_paths.locate(it.run_dirs, it.id, brief), "# brief\n")
+    if branch != "no-brief":
+        write(*item_paths.locate(it.run_dirs, it.id, brief), "# brief\n")
     if branch == "lost-base":
         await it.database.write(lambda c: store.set_base_ref(c, it.id, "0" * 40))
     cap = _policy.Cap(3, 3600)
@@ -432,6 +436,10 @@ async def test_the_final_review_names_a_conflict_a_resolver_resolved(
         assert ends == "needs_human" and it.row()["stop_kind"] == "cap"
         return
     assert ends == "awaiting_gate" and gates.pending_gate(it.database, it.id) == "final_review"
+    requested = it.events("gate_requested")[-1]["payload"]
+    assert requested.get("unflagged_conflicts") == (["rebase"] if branch == "no-brief" else None)
+    if branch == "no-brief":
+        return
     text = item_paths.read_document(it.run_dirs, it.id, brief)
     by = "the library's resolver" if not fields else "its `on_conflict`"
     named = f"`{_SHARED}`" if files else "no file both sides changed could be read"
