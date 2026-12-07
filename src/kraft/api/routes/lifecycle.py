@@ -294,7 +294,9 @@ def _kill_orphans_under(worktree: Path) -> list[int]:
     return killed
 
 
-async def _stop_live_sessions(st, wid: str, *, pause_item: bool = True) -> list[str]:
+async def _stop_live_sessions(
+    st, wid: str, *, pause_item: bool = True, gate: str | None = None
+) -> list[str]:
     """Pause and SIGTERM every session running on the item's current node.
 
     The one thing that can be live on an `awaiting_gate`/`needs_human` item a
@@ -307,12 +309,25 @@ async def _stop_live_sessions(st, wid: str, *, pause_item: bool = True) -> list[
     instead of resolving as a crash. A no-op, returning `[]`, when nothing is
     running on this node -- the common case at both call sites, since most
     gates and stops have nothing auto-dispatched onto them at all.
+
+    `gate` (a gate door's) pauses only while that gate still waits, checked in
+    the pause's own write: a retry whose claim landed first closed the gate, and
+    a pause over it would leave the retry's re-run `paused`. Nothing is paused or
+    signalled then (the retry stops its own sessions), and the door is refused.
     """
     sessions = st.db.read(lambda c: store.running_sessions_for_node(c, wid))
     ids = [s["id"] for s in sessions]
     if ids:
         if pause_item:
-            await st.db.write(lambda c: store.pause_work_item(c, wid, ids))
+
+            def pause(c) -> bool:
+                if gate is not None and store.gate_waiting(c, wid) != gate:
+                    return False
+                store.pause_work_item(c, wid, ids)
+                return True
+
+            if not await st.db.write(pause):
+                raise HTTPException(409, f"gate {gate!r} is not pending")
         else:
             # `retry` stops the turn without moving the item: it goes on to
             # claim the item out of `needs_human` itself, and a status left
