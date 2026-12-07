@@ -490,6 +490,53 @@ async def refuse_while_a_stopped_session_exits(st, wid: str) -> None:
         )
 
 
+async def end_adopted(st, wid: str) -> None:
+    """Stop `wid`'s sessions a restart adopted, then wait up to `CANCEL_TIMEOUT` for their tasks and
+    in-flight thread work, for a door about to remove the worktree and the item's folder those
+    tasks write to (abandon, archive). A session whose process still runs (whatever its row says)
+    gets its group killed first, all of them together, as `_adopt` would after its loop: a
+    cancelled watcher drops that kill. Then the tasks are cancelled (each closes its sandbox on the
+    way out and skips its capture and sweep)."""
+    from kraft.proc_identity import kill_group
+    from kraft.worker import reattach
+
+    rows = st.db.read(
+        lambda c: c.execute(
+            "SELECT id, pid, pid_start_time, runner FROM worker_sessions WHERE work_item_id = ?",
+            (wid,),
+        ).fetchall()
+    )
+    tasks = []
+    pids = []
+    for r in rows:
+        task = st.tasks.get(ids.qualified(wid, r["id"]))
+        if task is None or task.done():
+            continue
+        tasks.append(task)
+        # Whatever the row says: pause marks it `paused` and SIGINTs the process, and `_adopt`'s
+        # loop only kills the group a tick later. Cancelled inside that window the loop unwinds
+        # and nothing kills a process that ignored the SIGINT. `launched_group` checks identity
+        # and group leadership, so a pid that is not ours, or gone, is skipped.
+        if (
+            not r["runner"]
+            and r["pid"] is not None
+            and reattach.launched_group(r["pid"], r["pid_start_time"])
+        ):
+            pids.append(r["pid"])
+    # Together, as `reattach.reap_stopped` does: N sessions cost one grace, not N.
+    await asyncio.gather(
+        *(
+            kill_group(pid, reattach._KILL_GRACE_S, reap=lambda pid=pid: reattach._reap(pid))
+            for pid in pids
+        )
+    )
+    for task in tasks:
+        task.cancel()
+    pending = [*tasks, *reattach.threads_in_flight(wid)]
+    if pending:
+        await asyncio.wait(pending, timeout=CANCEL_TIMEOUT)
+
+
 def _begin_reload(st) -> bool:
     """On the loop, before the read: say why addons.yaml and addons.lock do
     not read, and record what is about to be loaded (recorded first, so a file

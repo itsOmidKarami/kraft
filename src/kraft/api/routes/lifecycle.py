@@ -680,6 +680,8 @@ async def abandon_work_item(wid: str, request: Request, body: AbandonWorkItem | 
         raise HTTPException(409, "work item is active; pause it before abandoning")
     if store.group_unjoined(row):
         await _end_family(request, row, "abandon", reason or "the parent was abandoned")
+    # Sessions a restart adopted, still leaving: not into what goes.
+    await deps.end_adopted(st, wid)
     # An already-abandoned item is a cancelled one (cancel stores `abandoned`
     # and keeps everything) or a second call: either way it is reclaimed
     # again, without a second `work_item_abandoned`. A second call finds
@@ -767,6 +769,8 @@ async def _archive_one(app, row, by: str, *, reason: str | None = None) -> dict:
         if current is None or current["archived_at"]:
             # `archived_by` so the route answers who did archive it, not "you".
             return {"worktree_removed": False, "archived_by": current and current["archived_by"]}
+        # Sessions a restart adopted, still leaving: not into what goes.
+        await deps.end_adopted(st, wid)
         repo, branch = Path(row["repo"]), store.branch_for(row)
         members = _connected_members(st, row)
         in_place = inplace.is_in_place(row)

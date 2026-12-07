@@ -4,10 +4,12 @@ session a restart adopted and something then stopped, still exiting."""
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 from fastapi import HTTPException
 from support.api import _cancel_task, _paused, _spawn_never_returning
+from support.reattach import _sleeper
 from support.sessions import _adopted
 
 
@@ -201,3 +203,53 @@ def test_approve_and_reject_wait_for_a_stopped_session_nothing_live_hides(
     assert r.status_code == 409 and "still finishing" in r.text, r.text
     types = [e["type"] for e in client.get(f"/api/work-items/{wid}/events").json()]
     assert not {"gate_approved", "gate_rejected"} & set(types)
+
+
+@pytest.mark.parametrize("status", ["running", "paused"], ids=["live-row", "stopped-row"])
+def test_ending_adopted_sessions_kills_a_live_ones_group_before_cancelling_its_task(
+    client, repo, status
+):
+    """A watcher cancelled with its process still alive drops the kill: the remover makes it,
+    whatever the row says (a paused row's process may have ignored the SIGINT)."""
+    from kraft.api import deps
+
+    wid = _paused(client, repo, chain_template="default")
+    with _sleeper(30) as (proc, started):
+
+        async def check():
+            task = await _adopted(client.app, wid, status=status, exit_path=asyncio.Event().wait())
+            await client.app.state.db.write(
+                lambda c: c.execute(
+                    "UPDATE worker_sessions SET pid = ?, pid_start_time = ? "
+                    "WHERE work_item_id = ? AND id = 'x1'",
+                    (proc.pid, started, wid),
+                )
+            )
+            await deps.end_adopted(client.app.state, wid)
+            return task.done()
+
+        assert client.portal.call(check)
+        assert proc.wait(timeout=5) is not None  # its group was killed, not left running
+
+
+def test_ending_adopted_sessions_waits_for_thread_work_a_cancel_cannot_stop(
+    client, repo, monkeypatch
+):
+    from kraft.api import deps
+    from kraft.worker import reattach
+
+    monkeypatch.setattr(deps, "CANCEL_TIMEOUT", 3.0)
+    wid = _paused(client, repo, chain_template="default")
+    release = threading.Event()
+
+    async def check():
+        work = asyncio.ensure_future(reattach.in_thread(wid, release.wait))  # e.g. a ref sync
+        ending = asyncio.ensure_future(deps.end_adopted(client.app.state, wid))
+        await asyncio.sleep(0.2)
+        waited = not ending.done()
+        release.set()
+        await asyncio.wait_for(ending, 2)
+        await work
+        return waited
+
+    assert client.portal.call(check)
