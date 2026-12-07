@@ -336,18 +336,22 @@ def last_rejection(conn: sqlite3.Connection, work_item_id: str) -> dict | None:
 
 def rejected_since_completed(conn: sqlite3.Connection, work_item_id: str, node_id: str) -> bool:
     """Whether a gate rejection was recorded after `node_id` last completed:
-    the node runs again as that rejection's re-run, whichever node it
-    re-entered at and wherever the walk then stopped and resumed.
+    the node runs again as that rejection's re-run, whichever gate rejected,
+    whichever node it re-entered at, and wherever the walk then stopped and
+    resumed.
 
     Not `last_rejection`: entering any node spends that, so it is already gone
-    by the time a task of this node asks. A node that never completed counts
-    every rejection; a rejection whose re-run already took this node through
-    to completion counts none (Kraft-79qf5)."""
+    by the time a task of this node asks. A node that never completed answers
+    False, whatever was rejected before it first ran: a crash or pause inside
+    its first run is no rejection's re-run. A rejection whose re-run already
+    took this node through to completion counts none (Kraft-79qf5)."""
     completed = conn.execute(
-        "SELECT COALESCE(MAX(seq), 0) FROM events WHERE work_item_id = ? AND type = ? "
+        "SELECT MAX(seq) FROM events WHERE work_item_id = ? AND type = ? "
         "AND json_extract(payload, '$.node_id') = ?",
         (work_item_id, ChainEvent.NODE_COMPLETED, node_id),
     ).fetchone()[0]
+    if completed is None:
+        return False
     return (
         conn.execute(
             "SELECT 1 FROM events WHERE work_item_id = ? AND type = ? AND seq > ? LIMIT 1",

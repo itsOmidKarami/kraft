@@ -2160,11 +2160,6 @@ async def mr_rebase(
         lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (work_item_id,)).fetchone()
     )
     prior_base_ref = row["base_ref"]
-    # A gate rejection since this node last completed asked for this re-run:
-    # rebase the pushed branch too, so the gate and CI see it on today's base
-    # (Kraft-79qf5). Without one (a crashed `open` retried) it stays as pushed.
-    # `_push`'s lease still refuses to overwrite a person's commits.
-    rejected = db.read(lambda c: store.rejected_since_completed(c, work_item_id, node_id))
 
     def remaining() -> float | None:
         return max(0.0, time_cap.at - _caps.monotonic()) if time_cap is not None else None
@@ -2178,9 +2173,15 @@ async def mr_rebase(
         moved = await _rebase_members(
             db, work_item_id, Path(worktree), branch, base, remaining, hold_for=hold_for
         )
+        # A gate rejection since this node last completed asked for this
+        # re-run: rebase the pushed branch too, so the gate and CI see it on
+        # today's base (Kraft-79qf5). Without one (a crashed `open` retried)
+        # it stays as pushed. `_push`'s lease still refuses to overwrite a
+        # person's commits. A workspace member keeps its skip (Kraft-qn9lh).
+        rejected = db.read(lambda c: store.rejected_since_completed(c, work_item_id, node_id))
         try:
             new_head = await (
-                inplace.rebase(run_dirs, row, base=base, timeout=remaining())
+                inplace.rebase(run_dirs, row, base=base, force=rejected, timeout=remaining())
                 if inplace.is_in_place(row)
                 else refresh_worktree_base(
                     Path(worktree),
