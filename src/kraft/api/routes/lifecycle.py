@@ -2791,7 +2791,16 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
             # a SIGTERM landing before the row says 'paused' resolves as 'failed'.
             await st.db.write(
                 lambda c: store.skip_node(
-                    c, wid, node_id, gate, note, session_ids=session_ids, tips=tips
+                    c,
+                    wid,
+                    node_id,
+                    gate,
+                    note,
+                    session_ids=session_ids,
+                    tips=tips,
+                    next_node_id=node_ids[node_index + 1]
+                    if node_index + 1 < len(node_ids)
+                    else None,
                 )
             )
             for s in sessions:

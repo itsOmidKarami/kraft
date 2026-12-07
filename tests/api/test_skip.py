@@ -619,3 +619,34 @@ def test_a_skip_cancelled_as_a_retry_takes_the_item_leaves_it_the_retrys(
 
 def _types(client, wid):
     return [e["type"] for e in client.get(f"/api/work-items/{wid}/events").json()]
+
+
+@pytest.mark.parametrize("stop", ["paused", "restarted"])
+def test_a_node_skip_moves_the_cursor_before_its_walk_runs(client, repo, monkeypatch, stop):
+    """The skip is durable when it returns: a pause, or a restart that closes the walk, before the
+    walk has entered the next node never reruns the skipped one."""
+    from support.api import _cancel_task
+
+    from kraft import executor
+    from kraft.executor import walk
+
+    wid = _stopped_in_verification(client, repo)
+
+    async def never(*_a, **_k):  # a walk that has not moved the cursor
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(executor, "run", never)
+    assert client.post(f"/api/work-items/{wid}/skip", json={}).status_code == 200
+    if stop == "paused":
+        assert client.post(f"/api/work-items/{wid}/pause").status_code == 200
+    else:
+        client.portal.call(_cancel_task, client.app, wid)  # the server closing its tasks
+    db = client.app.state.db
+    row = client.portal.call(
+        lambda: db.read(
+            lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (wid,)).fetchone()
+        )
+    )
+    nodes = walk.chain_of(row).chain.nodes
+    skipped = [n.id for n in nodes].index("verification")
+    assert walk._cursor(row, nodes) == (skipped + 1, 0)
