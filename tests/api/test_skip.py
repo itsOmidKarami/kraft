@@ -619,3 +619,77 @@ def test_a_skip_cancelled_as_a_retry_takes_the_item_leaves_it_the_retrys(
 
 def _types(client, wid):
     return [e["type"] for e in client.get(f"/api/work-items/{wid}/events").json()]
+
+
+@pytest.mark.parametrize("resumed", [False, True], ids=["no-walk-behind-it", "its-resumed-walk"])
+def test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left(
+    client, repo, monkeypatch, resumed
+):
+    """An item a restart left `active` has its running sessions adopted, each
+    under its own task, which goes on closing its sandbox, syncing refs and
+    sweeping the worktree once its process ends. The skip stops them and
+    holds the item's slot at once, but its walk past the node starts only once
+    they have finished, as a resumed walk waits for them. Cancelling that
+    resumed walk, as the skip does first, leaves the sessions' tasks running."""
+    from support.sessions import _adopted
+
+    from kraft import executor, ids
+    from kraft.api import deps
+    from kraft.executor import resuming, walk
+
+    wid = _stopped_in_verification(client, repo)
+    db = client.app.state.db
+    client.portal.call(
+        lambda: db.write(
+            lambda c: c.execute("UPDATE work_items SET status = 'active' WHERE id = ?", (wid,))
+        )
+    )
+    left = client.portal.call(asyncio.Event)
+    adopted = client.portal.call(
+        lambda: _adopted(
+            client.app,
+            wid,
+            status="running",
+            hook_point="verification.review.code_review",
+            node_id="verification",
+            exit_path=left.wait(),
+        )
+    )
+    started_once_left = []
+    if resumed:  # parked on the session, as `executor.resume` is after a restart
+
+        async def resume():
+            row = db.read(
+                lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (wid,)).fetchone()
+            )
+            node = next(n for n in walk.chain_of(row).chain.nodes if n.id == "verification")
+            await resuming.reconcile_current_node(
+                db, wid, node, {ids.qualified(wid, "x1"): adopted}
+            )
+
+        client.portal.call(lambda: _spawn(client.app, wid, resume()))
+
+    async def run(*_a, **_k):
+        started_once_left.append(adopted.done() and not adopted.cancelled())
+
+    monkeypatch.setattr(executor, "run", run)
+    monkeypatch.setattr("kraft.api.routes.lifecycle._terminate", lambda pid, **_: None)
+    try:
+        r = client.post(f"/api/work-items/{wid}/skip", json={})
+        assert r.status_code == 200, r.text
+        client.portal.call(asyncio.sleep, 0.2)
+        assert started_once_left == [] and deps.task_is_live(client.app, wid)
+        assert not adopted.done()
+        client.portal.call(left.set)
+        deadline = time.monotonic() + 5
+        while not started_once_left and time.monotonic() < deadline:
+            time.sleep(0.02)
+    finally:
+        client.portal.call(left.set)
+    assert started_once_left == [True]
+
+
+async def _spawn(app, wid, coro):
+    from kraft.api import deps
+
+    deps.spawn(app, wid, coro)

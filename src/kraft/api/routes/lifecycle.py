@@ -684,6 +684,7 @@ async def abandon_work_item(wid: str, request: Request, body: AbandonWorkItem | 
     # and keeps everything) or a second call: either way it is reclaimed
     # again, without a second `work_item_abandoned`. A second call finds
     # nothing left and answers `worktree_removed: false`.
+    await deps.end_adopted(st, wid)  # a restart's sessions still leaving: not into what goes
     in_place = inplace.is_in_place(row)
     if in_place:
         # The person's checkout: nothing of theirs in it is killed or removed.
@@ -767,6 +768,7 @@ async def _archive_one(app, row, by: str, *, reason: str | None = None) -> dict:
         if current is None or current["archived_at"]:
             # `archived_by` so the route answers who did archive it, not "you".
             return {"worktree_removed": False, "archived_by": current and current["archived_by"]}
+        await deps.end_adopted(st, wid)  # as abandon's
         repo, branch = Path(row["repo"]), store.branch_for(row)
         members = _connected_members(st, row)
         in_place = inplace.is_in_place(row)
@@ -2798,25 +2800,23 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
                 _terminate(s["pid"], started=s["pid_start_time"])
             await _clear_outputs(st, wid, row, node_id)
 
+            walk = executor.run(
+                st.db,
+                st.run_dirs,
+                work_item_id=wid,
+                bd_cwd=deps.bd_cwd(),
+                start_index=node_index + 1,
+                policy=st.policy,
+                launch=deps.launch(st, row["repo"]),
+                on_approve=deps._on_approve(st),
+            )
+            if exiting := deps.adopted_tasks(st, wid, exited=True):
+                # Sessions a restart adopted, which the skip just stopped: their tasks still
+                # close, sync and sweep in the worktree. The walk holds the slot meanwhile, so
+                # every door sees it, and starts once they have left, as a resumed walk does.
+                walk = deps.after(exiting, walk)
             try:
-                deps.spawn(
-                    request.app,
-                    wid,
-                    deps.guard(
-                        st.db,
-                        wid,
-                        executor.run(
-                            st.db,
-                            st.run_dirs,
-                            work_item_id=wid,
-                            bd_cwd=deps.bd_cwd(),
-                            start_index=node_index + 1,
-                            policy=st.policy,
-                            launch=deps.launch(st, row["repo"]),
-                            on_approve=deps._on_approve(st),
-                        ),
-                    ),
-                )
+                deps.spawn(request.app, wid, deps.guard(st.db, wid, walk))
             except deps.AlreadyRunning:
                 raise HTTPException(409, "a walk is already running for this work item") from None
             return deps.work_item_answer(st, wid)
