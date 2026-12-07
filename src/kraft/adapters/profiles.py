@@ -74,6 +74,36 @@ def item_harnesses(
     return _harness.HarnessSet(valid={**live.valid, **found}, invalid={**live.invalid, **broken})
 
 
+def unpinned_escalation(
+    override: Mapping | None, pins: Mapping[str, Mapping[str, str | None]] | None
+) -> str | None:
+    """Why an item's own `escalation_harness` is refused: its profile runs an
+    add-on's ACP entry the item's chain does not pin. Set when the item is filed
+    or after, past the moment its pins are chosen, so the add-on could not be
+    pinned; a launch on it would read the installed version's entry. None when
+    it is fine, or when `harnesses.yaml` does not read (the launch says why)."""
+    from kraft.addons.harnesses import is_addon_provider
+    from kraft.config import ConfigError, read_yaml
+
+    name = (override or {}).get("escalation_harness")
+    try:
+        profiles = read_yaml(config_dir() / "harnesses.yaml").get("harnesses")
+    except ConfigError:
+        return None
+    body = profiles.get(name) if isinstance(profiles, Mapping) and name else None
+    provider = body.get("provider") if isinstance(body, Mapping) else None
+    if not isinstance(provider, str) or not is_addon_provider(provider):
+        return None
+    namespace = provider.partition(":")[0]
+    if namespace in (pins or {}):
+        return None
+    return (
+        f"escalation_harness {name!r} runs add-on {namespace!r}'s ACP entry {provider!r}, "
+        "which this item's chain does not pin; set it on the chain, its repository in "
+        "repos.yaml or policy.yaml, which pin it, or name another profile"
+    )
+
+
 def harness_profile(profile_id: str, harnesses: _harness.HarnessSet) -> HarnessProfile:
     """The enabled `harnesses.yaml` profile `profile_id` names, read live
     (`harness_table`), or `HarnessUnavailable`. Never a fallback onto a

@@ -92,10 +92,8 @@ def with_frozen_reach(materialized: MaterializedChain, repo: str) -> Materialize
     in passes in (`repository_env_names`), names only. `ConfigError` for an
     unreadable `repos.yaml`, so the item is refused rather than filed with
     nothing frozen."""
-    from kraft import harness as _harness
     from kraft.config import connected_entry, load_repos
     from kraft.paths import config_dir
-    from kraft.templates.models import HarnessReach
 
     repos = load_repos(config_dir() / "repos.yaml")
     entries = [connected_entry(repos, repo)]
@@ -106,14 +104,42 @@ def with_frozen_reach(materialized: MaterializedChain, repo: str) -> Materialize
         materialized,
         # Every harness, not only the chain's: `harnesses.yaml` is read live,
         # so a profile can move a task onto another provider after filing.
-        harness_egress={
-            hid: HarnessReach(network_requires=h.network_requires, credentials=h.credentials)
-            for hid, h in _harness.load(None).valid.items()
-        },
+        harness_egress=_reach(materialized, entries[0]),
         repository_env_names={
             e.path: tuple(dict.fromkeys([*e.env, *e.env_passthrough])) for e in entries if e
         },
     )
+
+
+def _reach(materialized: MaterializedChain, repo_entry: RepoEntry | None) -> dict:
+    """Every harness's reach as the item launches it: an add-on entry from
+    the version the item pinned (`item_harnesses`), never the lock's, so an
+    update after filing cannot move what a sandboxed launch reaches."""
+    from kraft.adapters.profiles import item_harnesses
+    from kraft.templates.models import HarnessReach
+
+    harnesses = item_harnesses(materialized.chain.addons, repo_entry.id if repo_entry else None)
+    return {
+        hid: HarnessReach(network_requires=h.network_requires, credentials=h.credentials)
+        for hid, h in harnesses.valid.items()
+    }
+
+
+def with_repinned_reach(materialized: MaterializedChain, repo: str) -> MaterializedChain:
+    """`materialized` with its frozen add-on entries' reach read again from
+    the versions its chain pins now, after a chain switch moved the pins.
+    The rest of `harness_egress` stays as frozen; None stays None."""
+    from kraft.addons.harnesses import is_addon_provider
+    from kraft.config import connected_entry, load_repos
+    from kraft.paths import config_dir
+
+    frozen = materialized.harness_egress
+    if frozen is None:
+        return materialized
+    entry = connected_entry(load_repos(config_dir() / "repos.yaml"), repo)
+    pinned = {k: v for k, v in _reach(materialized, entry).items() if is_addon_provider(k)}
+    local = {k: v for k, v in frozen.items() if not is_addon_provider(k)}
+    return dataclasses.replace(materialized, harness_egress={**local, **pinned})
 
 
 def in_place_sandbox_problem(
