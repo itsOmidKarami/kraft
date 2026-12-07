@@ -455,24 +455,29 @@ async def _lifespan(app: FastAPI):
                     "SELECT repo FROM work_items WHERE id = ?", (wid,)
                 ).fetchone()
             )
-            deps.spawn(
-                app,
-                wid,
-                deps.guard(
-                    database,
+            try:
+                deps.spawn(
+                    app,
                     wid,
-                    executor.resume(
+                    deps.guard(
                         database,
-                        run_dirs,
-                        work_item_id=wid,
-                        adopted=adopted,
-                        bd_cwd=deps.bd_cwd(),
-                        policy=policy_obj,
-                        launch=deps.launch(app.state, repo_row["repo"]) if repo_row else None,
-                        on_approve=deps._on_approve(app.state),
+                        wid,
+                        executor.resume(
+                            database,
+                            run_dirs,
+                            work_item_id=wid,
+                            adopted=adopted,
+                            bd_cwd=deps.bd_cwd(),
+                            policy=policy_obj,
+                            launch=deps.launch(app.state, repo_row["repo"]) if repo_row else None,
+                            on_approve=deps._on_approve(app.state),
+                        ),
                     ),
-                ),
-            )
+                )
+            except deps.AlreadyRunning:
+                # An adopted escalation's retry took the slot first
+                # (`_spawn_escalation_retry`); the rest still resume.
+                logger.warning("did not resume %s: a walk already runs for it", wid)
 
     # An update that has not yet proved the new server leaves this one on
     # probation: it answers `/health` and serves the UI, and starts no walk,

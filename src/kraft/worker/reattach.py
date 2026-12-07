@@ -8,6 +8,7 @@ import signal
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 import psutil
@@ -382,6 +383,7 @@ async def _guarded_resume_adopted_escalation(
     launch_factory: Callable[[str], LaunchContext] | None,
     bd_cwd: str | None,
     on_approve: OnApprove | None,
+    retry: bool = True,
 ) -> None:
     """`_resume_adopted_escalation`, guarded like `_guarded_adopt` guards
     `_adopt`: this runs as a backgrounded task off `reattach`'s own loop
@@ -398,6 +400,7 @@ async def _guarded_resume_adopted_escalation(
             launch_factory=launch_factory,
             bd_cwd=bd_cwd,
             on_approve=on_approve,
+            retry=retry,
         )
     except asyncio.CancelledError:
         raise
@@ -591,9 +594,9 @@ async def _adopt(
     #: Called once its process is gone, before anything is resolved from what it left: the
     #: moment its local slot is free again.
     on_gone: Callable[[], None] = lambda: None,
-    #: Where an escalation's self-retry runs; None awaits it here.
-    spawn: Spawn | None = None,
-) -> None:
+    #: An escalation's self-retry is returned, for the caller to hand on, not awaited here.
+    hand_on: bool = False,
+) -> Coroutine | None:
     row = db.read(
         lambda c: c.execute(
             "SELECT * FROM worker_sessions WHERE work_item_id = ? AND id = ?",
@@ -704,7 +707,8 @@ async def _adopt(
         stopped = SessionStatus.PAUSED == db.read(
             lambda c: store.session_status(c, session_id, work_item_id=work_item_id)
         )
-        resume = _resume_adopted_escalation(
+        resume = partial(
+            _resume_adopted_escalation,
             db,
             run_dirs,
             work_item_id=row["work_item_id"],
@@ -713,14 +717,14 @@ async def _adopt(
             launch_factory=launch_factory,
             bd_cwd=bd_cwd,
             on_approve=on_approve,
-            retry=not stopped,
         )
-        if spawn is None or stopped:
-            await resume
-        else:
-            # The walk its self-retry starts is the item's own, not this session's task: a
-            # pause, retry or abandon stops it, and no second walk starts beside it.
-            spawn(row["work_item_id"], resume)
+        if hand_on and not stopped:
+            # The merge-node hold here, so a retry whose hand-on is refused still leaves the
+            # turn's commit held for review; the retry runs it again, a no-op by then.
+            await resume(retry=False)
+            return resume()
+        await resume(retry=not stopped)
+    return None
 
 
 #: How long a capped adopted session's group gets after SIGTERM before
@@ -807,12 +811,13 @@ async def _guarded_adopt(
     (Kraft-mjwz)."""
     adopted = False
     cancelled = False
+    retry = None
     link = _local_link.current() if local else None
     key = ids.session_ref(work_item_id, session_id)
     if link is not None:
         link.adopt(key, concurrency_group)
     try:
-        await _adopt(
+        retry = await _adopt(
             db,
             session_id,
             pid,
@@ -823,7 +828,7 @@ async def _guarded_adopt(
             bd_cwd=bd_cwd,
             on_approve=on_approve,
             on_gone=(lambda: link.release(key)) if link is not None else (lambda: None),
-            spawn=spawn,
+            hand_on=spawn is not None,
         )
         adopted = True
     except asyncio.CancelledError:
@@ -872,6 +877,11 @@ async def _guarded_adopt(
         # An escalation's ran in `_adopt`, before its self-retry.
         if row["hook_point"] != ESCALATION_HOOK:
             await _sweep_after(db, run_dirs, row, launch_factory)
+    if retry is not None:
+        # Once the sandbox is closed and the refs synced, as a live turn's retry starts: as the
+        # item's own walk, not this session's task, where a pause, retry or abandon stops it and
+        # no second walk starts beside it.
+        spawn(work_item_id, retry)
 
 
 async def _kept_through_stop(db, work_item_id: str, session_id: str) -> bool:
@@ -1246,7 +1256,8 @@ async def reattach(
 
     for pending in pending_escalation_resumes:
         sid = pending["session_id"]
-        resume = _guarded_resume_adopted_escalation(
+        resume = partial(
+            _guarded_resume_adopted_escalation,
             db,
             run_dirs,
             work_item_id=pending["work_item_id"],
@@ -1258,8 +1269,12 @@ async def reattach(
             on_approve=on_approve,
         )
         if spawn is None:
-            adopted_tasks[ids.qualified(pending["work_item_id"], sid)] = asyncio.create_task(resume)
+            adopted_tasks[ids.qualified(pending["work_item_id"], sid)] = asyncio.create_task(
+                resume()
+            )
         else:
-            spawn(pending["work_item_id"], resume)
+            # The hold first, as `_adopt` runs it: a refused hand-on still leaves it standing.
+            await resume(retry=False)
+            spawn(pending["work_item_id"], resume())
 
     return summary, adopted_tasks
