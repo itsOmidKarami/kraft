@@ -8,7 +8,7 @@ from support.base_change import _gated, _prepared, _sub, _unmerge, _upstream_mov
 from support.harness import NO_SETUP, git
 from support.item_walk import approve
 
-from kraft import executor, store
+from kraft import events, executor, store
 from kraft import policy as _policy
 from kraft.addons import load
 from kraft.templates import revision
@@ -181,6 +181,36 @@ async def test_a_resolved_conflict_past_its_restart_cap_keeps_the_steer(item_on,
     assert stopped == "needs_human"
     assert script.calls == ["resolve"]
     assert it.row()["pending_steer_context"] == "mind the auth"
+
+
+@pytest.mark.parametrize("rejected", [False, True], ids=["a-retrys-steer", "after-a-rejection"])
+async def test_a_retrys_steer_reaches_the_node_its_resolved_conflict_reruns(
+    item_on, script, rejected
+):
+    """The library's resolver is handed no steer: the retry's reaches the
+    retried node's own agent once the conflict is resolved, and is never
+    reported undelivered on the way. A rejection the item sat on is spent by
+    the retry itself (`work_item_retried`), so its scoped note (Kraft-aio76)
+    never meets the resolver: the retry's steer is the one that runs."""
+    verify, review, rebase, publish = _gated()
+    agent = {"id": "open", "kind": "agent", "harness": "fake", "prompt": "Open it."}
+    rebase = {**rebase, "steps": [rebase["steps"][0], {"id": "open", "tasks": [agent]}]}
+    it = await item_on([verify, review, rebase, publish], "rebase")
+    await approve(it, "review")
+    await _prepared(it)
+    sha = await _upstream_moves(it)
+    if rejected:
+        note = {"gate": "review", "node": "rebase", "note": "mind the auth"}
+        await it.database.write(lambda c: events.append(c, it.id, "gate_rejected", note))
+    script.effects = {"resolve": lambda _row: _rebase_onto(it, sha)}
+
+    resolver = RecoveryPlan.model_validate({"tasks": [{**agent, "id": "resolve"}]})
+    await _enter_with_conflict(it, "retry", steer="mind the auth", resolver=resolver)
+
+    [told] = script.taken["resolve"]
+    assert told.startswith("A rebase conflict stopped") and "mind the auth" not in told
+    assert script.taken["open"] == ["mind the auth"]
+    assert not it.events("steer_undelivered")
 
 
 async def _rebase_onto(it, sha):

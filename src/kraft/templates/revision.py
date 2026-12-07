@@ -521,15 +521,17 @@ def fallback_resolver_node(chain: MaterializedChain, path: str) -> ResolvedNode 
     """The node a retry's library resolver ran as the `on_conflict` of, when
     `path` is one of that resolver's tasks, or None. It is in no snapshot
     (`walk._with_fallback_handler`), so a reader that looks a session's path
-    up in the chain asks here before treating the path as unknown: a node that
-    declares its own `on_conflict` has its tasks in the snapshot, and nothing
-    else lives under `<node>.on_base_changed.on_conflict`."""
-    node_id = path.split(PATH_SEPARATOR, 1)[0]
-    prefix = PATH_SEPARATOR.join((node_id, "on_base_changed", "on_conflict", ""))
-    node = next((n for n in chain.chain.nodes if n.id == node_id), None)
+    up in the chain asks here before treating the path as unknown. Only the
+    exact shape `<node>.on_base_changed.on_conflict.main.<task>`, on a node that
+    declares no `on_conflict` of its own: a declared one's tasks are in the
+    snapshot. Whether such a task exists is the caller's to confirm."""
+    parts = path.split(PATH_SEPARATOR)
+    if len(parts) != 5 or parts[1:4] != ["on_base_changed", "on_conflict", "main"]:
+        return None
+    node = next((n for n in chain.chain.nodes if n.id == parts[0]), None)
     if node is None or not isinstance(node.node, ExecNode) or node.on_conflict:
         return None
-    return node if path.startswith(prefix) else None
+    return node
 
 
 def _added_nodes(
