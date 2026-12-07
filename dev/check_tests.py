@@ -864,9 +864,9 @@ class _Helper(NamedTuple):
 class HelperGroup(NamedTuple):
     #: `<most common name>#<sha1[:8]>`, from `helper_key`.
     key: str
-    #: every definition with this body: a support one first when the group
-    #: has one (the original the rest duplicate), then Kraft's tree before the
-    #: plugin's, in path order.
+    #: every definition with this body: support ones first, then Kraft's
+    #: tree before the plugin's, in path order (`original` picks which
+    #: support one the rest duplicate).
     copies: list[_Helper]
 
     @property

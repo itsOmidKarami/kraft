@@ -541,6 +541,13 @@ class TestDuplicateHelpers:
         assert line.endswith(fix)
         assert all(line.count(f"{p}:") == 1 for p in files)  # listed, or named as the original
 
+    def test_a_group_only_in_support_names_its_first_copy(self, ct):
+        support = _parsed({f"tests/support/{m}.py": self._PUBLIC for m in ("api", "harness")})
+        assert _group_lines(ct, {}, support) == [
+            "commit_all (2 copies): tests/support/harness.py:1 "
+            "-- use support.api.commit_all (tests/support/api.py:1)"
+        ]
+
     def test_a_genuinely_different_helper_with_the_same_name_is_not_flagged(self, ct):
         other = _GIT.replace("check=True", "check=False")
         trees = _parsed(
