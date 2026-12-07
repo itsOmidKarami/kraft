@@ -18,9 +18,10 @@ from support.dispatch import _dispatch_one
 from support.harness import NO_SETUP_LAUNCH, commit_all, entry_of, git
 
 from kraft import builtins as kraft_builtins
-from kraft import store
+from kraft import events, store
 from kraft.config import git_read
 from kraft.executor import dispatch
+from kraft.vocab import ChainEvent, GateEvent
 
 
 def _rebase_chain():
@@ -28,11 +29,32 @@ def _rebase_chain():
     return [{"id": "draft_merge_request", "kind": "exec", "steps": [{"id": "s", "tasks": [raw]}]}]
 
 
-async def test_a_pushed_branch_is_not_force_rewritten_on_re_entry(item_on, run_dirs, repo):
+_COMPLETED = (ChainEvent.NODE_COMPLETED, {"node_id": "draft_merge_request"})
+_REJECTED = (
+    GateEvent.REJECTED,
+    {"gate": "final_review", "note": "rebase", "node": "draft_merge_request", "by": "human"},
+)
+
+
+@pytest.mark.parametrize(
+    ("history", "rebased"),
+    [
+        ((), False),
+        ((_COMPLETED, _REJECTED), True),
+        ((_COMPLETED, _REJECTED, _COMPLETED), False),
+    ],
+    ids=["crashed-retry", "after-a-gate-rejection", "rejection-already-run"],
+)
+async def test_a_pushed_branch_is_rebased_on_re_entry_only_after_a_gate_rejection(
+    item_on, run_dirs, repo, history, rebased
+):
     """`refresh_worktree_base`'s pushed-branch guard, reached for real through
-    this binding: `draft_merge_request` re-entered with its branch already on
-    origin (a rejected review walked back, or a crashed `open` retried) must
-    not force-rewrite history a reviewer may already be reading."""
+    this binding. `draft_merge_request` re-entered with its branch already on
+    origin after a gate rejection since its last completion (a rejected review
+    walking back) rebases onto origin's moved main and persists it as
+    `base_ref` (Kraft-79qf5); `_push`'s lease guards a person's commits. With
+    no such rejection (a crashed `open` retried, or a rejection whose re-run
+    already went through) it does not force-rewrite the branch."""
     it = await item_on(_rebase_chain(), repo=repo)
     worktree = await kraft_builtins.ensure_worktree(
         it.database,
@@ -46,6 +68,8 @@ async def test_a_pushed_branch_is_not_force_rewritten_on_re_entry(item_on, run_d
     git(repo, "init", "-q", "--bare", "-b", "main", str(origin))
     git(repo, "remote", "add", "origin", str(origin))
     git(repo, "push", "-q", "-u", "origin", "main")
+    (worktree / "work.txt").write_text("the item's work\n")
+    commit_all(worktree, "the item's work")
     git(worktree, "push", "-q", "-u", "origin", branch)
     before = git_read(worktree, "rev-parse", "HEAD")
     before_base_ref = it.row()["base_ref"]
@@ -54,6 +78,8 @@ async def test_a_pushed_branch_is_not_force_rewritten_on_re_entry(item_on, run_d
     (repo / "moved.txt").write_text("moved on\n")
     commit_all(repo, "moved on")
     git(repo, "push", "-q", "origin", "main")
+    for kind, payload in history:
+        await it.database.write(lambda c, k=kind, p=payload: events.append(c, it.id, k, p))
 
     node = it.chain.chain.nodes[0]
     status = await dispatch.dispatch_node(
@@ -67,8 +93,13 @@ async def test_a_pushed_branch_is_not_force_rewritten_on_re_entry(item_on, run_d
     )
 
     assert status == "done"
-    assert git_read(worktree, "rev-parse", "HEAD") == before
-    assert it.row()["base_ref"] == before_base_ref
+    main = git_read(repo, "rev-parse", "main")
+    if rebased:
+        assert git_read(worktree, "rev-parse", "HEAD~1") == main
+        assert it.row()["base_ref"] == main
+    else:
+        assert git_read(worktree, "rev-parse", "HEAD") == before
+        assert it.row()["base_ref"] == before_base_ref
 
 
 @pytest.mark.parametrize(

@@ -1443,11 +1443,11 @@ async def refresh_worktree_base(
     this docstring used to take here, by the human's own call at the design
     gate).
 
-    `force=True` (only `mr_checks`'s conflict-triggered rebase passes this,
-    via `mr_rebase_forced` below) skips the "already pushed, don't touch it"
-    guard: the caller already read the merge request back and confirmed it
-    cannot land as-is, so rewriting a branch a reviewer is looking at is
-    exactly what was asked for, not an accident.
+    `force=True` skips the "already pushed, don't touch it" guard where a
+    rewrite is what was asked for, not an accident: `mr_checks`'s
+    conflict-triggered rebase (`mr_rebase_forced` below), which read the merge
+    request back and confirmed it cannot land as-is, and `mr_rebase` re-run
+    after a gate rejection (`store.rejected_since_completed`).
 
     `timeout` (seconds) bounds only the `git rebase` subprocess itself --
     only `mr_rebase` passes one, from its own time cap; the other three
@@ -2160,6 +2160,11 @@ async def mr_rebase(
         lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (work_item_id,)).fetchone()
     )
     prior_base_ref = row["base_ref"]
+    # A gate rejection since this node last completed asked for this re-run:
+    # rebase the pushed branch too, so the gate and CI see it on today's base
+    # (Kraft-79qf5). Without one (a crashed `open` retried) it stays as pushed.
+    # `_push`'s lease still refuses to overwrite a person's commits.
+    rejected = db.read(lambda c: store.rejected_since_completed(c, work_item_id, node_id))
 
     def remaining() -> float | None:
         return max(0.0, time_cap.at - _caps.monotonic()) if time_cap is not None else None
@@ -2178,7 +2183,12 @@ async def mr_rebase(
                 inplace.rebase(run_dirs, row, base=base, timeout=remaining())
                 if inplace.is_in_place(row)
                 else refresh_worktree_base(
-                    Path(worktree), Path(repo), branch, base=base, timeout=remaining()
+                    Path(worktree),
+                    Path(repo),
+                    branch,
+                    base=base,
+                    timeout=remaining(),
+                    force=rejected,
                 )
             )
             # `refresh_worktree_base` now reports the upstream head even when
