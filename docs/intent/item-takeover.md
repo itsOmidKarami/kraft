@@ -205,3 +205,11 @@ that takeover's own folder, unlinking the chat store link without following it,
 and SHALL NOT remove the folder of a newer takeover that has since taken the lock.
 enforced-by: tests/test_takeover_release.py::test_release_removes_the_private_config_and_never_follows_its_link, tests/test_takeover_release.py::test_a_stale_release_removes_its_own_private_config_and_leaves_a_newer_takeovers
 origin: src/kraft/takeover.py §release
+
+## REQ takeover-warns-of-a-hook-command-cursor-would-deny
+
+WHEN a takeover starts on an agent with a permission hook and Kraft's entry in the
+worktree names a host interpreter that no longer exists, the system SHALL warn the
+person before the agent starts.
+enforced-by: tests/test_takeover.py::test_prepare_warns_of_a_broken_cursor_hook, tests/adapters/test_hook_install.py::test_broken_cursor_hook[interpreter-gone], tests/cli/test_item_takeover.py::test_takeover_prints_the_begin_warnings_before_the_agent_starts
+origin: src/kraft/adapters/hook_install.py §broken_cursor_hook

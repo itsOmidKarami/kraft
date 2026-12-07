@@ -26,6 +26,7 @@ from kraft import escalate, events, item_paths, proc_identity, store
 from kraft import harness as _harness
 from kraft import usage as _usage
 from kraft.adapters import agent as _agent
+from kraft.adapters import hook_install as _hook_install
 from kraft.executor import dispatch
 from kraft.remote import placement
 from kraft.takeover_lookup import LOOKUPS, LookupRequest
@@ -53,8 +54,10 @@ class Prepared:
     in_place: bool
     #: The agent's name as the CLI says it.
     agent: str
-    #: Extra environment for the person's agent (none yet).
+    #: Extra environment for the person's agent (Cursor's private config folder).
     env: dict[str, str]
+    #: Things a person should know before the agent starts.
+    warnings: list[str]
 
 
 @dataclass(frozen=True)
@@ -276,6 +279,12 @@ async def prepare(
     branch = store.branch_for(row)
     tip = await asyncio.to_thread(_tip_of, cwd, branch)
     minted = str(uuid.uuid4())
+    warnings = (
+        [w]
+        if h.permission_hook == "cursor"
+        and (w := await asyncio.to_thread(_hook_install.broken_cursor_hook, cwd))
+        else []
+    )
     argv = _harness.build_interactive_argv(
         h, session_id=minted, resume=resumed[1] if resumed else None
     )
@@ -363,6 +372,7 @@ async def prepare(
         in_place=in_place,
         agent=agent_name(h),
         env=env,
+        warnings=warnings,
     )
 
 

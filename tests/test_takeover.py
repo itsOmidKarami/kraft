@@ -494,6 +494,40 @@ async def test_prepare_of_cursor_gives_the_person_a_private_config_folder(item_o
     assert not (shared / "cli-config.json").exists()  # the shared config is never written here
 
 
+async def test_prepare_warns_of_a_broken_cursor_hook(item_on):
+    it = await _item(item_on)
+    await _on_harness(it, "cursor")
+    _log_init(it, "s0", "X")
+    (it.worktree / ".cursor").mkdir()
+    (it.worktree / ".cursor" / "hooks.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "hooks": {
+                    "preToolUse": [
+                        {
+                            "command": "/gone/python -I -m kraft admin permission-hook cursor",
+                            "failClosed": True,
+                        }
+                    ]
+                },
+            }
+        )
+    )
+
+    prepared = await _prepare(it)
+
+    assert len(prepared.warnings) == 1
+    assert "/gone/python" in prepared.warnings[0]
+
+
+async def test_prepare_of_claude_has_no_warnings(item_on):
+    it = await _item(item_on)
+    _log_init(it, "s0", "X")
+
+    assert (await _prepare(it)).warnings == []
+
+
 async def test_prepare_clears_a_crashed_takeovers_stale_folder_first(item_on):
     it = await _item(item_on)
     await _on_harness(it, "cursor")
