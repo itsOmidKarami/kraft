@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 from fastapi import HTTPException
-from support.api import _cancel_task, _paused
+from support.api import _cancel_task, _paused, _spawn_never_returning
 from support.sessions import _adopted
 
 
@@ -57,12 +57,16 @@ def test_a_door_waits_for_a_stopped_sessions_exit_and_refuses_only_one_still_at_
 
 @pytest.mark.parametrize("exits", [True, False], ids=["exits-after-the-stop", "still-exiting"])
 @pytest.mark.parametrize(
-    ("door", "refused_as"),
-    [("gates/spec_approval/approve", "paused"), ("retry", "needs_human")],
-    ids=["approve", "retry"],
+    ("door", "refused_as", "turn"),
+    [
+        ("gates/spec_approval/approve", "paused", False),
+        ("retry", "needs_human", False),
+        ("retry", "needs_human", True),
+    ],
+    ids=["approve", "retry", "retry-over-a-strangers-turn"],
 )
 def test_a_door_that_stops_a_session_waits_for_its_exit(
-    client, repo, monkeypatch, door, refused_as, exits
+    client, repo, monkeypatch, door, refused_as, turn, exits
 ):
     """A door's own stop (an approval's; a retry's of a reviewer a restart left
     running) is followed by the wait: the stopped session's adopted task
@@ -76,18 +80,30 @@ def test_a_door_that_stops_a_session_waits_for_its_exit(
     from kraft.api.routes import lifecycle
 
     monkeypatch.setattr(deps, "STOPPED_EXIT_S", 0.5)
-    monkeypatch.setattr(deps, "spawn", lambda app, w, coro: deps.discard(coro))
     wid = _at_spec_approval(client, repo)
     signalled = client.portal.call(asyncio.Event)
     monkeypatch.setattr(lifecycle, "_terminate", lambda pid, **_: exits and signalled.set())
     client.portal.call(
         lambda: _adopted(client.app, wid, status="running", exit_path=signalled.wait())
     )
+    if turn:
+        # A stranger's escalation turn, live under the item's own walk task: the
+        # retry stops it and cancels that walk before it waits, so a refusal
+        # leaves no walk running.
+        client.portal.call(
+            lambda: _adopted(client.app, wid, "esc", status="running", hook_point="escalation")
+        )
+        client.portal.call(_spawn_never_returning, client.app, wid)
+    # Registered above through the real one: only the door's own walk is closed.
+    monkeypatch.setattr(deps, "spawn", lambda app, w, coro: deps.discard(coro))
 
     try:
         r = client.post(f"/api/work-items/{wid}/{door}", json={})
+        walk_left = deps.task_is_live(client.app, wid)
     finally:
         client.portal.call(_cancel_task, client.app, ids.qualified(wid, "x1"))
+        client.portal.call(_cancel_task, client.app, ids.qualified(wid, "esc"))
+        client.portal.call(_cancel_task, client.app, wid)
 
     types = [e["type"] for e in client.get(f"/api/work-items/{wid}/events").json()]
     assert "worker_session_paused" in types
@@ -97,3 +113,4 @@ def test_a_door_that_stops_a_session_waits_for_its_exit(
         assert r.status_code == 409 and "still finishing" in r.text, r.text
         assert not {"gate_approved", "gate_superseded"} & set(types)
         assert client.get(f"/api/work-items/{wid}").json()["status"] == refused_as
+        assert not walk_left
