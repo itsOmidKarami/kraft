@@ -126,20 +126,25 @@ def _reach(materialized: MaterializedChain, repo_entry: RepoEntry | None) -> dic
 
 
 def with_repinned_reach(materialized: MaterializedChain, repo: str) -> MaterializedChain:
-    """`materialized` with its frozen add-on entries' reach read again from
-    the versions its chain pins now, after a chain switch moved the pins.
-    The rest of `harness_egress` stays as frozen; None stays None."""
-    from kraft.addons.harnesses import is_addon_provider
+    """`materialized` with the reach of the add-on entries its chain pins read
+    again from those versions, after a chain switch moved the pins. The rest
+    of `harness_egress` stays as frozen, so an entry of an add-on it does not
+    pin, installed after filing or not, adds nothing; None stays None."""
     from kraft.config import connected_entry, load_repos
     from kraft.paths import config_dir
 
     frozen = materialized.harness_egress
     if frozen is None:
         return materialized
+    pins = materialized.chain.addons or {}
+
+    def pinned(provider: str) -> bool:
+        return provider.partition(":")[0] in pins if ":" in provider else False
+
     entry = connected_entry(load_repos(config_dir() / "repos.yaml"), repo)
-    pinned = {k: v for k, v in _reach(materialized, entry).items() if is_addon_provider(k)}
-    local = {k: v for k, v in frozen.items() if not is_addon_provider(k)}
-    return dataclasses.replace(materialized, harness_egress={**local, **pinned})
+    repinned = {k: v for k, v in _reach(materialized, entry).items() if pinned(k)}
+    kept = {k: v for k, v in frozen.items() if not pinned(k)}
+    return dataclasses.replace(materialized, harness_egress={**kept, **repinned})
 
 
 def in_place_sandbox_problem(

@@ -349,8 +349,11 @@ def test_a_sandboxed_items_frozen_reach_is_its_pinned_entrys(home, door):
         filed = entry.with_frozen_reach(v1, "/r").harness_egress
         claude = HarnessReach(network_requires=("frozen.example",))
         switched = dataclasses.replace(v2, harness_egress={**filed, "claude": claude})
+        # An entry of an add-on the new chain does not pin, installed after filing.
+        publish(repo, "tools", version="1.1.0", files=acp_entry(network={"requires": ["t.x"]}))
+        update_addons(config_dir, addons_dir, ["tools@acme"])
         frozen, want = entry.with_repinned_reach(switched, "/r").harness_egress, "v2.example"
-        assert frozen["claude"] == claude
+        assert frozen["claude"] == claude and "tools:opencode" not in frozen
 
     assert frozen["release:opencode"].network_requires == (want,)
 

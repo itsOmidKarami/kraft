@@ -206,6 +206,7 @@ def test_a_profile_written_before_the_install_waits_then_runs(tmp_path, monkeypa
     assert any("no installed add-on 'release'" in i["message"] for i in without["issues"])
     offline = config_check.lint_report(config_dir, addons=None)
     assert not [i for i in offline["issues"] if "release" in i["message"]], offline["issues"]
+    assert not set(offline["chains"]) & set(tasks)  # unchecked, as `lint_dir` leaves one out
 
 
 def _unavailable(tmp_path, cause):

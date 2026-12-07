@@ -125,50 +125,51 @@ def test_a_node_override_echoes_only_the_nodes_it_named(client, repo):
     assert cleared.json()["node_overrides"] == {"implementation": {}}
 
 
-def _a_chain_on_an_addon_entry(client, tmp_path, files):
-    """`release@acme` 1.1.0 shipping `files`, a profile `oc` on its entry, and a
-    chain `on-oc` whose one task runs on `oc`, so an item on it pins the add-on."""
-    from support.addons import load_release
-
-    from kraft.api import deps
-    from kraft.config import read_yaml, write_yaml
-
-    st = client.app.state
-    load_release(client, tmp_path, version="1.1.0", files=files)
-    written = read_yaml(st.templates_dir / "harnesses.yaml")
-    written["harnesses"]["oc"] = {"provider": "release:opencode", "executable": "oc acp"}
-    write_yaml(st.templates_dir / "harnesses.yaml", written)
-    library = read_yaml(st.templates_dir / "library.yaml") or {}
-    library.setdefault("tasks", {})["on_oc"] = {"kind": "agent", "harness": "oc", "prompt": "p"}
-    write_yaml(st.templates_dir / "library.yaml", library)
-    on_oc = {"nodes": [{"id": "n", "kind": "exec", "tasks": [{"id": "t", "extends": "on_oc"}]}]}
-    write_yaml(st.templates_dir / "chains" / "on-oc.yaml", on_oc)
-    deps._reload_templates(st)
+_ESC = {"escalation_harness": "oc"}
 
 
 @pytest.mark.parametrize(
-    ("chain", "door", "refused"),
-    [("on-oc", "set-policy", False), (None, "set-policy", True), (None, "intake", True)],
-    ids=["pinned-by-its-chain", "set-policy-unpinned", "intake-unpinned"],
+    ("chain", "filed_policy", "patch", "refused"),
+    [
+        ("on-oc", None, {"policy": _ESC}, False),
+        ("plain", None, {"policy": _ESC}, True),
+        ("plain", _ESC, None, True),
+        ("plain", None, {"policy": {"paths": {"n": _ESC}}}, True),
+        ("plain", {"paths": {"n": _ESC}}, None, True),
+        ("on-oc", _ESC, {"chain_template": "plain"}, True),
+        ("plain", {"budget_usd": 5}, {"chain_template": "on-oc"}, False),
+        ("plain", {"budget_usd": 5}, {"attachments": {"spec": "SPEC"}}, False),
+    ],
+    ids=[
+        "pinned-by-its-chain",
+        "set-policy-unpinned",
+        "intake-unpinned",
+        "set-policy-path-unpinned",
+        "intake-path-unpinned",
+        "chain-switch-to-a-chain-that-does-not-pin-it",
+        "chain-switch-keeps-a-stored-policy",
+        "set-attachments-keeps-a-stored-policy",
+    ],
 )
 def test_an_items_own_escalation_harness_runs_only_an_entry_it_pinned(
-    client, repo, tmp_path, chain, door, refused
+    client, repo, tmp_path, chain, filed_policy, patch, refused
 ):
-    """An item's own `escalation_harness` is set after its chain picked its pins, so
-    one on an add-on's entry the item did not pin is refused at both doors, never
-    left to run the installed version's entry; one its chain pinned is taken."""
-    from support.acp import acp_entry
+    """An item's own `escalation_harness`, item-wide or under a path, is set after
+    its chain picked its pins, so one on an add-on's entry the item did not pin is
+    refused at filing, at set-policy and on a chain switch, never left to run the
+    installed version's entry; one its chain pinned is taken, and a stored policy
+    that names none does not stop a switch or a new attachment."""
+    from support.acp import acp_entry, chains_on_an_addon_entry
 
-    _a_chain_on_an_addon_entry(client, tmp_path, acp_entry())
-    policy = {"escalation_harness": "oc"}
-    filed = {"title": "t", "repo": str(repo), "autostart": False}
-    if chain:
-        filed["chain_template"] = chain
-    if door == "intake":
-        r = client.post("/api/work-items", json={**filed, "policy": policy})
-    else:
-        wid = client.post("/api/work-items", json=filed).json()["id"]
-        r = client.patch(f"/api/work-items/{wid}", json={"policy": policy})
+    chains_on_an_addon_entry(client, tmp_path, acp_entry())
+    (spec := repo / "spec.md").write_text("# spec\n")
+    filed = {"title": "t", "repo": str(repo), "autostart": False, "chain_template": chain}
+    r = client.post("/api/work-items", json={**filed, "policy": filed_policy or {}})
+    if patch is not None:
+        assert r.status_code in (200, 201), r.text
+        if "attachments" in patch:
+            patch = {"attachments": {"spec": str(spec)}}
+        r = client.patch(f"/api/work-items/{r.json()['id']}", json=patch)
 
     if refused:
         assert r.status_code == 422, r.text
@@ -203,8 +204,13 @@ def test_an_override_is_judged_on_the_addon_version_the_item_pinned(
     update since changed whether the entry maps `model`. Both override routes judge
     against the pinned entry, which is the one its launch runs, never the lock's;
     a pinned store that has gone is restored first, as a launch restores it."""
-    from support.acp import acp_entry
-    from support.addons import drop_store, publish, store_of, update_addons
+    from support.acp import acp_entry, chains_on_an_addon_entry
+    from support.addons import (
+        drop_store,
+        publish,
+        store_of,
+        update_addons,
+    )
 
     from kraft.api import deps
 
@@ -212,7 +218,7 @@ def test_an_override_is_judged_on_the_addon_version_the_item_pinned(
         return acp_entry(options={"model": {"config": "model"}} if maps_model else None)
 
     st = client.app.state
-    _a_chain_on_an_addon_entry(client, tmp_path, entry(pinned))
+    chains_on_an_addon_entry(client, tmp_path, entry(pinned))
     wid = client.post(
         "/api/work-items",
         json={"title": "t", "repo": str(repo), "chain_template": "on-oc", "autostart": False},

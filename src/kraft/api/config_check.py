@@ -747,7 +747,7 @@ def lint_report(
                 issues.append(issue)
         issues += runner_issues(templates_dir, library)
     issues += _scope_lint(templates_dir)
-    failed = {issue.chain for issue in issues}
+    failed = {issue.chain for issue in (*issues, *unchecked)}
     return {
         "valid": not issues,
         "chains": [id for id in report.chains if id not in failed],
@@ -804,6 +804,11 @@ def harness_breakage(
         )
     except TemplateEnvironmentError as exc:
         return str(exc)
+    # A local profile waits only on its own mistake (an `executable:` that does not
+    # split): the file loads around it, but a save of it is refused, selected or not.
+    for p in table.profiles.values():
+        if p.waiting and not is_addon_provider(p.provider):
+            return f"{path}: {p.waiting}"
     chosen = selections(library, path.parent)
     before = launch_problems(chosen, before_table, path)
     after = launch_problems(chosen, table, path)

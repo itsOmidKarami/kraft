@@ -508,7 +508,7 @@ async def create_work_item(body: NewWorkItem, request: Request, dry_run: bool = 
         item_policy = materialized.item_policy
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if why := unpinned_escalation(body.policy, materialized.chain.addons):
+    if why := unpinned_escalation(item_policy, materialized.chain.addons):
         raise HTTPException(422, why)
     # Before the dry run returns, so a preview is refused as the filing would be.
     if problem := entry.in_place_sandbox_problem(materialized, policy, in_place_by):
@@ -1272,7 +1272,7 @@ def _item_policy(row, patch: dict | None, new_materialized: str | None):
         item_policy = chain.with_item_policy(wanted).item_policy
     except PolicyError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if why := unpinned_escalation(wanted, chain.chain.addons):
+    if why := unpinned_escalation(item_policy, chain.chain.addons):
         raise HTTPException(422, why)
     return item_policy
 
