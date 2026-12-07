@@ -405,7 +405,7 @@ def head_refusal(
     if behind := reviewed_head.unpushed(tips, store.branch_for(row)):
         # A commit after Kraft's last push (Kraft-i1qvf): the merge request and
         # its CI never saw this head, so a review of it is not one of them.
-        node = st.db.read(lambda c: reviewed_head.last_push_node(c, row["id"]))
+        node = st.db.read(lambda c: reviewed_head.last_push_node(c, row))
         retry = f"kraft item retry {row['id']}" + (f" --path {node}" if node else "")
         return (
             f"the final review can't be {done} on {_short_head(behind['current'])}: Kraft "

@@ -130,15 +130,25 @@ def unpushed(tips: Mapping[str, str | None], branch: str) -> dict | None:
     return None
 
 
-def last_push_node(c, work_item_id: str) -> str | None:
-    """The node of Kraft's newest push of the item's branch (`branch_pushed`),
-    or None when it recorded none."""
-    row = c.execute(
+def last_push_node(c, row) -> str | None:
+    """The node of Kraft's newest push of the item's branch (`branch_pushed`)
+    from a node before its chain's final gate, whose retry pushes again before
+    that gate asks; None when there is none. Never the merge node past it,
+    which holds an unreviewed head without pushing it."""
+    from kraft.templates.models import GateNode  # store's reason: the schema is heavy
+
+    chain = store.materialized_chain_of(row)
+    before: set[str] = set()
+    for n in chain.chain.nodes if chain is not None else ():
+        if isinstance(n.node, GateNode) and n.node.chain_finalized:
+            break
+        before.add(n.id)
+    pushes = c.execute(
         "SELECT json_extract(payload, '$.node_id') AS node_id FROM events "
-        "WHERE work_item_id = ? AND type = ? ORDER BY seq DESC LIMIT 1",
-        (work_item_id, ForgeEvent.BRANCH_PUSHED),
-    ).fetchone()
-    return row["node_id"] if row is not None else None
+        "WHERE work_item_id = ? AND type = ? ORDER BY seq DESC",
+        (row["id"], ForgeEvent.BRANCH_PUSHED),
+    )
+    return next((p["node_id"] for p in pushes if p["node_id"] in before), None)
 
 
 def started_over(c, work_item_id: str, session_id: str) -> Tips | None:
@@ -257,7 +267,13 @@ async def bring_home(checkout, branch: str, *, in_place: bool) -> bool:
         await git.run_git(checkout, ["git", "merge", "--ff-only", fetched])
     except ForgeError:
         return False
-    return branch_tip(checkout, branch) == fetched
+    if branch_tip(checkout, branch) != fetched:
+        return False
+    # The forge holds this head, so it is what Kraft last pushed from now on:
+    # the final review that comes round again is not refused as one the merge
+    # request never saw (`unpushed`, Kraft-i1qvf).
+    await git.run_git(checkout, ["git", "update-ref", f"{git.PUSHED_REFS}/{branch}", fetched])
+    return True
 
 
 async def repin(
