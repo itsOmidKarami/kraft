@@ -190,19 +190,21 @@ async def test_the_root_commits_no_pointer_it_had_not_committed(database, run_di
 
 
 @pytest.mark.parametrize(
-    "person_repoints", [True, False], ids=["person-commits-pointer", "retry-repoints"]
+    "after",
+    ["person-commits-pointer", "retry-repoints", "member-left-off-its-branch"],
 )
 async def test_a_later_members_conflict_keeps_the_earlier_members_repoint(
-    database, run_dirs, tmp_path, person_repoints
+    database, run_dirs, tmp_path, after
 ):
     """Review fix: `repos/pkg` moves, then `repos/pkg2` conflicts. `pkg` has
     nothing left to rebase on the retry, so the raise must not cost it its
-    repoint -- a root left at its old head fails `assert_clean` for good --
-    nor, under a declared restart, its held move.
+    repoint -- a root left at its old head fails `assert_clean` -- nor, under
+    a declared restart, its held move.
 
     The person then rebases `pkg2` by hand, as the stop says. The retry finds
     it already on its base, no move, but repoints the root at it all the same
-    when the person did not (Kraft-uf9ul)."""
+    when the person did not (Kraft-uf9ul) -- never at a member left off the
+    item's branch, which would point the root at a commit the branch lacks."""
     task = {"id": "t", "kind": "subprocess", "command": "true"}
     row, _, root = await workspace_item(database, run_dirs, tmp_path, [task], second=True)
     pkg, pkg2 = root / "repos" / "pkg", root / "repos" / "pkg2"
@@ -227,9 +229,15 @@ async def test_a_later_members_conflict_keeps_the_earlier_members_repoint(
     # A person resolves `pkg2`, and maybe commits its pointer; the retry
     # finds the root clean, pointing at the rebased `pkg2`.
     git(pkg2, "rebase", "-q", "-X", "theirs", "origin/main")
-    if person_repoints:
+    if after == "person-commits-pointer":
         git(root, "add", "repos/pkg2")
         git(root, "commit", "-qm", "resolved pkg2")
+    if after == "member-left-off-its-branch":
+        git(pkg2, "checkout", "-q", "--detach", "HEAD~1")
+        pointer = git_read(root, "rev-parse", "HEAD:repos/pkg2")
+        assert await _mr_rebase(database, run_dirs, row, root) == "config_error"
+        assert git_read(root, "rev-parse", "HEAD:repos/pkg2") == pointer
+        return
     assert await _mr_rebase(database, run_dirs, row, root) == "done"
     assert _porcelain(root) == ""
     assert git_read(root, "rev-parse", "HEAD:repos/pkg2") == git_read(pkg2, "rev-parse", "HEAD")

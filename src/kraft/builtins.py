@@ -2371,6 +2371,10 @@ async def _rebase_members(
             if head and now != old:
                 moved.append((rel, head))
             if _root_pointer_stale(root, sub, rel, now, sub_base):
+                # A member that did not move here never met
+                # `refresh_worktree_base`'s own branch check, and the pointer
+                # takes its HEAD: never one off the item's branch.
+                git.assert_on_branch(sub, branch)
                 repoint.append(rel)
     finally:
         # Even when a later member raises: a member already moved has nothing
@@ -2390,7 +2394,11 @@ def _root_pointer_stale(root: Path, sub: Path, rel: str, head: str, sub_base: st
     """Whether the root's committed gitlink for member `rel` is a head of the
     member's branch other than `head`, its current one: a commit the member's
     base `origin/<sub_base>` does not contain. A pointer still at the base's
-    own pin is one the root never took, and stays the root's business."""
+    own pin is one the root never took, and stays the root's business.
+
+    Two inputs it reads as stale whatever the root meant: a member with no
+    `origin/<sub_base>` ref, and a root pin that is not on the member's base
+    branch at all."""
     recorded = git_read(root, "rev-parse", f"HEAD:{rel}", expected_failure=True)
     if recorded is None or recorded == head:
         return False
