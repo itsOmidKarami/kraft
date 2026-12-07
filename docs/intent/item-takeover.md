@@ -186,3 +186,22 @@ detail and its children SHALL show it as `taken_over` with `takeover.since` and
 no actions, AND a dead lock SHALL show the stored badge.
 enforced-by: tests/api/test_board_display.py::test_a_takeover_shows_on_the_list_and_the_detail[live], tests/api/test_board_display.py::test_a_takeover_shows_on_the_list_and_the_detail[dead], tests/test_start_queue.py::test_tick_releases_a_takeover_whose_cli_is_gone[dead]
 origin: src/kraft/takeover.py §lock_live
+
+## REQ takeover-gives-a-private-agent-a-config-folder-of-its-own
+
+WHEN an agent's interactive block sets config_dir to private, the system SHALL
+point the person's agent at a folder, named by the takeover's token, under the
+item's run folder that holds the harness's config files and a link to the shared
+chat store only, and SHALL NOT write the shared config folder. IF that folder
+cannot be made, the system SHALL end the takeover, clearing the lock and recording
+that it ended.
+enforced-by: tests/test_takeover.py::test_prepare_of_cursor_gives_the_person_a_private_config_folder, tests/test_takeover.py::test_a_failed_private_folder_clears_the_lock_and_ends_the_takeover, tests/test_takeover.py::test_prepare_clears_a_crashed_takeovers_stale_folder_first
+origin: src/kraft/takeover.py §_private_config
+
+## REQ takeover-release-removes-the-private-config-folder
+
+WHEN a takeover that had a private config folder ends, the system SHALL remove
+that takeover's own folder, unlinking the chat store link without following it,
+and SHALL NOT remove the folder of a newer takeover that has since taken the lock.
+enforced-by: tests/test_takeover_release.py::test_release_removes_the_private_config_and_never_follows_its_link, tests/test_takeover_release.py::test_a_stale_release_removes_its_own_private_config_and_leaves_a_newer_takeovers
+origin: src/kraft/takeover.py §release
