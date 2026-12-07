@@ -182,6 +182,7 @@ The same goes for a retry an escalation agent asks for, and for one through `ret
 - a resume, and a conflict nobody retried;
 - a retry at a node after a `chain_finalized` gate, whose approval would let the agent's resolution reach the merge unseen;
 - a library with no `resolve_rebase_conflict`.
+- a retry that starts at a gate or a group of slices, not at a node that runs a task.
 
 A branch that was already pushed isn't rebased by a retry, so a conflict Kraft's own rebase hit while it waited on CI comes back after a retry: escalate it instead. The shipped chains don't change, and none of them names `on_conflict`.
 
