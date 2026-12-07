@@ -1005,6 +1005,7 @@ async def takeover_work_item(wid: str, body: Takeover, request: Request):
             pid_start=body.pid_start_time,
             starting=start_queue.starting(request.app),
             walk_running=deps.task_is_live(request.app, wid),
+            leaving=bool(deps.leaving(st, wid)),
         )
     except takeover.TakeoverRefused as exc:
         raise HTTPException(409, str(exc)) from exc
