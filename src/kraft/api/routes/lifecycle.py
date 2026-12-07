@@ -351,6 +351,8 @@ async def _stop_live_sessions(
             _terminate(s["pid"], started=s["pid_start_time"])
     if overtaken:
         raise HTTPException(409, f"gate {gate!r} is not pending" if gate else TAKEN_FIRST)
+    # One a restart adopted still closes, syncs and sweeps once its process ends.
+    await deps.refuse_while_a_stopped_session_exits(st, wid)
     return ids
 
 
@@ -1519,6 +1521,7 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
     st = request.app.state
     deps.forbid_self_action(st, request, wid)
     await deps.refuse_if_taken_over(st, wid)
+    await deps.refuse_while_a_stopped_session_exits(st, wid)
     row = deps._live_work_item_row(st, wid)
     if row["current_node_id"] is None:
         # #1198: an agent does not start a person's item on a disabled repo.
@@ -1995,6 +1998,7 @@ async def _retry(wid: str, body: Retry, request: Request):
     st = request.app.state
     deps.forbid_self_action(st, request, wid)
     await deps.refuse_if_taken_over(st, wid)
+    await deps.refuse_while_a_stopped_session_exits(st, wid)
     row = deps._live_work_item_row(st, wid)
     asked = body  # as the caller sent it: a queued retry is made again from this
     if held := held_refusal(row):
@@ -2626,6 +2630,7 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
     st = request.app.state
     deps.forbid_self_action(st, request, wid)
     await deps.refuse_if_taken_over(st, wid)
+    await deps.refuse_while_a_stopped_session_exits(st, wid)
     refuse_unjoined(st, deps._work_item_row(st, wid), "skip")
     # /skip has no live task to gate a race the way spawn does for every other
     # door: paused/needs_human have none yet, and claim_for_run's to_status
@@ -3086,6 +3091,7 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
     st = request.app.state
     deps.forbid_self_action(st, request, wid)
     await deps.refuse_if_taken_over(st, wid)
+    await deps.refuse_while_a_stopped_session_exits(st, wid)
     row = deps._live_work_item_row(st, wid)
     if row["status"] not in admitting(Verb.ESCALATE):
         raise HTTPException(409, held_refusal(row) or "work item is not needs_human or paused")
