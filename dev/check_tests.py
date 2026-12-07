@@ -864,8 +864,9 @@ class _Helper(NamedTuple):
 class HelperGroup(NamedTuple):
     #: `<most common name>#<sha1[:8]>`, from `helper_key`.
     key: str
-    #: every definition with this body: a `tests/support` one first when the
-    #: group has one (the original the rest duplicate), then path order.
+    #: every definition with this body: a support one first when the group
+    #: has one (the original the rest duplicate), then Kraft's tree before the
+    #: plugin's, in path order.
     copies: list[_Helper]
 
     @property
@@ -899,7 +900,17 @@ def helper_groups(trees: Mapping[str, ast.Module]) -> dict[str, HelperGroup]:
     return {
         fingerprint: HelperGroup(
             helper_key(most_common_name(h.name for h in found), fingerprint),
-            sorted(found, key=lambda h: (not h.in_support, h.relpath, h.lineno)),
+            # Kraft's tree before the plugin's: a group spanning both keeps
+            # naming `tests/support`, which Kraft's copies can import.
+            sorted(
+                found,
+                key=lambda h: (
+                    not h.in_support,
+                    Path(h.relpath).is_relative_to(PLUGIN_TESTS),
+                    h.relpath,
+                    h.lineno,
+                ),
+            ),
         )
         for fingerprint, found in by_fingerprint.items()
     }

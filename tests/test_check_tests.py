@@ -519,6 +519,38 @@ class TestDuplicateHelpers:
         support = _parsed({"tests/support/harness.py": in_support} if in_support else {})
         assert _group_lines(ct, trees, support) == [line]
 
+    @pytest.mark.parametrize(
+        ("support_paths", "line"),
+        [
+            (
+                ["plugins/kraft-lite/tests/support/chains.py"],
+                "_commit (3 copies): plugins/kraft-lite/tests/test_a.py:1, "
+                "plugins/kraft-lite/tests/test_b.py:1 "
+                "-- use support.chains.commit_all (plugins/kraft-lite/tests/support/chains.py:1)",
+            ),
+            (
+                [],
+                "_commit (2 copies): plugins/kraft-lite/tests/test_a.py:1, "
+                "plugins/kraft-lite/tests/test_b.py:1 "
+                "-- move it into plugins/kraft-lite/tests/support/ and import it",
+            ),
+            (
+                ["plugins/kraft-lite/tests/support/chains.py", "tests/support/harness.py"],
+                "_commit (4 copies): plugins/kraft-lite/tests/support/chains.py:1, "
+                "plugins/kraft-lite/tests/test_a.py:1, plugins/kraft-lite/tests/test_b.py:1 "
+                "-- use support.harness.commit_all (tests/support/harness.py:1)",
+            ),
+        ],
+        ids=["plugin-support", "plugin-no-support", "both-supports"],
+    )
+    def test_a_plugin_copy_is_told_its_own_support_package(self, ct, support_paths, line):
+        plugin = "plugins/kraft-lite/tests"
+        trees = _parsed(
+            {f"{plugin}/test_a.py": self._PRIVATE, f"{plugin}/test_b.py": self._PRIVATE}
+        )
+        support = _parsed(dict.fromkeys(support_paths, self._PUBLIC))
+        assert _group_lines(ct, trees, support) == [line]
+
     def test_a_genuinely_different_helper_with_the_same_name_is_not_flagged(self, ct):
         other = _GIT.replace("check=True", "check=False")
         trees = _parsed(
@@ -618,7 +650,7 @@ class TestDuplicateHelpers:
         out = capsys.readouterr().out
         assert "duplicated helper groups across test files: 1, over the ceiling of 0" in out
         assert (
-            "_commit (3 copies): plugins/kraft-lite/tests/test_p.py:1, tests/test_a.py:1 "
+            "_commit (3 copies): tests/test_a.py:1, plugins/kraft-lite/tests/test_p.py:1 "
             "-- use support.harness.commit_all (tests/support/harness.py:1)"
         ) in out
         assert 'DUPLICATE_HELPER_CEILING["copies"] = 9 sits 6 above the real 3' in out
