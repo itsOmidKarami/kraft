@@ -144,7 +144,7 @@ def discard(coro) -> None:
     it wraps, so that one is closed too."""
     for arg in coro.cr_frame.f_locals.values() if coro.cr_frame else ():
         if asyncio.iscoroutine(arg):
-            arg.close()
+            discard(arg)
     coro.close()
 
 
@@ -450,6 +450,29 @@ def adopted_tasks(st, wid: str, *, exited: bool = False) -> list[asyncio.Task]:
     ]
 
 
+def leaving(st, wid: str) -> list[asyncio.Task]:
+    """The tasks of `wid`'s sessions a restart adopted and something has since stopped, still
+    closing their sandbox, syncing refs and sweeping the worktree: the one answer to "is a stopped
+    session still leaving?" that every door which starts work in the worktree or removes it asks."""
+    return adopted_tasks(st, wid, exited=True)
+
+
+async def hold(tasks: list[asyncio.Task], coro):
+    """`coro` once `tasks` have finished: a walk held, in the item's slot, until the sessions it
+    must not overlap have left the worktree. A task's own error is raised (the guard stops the item
+    for it) and a cancel while waiting (a pause, a restart) closes `coro` unrun: the start it
+    carries is already durable (`store.skip_node` moves the cursor), so nothing is lost."""
+    try:
+        done, _ = await asyncio.wait(tasks)
+        for t in done:
+            if not t.cancelled() and (exc := t.exception()) is not None:
+                raise exc
+    except BaseException:
+        discard(coro)
+        raise
+    return await coro
+
+
 async def refuse_while_a_stopped_session_exits(st, wid: str) -> None:
     """Wait for every session of `wid` that a restart adopted and something
     has since stopped (its row no longer live) to finish exiting, before a
@@ -460,7 +483,7 @@ async def refuse_while_a_stopped_session_exits(st, wid: str) -> None:
     already made stands), and sending it again waits again. An escalation's
     is waited on too: the self-retry it may hand on runs as the item's own
     task (`startup._spawn_escalation_retry`), never in the adopted one."""
-    exiting = adopted_tasks(st, wid, exited=True)
+    exiting = leaving(st, wid)
     if exiting and (await asyncio.wait(exiting, timeout=STOPPED_EXIT_S))[1]:
         raise HTTPException(
             409, "a session Kraft stopped is still finishing in this item's worktree; try again"

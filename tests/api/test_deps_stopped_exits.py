@@ -121,3 +121,83 @@ def test_a_door_that_stops_a_session_waits_for_its_exit(
         assert not {"gate_approved", "gate_superseded"} & set(types)
         assert client.get(f"/api/work-items/{wid}").json()["status"] == refused_as
         assert not walk_left
+
+
+@pytest.mark.parametrize(
+    ("status", "listed"), [("paused", True), ("running", False)], ids=["stopped", "not-stopped"]
+)
+def test_leaving_lists_only_the_undone_tasks_of_stopped_sessions(client, repo, status, listed):
+    from kraft import ids
+    from kraft.api import deps
+
+    wid = _paused(client, repo, chain_template="default")
+
+    async def check():
+        task = await _adopted(client.app, wid, status=status)
+        try:
+            return deps.leaving(client.app.state, wid) == ([task] if listed else [])
+        finally:
+            await _cancel_task(client.app, ids.qualified(wid, "x1"))
+
+    assert client.portal.call(check)
+
+
+@pytest.mark.parametrize("how", ["finish", "crash", "cancel-while-waiting"])
+async def test_a_held_walk_starts_when_the_tasks_finish_and_surfaces_how_they_end(how):
+    from kraft.api import deps
+
+    ran = []
+
+    async def walk():
+        ran.append(1)
+        return "walked"
+
+    gate = asyncio.Event()
+
+    async def leaving():
+        await gate.wait()
+        if how == "crash":
+            raise RuntimeError("cleanup crashed")
+
+    task = asyncio.ensure_future(leaving())
+    held = asyncio.ensure_future(deps.hold([task], walk()))
+    await asyncio.sleep(0)
+    assert ran == []
+    if how == "cancel-while-waiting":
+        held.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await held
+        assert ran == []  # closed unrun
+        gate.set()
+        await task
+    elif how == "crash":
+        gate.set()
+        with pytest.raises(RuntimeError, match="cleanup crashed"):
+            await held
+        assert ran == []
+    else:
+        gate.set()
+        assert await held == "walked" and ran == [1]
+
+
+@pytest.mark.parametrize(("door", "body"), [("approve", {}), ("reject", {"note": "no"})])
+def test_approve_and_reject_wait_for_a_stopped_session_nothing_live_hides(
+    client, repo, monkeypatch, door, body
+):
+    """A gate door's own stop finds nothing live here (the session was stopped earlier), yet the
+    stopped session's adopted task is still sweeping: the door refuses, deciding nothing."""
+    from support.skip import _at_spec_approval
+
+    from kraft import ids
+    from kraft.api import deps
+
+    monkeypatch.setattr(deps, "STOPPED_EXIT_S", 0.2)
+    wid = _at_spec_approval(client, repo)
+    client.portal.call(lambda: _adopted(client.app, wid, status="paused"))
+    try:
+        r = client.post(f"/api/work-items/{wid}/gates/spec_approval/{door}", json=body)
+    finally:
+        client.portal.call(_cancel_task, client.app, ids.qualified(wid, "x1"))
+    assert r.status_code == 409 and "still finishing" in r.text, r.text
+    types = [e["type"] for e in client.get(f"/api/work-items/{wid}/events").json()]
+    assert not {"gate_approved", "gate_rejected"} & set(types)
