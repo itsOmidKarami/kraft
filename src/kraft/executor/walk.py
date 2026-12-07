@@ -980,7 +980,8 @@ def _both_changed(worktree, old_base: str | None, new_base: str) -> list[str]:
     branch (since `new_base`) changed: where a rebase conflict can be. Empty
     when either cannot be read.
 
-    `-z`: a path git would quote (non-ASCII, a quote) reads as itself.
+    `-z`, unstripped: a path git would quote (non-ASCII, a quote) or one
+    starting with a space reads as itself.
     `--no-renames`: a rename lists both its names, so a file one side renamed
     and the other changed is named by the old one; with rename detection, one
     side lists only the new name and the two never meet."""
@@ -994,6 +995,7 @@ def _both_changed(worktree, old_base: str | None, new_base: str) -> list[str]:
             "--no-renames",
             *revs,
             expected_failure=True,
+            strip=False,
         )
         return None if out is None else {p for p in out.split("\0") if p}
 

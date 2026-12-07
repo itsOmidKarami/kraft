@@ -54,9 +54,9 @@ def _approved(gate, by):
     return ("gate_approved", {"gate": gate, "by": by})
 
 
-def _final(chain_finalized=True):
+def _final(chain_finalized=True, artifact="spec"):
     return SimpleNamespace(
-        id="final_review", node=SimpleNamespace(chain_finalized=chain_finalized, artifact="spec")
+        id="final_review", node=SimpleNamespace(chain_finalized=chain_finalized, artifact=artifact)
     )
 
 
@@ -74,6 +74,7 @@ def _final(chain_finalized=True):
         ("planted", _final(), True),
         ("in-the-worktree", _final(), None),
         ("no-document", _final(), None),
+        ([_RESOLVED], _final(artifact=None), None),
     ],
     ids=[
         "resolved-since-a-person-approved-an-earlier-gate",
@@ -87,6 +88,7 @@ def _final(chain_finalized=True):
         "a-worker-planted-the-temp-name-it-could-guess",
         "the-document-is-a-workers",
         "there-is-no-document",
+        "a-final-review-with-no-artifact",
     ],
 )
 async def test_the_final_review_names_a_conflict_no_approval_covers(
@@ -117,7 +119,8 @@ async def test_the_final_review_names_a_conflict_no_approval_covers(
 
     unflagged = gates.flag_resolved_conflicts(it.database, run_dirs, it.id, gate)
 
-    assert unflagged == (["draft_merge_request"] if where else [])
+    nowhere = where or gate.node.artifact is None
+    assert unflagged == (["draft_merge_request"] if nowhere else [])
     if where == "no-document":
         return
     text = item_paths.read_document(run_dirs, it.id, name)

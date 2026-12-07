@@ -369,8 +369,9 @@ async def _rebase_onto(it, sha):
 _DECLARED = {
     "on_base_changed": {"restart_from": "rebase", "on_conflict": {"tasks": [_sub("resolve")]}}
 }
-#: A name `git diff --name-only` C-quotes unless given `-z`.
-_SHARED = "shared ø.txt"
+#: A name `git diff --name-only` C-quotes unless given `-z`, with a leading
+#: space a stripped read would drop.
+_SHARED = " shared ø.txt"
 
 
 @pytest.mark.parametrize(
