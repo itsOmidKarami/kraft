@@ -3307,6 +3307,7 @@ async def _door_conflict(
     node = nodes[index]
     declared = node.node.on_base_changed if isinstance(node.node, ExecNode) else None
     handled = declared is not None and declared.on_conflict is not None
+    taken = None
     if not handled and fallback and (taken := _with_fallback_handler(nodes, index, row, launch)):
         node, handled = taken, True
     if not handled:
@@ -3331,13 +3332,18 @@ async def _door_conflict(
         worktree,
         [],
         conflict,
-        steer=carried,
+        # The person's steer is for the node they retried, not for a resolver
+        # they never named: it waits for the rerun, or on the row if it stops.
+        steer=None if taken else carried,
         launch=launch,
         budget=budget,
         round=0,
         loop_severities=policy.loop_severities if policy else _policy.DEFAULT_LOOP_SEVERITIES,
     )
     if result != CONFLICT_RESOLVED:
+        if taken and carried:
+            text = carried.take()
+            await db.write(lambda c: store.set_steer(c, work_item_id, text))
         return result
     target = await _restart_span(
         db,
@@ -3368,13 +3374,34 @@ def _with_fallback_handler(nodes, index: int, row, launch: LaunchContext | None)
     if any(isinstance(n.node, GateNode) and n.node.chain_finalized for n in nodes[:index]):
         return None
     chain = store.materialized_chain_of(row)
-    if chain is None:
-        return None
+    steps = _fallback_steps(node, chain, launch) if chain is not None else ()
+    return replace(node, on_conflict=steps) if steps else None
+
+
+def _fallback_steps(node, chain, launch: LaunchContext) -> tuple:
+    """The library's rebase-conflict resolver resolved as `node`'s
+    `on_conflict`, or () when the library has none."""
     plan = launch.rebase_conflict_handler(chain, launch.item_repo_id)
     if plan is None:
-        return None
+        return ()
     path = PATH_SEPARATOR.join((node.id, "on_base_changed", "on_conflict"))
-    return replace(node, on_conflict=plan.resolve_steps(path, node.scopes, node.runner))
+    return plan.resolve_steps(path, node.scopes, node.runner)
+
+
+def fallback_resolver_task(chain, path: str, launch: LaunchContext):
+    """The task at `path` when it is the library's resolver a retry ran as a
+    node's `on_conflict` (`_with_fallback_handler`), or None. It is in no
+    snapshot, so a reader that looks a session's hook point up in the chain
+    (the permission gate) asks here next."""
+    node_id = path.split(PATH_SEPARATOR, 1)[0]
+    node = next((n for n in chain.chain.nodes if n.id == node_id), None)
+    prefix = PATH_SEPARATOR.join((node_id, "on_base_changed", "on_conflict", ""))
+    if node is None or not isinstance(node.node, ExecNode) or node.on_conflict:
+        return None
+    if not path.startswith(prefix) or launch.rebase_conflict_handler is None:
+        return None
+    tasks = (t for step in _fallback_steps(node, chain, launch) for t in step.tasks)
+    return next((t for t in tasks if t.path == path), None)
 
 
 async def run_once(

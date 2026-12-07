@@ -175,7 +175,7 @@ _Added in next_
 
 A retry first rebases the item onto its base branch. When that rebase conflicts and the node the retry starts at has no `on_conflict` of its own, Kraft hands the conflict to `resolve_rebase_conflict`: your library's, else `kraft-default`'s. A retry is you choosing to go on, so the conflict doesn't stop for you first.
 
-If the agent resolves it, that node runs again on the new base, and the gates after it ask again as the walk reaches them. If it can't, the item stops with a `conflict` stop.
+If the agent resolves it, that node runs again on the new base, and the gates after it ask again as the walk reaches them. If it can't, the item stops with a `conflict` stop. A steer you gave the retry goes to the node, not to the agent that resolves the conflict, and it waits for your next retry if the item stops.
 
 The same goes for a retry an escalation agent asks for, and for one through `retry_work_item` or `kraft item retry`. A node's own `on_conflict` still wins. These still stop for you:
 

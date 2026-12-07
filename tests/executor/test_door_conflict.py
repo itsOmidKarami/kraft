@@ -86,8 +86,18 @@ async def test_a_conflict_at_the_door_goes_to_the_nodes_handler(
 
 @pytest.mark.parametrize(
     ("door", "resolver", "final"),
-    [("resume", _RESOLVER, False), ("retry", None, False), ("retry", _RESOLVER, True)],
-    ids=["a-resume", "a-retry-with-no-resolver", "a-retry-past-the-final-gate"],
+    [
+        ("resume", _RESOLVER, False),
+        ("retry", None, False),
+        ("retry", _RESOLVER, True),
+        ("retry:review", _RESOLVER, False),
+    ],
+    ids=[
+        "a-resume",
+        "a-retry-with-no-resolver",
+        "a-retry-past-the-final-gate",
+        "a-retry-at-a-gate",
+    ],
 )
 async def test_a_conflict_at_the_door_with_no_handler_stops_for_a_human(
     item_on, script, door, resolver, final
@@ -96,7 +106,8 @@ async def test_a_conflict_at_the_door_with_no_handler_stops_for_a_human(
     the stop names the conflict, and the steer the door carried waits on the
     row for the next attempt. Only a retry takes the library's resolver, and
     not with none to take, nor past a `chain_finalized` gate, whose approval
-    would let what the resolver wrote reach the merge unseen.
+    would let what the resolver wrote reach the merge unseen, nor at a gate,
+    which has no `on_conflict` for it to stand in.
 
     B7: no handler clears anything, so a real two-file conflict names both
     files `unresolved` and none `resolved`."""
@@ -122,7 +133,8 @@ async def test_a_conflict_at_the_door_with_no_handler_stops_for_a_human(
 
 async def _enter_with_conflict(it, door, steer=None, resolver=None):
     """What `/retry` and `/resume` hand the walk once their refresh conflicted,
-    with `resolver` as the library's rebase-conflict resolver."""
+    with `resolver` as the library's rebase-conflict resolver. `retry:<node>`
+    retries at that node instead of `rebase`."""
     launch = executor.LaunchContext(
         repo_entry=NO_SETUP, rebase_conflict_handler=lambda _chain, _repo: resolver
     )
@@ -131,10 +143,11 @@ async def _enter_with_conflict(it, door, steer=None, resolver=None):
         launch=launch,
         conflict="rebase failed for x",
     )
-    if door == "retry":
+    if door.startswith("retry"):
         from kraft.templates.forks import ChainPath
 
-        target = ChainPath.parse(store.materialized_chain_of(it.row()), "rebase")
+        at = door.partition(":")[2] or "rebase"
+        target = ChainPath.parse(store.materialized_chain_of(it.row()), at)
         return await executor.retry(
             it.database,
             it.run_dirs,
