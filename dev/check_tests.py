@@ -879,16 +879,12 @@ class HelperGroup(NamedTuple):
 
     @property
     def original(self) -> _Helper | None:
-        """The support function the other copies should import: one in their
-        own tree, as neither test tree can import the other's `support/`.
-        Copies in both trees get Kraft's."""
-        trees = {_support_of(h.relpath) for h in self.copies if not h.in_support}
+        """The support function the other copies should import: one in the
+        tree of the first copy outside support, as neither test tree can
+        import the other's `support/`. Copies in both trees get Kraft's."""
+        home = next((_support_of(h.relpath) for h in self.copies if not h.in_support), None)
         return next(
-            (
-                h
-                for h in self.copies
-                if h.in_support and (not trees or _support_of(h.relpath) in trees)
-            ),
+            (h for h in self.copies if h.in_support and home in (None, _support_of(h.relpath))),
             None,
         )
 
