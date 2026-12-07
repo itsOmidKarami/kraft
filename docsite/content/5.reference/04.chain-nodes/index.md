@@ -188,7 +188,6 @@ The same goes for a retry through `retry_work_item` or `kraft item retry`. A nod
 - a retry an escalation agent asks for, which runs with no one watching when auto-escalation started it; the agent can resolve the rebase itself;
 - a retry at a node after a `chain_finalized` gate, whose approval would let the agent's resolution reach the merge unseen;
 - a retry at a node after any gate when no `chain_finalized` gate comes after it: the approval before it would stand over the agent's resolution, and no final review would show it to you;
-- a conflict in a workspace member's repository, which the agent can't resolve: it works in the root checkout only. The stop names the member and its files;
 - a retry that starts at a gate or a group of slices, not at a node that runs a task;
 - a library with no `resolve_rebase_conflict`.
 
@@ -306,6 +305,16 @@ branch too, so the gate and CI see the work on top of what landed meanwhile.
 
 A workspace item's changed member repositories are rebased the same way, each
 onto its own base branch, and the root is pointed at them.
+
+When a member's rebase conflicts, the node's `on_conflict`, or the resolver a
+retry lends, takes it as it would the root's. The agent is told the member's
+folder, the branch there and the member's own base, and Kraft believes it only
+when the member then holds a finished rebase onto that base, on the item's
+branch.
+
+Kraft then commits the root pointing at the member's rebased head and restarts
+the node or its span. Otherwise the item stops naming the member, its files
+and its base.
 
 A commit a person pushed to the branch is never overwritten: the push refuses,
 and the item stops for you to pull it in.
