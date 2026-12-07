@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Iterable
 from dataclasses import replace
@@ -46,12 +47,15 @@ from kraft.templates.models import (
     ForgeTask,
     GateNode,
     MaterializedChain,
+    RecoveryPlan,
     ResolvedChain,
     ResolvedNode,
     first_error,
 )
 from kraft.templates.retry import RetryOverrideError, validate_retry_override
 from kraft.templates.slicing import SliceChange, SlicingInput
+
+logger = logging.getLogger(__name__)
 
 #: The artifact kind a `revise_chain` task produces and a revision gate shows.
 CHAIN_REVISION = "chain_revision"
@@ -488,6 +492,29 @@ def _pinned(
     if not pins and seen == addons:
         return library
     return library.with_addons(seen)
+
+
+#: The library task a retry hands a rebase conflict to when the node it
+#: starts at declares no `on_base_changed.on_conflict` of its own.
+REBASE_HANDLER = "resolve_rebase_conflict"
+
+
+def rebase_conflict_handler(
+    library: TemplateLibrary | None, chain: MaterializedChain, repo_id: str | None
+) -> RecoveryPlan | None:
+    """`REBASE_HANDLER` resolved out of `library` as this item reads it
+    (`_pinned`), or None when there is no library, no such task, or it does not
+    resolve. Raises nothing: a retry without it stops for a person as before."""
+    try:
+        plan, _read = slicing_mod.library_handler(
+            _pinned(library, chain, repo_id), chain.chain.addons or {}, REBASE_HANDLER
+        )
+    except TemplateLibraryError as exc:
+        logger.warning(
+            "%s does not resolve, a retry's conflict waits for a person: %s", REBASE_HANDLER, exc
+        )
+        return None
+    return plan
 
 
 def _added_nodes(

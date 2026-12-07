@@ -3261,17 +3261,28 @@ async def _door_conflict(
     carried: Steer,
     policy: _policy.Policy | None,
     launch: LaunchContext | None,
+    *,
+    fallback: bool = False,
 ) -> int | str:
     """A rebase conflict hit before the walk, handed to `nodes[index]`'s
     `on_conflict` handler as the walk would hand a task's (Kraft-e7anb): the
     node to restart at once it is resolved -- the declared span, its approved
-    gates reopened -- or the stop it ended in. With no handler it stops for a
-    human (`rebase-conflict-requires-explicit-handler`), and the steer goes
+    gates reopened -- or the stop it ended in.
+
+    A node that declares no handler takes the library's
+    `resolve_rebase_conflict` instead when `fallback` is set: a retry, which is
+    someone choosing to go on (`a-retry-hands-its-conflict-to-the-library-
+    resolver`). Never past a `chain_finalized` gate, whose approval would let
+    code no person saw reach the merge. With no handler either way it stops for
+    a human (`rebase-conflict-requires-explicit-handler`), and the steer goes
     back on the row for the attempt that follows -- one addressed to paused
     agent tasks too, which is every steer a paused item takes (Ruling 183)."""
     node = nodes[index]
     declared = node.node.on_base_changed if isinstance(node.node, ExecNode) else None
-    if declared is None or declared.on_conflict is None:
+    handled = declared is not None and declared.on_conflict is not None
+    if not handled and fallback and (taken := _with_fallback_handler(nodes, index, row, launch)):
+        node, handled = taken, True
+    if not handled:
         if carried:
             text = carried.take()
             await db.write(lambda c: store.set_steer(c, work_item_id, text))
@@ -3306,7 +3317,8 @@ async def _door_conflict(
         work_item_id,
         nodes,
         index,
-        declared.restart_from,
+        # A node with no `on_base_changed` of its own reruns itself on the new base.
+        declared.restart_from if declared is not None else node.id,
         policy,
         key=f"{node.id}.on_base_changed",
         cap=_base_change_cap(f"{node.id}.on_base_changed"),
@@ -3315,6 +3327,27 @@ async def _door_conflict(
         reopen_reason="conflict_resolved",
     )
     return "needs_human" if target is None else target
+
+
+def _with_fallback_handler(nodes, index: int, row, launch: LaunchContext | None):
+    """`nodes[index]` with the library's rebase-conflict resolver as its
+    `on_conflict`, at the path a declared one takes, or None: not an execution
+    node, past a `chain_finalized` gate, or no resolver to be had."""
+    node = nodes[index]
+    if not isinstance(node.node, ExecNode) or launch is None:
+        return None
+    if launch.rebase_conflict_handler is None:
+        return None
+    if any(isinstance(n.node, GateNode) and n.node.chain_finalized for n in nodes[:index]):
+        return None
+    chain = store.materialized_chain_of(row)
+    if chain is None:
+        return None
+    plan = launch.rebase_conflict_handler(chain, launch.item_repo_id)
+    if plan is None:
+        return None
+    path = PATH_SEPARATOR.join((node.id, "on_base_changed", "on_conflict"))
+    return replace(node, on_conflict=plan.resolve_steps(path, node.scopes, node.runner))
 
 
 async def run_once(
@@ -3331,6 +3364,7 @@ async def run_once(
     steer_to: dict[str, str] | None = None,
     launch: LaunchContext | None = None,
     conflict: str | None = None,
+    conflict_fallback: bool = False,
 ) -> str:
     """The one way into the walk.
 
@@ -3349,6 +3383,8 @@ async def run_once(
     before the walk (`/retry`, `/resume`). It goes to the starting node's
     `on_base_changed.on_conflict` handler exactly as a task's conflict would
     inside the walk, and stops for a human only when there is none (Kraft-e7anb).
+    `conflict_fallback` (a retry's) lets a node with none take the library's
+    resolver instead (`_door_conflict`).
     """
     # the note is good for one agent launch, whichever task gets there first
     carried = Steer(steer, source=steer_source, to=steer_to)
@@ -3529,7 +3565,18 @@ async def run_once(
     preserve = fork.preserved if fork is not None and fork.start == (i, step) else frozenset()
     if conflict is not None:
         target = await _door_conflict(
-            db, run_dirs, work_item_id, nodes, i, row, worktree, conflict, carried, policy, launch
+            db,
+            run_dirs,
+            work_item_id,
+            nodes,
+            i,
+            row,
+            worktree,
+            conflict,
+            carried,
+            policy,
+            launch,
+            fallback=conflict_fallback,
         )
         if isinstance(target, str):
             return target
@@ -3867,6 +3914,7 @@ async def run(
     launch: LaunchContext | None = None,
     on_approve: OnApprove | None = None,
     conflict: str | None = None,
+    conflict_fallback: bool = False,
 ) -> str:
     status = await run_once(
         db,
@@ -3881,6 +3929,7 @@ async def run(
         steer_to=steer_to,
         launch=launch,
         conflict=conflict,
+        conflict_fallback=conflict_fallback,
     )
     status = await gates.review_gates(
         status,
