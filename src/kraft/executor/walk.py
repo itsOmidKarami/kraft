@@ -3590,7 +3590,7 @@ async def run_once(
         bounced = await gates.bounce_on_feedback(db, work_item_id, nodes, i, policy)
         if bounced is not None:
             await _report_if_undelivered(db, work_item_id, carried)
-            i, carried = bounced[0], Steer(bounced[1], source="human")
+            i, carried = bounced[0], Steer(bounced[1], source="human", node=nodes[bounced[0]].id)
             step, preserve = 0, frozenset()
             continue
 
