@@ -1252,6 +1252,39 @@ def _member_note(member: _builtins.RebaseConflict, sub: Path, branch: str, base:
     )
 
 
+#: One commit's identity for `_lost_commits`, which a rebase keeps even when a
+#: resolved conflict changes its patch.
+_IDENTITY = "%an%x1f%ae%x1f%at%x1f%B%x1e"
+
+
+def _lost_commits(sub: Path, old_base, old_tip, new_base) -> list[str]:
+    """The subjects of the item's commits `old_base..old_tip` in member `sub`
+    that its HEAD no longer has (Kraft-uf9ul): no commit reachable from HEAD
+    with the same patch (`git cherry`, which also clears a commit the new base
+    already carried), and none in `new_base..HEAD` with the same author, date
+    and message, as a rebase that resolved a conflict in it leaves it. A
+    handler that reset the member to its base keeps none. One that git cannot
+    compare keeps none either: unknown is never kept."""
+    unknown = ["(Kraft could not read the member's commits)"]
+    if not (old_base and old_tip and new_base):
+        return unknown
+    if _config.git_read(sub, "rev-parse", "HEAD", expected_failure=True) == new_base:
+        return [old_tip]
+    cherry = _config.git_read(sub, "cherry", "HEAD", old_tip, old_base, expected_failure=True)
+    kept = _config.git_read(
+        sub, "log", f"--format={_IDENTITY}", f"{new_base}..HEAD", expected_failure=True
+    )
+    if cherry is None or kept is None:
+        return unknown
+    have = {k.strip() for k in kept.split("\x1e") if k.strip()}
+    lost = []
+    for sha in (ln[2:] for ln in cherry.splitlines() if ln.startswith("+ ")):
+        ident = _config.git_read(sub, "log", "-1", f"--format={_IDENTITY}", sha)
+        if ident.strip().removesuffix("\x1e").strip() not in have:
+            lost.append(_config.git_read(sub, "log", "-1", "--format=%h %s", sha))
+    return lost
+
+
 async def _resolve_member_conflict(
     db,
     run_dirs,
@@ -1323,6 +1356,8 @@ async def _resolve_member_conflict(
     old_base = new_base and _config.git_read(
         sub, "merge-base", "HEAD", new_base, expected_failure=True
     )
+    # The item's work in the member before the handler, which its rebase must keep.
+    old_tip = _config.git_read(sub, "rev-parse", f"refs/heads/{branch}", expected_failure=True)
     note = prompts.rebase_resolve_note(
         sub,
         branch,
@@ -1352,6 +1387,12 @@ async def _resolve_member_conflict(
     sentinel = await _sentinel_stop(db, work_item_id, node, verdict, failed, budget)
     if sentinel is not None:
         return sentinel
+    try:
+        # Host git is about to read the member and commit in the root after
+        # an agent ran there: the guard the straggler sweep's commit passes.
+        stops.refuse_planted_repos(row, launch, Path(worktree))
+    except RuntimeError as exc:
+        return await stop(f"{stopped}; Kraft will not read the member after its handler: {exc}")
     left = _conflicted_paths(sub)
     if verdict != "ok":
         question = dispatch.needs_context_question(db, work_item_id, node, round)
@@ -1378,13 +1419,15 @@ async def _resolve_member_conflict(
             f"{stopped}; the conflict handler finished without rebasing {rel} onto "
             f"origin/{base}: {member}. {advice(base)}"
         )
-    root_base = await _builtins.base_branch(db, work_item_id, Path(row["repo"]))
+    if lost := _lost_commits(sub, old_base, old_tip, new_base):
+        return await stop(
+            f"{stopped}; the conflict handler left {rel} on origin/{base} without the "
+            f"item's commits {_listed(lost)}. {advice(base)}"
+        )
     try:
-        # A commit in the root after an agent ran there: the guard every
-        # other host write after a sandboxed session passes (the straggler sweep's).
-        stops.refuse_planted_repos(row, launch, Path(worktree))
+        root_base = await _builtins.base_branch(db, work_item_id, Path(row["repo"]))
         _builtins.repoint_member(Path(worktree), sub, rel, branch, base, root_base)
-    except (_git.UnsafeWorktree, RuntimeError) as exc:
+    except (_git.ForgeError, RuntimeError) as exc:
         return await stop(
             f"{stopped}; the conflict handler rebased {rel}, but Kraft could not repoint "
             f"the root at it: {exc} {advice(base)}"

@@ -2410,11 +2410,19 @@ def repoint_member(root: Path, sub: Path, rel: str, branch: str, sub_base: str, 
     `_rebase_members` does after a move, when the root had committed another
     head of the member's branch (`_root_pointer_stale`): the repoint after a
     conflict handler rebased the member (Kraft-uf9ul). Raises
-    `git.UnsafeWorktree` when the root is not on `branch`."""
+    `git.UnsafeWorktree` when the root is not on `branch`, and `RuntimeError`
+    when the commit did not land: `_commit_paths` is best effort and only
+    logs. A pointer the root never took is left alone, as `_rebase_members`
+    leaves it."""
     head = git_read(sub, "rev-parse", "HEAD")
     if _root_pointer_stale(root, sub, rel, head, sub_base):
         git.assert_on_branch(root, branch)
         _commit_paths(root, [rel], "chore: repoint member after its rebase conflict", base)
+        landed = git_read(root, "rev-parse", f"HEAD:{rel}", expected_failure=True)
+        if landed != head:
+            raise RuntimeError(
+                f"the root's commit of {rel} at {head} did not land; it points at {landed}"
+            )
 
 
 def _root_pointer_stale(root: Path, sub: Path, rel: str, head: str, sub_base: str) -> bool:
