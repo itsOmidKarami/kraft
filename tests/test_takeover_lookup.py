@@ -102,9 +102,16 @@ def _row(rollouts, want, note, *, id, started=True):
             "wrote no session",
             id="another-folder",
         ),
+        _row(
+            [dict(at=_at(5), sid="F1", cwd="")],
+            None,
+            "wrote no session",
+            id="empty-cwd-is-not-the-servers-folder",
+        ),
     ],
 )
-def test_codex_rollout(home, worktree, rollouts, want, note, started):
+def test_codex_rollout(home, worktree, monkeypatch, rollouts, want, note, started):
+    monkeypatch.chdir(worktree)  # what realpath("") resolves to: an empty cwd must not match it
     for n, r in enumerate(rollouts):
         folder = f"{SINCE:%Y/%m/%d}"
         _rollout(home, folder, f"r{n}", **{"cwd": worktree, **r})
@@ -137,13 +144,24 @@ def test_codex_rollout_searches_the_folders_across_midnight(home, worktree, utc_
     assert LOOKUPS["codex_rollout"](request) == "F1"
 
 
-def test_codex_rollout_needs_what_it_matches_on(home, worktree):
+@pytest.mark.parametrize(
+    ("missing", "note"),
+    [
+        pytest.param("source_id", "names no Codex thread", id="no-source-id"),
+        pytest.param("cwd", "no folder", id="no-cwd"),
+        pytest.param("since", "no start time", id="no-since"),
+        pytest.param("until", "no end time", id="no-until"),
+    ],
+)
+def test_codex_rollout_says_what_it_lacks_to_match_on(home, worktree, missing, note):
     _rollout(home, f"{SINCE:%Y/%m/%d}", "r", cwd=worktree, at=_at(5), sid="F1")
-    request = LookupRequest(
-        pattern=None, provider_id=None, cwd=str(worktree), since=SINCE, until=UNTIL
-    )
+    notes: list[str] = []
+    have = dict(source_id="X", cwd=str(worktree), since=SINCE, until=UNTIL)
+    have[missing] = None
+    request = LookupRequest(pattern=None, provider_id=None, notes=notes, **have)
 
-    assert LOOKUPS["codex_rollout"](request) is None  # no source_id: nothing to match
+    assert LOOKUPS["codex_rollout"](request) is None
+    assert len(notes) == 1 and note in notes[0]
 
 
 def test_codex_rollout_skips_a_file_that_is_not_a_rollout(home, worktree):

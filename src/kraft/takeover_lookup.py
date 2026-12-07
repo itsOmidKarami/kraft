@@ -88,9 +88,22 @@ def codex_rollout(request: LookupRequest) -> str | None:
     from the day before the lock to the day of the release (the folders are named by local
     date) for one whose `session_meta` has `forked_from_id` X, the item's `cwd` (by
     realpath) and a start inside the lock-to-release window. Exactly one match is recorded;
-    none or several are not, and `notes` says which: "did you quit before a turn?" only when
-    the agent was recorded as started, a launch-failed text when it was not."""
-    if not (request.source_id and request.cwd and request.since and request.until):
+    none or several are not, and `notes` says which: no rollout when the agent was recorded as
+    started means Codex was closed before it opened the fork (it writes the rollout at once,
+    before any turn), a launch-failed text when it was not. A request missing what it matches
+    on says what is missing."""
+    missing = [
+        what
+        for what, value in (
+            ("the worker's log names no Codex thread", request.source_id),
+            ("the takeover recorded no folder", request.cwd),
+            ("the takeover recorded no start time", request.since),
+            ("the takeover recorded no end time", request.until),
+        )
+        if not value
+    ]
+    if missing:
+        request.notes.append(f"{'; '.join(missing)}, so nothing was recorded")
         return None
     root = Path(os.path.expanduser(_CODEX_SESSIONS))
     want_cwd = os.path.realpath(request.cwd)
@@ -104,6 +117,7 @@ def codex_rollout(request: LookupRequest) -> str | None:
             started = _utc(meta.get("timestamp")) if meta else None
             if (
                 meta
+                and meta.get("cwd")  # realpath("") is the server's own folder, which could match
                 and started
                 and meta.get("forked_from_id") == request.source_id
                 and os.path.realpath(str(meta.get("cwd") or "")) == want_cwd
@@ -117,8 +131,8 @@ def codex_rollout(request: LookupRequest) -> str | None:
         note = "more than one Codex session matches your takeover, so none was recorded"
     elif request.agent_started:
         note = (
-            "Codex wrote no session for your fork (did you quit before a turn?), "
-            "so nothing was recorded"
+            "Codex wrote no session for your fork, though it writes one as soon as it opens "
+            "(before any turn), so it was closed before then, so nothing was recorded"
         )
     else:
         note = (

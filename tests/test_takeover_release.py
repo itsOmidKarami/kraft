@@ -178,7 +178,7 @@ def _after_lock(it):
     ("forks", "recorded", "note"),
     [
         pytest.param(["F1"], "F1", None, id="one-fork-found"),
-        pytest.param([], None, "did you quit before a turn", id="quit-before-codex-wrote-a-file"),
+        pytest.param([], None, "as soon as it opens", id="closed-before-codex-wrote-a-file"),
         pytest.param(["F1", "F2"], None, "more than one", id="two-forks"),
     ],
 )
@@ -233,7 +233,7 @@ async def test_release_of_a_codex_takeover_whose_agent_never_started_says_so(
     assert (released.recorded, released.session_id) == (False, None)
     assert len(released.warnings) == 1
     assert "did not start" in released.warnings[0]
-    assert "quit before a turn" not in released.warnings[0]
+    assert "as soon as it opens" not in released.warnings[0]
 
 
 async def _released_codex_fork(it, home):

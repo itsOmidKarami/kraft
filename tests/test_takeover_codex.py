@@ -7,6 +7,7 @@ import fcntl
 import os
 import pty
 import pwd
+import re
 import select
 import struct
 import subprocess
@@ -20,6 +21,9 @@ import pytest
 from kraft import harness, usage
 from kraft.takeover_lookup import LOOKUPS, LookupRequest
 
+# Codex's update dialog ("Update available! 0.155.0 -> 0.174.0", "Update now"). The scripted
+# keys would answer it, and Enter installs the update: so it fails the test instead.
+_UPDATE_DIALOG = re.compile(r"Update available|Update now", re.IGNORECASE)
 _PROMPT = "Reply with the single word OK and nothing else. Use no tools."
 
 
@@ -53,6 +57,13 @@ def _drive(argv, cwd, *, send, quit_after):
             if not chunk:
                 break
             out += chunk
+            seen = out.decode(errors="replace")
+            if _UPDATE_DIALOG.search(seen):
+                # Answering it would install a new codex on the operator's machine.
+                proc.kill()
+                proc.wait()
+                os.close(parent)
+                pytest.fail(f"codex asked to update itself:\n{seen[-1500:]}")
         if keys and time.monotonic() - start > keys[0][0]:
             os.write(parent, keys.pop(0)[1])
     if proc.poll() is None:
@@ -111,7 +122,8 @@ def test_real_codex_fork_is_found_by_its_rollout(tmp_path, monkeypatch, trust_fo
     since = datetime.now(UTC)
     interactive = harness.build_interactive_argv(h, session_id="unused", resume=worker_id)
     assert interactive == ["codex", "fork", worker_id]
-    # The only flag the test adds: an update dialog would take the scripted keys.
+    # The only flag the test adds: the update check off, so no dialog takes the scripted keys
+    # (and the test never updates the operator's codex).
     quiet = [*interactive, "-c", "check_for_update_on_startup=false"]
     transcript = _drive(quiet, work, send=_PROMPT, quit_after=60)
     notes: list[str] = []
