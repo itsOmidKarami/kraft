@@ -276,7 +276,7 @@ def test_a_refresh_conflict_at_the_door_is_handed_to_the_walk(client, repo, monk
     """Kraft-e7anb: `/retry` and `/resume` no longer stop for a human on the
     spot. The conflict rides into the walk, which gives it to the node's
     `on_conflict` handler or stops
-    (tests/executor/test_base_change.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler).
+    (tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler).
     The walk's launch carries the shipped library's `resolve_rebase_conflict`,
     resolved for the item, for a retry at a node that declares no handler."""
     import kraft.builtins as builtins_mod

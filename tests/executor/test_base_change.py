@@ -3,11 +3,19 @@ chain at its declared `restart_from`, spending no recovery and no fix-loop
 attempt; and a rebase conflict is resolved only by the node's explicit
 `on_conflict` handler, whose successful rebase restarts the same span."""
 
-import shlex
 import subprocess
 from pathlib import Path
 
 import pytest
+from support.base_change import (
+    _chain,
+    _gated,
+    _prepared,
+    _sub,
+    _unmerge,
+    _upstream_moves,
+    _with_handler,
+)
 from support.harness import IN_PLACE, NO_SETUP, commit_all, git, v1_node, write
 from support.item_walk import approve, walk_once
 from support.workspace import (
@@ -22,26 +30,6 @@ from kraft import policy as _policy
 from kraft.adapters import forge
 from kraft.executor import dispatch, gates
 from kraft.executor.context import BASE_MOVED
-from kraft.templates.models import RecoveryPlan
-
-
-def _sub(task_id):
-    return {"id": task_id, "kind": "subprocess", "command": shlex.join(["true"])}
-
-
-def _sync():
-    return {"id": "sync", "kind": "forge", "target": "mr.sync"}
-
-
-def _chain(**rebase_fields):
-    """verify (with a fix loop) -> rebase (sync, then open) -> publish."""
-    steps = [{"id": "sync", "tasks": [_sync()]}, {"id": "open", "tasks": [_sub("open")]}]
-    return [
-        v1_node("verify", tasks=[_sub("check")], fix_loop={"tasks": [_sub("fix")]}),
-        v1_node("rebase", steps=steps, **rebase_fields),
-        v1_node("publish", tasks=[_sub("publish")]),
-    ]
-
 
 RESTART = {"on_base_changed": {"restart_from": "verify"}}
 
@@ -261,21 +249,6 @@ async def test_a_conflict_without_an_explicit_handler_is_an_ordinary_failure(ite
     assert reason.startswith("task failed in node rebase: sync [forge]")
     assert not it.events("node_recovery_started")
     assert it.row()["stop_kind"] == "failed"
-
-
-def _with_handler():
-    return {
-        "on_base_changed": {
-            "restart_from": "verify",
-            "on_conflict": {"tasks": [_sub("resolve")]},
-        }
-    }
-
-
-async def _upstream_moves(it) -> str:
-    """A commit lands on the repo the worktree was cut from; its sha."""
-    (it.repo / "upstream.txt").write_text("landed upstream\n")
-    return commit_all(it.repo, "landed upstream")
 
 
 #: How the resolver is told to re-run the rebase: in a person's checkout,
@@ -524,26 +497,6 @@ async def test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human(
         assert payload["facts"] == facts
 
 
-def _unmerge(repo, path, ours, theirs):
-    """Stage `path` as a real git conflict (unmerged stages 2/3), the way an
-    aborted merge or rebase leaves it -- no actual merge needed."""
-    (repo / path).write_text(ours)
-
-    def _blob(content):
-        return subprocess.run(
-            ["git", "hash-object", "-w", "--stdin"],
-            cwd=repo,
-            input=content,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-
-    index_info = f"100644 {_blob(ours)} 2\t{path}\n100644 {_blob(theirs)} 3\t{path}\n"
-    subprocess.run(
-        ["git", "update-index", "--index-info"], cwd=repo, input=index_info, text=True, check=True
-    )
-
-
 async def test_a_conflict_with_its_base_branch_gone_is_a_stop_naming_it(
     item_on, script, monkeypatch
 ):
@@ -601,13 +554,6 @@ def _existing_worktree(it):
         return it.worktree
 
     return ensure
-
-
-def _gated(*gates, **rebase_fields):
-    """`_chain` with approvable gates (`review`, unless named) between `verify`
-    and `rebase`, inside the span a restart from `verify` reruns."""
-    verify, rebase, publish = _chain(**rebase_fields)
-    return [verify, *(v1_node(g, "gate") for g in gates or ("review",)), rebase, publish]
 
 
 @pytest.mark.parametrize(
@@ -679,95 +625,6 @@ async def test_a_resolved_conflict_reopens_the_approved_gates_in_its_span(item_o
     assert it.row()["current_node_id"] == "review"
 
 
-#: What a retry's walk carries when the library has the resolver
-#: (`LaunchContext.rebase_conflict_handler`): a stand-in for it, run by `script`.
-_RESOLVER = RecoveryPlan.model_validate({"tasks": [_sub("resolve")]})
-
-
-@pytest.mark.parametrize(
-    ("door", "fields", "calls", "ends", "reopened"),
-    [
-        ("retry", _with_handler(), ["resolve", "check"], "awaiting_gate", ["review"]),
-        ("resume", _with_handler(), ["resolve", "check"], "awaiting_gate", ["review"]),
-        # Kraft-fese8: the node declares none, so a retry takes the library's,
-        # and the node itself reruns on the new base.
-        ("retry", {}, ["resolve", "sync", "open", "publish"], "completed", []),
-    ],
-    ids=["retry", "resume", "retry-takes-the-librarys-resolver"],
-)
-async def test_a_conflict_at_the_door_goes_to_the_nodes_handler(
-    item_on, script, door, fields, calls, ends, reopened
-):
-    """Kraft-e7anb: a `/retry` or `/resume` refresh that conflicts is handed to
-    the node's `on_conflict` handler the way a task's conflict is inside the
-    walk -- and, resolved, reopens the span's approved gates the same way. A
-    retry at a node that declares none hands it to the library's resolver at
-    the path a declared one takes, and reruns that node on the new base
-    (`a-retry-hands-its-conflict-to-the-library-resolver`)."""
-    it = await item_on(_gated(**fields), "rebase")
-    await approve(it, "review")
-    await _prepared(it)
-    sha = await _upstream_moves(it)
-
-    async def rebase(_row):
-        git(it.worktree, "rebase", sha)
-
-    script.effects = {"resolve": rebase}
-
-    assert await _enter_with_conflict(it, door, resolver=_RESOLVER) == ends
-    assert script.calls[: len(calls)] == calls
-    [recovery] = it.events("node_recovery_started")
-    assert recovery["payload"]["tasks"] == ["rebase.on_base_changed.on_conflict.main.resolve"]
-    assert it.row()["base_ref"] == sha
-    assert [e["payload"]["gate"] for e in it.events("gate_reopened")] == reopened
-
-
-@pytest.mark.parametrize(
-    ("door", "resolver", "final"),
-    [("resume", _RESOLVER, False), ("retry", None, False), ("retry", _RESOLVER, True)],
-    ids=["a-resume", "a-retry-with-no-resolver", "a-retry-past-the-final-gate"],
-)
-async def test_a_conflict_at_the_door_with_no_handler_stops_for_a_human(
-    item_on, script, door, resolver, final
-):
-    """`rebase-conflict-requires-explicit-handler`, at the door: nothing runs,
-    the stop names the conflict, and the steer the door carried waits on the
-    row for the next attempt. Only a retry takes the library's resolver, and
-    not with none to take, nor past a `chain_finalized` gate, whose approval
-    would let what the resolver wrote reach the merge unseen.
-
-    B7: no handler clears anything, so a real two-file conflict names both
-    files `unresolved` and none `resolved`."""
-    verify, review, rebase, publish = _gated()
-    it = await item_on([verify, {**review, "chain_finalized": final}, rebase, publish], "rebase")
-    await _prepared(it)
-    _unmerge(it.worktree, "file_a.txt", "ours a", "theirs a")
-    _unmerge(it.worktree, "file_b.txt", "ours b", "theirs b")
-    # An ordinary, unstaged edit alongside the conflict: `--diff-filter=U` is
-    # what keeps it out of `facts` (plain `git diff` would list it too).
-    (it.worktree / "calc.py").write_text("# an unrelated unstaged edit\n")
-
-    stopped = await _enter_with_conflict(it, door, steer="mind the auth", resolver=resolver)
-
-    assert stopped == "needs_human"
-    assert script.calls == []
-    payload = it.events("work_item_needs_human")[-1]["payload"]
-    assert payload["reason"] == "rebase failed for x"
-    assert it.row()["pending_steer_context"] == "mind the auth"
-    assert it.row()["stop_kind"] == "conflict"
-    assert payload["facts"] == {"resolved": [], "unresolved": ["file_a.txt", "file_b.txt"]}
-
-
-async def _prepared(it):
-    """The worktree cut and its base recorded, as the walk that stopped at the
-    door left them."""
-    from kraft import builtins
-
-    await builtins.ensure_worktree(
-        it.database, it.run_dirs, repo=str(it.repo), work_item_id=it.id, repo_entry=None
-    )
-
-
 def _walk_from(it, node):
     return executor.run_once(
         it.database,
@@ -776,35 +633,6 @@ def _walk_from(it, node):
         start_index=[n.id for n in it.chain.chain.nodes].index(node),
         policy=_policy.Policy(loops={}, default=_policy.Cap(3, 3600)),
         launch=executor.LaunchContext(repo_entry=NO_SETUP),
-    )
-
-
-async def _enter_with_conflict(it, door, steer=None, resolver=None):
-    """What `/retry` and `/resume` hand the walk once their refresh conflicted,
-    with `resolver` as the library's rebase-conflict resolver."""
-    launch = executor.LaunchContext(
-        repo_entry=NO_SETUP, rebase_conflict_handler=lambda _chain, _repo: resolver
-    )
-    kwargs = dict(
-        policy=_policy.Policy(loops={}, default=_policy.Cap(3, 3600)),
-        launch=launch,
-        conflict="rebase failed for x",
-    )
-    if door == "retry":
-        from kraft.templates.forks import ChainPath
-
-        target = ChainPath.parse(store.materialized_chain_of(it.row()), "rebase")
-        return await executor.retry(
-            it.database,
-            it.run_dirs,
-            work_item_id=it.id,
-            target=target,
-            by_person=True,
-            steer=steer,
-            **kwargs,
-        )
-    return await executor.run_once(
-        it.database, it.run_dirs, work_item_id=it.id, steer=steer, **kwargs
     )
 
 
