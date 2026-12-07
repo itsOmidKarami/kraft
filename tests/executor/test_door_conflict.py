@@ -61,7 +61,7 @@ _ITSELF = ["resolve", "sync", "open", "publish"]
         # Kraft-np3sh: a gate has no `on_conflict`, so the node before it takes
         # the library's, reruns, and the retried gate asks again; an approved
         # gate between them saw the code the resolver changed.
-        ("retry:after", {}, _RESOLVER, _ITSELF[:3], "awaiting_gate", ["mid"]),
+        ("retry:after", {}, _RESOLVER, _ITSELF[:3], "awaiting_gate", ["after", "mid"]),
     ],
     ids=[
         "retry",
@@ -88,6 +88,7 @@ async def test_a_conflict_at_the_door_goes_to_the_nodes_handler(
     await approve(it, "review")
     if gated:
         await approve(it, "mid")
+        await approve(it, "after")
     await _prepared(it)
     sha = await _upstream_moves(it)
 
@@ -289,36 +290,43 @@ async def test_a_resolved_conflict_past_its_restart_cap_keeps_the_steer(
 
 
 @pytest.mark.parametrize(
-    ("rejected", "door", "declared"),
+    ("rejected", "door", "extra"),
     [
-        (False, "retry", False),
-        (True, "retry", False),
-        (False, "retry:after", False),
-        (False, "retry:after", True),
+        (False, "retry", None),
+        (True, "retry", None),
+        (False, "retry:after", None),
+        (False, "retry:after", "declared"),
+        (False, "retry:after", "on-failure"),
     ],
     ids=[
         "a-retrys-steer",
         "after-a-rejection",
         "a-retry-at-a-gate",
         "a-retry-at-a-gate-past-a-declared-handler",
+        "a-retry-at-a-gate-past-a-recovery-handler",
     ],
 )
 async def test_a_retrys_steer_reaches_the_node_its_resolved_conflict_reruns(
-    item_on, script, rejected, door, declared
+    item_on, script, rejected, door, extra
 ):
     """The library's resolver is handed no steer: the retry's reaches the
     retried node's own agent once the conflict is resolved, and is never
     reported undelivered on the way. A rejection the item sat on is spent by
     the retry itself (`work_item_retried`), so its scoped note (Kraft-aio76)
-    never meets the resolver: the retry's steer is the one that runs. A gate
-    runs no agent: a retry at one steers the rerun of the node before it,
-    never the handler it declares, which the person did not retry."""
+    never meets the resolver: the retry's steer is the one that runs. A retry
+    at a gate keeps it for the gate and the work after it, where the route
+    checked it could land: neither the rerun of the node before the gate nor
+    a conflict or recovery handler it declares takes it, and the gate asking again reports it
+    undelivered, as a retry at a gate with no conflict does."""
     verify, review, rebase, publish = _gated()
     agent = {"id": "open", "kind": "agent", "harness": "fake", "prompt": "Open it."}
     rebase = {**rebase, "steps": [rebase["steps"][0], {"id": "open", "tasks": [agent]}]}
-    if declared:
+    if extra == "declared":
         handler = {"tasks": [{**agent, "id": "resolve"}]}
         rebase["on_base_changed"] = {"restart_from": "rebase", "on_conflict": handler}
+    elif extra == "on-failure":
+        rebase["on_failure"] = {"tasks": [{**agent, "id": "heal"}]}
+        script.plan = {"open": ["failed", "done"]}
     gates = ("after",) if door == "retry:after" else ()
     nodes = _after_rebase([verify, review, rebase, publish, _FINAL], *gates)
     it = await item_on(nodes, "rebase")
@@ -335,8 +343,11 @@ async def test_a_retrys_steer_reaches_the_node_its_resolved_conflict_reruns(
 
     [told] = script.taken["resolve"]
     assert told.startswith("A rebase conflict stopped") and "mind the auth" not in told
-    assert script.taken["open"] == ["mind the auth"]
-    assert not it.events("steer_undelivered")
+    at_gate = door == "retry:after"
+    assert script.taken["open"][0] == (None if at_gate else "mind the auth")
+    assert all("mind the auth" not in note for note in script.taken.get("heal", []))
+    undelivered = [e["payload"]["steer"] for e in it.events("steer_undelivered")]
+    assert undelivered == (["mind the auth"] if at_gate else [])
 
 
 _SELF = ["sync", "resolve", "sync", "open", "publish"]

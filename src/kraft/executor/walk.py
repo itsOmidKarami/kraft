@@ -124,6 +124,18 @@ def rebases_itself(row, node_id: str | None) -> bool:
     )
 
 
+def restarts_on_base_change(row, node_id: str) -> bool:
+    """Whether node `node_id` of `row`'s chain is an execution node that
+    declares `on_base_changed`: the only kind a held base move restarts
+    (`store.held_base_move`)."""
+    node = next((n for n in chain_of(row).chain.nodes if n.id == node_id), None)
+    return (
+        node is not None
+        and isinstance(node.node, ExecNode)
+        and node.node.on_base_changed is not None
+    )
+
+
 #: Task kinds whose work runs inside the orchestrator process, so no commit a
 #: fix agent makes in its worktree can change what executes (Kraft-s7c04.24).
 #: A subprocess task is deliberately absent: it runs the worktree's own
@@ -3306,14 +3318,16 @@ async def _restart_span(
     that transaction first, can refuse it: False, and nothing written.
     `clear_counters` False keeps the span's counters: a door no person asked
     for (`only-a-person-resets-a-cap-counter`). `reopen_through` reopens the
-    approved gates past `index` up to it as well: a door conflict a retry at a
-    gate handed to the node before it (`_door_node`).
+    approved gates past `index` up to and including it as well: the gate a
+    retry was at, which handed its door conflict to the node before it
+    (`_door_node`).
     """
     node = nodes[index]
     target = next(j for j, n in enumerate(nodes) if n.id == restart_from)
     span = [n for n in nodes[target : index + 1] if isinstance(n.node, ExecNode)]
     if reopen_gates:
-        reopen, reason = range(target, max(index, reopen_through or index)), reopen_reason
+        last = index if reopen_through is None else reopen_through + 1
+        reopen, reason = range(target, last), reopen_reason
     else:
         # A clean rebase changed nothing a gate saw, but the span's own fix
         # loops can commit before the walk comes back past the final gate:
@@ -3482,6 +3496,11 @@ async def _door_conflict(
         # the handler changed too.
         reopen_through=index,
     )
+    if target is not None and borrowed:
+        # The retry's steer is for the gate and the work after it, where the
+        # route checked it could land (`steer_reachable`): never the rerun of
+        # the node the gate borrowed, nor anything else ahead of the gate.
+        carried.withheld = frozenset(n.id for n in nodes[:index])
     if target is None and withheld and carried:
         # The restart cap is spent: the steer waits for the next attempt.
         text = carried.take()

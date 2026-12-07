@@ -2323,10 +2323,11 @@ async def _retry(wid: str, body: Retry, request: Request):
 
             def moved(c) -> None:
                 store.set_base_ref(c, wid, new_base)
-                if force:
+                if force and walk.restarts_on_base_change(row, node_id):
                     # The move the node's own forced rebase would have made:
                     # held for it, so its walk still restarts the span its
-                    # `on_base_changed` names, as it would have (R11E-06).
+                    # `on_base_changed` names, as it would have (R11E-06). A
+                    # gate has none: it asks again, on the moved branch.
                     before = {"node_id": node_id, "before": row["base_ref"] or ""}
                     events.append(c, wid, ChainEvent.BASE_MOVE_HELD, before, node_id=node_id)
 

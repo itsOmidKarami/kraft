@@ -1564,14 +1564,15 @@ no person may be behind. WHEN the retry is at a gate, the system SHALL hand
 the conflict to the execution node before that gate under the same rules,
 rerun that node, reopen any approved gate between the two, and ask the
 retried gate again (Kraft-np3sh), but SHALL NOT when a slice group comes
-before the gate or a `chain_finalized` gate lies between them. WHEN the item
+before the gate or a `chain_finalized` gate lies between them; no task of a
+node before the gate SHALL take the retry's steer. WHEN the item
 stopped on a rebase conflict and the retry would lend the resolver, its
 refresh SHALL rebase the branch even once it is pushed (Kraft-fa14l), so a
 conflict the CI wait reported reaches the resolver; it SHALL NOT force that
 rebase for any other stop, nor where the resolver would not be lent. A forced
 rebase that moves the base cleanly SHALL be held for the retried node, whose
-walk then restarts its `on_base_changed` span as its own rebase would. Readers of a session's
-task path (the permission gate, an adopted session's caps, the straggler sweep
+walk then restarts its `on_base_changed` span as its own rebase would.
+Readers of a session's task path (the permission gate, an adopted session's caps, the straggler sweep
 after a re-adoption) SHALL find the resolver's tasks under the node's and the
 item's policy, and no other path the snapshot does not hold SHALL be taken for
 the resolver's. The retry's steer SHALL go to the retried node, not to the
