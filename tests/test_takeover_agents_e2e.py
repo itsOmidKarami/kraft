@@ -97,6 +97,13 @@ def test_opencode_continues_the_workers_session_in_place(tmp_path, monkeypatch):
     _continues_in_place("opencode", "opencode-json", tmp_path, monkeypatch, extra=("--standalone",))
 
 
+@pytest.mark.e2e("amp")
+def test_amp_continues_the_workers_session_in_place(tmp_path, monkeypatch):
+    """Amp's sign-in is under the real HOME (~/.local/share/amp), which
+    `_continues_in_place` sets; the thread itself lives on Amp's server."""
+    _continues_in_place("amp", "amp-stream-json", tmp_path, monkeypatch)
+
+
 @pytest.fixture
 def agy_trust_restored():
     """Leave agy's folder-trust list as the test found it. Answering agy's trust
