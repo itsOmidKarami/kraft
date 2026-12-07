@@ -365,8 +365,12 @@ async def _rebase_onto(it, sha):
 
 @pytest.mark.parametrize(
     ("door", "fields"),
-    [("retry", {}), ("resume", _with_handler())],
-    ids=["the-lent-resolver", "a-declared-handler"],
+    [
+        ("retry", {}),
+        ("resume", _with_handler()),
+        ("resume", {**_with_handler(), "fix_loop": {"tasks": [_sub("fix")]}}),
+    ],
+    ids=["the-lent-resolver", "a-declared-handler", "a-node-with-a-fix-loop"],
 )
 async def test_a_workspace_members_conflict_stops_for_a_person(item_on, script, door, fields):
     """Kraft-4s56z: a conflict handler is briefed on, and checked in, the

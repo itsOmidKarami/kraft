@@ -3462,6 +3462,8 @@ def _with_fallback_handler(nodes, index: int, row, launch: LaunchContext | None)
         return None
     if any(isinstance(n.node, GateNode) and n.node.chain_finalized for n in nodes[:index]):
         return None
+    # A gate that is not `chain_finalized`, last in the chain included, shows
+    # a person nothing of what the resolver writes after it.
     if any(isinstance(n.node, GateNode) for n in nodes[:index]) and not any(
         isinstance(n.node, GateNode) and n.node.chain_finalized for n in nodes[index + 1 :]
     ):

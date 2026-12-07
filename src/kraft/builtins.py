@@ -2036,7 +2036,7 @@ def _remove_rebase_leftovers(worktree: Path, before: set[str], onto: str) -> lis
 def _with_note(error: RebaseConflict | RebaseTimedOut, note: str) -> RuntimeError:
     """`error`'s own class, with `note` after its message (and its paths)."""
     if isinstance(error, RebaseConflict):
-        return RebaseConflict(f"{error}\n{note}", error.paths, member=error.member)
+        return RebaseConflict(f"{error}\n{note}", error.paths)
     return type(error)(f"{error}\n{note}")
 
 
