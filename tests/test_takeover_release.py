@@ -13,6 +13,7 @@ from support.takeover import (
     HARNESSES,
     ME,
     TASK,
+    _cursor_harnesses,
     _in_place_harnesses,
     _item,
     _lock,
@@ -490,12 +491,12 @@ async def test_release_removes_the_private_config_and_never_follows_its_link(ite
     it = await _item(item_on)
     await _on_harness(it, "cursor")
     _log_init(it, "s0", "X")
-    prepared = await _prepare(it)
+    prepared = await _prepare(it, harnesses=_cursor_harnesses())
     shared_chat = it.run_dirs.base / "harness-config" / "cursor" / "chats" / "keep.txt"
     shared_chat.write_text("a worker's chat")
     await _agent(it, pid_of=dead_pid())
 
-    await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
+    await takeover.release(it.database, it.run_dirs, it.id, _cursor_harnesses())
 
     assert not (
         it.run_dirs.base / "items" / it.id / "takeover-config" / prepared.session_id
@@ -509,7 +510,7 @@ async def test_a_stale_release_removes_its_own_private_config_and_leaves_a_newer
     it = await _item(item_on)
     await _on_harness(it, "cursor")
     _log_init(it, "s0", "X")
-    a = await _prepare(it)
+    a = await _prepare(it, harnesses=_cursor_harnesses())
     root = it.run_dirs.base / "items" / it.id / "takeover-config"
     await _agent(it, pid_of=dead_pid())
 
@@ -530,11 +531,15 @@ async def test_a_stale_release_removes_its_own_private_config_and_leaves_a_newer
                 await self.db.write(
                     lambda c: store.clear_takeover_lock(c, it.id)
                 )  # A force-cleared
-                self.b = await _prepare(it)  # B takes the lock and makes its own folder
+                self.b = await _prepare(
+                    it, harnesses=_cursor_harnesses()
+                )  # B takes the lock and makes its own folder
             return await self.db.write(fn)
 
     racing = RaceBeforeEnd(it.database)
-    await takeover.release(racing, it.run_dirs, it.id, HARNESSES)  # A's release, A's stale token
+    await takeover.release(
+        racing, it.run_dirs, it.id, _cursor_harnesses()
+    )  # A's release, A's stale token
 
     assert racing.b.session_id != a.session_id
     assert [p.name for p in root.iterdir()] == [racing.b.session_id]  # B's survives, A's is gone
