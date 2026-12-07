@@ -27,6 +27,10 @@ _FIRST_RUN = re.compile(
 )
 
 
+#: A folder-trust question, which a person can answer yes to; a sign-in cannot be.
+_TRUST = re.compile(r"do you trust|trust (?:this|the|these)", re.IGNORECASE)
+
+
 class NeedsSetup(RuntimeError):
     """The CLI stopped at a first-run prompt a person has to answer. The message
     is what the terminal showed, so whoever files the bead can quote it."""
@@ -43,6 +47,7 @@ def drive(
     env: dict[str, str],
     turns: list[str],
     quit_keys: str = "\x03\x03",
+    trust_keys: str = "",
     settle_s: float = 3.0,
     turn_cap_s: float = 90.0,
     timeout_s: float = 240.0,
@@ -50,7 +55,9 @@ def drive(
     """Run `argv` on a pty, type each of `turns` (Enter-terminated) once the
     output has been quiet for `settle_s` seconds, then send `quit_keys` and wait
     for the process to exit (killing it past `timeout_s`). Returns everything
-    the terminal printed.
+    the terminal printed. If the first screen asks to trust the folder and
+    `trust_keys` is given, they answer it (the keys a person would press) before
+    the turns; the folder is a throwaway the caller made.
 
     Each wait ends at the first of: `settle_s` (`settle_s * 3` after a turn) of
     silence, `turn_cap_s` since it began, `timeout_s` overall. The cap is what
@@ -96,7 +103,12 @@ def drive(
 
     try:
         pump(settle_s)  # the TUI's first screen
-        screen = _plain(bytes(out))
+        seen = 0  # the part of the output the first-run check reads
+        if trust_keys and _TRUST.search(_plain(bytes(out))):
+            os.write(master, trust_keys.encode())
+            seen = len(out)
+            pump(settle_s)
+        screen = _plain(bytes(out[seen:]))
         if _FIRST_RUN.search(screen):
             raise NeedsSetup(f"{argv[0]} stopped at a first-run prompt:\n{screen.strip()[-1500:]}")
         for turn in turns:

@@ -69,6 +69,7 @@ def _continues_in_place(
             env={**os.environ, "HOME": home},
             turns=turns or [f"Remember the codeword {codeword}. Reply OK. Use no tools."],
             quit_keys=quit_keys,
+            trust_keys="\r",  # a folder-trust question: the tmp_path is ours
         )
     except NeedsSetup as stop:
         # Fail, never skip: a skipped e2e would let the block ship unproved. The
@@ -93,3 +94,10 @@ def _continues_in_place(
 def test_opencode_continues_the_workers_session_in_place(tmp_path, monkeypatch):
     # `--standalone`: how a worker under a tool policy runs (permission_rules.py).
     _continues_in_place("opencode", "opencode-json", tmp_path, monkeypatch, extra=("--standalone",))
+
+
+@pytest.mark.e2e("agy")
+def test_agy_continues_the_workers_session_in_place(tmp_path, monkeypatch):
+    """agy's sign-in is in the OS keychain and ~/.gemini: the real HOME, which
+    `_continues_in_place` sets."""
+    _continues_in_place("antigravity", "antigravity-stream-json", tmp_path, monkeypatch)

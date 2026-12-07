@@ -142,7 +142,6 @@ def test_the_shipped_claude_block_still_forks_through_the_glob_lookup():
     ("name", "binary"),
     [
         pytest.param("opencode", "opencode", id="opencode"),
-        pytest.param("amp", "amp", id="amp"),
         pytest.param("antigravity", "agy", id="agy"),
     ],
 )

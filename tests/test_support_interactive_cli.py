@@ -69,3 +69,25 @@ def test_drive_fails_with_the_first_run_prompt_the_cli_showed(tmp_path, screen):
             timeout_s=30,
         )
     assert screen in str(err.value)
+
+
+def test_drive_answers_a_trust_question_with_the_given_keys(tmp_path):
+    child = (
+        "import sys\n"
+        "print('Do you trust the contents of this project?', flush=True)\n"
+        "sys.stdin.readline()\n"
+        "print('READY', flush=True)\n"
+        "for line in sys.stdin:\n"
+        "    print('got ' + line.strip(), flush=True)\n"
+    )
+    out = drive(
+        [sys.executable, "-c", child],
+        cwd=tmp_path,
+        env={"PATH": ""},
+        turns=["hi"],
+        quit_keys="\x04",
+        trust_keys="\r",
+        settle_s=0.4,
+        timeout_s=30,
+    )
+    assert "READY" in out and "got hi" in out

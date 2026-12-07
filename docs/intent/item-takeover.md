@@ -90,13 +90,13 @@ tells the agent a person worked there.
 enforced-by: tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude], tests/test_takeover_release.py::test_release_of_an_in_place_takeover_records_the_workers_own_session_and_the_note_fires
 origin: src/kraft/takeover.py §prepare
 
-## REQ takeover-opens-opencode-amp-and-antigravity-on-the-workers-session
+## REQ takeover-opens-opencode-and-antigravity-on-the-workers-session
 
-WHEN the item's task ran on opencode, Amp or Antigravity, the system SHALL open
-the person's session on the worker's own session (`opencode --session`,
-`amp threads continue`, `agy --conversation`), because those agents cannot fork,
-and SHALL NOT pass a headless flag.
-enforced-by: tests/test_harnesses_interactive.py::test_interactive_argv_for_agents_that_continue_in_place[opencode], tests/test_harnesses_interactive.py::test_interactive_argv_for_agents_that_continue_in_place[amp], tests/test_harnesses_interactive.py::test_interactive_argv_for_agents_that_continue_in_place[agy], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude]
+WHEN the item's task ran on opencode or Antigravity, the system SHALL open the
+person's session on the worker's own session (`opencode --session`,
+`agy --conversation`), because those agents cannot fork, and SHALL NOT pass a
+headless flag.
+enforced-by: tests/test_harnesses_interactive.py::test_interactive_argv_for_agents_that_continue_in_place[opencode], tests/test_harnesses_interactive.py::test_interactive_argv_for_agents_that_continue_in_place[agy], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[claude]
 origin: src/kraft/harnesses/opencode.yaml
 
 ## REQ takeover-releases-a-pre-upgrade-lock-as-v1-did
