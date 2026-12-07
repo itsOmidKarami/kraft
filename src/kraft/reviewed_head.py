@@ -108,6 +108,39 @@ def review_head(db, row, gate: str | None, worktree) -> str | None:
     return token(pin) if pin is not None else None
 
 
+def unpushed(tips: Mapping[str, str | None], branch: str) -> dict | None:
+    """The first checkout in `tips` whose branch tip is not the head Kraft last
+    pushed from it (`refs/kraft/pushed/<branch>`, written by the forge's push):
+    `{repo, pushed, current}`. A head the merge request and its CI never saw,
+    such as a commit left on the branch after the last push. None when every
+    tip is the pushed one, or Kraft never pushed that checkout's branch."""
+    from kraft.adapters.forge.git import PUSHED_REFS  # the forge adapter imports this module
+
+    for checkout, tip in tips.items():
+        pushed = _config.git_read(
+            Path(checkout),
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            f"{PUSHED_REFS}/{branch}",
+            expected_failure=True,
+        )
+        if pushed and pushed != tip:
+            return {"repo": checkout, "pushed": pushed, "current": tip}
+    return None
+
+
+def last_push_node(c, work_item_id: str) -> str | None:
+    """The node of Kraft's newest push of the item's branch (`branch_pushed`),
+    or None when it recorded none."""
+    row = c.execute(
+        "SELECT json_extract(payload, '$.node_id') AS node_id FROM events "
+        "WHERE work_item_id = ? AND type = ? ORDER BY seq DESC LIMIT 1",
+        (work_item_id, ForgeEvent.BRANCH_PUSHED),
+    ).fetchone()
+    return row["node_id"] if row is not None else None
+
+
 def started_over(c, work_item_id: str, session_id: str) -> Tips | None:
     """The tips an agent at the final gate recorded as it started (a reviewer,
     a reply, an escalation turn: `store.create_session(tips=...)`, on its
