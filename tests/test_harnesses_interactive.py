@@ -103,6 +103,16 @@ _MINI = {
             "lookup 'glob' needs 'session_file'",
             id="glob-needs-its-pattern",
         ),
+        pytest.param(
+            {"command": ["x"], "fork": False, "config_dir": "private"},
+            "interactive 'config_dir: private' needs the file's own 'config_dir'",
+            id="private-config-needs-a-config-dir",
+        ),
+        pytest.param(
+            {"command": ["x"], "fork": False, "config_dir": "shared"},
+            "interactive 'config_dir' must be 'private'",
+            id="config-dir-only-takes-private",
+        ),
     ],
 )
 def test_a_malformed_interactive_block_is_refused(interactive, expect):
@@ -145,6 +155,24 @@ def test_interactive_resume_via_command_resume_replaces_the_prefix():
 def test_interactive_fork_and_lookup_resolve(interactive, fork, lookup):
     h = harness.Harness.from_mapping({**_MINI, "interactive": interactive}, where="t")
     assert (h.interactive.fork, h.interactive.lookup) == (fork, lookup)
+
+
+def test_a_private_config_dir_resolves_when_the_file_has_one():
+    h = harness.Harness.from_mapping(
+        {
+            **_MINI,
+            "config_dir": {"env": "X_CONFIG_DIR", "files": {}},
+            "interactive": {"command": ["x"], "fork": False, "config_dir": "private"},
+        },
+        where="t",
+    )
+    assert h.interactive.private_config is True
+    assert (
+        harness.Harness.from_mapping(
+            {**_MINI, "interactive": {"command": ["x"], "fork": False}}, where="t"
+        ).interactive.private_config
+        is False
+    )
 
 
 def test_the_shipped_claude_block_still_forks_through_the_glob_lookup():

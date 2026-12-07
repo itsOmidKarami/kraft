@@ -127,9 +127,10 @@ origin: src/kraft/cli/item.py §_cmd_takeover
 ## REQ takeover-schema-refuses-an-interactive-block-it-cannot-run
 
 IF an interactive block sets fork to false together with lookup or session_file,
-or leaves fork true with neither, or names a lookup that does not exist, THEN the
-system SHALL refuse the harness file.
-enforced-by: tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[no-fork-takes-no-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[no-fork-takes-no-session-file], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[a-fork-needs-a-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[unknown-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[glob-needs-its-pattern]
+or leaves fork true with neither, or names a lookup that does not exist, or sets
+config_dir to anything but private, or to private in a file with no config_dir of
+its own, THEN the system SHALL refuse the harness file.
+enforced-by: tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[no-fork-takes-no-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[no-fork-takes-no-session-file], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[a-fork-needs-a-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[unknown-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[glob-needs-its-pattern], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[private-config-needs-a-config-dir], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[config-dir-only-takes-private], tests/test_harnesses_interactive.py::test_a_private_config_dir_resolves_when_the_file_has_one
 origin: src/kraft/harness.py §_interactive
 
 ## REQ takeover-warns-of-what-the-next-run-would-trip-over
