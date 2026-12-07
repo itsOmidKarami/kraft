@@ -572,3 +572,100 @@ def test_a_skip_whose_claim_landed_unanswered_still_stops_the_item(client, repo,
         client.post(f"/api/work-items/{wid}/skip", json={"path": path} if path else {})
 
     assert client.get(f"/api/work-items/{wid}").json()["status"] == "needs_human"
+
+
+@pytest.mark.parametrize("path", [None, "verification.review.code_review"], ids=["node", "task"])
+def test_a_skip_cancelled_as_a_retry_takes_the_item_leaves_it_the_retrys(
+    client, repo, monkeypatch, path
+):
+    """A skip request cancelled while its claim is in flight still learns
+    that claim's answer before the cancel goes on: a retry that claimed
+    first, its walk not yet spawned, keeps the item, and the skip stops
+    nothing it does not own."""
+    from kraft import store
+    from kraft.api import deps
+
+    wid = _stopped_in_verification(client, repo)
+    stops_before = _types(client, wid).count("work_item_needs_human")
+    db, real_write = client.app.state.db, client.app.state.db.write
+    request, real_guard = [], deps.refuse_while_a_stopped_session_exits
+
+    async def note_the_request(st, w):  # the skip's first await, in its own task
+        request.append(asyncio.current_task())
+        return await real_guard(st, w)
+
+    async def retry_claims_first(fn):  # the skip's claim
+        monkeypatch.setattr(db, "write", real_write)
+        assert await real_write(
+            lambda c: store.claim_for_run(c, wid, from_statuses=["needs_human"])
+        )
+        claimed = await real_write(fn)
+        request[0].cancel()  # the request goes away with its claim already answered
+        await asyncio.sleep(0)
+        return claimed
+
+    monkeypatch.setattr(deps, "refuse_while_a_stopped_session_exits", note_the_request)
+    monkeypatch.setattr(db, "write", retry_claims_first)
+
+    with pytest.raises(BaseException):  # noqa: B017 -- however the client reports a cancel
+        client.post(f"/api/work-items/{wid}/skip", json={"path": path} if path else {})
+
+    assert client.get(f"/api/work-items/{wid}").json()["status"] == "active"
+    assert _types(client, wid).count("work_item_needs_human") == stops_before
+    assert not {"node_skipped", "scope_skipped"} & set(_types(client, wid))
+
+
+def test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left(
+    client, repo, monkeypatch
+):
+    """An item a restart left `active` has its running sessions adopted, each
+    under its own task, which goes on closing its sandbox, syncing refs and
+    sweeping the worktree once its process ends. The skip stops them and
+    holds the item's slot at once, but its walk past the node starts only once
+    they have finished, as a resumed walk waits for them."""
+    from support.sessions import _adopted
+
+    from kraft import executor
+    from kraft.api import deps
+
+    wid = _stopped_in_verification(client, repo)
+    db = client.app.state.db
+    client.portal.call(
+        lambda: db.write(
+            lambda c: c.execute("UPDATE work_items SET status = 'active' WHERE id = ?", (wid,))
+        )
+    )
+    left = client.portal.call(asyncio.Event)
+    adopted = client.portal.call(
+        lambda: _adopted(
+            client.app,
+            wid,
+            status="running",
+            hook_point="verification.review.code_review",
+            node_id="verification",
+            exit_path=left.wait(),
+        )
+    )
+    started_once_left = []
+
+    async def walk(*_a, **_k):
+        started_once_left.append(adopted.done())
+
+    monkeypatch.setattr(executor, "run", walk)
+    monkeypatch.setattr("kraft.api.routes.lifecycle._terminate", lambda pid, **_: None)
+    try:
+        r = client.post(f"/api/work-items/{wid}/skip", json={})
+        assert r.status_code == 200, r.text
+        client.portal.call(asyncio.sleep, 0.2)
+        assert started_once_left == [] and deps.task_is_live(client.app, wid)
+        client.portal.call(left.set)
+        deadline = time.monotonic() + 5
+        while not started_once_left and time.monotonic() < deadline:
+            time.sleep(0.02)
+    finally:
+        client.portal.call(left.set)
+    assert started_once_left == [True]
+
+
+def _types(client, wid):
+    return [e["type"] for e in client.get(f"/api/work-items/{wid}/events").json()]

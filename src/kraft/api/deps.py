@@ -143,8 +143,21 @@ def discard(coro) -> None:
     it wraps, so that one is closed too."""
     for arg in coro.cr_frame.f_locals.values() if coro.cr_frame else ():
         if asyncio.iscoroutine(arg):
-            arg.close()
+            discard(arg)
     coro.close()
+
+
+async def after(tasks: list[asyncio.Task], coro):
+    """`coro` once `tasks` have finished, however they end: a walk held, in the
+    item's slot, until the sessions a restart adopted and a door stopped
+    (`adopted_tasks`) have left the worktree. A cancel while it waits closes
+    `coro` unrun."""
+    try:
+        await asyncio.wait(tasks)
+    except BaseException:
+        coro.close()
+        raise
+    return await coro
 
 
 def _start(app: FastAPI, wid: str, coro) -> asyncio.Task:
