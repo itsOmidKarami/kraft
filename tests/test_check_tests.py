@@ -539,6 +539,7 @@ class TestDuplicateHelpers:
         files |= {p: self._PUBLIC if "/support/" in p else self._PRIVATE for p in extra}
         (line,) = _group_lines(ct, _parsed(files))
         assert line.endswith(fix)
+        assert all(line.count(f"{p}:") == 1 for p in files)  # listed, or named as the original
 
     def test_a_genuinely_different_helper_with_the_same_name_is_not_flagged(self, ct):
         other = _GIT.replace("check=True", "check=False")
