@@ -4,6 +4,10 @@ part 2). `test_gates.py` is over its line budget, so this is its own file."""
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 from support.harness import write
 
@@ -43,42 +47,73 @@ async def test_the_gate_names_the_document_where_it_is(item_on, run_dirs, writte
 
 
 _RESOLVED = {"node_id": "draft_merge_request", "files": ["calc.py"], "lent": True}
+_DECLARED = {"node_id": "draft_merge_request", "files": ["calc.py"], "lent": False}
+
+
+def _approved(gate, by):
+    return ("gate_approved", {"gate": gate, "by": by})
+
+
+def _final(chain_finalized=True):
+    return SimpleNamespace(
+        id="final_review", node=SimpleNamespace(chain_finalized=chain_finalized, artifact="spec")
+    )
 
 
 @pytest.mark.parametrize(
-    ("history", "flagged"),
+    ("history", "gate", "flagged"),
     [
-        ([("gate_approved", {"gate": "spec_approval", "by": "human"}), _RESOLVED], True),
-        ([_RESOLVED, ("gate_approved", {"gate": "spec_approval", "by": "human"})], False),
-        ([_RESOLVED, ("gate_approved", {"gate": "spec_approval", "by": "agent"})], True),
-        ([], False),
+        ([_approved("spec_approval", "human"), _RESOLVED], _final(), True),
+        ([_RESOLVED, _approved("final_review", "human")], _final(), False),
+        ([_RESOLVED, _approved("spec_approval", "human")], _final(), True),
+        ([_RESOLVED, _approved("final_review", "assistant")], _final(), True),
+        ([_RESOLVED, _approved("final_review", "agent")], _final(), True),
+        ([_DECLARED], _final(), True),
+        ([], _final(), False),
+        ([_RESOLVED], _final(chain_finalized=False), None),
+        ("planted", _final(), True),
     ],
     ids=[
-        "resolved-since-a-persons-approval",
-        "a-person-approved-since",
-        "only-an-agent-approved-since",
+        "resolved-since-a-person-approved-an-earlier-gate",
+        "a-person-approved-the-final-review-since",
+        "a-person-approved-another-gate-since",
+        "only-an-assistant-approved-the-final-review-since",
+        "only-an-agent-approved-the-final-review-since",
+        "resolved-by-the-nodes-own-handler",
         "nothing-resolved",
+        "a-gate-that-is-not-the-final-review",
+        "a-worker-planted-the-temp-name-it-could-guess",
     ],
 )
 async def test_the_final_review_names_a_conflict_no_approval_covers(
-    item_on, run_dirs, history, flagged
+    item_on, run_dirs, history, gate, flagged
 ):
-    """Kraft-1l7se: a resolved rebase conflict since a person last approved a
-    gate is named at the top of the final review's document, replacing the
-    section an earlier request wrote; with none, an old one is removed."""
+    """Kraft-1l7se: a resolved rebase conflict since a person last approved
+    the final review is named at the top of its document, replacing the
+    section an earlier request wrote; with none, an old one is removed. Any
+    other gate's document is left as it is (flagged None)."""
     it = await item_on(_CHAIN, "spec_approval")
     name = item_paths.document_name(it.id, "spec")
     stale = f"{gates._RESOLVED_OPEN}\n> old\n{gates._RESOLVED_CLOSE}\n\n"
-    write(*item_paths.locate(run_dirs, it.id, name), stale + "# brief\n")
+    root, rel = item_paths.locate(run_dirs, it.id, name)
+    write(root, rel, stale + "# brief\n")
+    if history == "planted":
+        write(root, str(Path(rel).with_name(f".{Path(rel).name}.kraft-{os.getpid()}")), "")
+        history = [_RESOLVED]
     for each in history:
         kind, payload = each if isinstance(each, tuple) else ("rebase_conflict_resolved", each)
         await it.database.write(lambda c, k=kind, p=payload: events.append(c, it.id, k, p))
 
-    gates.flag_resolved_conflicts(it.database, run_dirs, it.id, "spec")
+    gates.flag_resolved_conflicts(it.database, run_dirs, it.id, gate)
 
     text = item_paths.read_document(run_dirs, it.id, name)
+    if flagged is None:
+        assert text == stale + "# brief\n"
+        return
     assert text.endswith("# brief\n") and "> old" not in text
     assert text.startswith(gates._RESOLVED_OPEN) == flagged
     if flagged:
-        assert "node `draft_merge_request`, by the library's resolver" in text
+        lent = _DECLARED not in history
+        by = "the library's resolver" if lent else "its `on_conflict`"
+        assert f"node `draft_merge_request`, by {by}" in text
         assert "`calc.py`" in text

@@ -52,6 +52,7 @@ import errno
 import logging
 import os
 import re
+import secrets
 import stat
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -258,13 +259,15 @@ def replace_document(run_dirs, wid: str, name: str, text: str) -> bool:
     one in a worktree is a worker's. The new text goes to a fresh file made
     with `O_CREAT | O_EXCL | O_NOFOLLOW` in its folder, opened without
     following a link, and is renamed over the name, which replaces a link a
-    worker planted there rather than writing through it."""
+    worker planted there rather than writing through it. The fresh file's
+    name is random: a worker who could guess it could plant it first and
+    keep the document from being written."""
     root, rel = locate(run_dirs, wid, name)
     if root != item_dir(run_dirs, wid):
         return False
     parts = PurePosixPath(rel).parts
     leaf = _component(parts[-1], "file name")
-    tmp = f".{leaf}.kraft-{os.getpid()}"
+    tmp = f".{leaf}.kraft-{secrets.token_hex(8)}"
     try:
         dir_fd = open_dir_no_symlinks(root, parts[:-1])
     except OSError:

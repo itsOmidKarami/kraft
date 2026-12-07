@@ -1184,7 +1184,7 @@ async def _resolve_conflict(
         )
         if moved and new_base != old_base:
             # Recorded for the final review, which names every resolution
-            # since a person last approved a gate (Kraft-1l7se).
+            # since a person last approved it (Kraft-1l7se).
             resolved = {
                 "node_id": node.id,
                 "files": _both_changed(worktree, old_base, new_base),

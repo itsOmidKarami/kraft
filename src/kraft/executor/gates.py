@@ -393,8 +393,8 @@ async def maybe_gate(
             lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (work_item_id,)).fetchone()
         )
         folder = inplace.item_folder(run_dirs, row) if row else run_dirs.worktrees / work_item_id
-    if node.node.chain_finalized and node.node.artifact and run_dirs is not None:
-        flag_resolved_conflicts(db, run_dirs, work_item_id, node.node.artifact)
+    if run_dirs is not None:
+        flag_resolved_conflicts(db, run_dirs, work_item_id, node)
     await node_runs.gate_requested(db, folder, work_item_id, node.id, run_dirs=run_dirs)
     return True
 
@@ -408,37 +408,45 @@ _RESOLVED_SECTION = re.compile(
 )
 
 
-def unapproved_resolutions(evts: list) -> list[dict]:
-    """Every `rebase_conflict_resolved` since a person last approved a gate,
-    oldest first: code an agent changed that no approval covers."""
+def unapproved_resolutions(evts: list, gate: str) -> list[dict]:
+    """Every `rebase_conflict_resolved` since a person last approved the final
+    review `gate`, oldest first: code an agent changed that no person has
+    approved as part of the whole. An earlier gate's approval does not end
+    it: a spec or plan gate shows no code, and a gate a resolution reopened
+    shows the diff without saying which part an agent resolved. Neither does
+    an agent's or an assistant's approval."""
     found = []
     for e in reversed(evts):
-        if e["type"] == GateEvent.APPROVED and e["payload"].get("by") not in ("agent", "kraft"):
+        p = e["payload"]
+        if e["type"] == GateEvent.APPROVED and p.get("gate") == gate and p.get("by") == "human":
             break
         if e["type"] == ChainEvent.REBASE_CONFLICT_RESOLVED:
-            found.append(e["payload"])
+            found.append(p)
     return found[::-1]
 
 
-def flag_resolved_conflicts(db, run_dirs, work_item_id: str, kind: str) -> None:
-    """Put a section naming every rebase conflict an agent resolved since a
-    person last approved a gate at the top of the final review's `kind`
-    document (Kraft-1l7se). A node that reruns only itself after one leaves
-    the gates before it approved over code they never saw, so this review is
-    where a person must look at it. Replaces the one an earlier request wrote,
-    and removes it when there is none left to name."""
+def flag_resolved_conflicts(db, run_dirs, work_item_id: str, node: ResolvedNode) -> None:
+    """When `node` is the final review, put a section naming every rebase
+    conflict an agent resolved since a person last approved it at the top of
+    its document (Kraft-1l7se). A node that reruns only itself after one
+    leaves the gates before it approved over code they never saw, so this
+    review is where a person must look at it. Replaces the one an earlier
+    request wrote, and removes it when there is none left to name."""
+    kind = node.node.artifact if node.node.chain_finalized else None
+    if not kind:
+        return
     name = item_paths.document(run_dirs, work_item_id, kind)
     text = item_paths.read_document(run_dirs, work_item_id, name) if name else None
     if name is None or text is None:
         return
     evts = db.read(lambda c: events.read_after(c, 0, work_item_id))
-    resolved = unapproved_resolutions(evts)
+    resolved = unapproved_resolutions(evts, node.id)
     body = _RESOLVED_SECTION.sub("", text)
     if resolved:
         lines = [
             _RESOLVED_OPEN,
-            "> **Kraft:** an agent resolved a rebase conflict since a person last approved "
-            "a gate, and no approval since covers what it changed. Look at:",
+            "> **Kraft:** an agent resolved a rebase conflict on this branch, and no person "
+            "has approved this review since. Look at what it changed:",
             ">",
         ]
         for r in resolved:

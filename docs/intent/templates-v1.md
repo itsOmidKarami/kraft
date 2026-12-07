@@ -1566,10 +1566,12 @@ WHEN a conflict handler, declared or lent by a retry, resolves a rebase
 conflict, the system SHALL record it with the node and the files both the base
 and the branch changed; and WHEN a `chain_finalized` gate with an artifact
 opens, the system SHALL put a section naming every such resolution since a
-person last approved a gate at the top of that document, replacing the one an
-earlier request wrote, and SHALL remove it once a person's approval covers
-them all. An agent's approval SHALL NOT end it.
-enforced-by: tests/executor/test_door_conflict.py::test_the_final_review_names_a_conflict_the_lent_resolver_resolved, tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[resolved-since-a-persons-approval], tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[a-person-approved-since], tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[only-an-agent-approved-since], tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[nothing-resolved]
+person last approved that gate at the top of its document, replacing the one
+an earlier request wrote, and SHALL remove it once a person has approved that
+gate since them all. Another gate's approval, or an agent's or an assistant's,
+SHALL NOT end it, and a worker that writes in the document's folder SHALL NOT
+be able to keep the section from being written.
+enforced-by: tests/executor/test_door_conflict.py::test_the_final_review_names_a_conflict_the_lent_resolver_resolved, tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[resolved-since-a-person-approved-an-earlier-gate], tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[a-person-approved-the-final-review-since], tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[a-person-approved-another-gate-since], tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[only-an-assistant-approved-the-final-review-since], tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[only-an-agent-approved-the-final-review-since], tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[resolved-by-the-nodes-own-handler], tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[nothing-resolved], tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[a-gate-that-is-not-the-final-review], tests/executor/test_gates_documents.py::test_the_final_review_names_a_conflict_no_approval_covers[a-worker-planted-the-temp-name-it-could-guess]
 origin: src/kraft/executor/gates.py §flag_resolved_conflicts -- Omid's decision (Kraft-1l7se): a node that reruns only itself after a resolved conflict leaves the gates before it approved; keep that, and flag the resolution at the final review instead of reopening them.
 
 ## REQ an-unfinished-rebase-is-not-a-resolved-conflict
