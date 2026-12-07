@@ -295,7 +295,7 @@ def _kill_orphans_under(worktree: Path) -> list[int]:
 
 
 async def _stop_live_sessions(
-    st, wid: str, *, pause_item: bool = True, gate: str | None = None
+    st, wid: str, *, pause_item: bool = True, gate: str | None = None, status: str | None = None
 ) -> list[str]:
     """Pause and SIGTERM every session running on the item's current node.
 
@@ -315,6 +315,8 @@ async def _stop_live_sessions(
     the gate, and a pause over it would leave the retry's re-run `paused`. The
     sessions are still stopped then, without the item (the retry stops only an
     escalation turn, never a gate's reviewer), and the door is refused.
+    `status` (a skip's, which can pass a gate never requested) does the same
+    while the item's status is still the one the door read.
     """
     sessions = st.db.read(lambda c: store.running_sessions_for_node(c, wid))
     ids = [s["id"] for s in sessions]
@@ -323,7 +325,10 @@ async def _stop_live_sessions(
         if pause_item:
 
             def pause(c) -> bool:
-                if gate is not None and store.gate_waiting(c, wid) != gate:
+                now = c.execute("SELECT status FROM work_items WHERE id = ?", (wid,)).fetchone()
+                if (gate is not None and store.gate_waiting(c, wid) != gate) or (
+                    status is not None and now["status"] != status
+                ):
                     for sid in ids:
                         store.stop_escalation_session(c, wid, sid)
                     return False
@@ -342,7 +347,9 @@ async def _stop_live_sessions(
         for s in sessions:
             _terminate(s["pid"], started=s["pid_start_time"])
     if overtaken:
-        raise HTTPException(409, f"gate {gate!r} is not pending")
+        raise HTTPException(
+            409, f"gate {gate!r} is not pending" if gate else "work item status changed; try again"
+        )
     return ids
 
 
@@ -2696,9 +2703,14 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
         # work there (a reviewer, a reply) may be moving it: stopped before
         # the head is read, as `approve_gate` does, and one that moved the
         # branch since it started refuses the skip, leaving the item paused.
+        # Every write below holds the item to the status read here: a retry
+        # claiming it meanwhile owns it, and a skip over it would pause its
+        # re-run or record the node skipped under it.
+        status = row["status"]
         stopped: list[str] = []
         if sessions and node_id == reviewed_head.final_gate(row):
-            stopped, sessions = await _stop_live_sessions(st, wid), []
+            stopped, sessions = await _stop_live_sessions(st, wid, status=status), []
+            status = WorkItemStatus.PAUSED
         tips = reviewed_head.pin_for(st.db, row, node_id, inplace.item_folder(st.run_dirs, row))
         _moved_under_refusal(st, wid, node_id, stopped, tips, verb="skip")
         if refused := head_moved_refusal(tips, body.head):
@@ -2709,25 +2721,25 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
         # behind this"; any exit from here that neither spawns one nor leaves a
         # status a selector re-picks would leave it claimed and unowned.
         # `stops.claimed_or_stopped` performs that stop once, for every exit --
-        # including the ones no static sweep can enumerate, and including the
-        # failed-claim 409s below. Those are *nearly* inert, not inert: a claim fails
-        # either because no slot was free -- and then the status is still one
-        # `from_statuses` names, which the bracket ignores -- or because the status is
-        # not one it claims from, and that one *can* be `active`, for an item a restart
-        # left claimed with no walk behind it. In that case the bracket writes
-        # `needs_human` on the way out of the 409, which is the right answer for an
-        # orphan (the `task_is_live` refusal above already ran, so no walk owns it) but
-        # is a refusal path that now moves the status. The comment this replaces said it
-        # could not.
+        # including the ones no static sweep can enumerate. A failed claim is
+        # not one: it claims only from the status read above, so it fails when
+        # something else moved the status (a retry's claim, whose walk may not
+        # be spawned yet) or a checkout holder refused it, and either way this
+        # request owns nothing to stop. An item a restart left claimed with no
+        # walk is read `active` above and claimed from it, so it is still walked.
+        claimed = False
         async with stops.claimed_or_stopped(
             st.db,
             wid,
             node_id,
             reason="skip could not start a walk for the node after the skipped one",
-            handed_off=lambda: deps.task_is_live(request.app, wid),
+            # A refused claim claimed nothing: whoever moved the status owns the item.
+            handed_off=lambda: not claimed or deps.task_is_live(request.app, wid),
         ):
             claimed = await st.db.write(
-                lambda c: store.claim_for_run(c, wid, from_statuses=admitting(Verb.SKIP))
+                lambda c: store.claim_for_run(
+                    c, wid, from_statuses=[s for s in admitting(Verb.SKIP) if s == status]
+                )
             )
             if not claimed:
                 raise checkout_refusal(st, wid) or HTTPException(
