@@ -13,7 +13,6 @@ from support.takeover import (
     CHAIN,
     ME,
     TASK,
-    _cursor_harnesses,
     _in_place_harnesses,
     _item,
     _lock,
@@ -480,12 +479,12 @@ async def test_prepare_of_cursor_gives_the_person_a_private_config_folder(item_o
     await _on_harness(it, "cursor")
     _log_init(it, "s0", "X")
 
-    prepared = await _prepare(it, harnesses=_cursor_harnesses())
+    prepared = await _prepare(it)
 
     private = it.run_dirs.base / "items" / it.id / "takeover-config" / prepared.session_id
     shared = it.run_dirs.base / "harness-config" / "cursor"
     assert prepared.argv == ["agent", "--resume", "X"]
-    assert (prepared.agent, prepared.in_place) == ("cursor", True)
+    assert (prepared.agent, prepared.in_place) == ("Cursor", True)
     assert prepared.env == {"CURSOR_CONFIG_DIR": str(private)}
     assert (private / "cli-config.json").is_file()
     assert not (private / "cli-config.json").is_symlink()
@@ -516,7 +515,7 @@ async def test_prepare_warns_of_a_broken_cursor_hook(item_on):
         )
     )
 
-    prepared = await _prepare(it, harnesses=_cursor_harnesses())
+    prepared = await _prepare(it)
 
     assert len(prepared.warnings) == 1
     assert "/gone/python" in prepared.warnings[0]
@@ -537,7 +536,7 @@ async def test_prepare_clears_a_crashed_takeovers_stale_folder_first(item_on):
     stale.mkdir(parents=True)
     (stale / "left-over").write_text("x")
 
-    prepared = await _prepare(it, harnesses=_cursor_harnesses())
+    prepared = await _prepare(it)
 
     root = it.run_dirs.base / "items" / it.id / "takeover-config"
     assert [p.name for p in root.iterdir()] == [prepared.session_id]
@@ -553,7 +552,7 @@ async def test_a_failed_private_folder_clears_the_lock_and_ends_the_takeover(ite
 
     monkeypatch.setattr(takeover, "_private_config", boom)
     with pytest.raises(takeover.TakeoverRefused, match="private config folder"):
-        await _prepare(it, harnesses=_cursor_harnesses())
+        await _prepare(it)
 
     assert _lock(it) is None
     assert len(it.events("takeover_started")) == len(it.events("takeover_ended")) == 1

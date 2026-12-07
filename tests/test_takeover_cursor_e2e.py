@@ -12,8 +12,8 @@ one), so the login is probed with a real headless turn.
 The interactive CLI is driven over a pty: `forkpty` runs the argv with the person's env,
 the test types one line, reads until the answer shows, then quits the CLI.
 
-The shipped `cursor.yaml` carries no `interactive:` block while these tests have not
-passed: they use `support.takeover._cursor_harnesses()`, the block as it would ship.
+They run the shipped `cursor.yaml`, block included. If the first one ever shows Cursor
+cannot resume a chat through the private folder's link, the block must be withdrawn.
 """
 
 from __future__ import annotations
@@ -36,7 +36,6 @@ from pathlib import Path
 
 import pytest
 from support.harness import git, make_repo
-from support.takeover import _cursor_harnesses
 
 from kraft import harness, item_paths, takeover, usage
 from kraft.adapters import agent, hook_install
@@ -69,13 +68,13 @@ def _signed_in() -> bool:
 
 @pytest.fixture
 def world(tmp_path):
-    """A signed-in machine's run folder, worktree, shipped cursor harness (with its block)
+    """A signed-in machine's run folder, worktree, shipped cursor harness
     and a chat a worker made on the shared config folder."""
     if not _signed_in():
         pytest.skip("`agent` is not signed in (`agent -p` says authentication is required)")
     run_dirs = RunDirs(base=tmp_path / "run")
     worktree = make_repo(tmp_path)
-    h = _cursor_harnesses().valid["cursor"]
+    h = harness.load(None).valid["cursor"]
     shared_env = agent._config_dir(run_dirs, h, "w1-s1")
     log = tmp_path / "worker.log"
     done = _headless(shared_env, worktree, "--output-format", "stream-json", "--", REMEMBER)

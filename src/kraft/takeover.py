@@ -75,7 +75,11 @@ class Released:
 
 #: What a person reads for each agent; an unlisted harness shows its id. Parts 3-4 add
 #: their own names here.
+<<<<<<< HEAD
 _AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex", "cursor": "Cursor"}
+=======
+_AGENT_NAMES = {"claude": "Claude Code", "cursor": "Cursor"}
+>>>>>>> 20a5c975d2 (fix(takeover): ship Cursor's interactive block again; the e2e is unrun, not failed (Kraft-8hzry))
 
 
 def agent_name(h: _harness.Harness) -> str:

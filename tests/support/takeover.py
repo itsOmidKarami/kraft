@@ -95,24 +95,6 @@ def _in_place_harnesses():
     )
 
 
-def _cursor_harnesses():
-    """The shipped set with `cursor` given the `interactive:` block its file withholds
-    (Kraft-8hzry: the block waits for a real-CLI run of
-    `tests/test_takeover_cursor_e2e.py`, which has not passed): Cursor's resume, no fork,
-    and a private config folder."""
-    base = harness.load(None)
-    h = base.valid["cursor"]
-    i = harness.Interactive(
-        command=("agent",),
-        resume=harness.Capability(name="resume", argv=("--resume", "{value}")),
-        fork=False,
-        private_config=True,
-    )
-    return dataclasses.replace(
-        base, valid={**base.valid, "cursor": dataclasses.replace(h, interactive=i)}
-    )
-
-
 def _prepare(it, *, pid_of=ME, starting=(), walk_running=False, harnesses=None):
     return takeover.prepare(
         it.database,
