@@ -502,19 +502,15 @@ async def _asks(it, _member):
     Path(result).write_text(json.dumps({"status": "needs_context", "question": "Still wanted?"}))
 
 
-def _nothing(_it, _member):
-    return None
-
-
 #: What the conflict handler does in the member, and the status it reports.
 _IN_THE_MEMBER = {
     "resolves": (_rebased, "done"),
-    "fails": (_nothing, "failed"),
+    "fails": (lambda _it, _m: None, "failed"),
     "rebases-but-reports-failed": (_rebased, "failed"),
     "leaves-it-paused": (_paused_on_its_conflict, "done"),
     "resolves-one-file-of-two": (_one_file_resolved, "done"),
     "leaves-it-off-its-branch": (_rebased_then_detached, "done"),
-    "does-not-rebase": (_nothing, "done"),
+    "does-not-rebase": (lambda _it, _m: None, "done"),
     "resets-it-to-the-base": (_reset_to_the_base, "done"),
     "drops-a-commit": (_rebased_dropping_a_commit, "done"),
     "leaves-the-root-off-its-branch": (_rebased_with_the_root_detached, "done"),

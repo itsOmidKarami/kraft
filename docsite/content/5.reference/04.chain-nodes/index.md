@@ -310,7 +310,7 @@ When a member's rebase conflicts, the node's `on_conflict`, or the resolver a
 retry lends, takes it as it would the root's. The agent is told the member's
 folder, the branch there and the member's own base, and Kraft believes it only
 when the member then holds a finished rebase onto that base, on the item's
-branch.
+branch, with every commit the item had there.
 
 Kraft then commits the root pointing at the member's rebased head and restarts
 the node or its span. Otherwise the item stops naming the member, its files
