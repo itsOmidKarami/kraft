@@ -13,6 +13,7 @@ import os
 import pwd
 import secrets
 import subprocess
+from pathlib import Path
 
 import pytest
 from support.interactive_cli import NeedsSetup, drive
@@ -96,8 +97,24 @@ def test_opencode_continues_the_workers_session_in_place(tmp_path, monkeypatch):
     _continues_in_place("opencode", "opencode-json", tmp_path, monkeypatch, extra=("--standalone",))
 
 
+@pytest.fixture
+def agy_trust_restored():
+    """Leave agy's folder-trust list as the test found it. Answering agy's trust
+    question records the throwaway tmp folder under `trustedWorkspaces` in
+    `~/.gemini/antigravity-cli/settings.json` of the real HOME; that one file is
+    snapshotted (or its absence noted) and put back in teardown. A setting agy
+    itself changed in that file meanwhile is lost with it."""
+    path = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".gemini" / "antigravity-cli" / "settings.json"
+    before = path.read_bytes() if path.exists() else None
+    yield
+    if before is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_bytes(before)
+
+
 @pytest.mark.e2e("agy")
-def test_agy_continues_the_workers_session_in_place(tmp_path, monkeypatch):
+def test_agy_continues_the_workers_session_in_place(tmp_path, monkeypatch, agy_trust_restored):
     """agy's sign-in is in the OS keychain and ~/.gemini: the real HOME, which
-    `_continues_in_place` sets."""
+    `_continues_in_place` sets. Its trust answer is undone by `agy_trust_restored`."""
     _continues_in_place("antigravity", "antigravity-stream-json", tmp_path, monkeypatch)
