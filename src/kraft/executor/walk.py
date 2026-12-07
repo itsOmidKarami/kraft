@@ -964,6 +964,8 @@ def _unfinished_rebase(worktree, branch: str) -> str | None:
     still under way in its own git dir, or HEAD off the branch -- or None.
     The words are `forge.git`'s, which say how to recover without aborting."""
     try:
+        # The branch named first: a paused rebase's way back is its checkout.
+        _git.assert_no_operation(Path(worktree), branch=branch)
         _git.assert_on_branch(Path(worktree), branch)
     except _git.UnsafeWorktree as exc:
         return str(exc)

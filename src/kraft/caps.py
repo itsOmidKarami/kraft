@@ -370,7 +370,13 @@ def _with_own_run(snapshot, line: _Timeline, path: str, ran_s: float) -> Hit | N
     levels = _levels(snapshot, path)
     best = _tightest(snapshot, line, levels)
     parent = snapshot.work_item_policy() if len(levels) == 1 else snapshot.policy_at(levels[-1][0])
-    own = snapshot.policy_at(path)
+    try:
+        own = snapshot.policy_at(path)
+    except LookupError:
+        # A task the snapshot does not hold, a retry's library resolver
+        # (`walk._with_fallback_handler`): it has no cap of its own, only its
+        # node's and the item's.
+        return best
     for name in CAP_FIELDS:
         cap, above = getattr(own, name), getattr(parent, name)
         if cap is not None and (above is None or cap < above):

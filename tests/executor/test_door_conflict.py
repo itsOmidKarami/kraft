@@ -10,6 +10,9 @@ from support.item_walk import approve
 
 from kraft import executor, store
 from kraft import policy as _policy
+from kraft.addons import load
+from kraft.templates import revision
+from kraft.templates.library import TemplateLibrary
 from kraft.templates.models import RecoveryPlan
 
 #: What a retry's walk carries when the library has the resolver
@@ -17,25 +20,41 @@ from kraft.templates.models import RecoveryPlan
 _RESOLVER = RecoveryPlan.model_validate({"tasks": [_sub("resolve")]})
 
 
+_RESTART = {"on_base_changed": {"restart_from": "verify"}}
+_ITSELF = ["resolve", "sync", "open", "publish"]
+
+
 @pytest.mark.parametrize(
-    ("door", "fields", "calls", "ends", "reopened"),
+    ("door", "fields", "resolver", "calls", "ends", "reopened"),
     [
-        ("retry", _with_handler(), ["resolve", "check"], "awaiting_gate", ["review"]),
-        ("resume", _with_handler(), ["resolve", "check"], "awaiting_gate", ["review"]),
+        ("retry", _with_handler(), _RESOLVER, ["resolve", "check"], "awaiting_gate", ["review"]),
+        ("resume", _with_handler(), _RESOLVER, ["resolve", "check"], "awaiting_gate", ["review"]),
         # Kraft-fese8: the node declares none, so a retry takes the library's,
         # and the node itself reruns on the new base.
-        ("retry", {}, ["resolve", "sync", "open", "publish"], "completed", []),
+        ("retry", {}, _RESOLVER, _ITSELF, "completed", []),
+        # ...or its declared span, when it declares `restart_from` alone.
+        ("retry", _RESTART, _RESOLVER, ["resolve", "check"], "awaiting_gate", ["review"]),
+        # The shipped task itself, on the fake agent, which replays the rebase
+        # its note names.
+        ("retry", {}, "shipped", _ITSELF, "completed", []),
     ],
-    ids=["retry", "resume", "retry-takes-the-librarys-resolver"],
+    ids=[
+        "retry",
+        "resume",
+        "retry-takes-the-librarys-resolver",
+        "retry-restarts-the-declared-span",
+        "retry-runs-the-shipped-resolver",
+    ],
 )
 async def test_a_conflict_at_the_door_goes_to_the_nodes_handler(
-    item_on, script, door, fields, calls, ends, reopened
+    item_on, script, fake_agent, monkeypatch, door, fields, resolver, calls, ends, reopened
 ):
     """Kraft-e7anb: a `/retry` or `/resume` refresh that conflicts is handed to
     the node's `on_conflict` handler the way a task's conflict is inside the
     walk -- and, resolved, reopens the span's approved gates the same way. A
     retry at a node that declares none hands it to the library's resolver at
-    the path a declared one takes, and reruns that node on the new base
+    the path a declared one takes, and reruns that node, or the span it
+    declares, on the new base
     (`a-retry-hands-its-conflict-to-the-library-resolver`)."""
     it = await item_on(_gated(**fields), "rebase")
     await approve(it, "review")
@@ -46,13 +65,23 @@ async def test_a_conflict_at_the_door_goes_to_the_nodes_handler(
         git(it.worktree, "rebase", sha)
 
     script.effects = {"resolve": rebase}
+    if resolver == "shipped":
+        library = TemplateLibrary.from_yaml_dir(
+            fake_agent.templates, addons=load.installed(fake_agent.templates)
+        )
+        chain = store.materialized_chain_of(it.row())
+        resolver = revision.rebase_conflict_handler(library, chain, None)
+        script.real.add("resolve")
+        monkeypatch.setenv("KRAFT_FAKE_AGENT", "rebase")
 
-    assert await _enter_with_conflict(it, door, resolver=_RESOLVER) == ends
+    assert await _enter_with_conflict(it, door, resolver=resolver) == ends
     assert script.calls[: len(calls)] == calls
     [recovery] = it.events("node_recovery_started")
     assert recovery["payload"]["tasks"] == ["rebase.on_base_changed.on_conflict.main.resolve"]
     assert it.row()["base_ref"] == sha
     assert [e["payload"]["gate"] for e in it.events("gate_reopened")] == reopened
+    told = [p for p in fake_agent.prompts() if "Re-run the rebase the note names" in p]
+    assert len(told) == (1 if "resolve" in script.real else 0)
 
 
 @pytest.mark.parametrize(

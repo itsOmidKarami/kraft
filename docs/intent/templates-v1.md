@@ -1519,16 +1519,18 @@ enforced-by: tests/executor/test_base_change.py::test_a_conflict_without_an_expl
 WHEN a retry's refresh of the worktree hits a rebase conflict and the node the
 retry starts at declares no `on_conflict` handler, the system SHALL hand the
 conflict to the library's `resolve_rebase_conflict` and, once it is resolved,
-rerun that node on the new base, unless a `chain_finalized` gate comes before
+rerun that node, or the span its `restart_from` names, on the new base, under
+the node's and the item's caps, unless a `chain_finalized` gate comes before
 that node; a resume SHALL NOT take it.
-enforced-by: tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry-takes-the-librarys-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-resume], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-with-no-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-past-the-final-gate], tests/api/test_retry_paths.py::test_a_refresh_conflict_at_the_door_is_handed_to_the_walk[retry], tests/test_base_branch.py::test_an_escalations_self_retry_hands_its_conflict_to_the_retry
+enforced-by: tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry-takes-the-librarys-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry-restarts-the-declared-span], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_goes_to_the_nodes_handler[retry-runs-the-shipped-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-resume], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-with-no-resolver], tests/executor/test_door_conflict.py::test_a_conflict_at_the_door_with_no_handler_stops_for_a_human[a-retry-past-the-final-gate], tests/api/test_retry_paths.py::test_a_refresh_conflict_at_the_door_is_handed_to_the_walk[retry], tests/test_base_branch.py::test_an_escalations_self_retry_hands_its_conflict_to_the_retry
 origin: src/kraft/executor/walk.py §_door_conflict -- Omid's decision (Kraft-fese8): a retry is someone choosing to go on, so the retry resolves the conflict; the default chain names no handler and keeps naming none.
 
 ## REQ an-unfinished-rebase-is-not-a-resolved-conflict
 
 IF a conflict handler reports success while the worktree holds a git operation
 in progress or its HEAD is off the item's branch, THEN the system SHALL stop the
-item with a conflict stop instead of restarting its span.
+item with a conflict stop instead of restarting its span, whose reason names
+the `git checkout -f` of the item's branch that recovers it.
 enforced-by: tests/executor/test_base_change.py::test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human[rebase-left-paused], tests/executor/test_base_change.py::test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human[head-left-detached], tests/executor/test_base_change.py::test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human[rebase-state-left]
 origin: src/kraft/executor/walk.py §_resolve_conflict -- Kraft-bih7g: a rebase paused on its conflict leaves HEAD detached on the new base, which the ancestry check alone took for a finished one.
 

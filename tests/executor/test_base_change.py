@@ -489,6 +489,9 @@ async def test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human(
     assert await walk_once(it) == "needs_human"
     payload = it.events("work_item_needs_human")[-1]["payload"]
     assert payload["reason"].startswith(reason)
+    if leaves == "a-paused-rebase":
+        # The way back from the paused rebase names the item's branch.
+        assert f"git checkout -f {store.branch_for(it.row())}" in payload["reason"]
     assert not it.events("base_change_restart")
     assert it.row()["stop_kind"] == kind
     if facts is None:
