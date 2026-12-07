@@ -49,8 +49,8 @@ files (so a parse failure is a failure here too), and its `helper_groups` is
 what both its rule (e) and the numbers here group helpers by. `measure(root)`
 is the seam: a repo root in, a plain dict out. `main` only prints it, as text
 or `--json`; `--print-helper-ceiling` emits the `DUPLICATE_HELPER_CEILING`
-line `dev/check_tests.py`'s rule (e) holds, counted by that checker over both
-testpaths (the "duplicated helpers" numbers above count `tests/` only).
+line `dev/check_tests.py`'s rule (e) holds, counted by that checker over every
+testpath (the "duplicated helpers" numbers above count `tests/` only).
 `--root` points at another checkout.
 
 `--diff BASE HEAD` is the other mode: what one pull request does to the tree,
