@@ -536,9 +536,9 @@ class TestDuplicateHelpers:
             ),
             (
                 ["plugins/kraft-lite/tests/support/chains.py", "tests/support/harness.py"],
-                "_commit (4 copies): plugins/kraft-lite/tests/support/chains.py:1, "
+                "_commit (4 copies): tests/support/harness.py:1, "
                 "plugins/kraft-lite/tests/test_a.py:1, plugins/kraft-lite/tests/test_b.py:1 "
-                "-- use support.harness.commit_all (tests/support/harness.py:1)",
+                "-- use support.chains.commit_all (plugins/kraft-lite/tests/support/chains.py:1)",
             ),
         ],
         ids=["plugin-support", "plugin-no-support", "both-supports"],

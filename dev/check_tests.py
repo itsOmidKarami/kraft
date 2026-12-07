@@ -879,8 +879,18 @@ class HelperGroup(NamedTuple):
 
     @property
     def original(self) -> _Helper | None:
-        """The `tests/support` function the other copies should import, if any."""
-        return self.copies[0] if self.copies[0].in_support else None
+        """The support function the other copies should import: one in their
+        own tree, as neither test tree can import the other's `support/`.
+        Copies in both trees get Kraft's."""
+        trees = {_support_of(h.relpath) for h in self.copies if not h.in_support}
+        return next(
+            (
+                h
+                for h in self.copies
+                if h.in_support and (not trees or _support_of(h.relpath) in trees)
+            ),
+            None,
+        )
 
 
 def helper_groups(trees: Mapping[str, ast.Module]) -> dict[str, HelperGroup]:
@@ -940,13 +950,14 @@ def duplicate_helper_totals(counts: dict[str, int]) -> dict[str, int]:
 
 def _group_line(group: HelperGroup) -> str:
     """`_git (3 copies): tests/a.py:12, tests/b.py:40 -- <what to do>`, listing
-    every copy but a `tests/support` original, which the advice names."""
+    every copy but the support original, which the advice names."""
     if original := group.original:
-        listed = group.copies[1:]
+        listed = [h for h in group.copies if h is not original]
         fix = f"use {original.dotted} ({original.relpath}:{original.lineno})"
     else:
-        home = _support_of(group.copies[0].relpath).as_posix()
-        listed, fix = group.copies, f"move it into {home}/ and import it"
+        first = next(h for h in group.copies if not h.in_support)
+        listed = group.copies
+        fix = f"move it into {_support_of(first.relpath).as_posix()}/ and import it"
     where = ", ".join(f"{h.relpath}:{h.lineno}" for h in listed)
     return f"{group.name} ({len(group.copies)} copies): {where} -- {fix}"
 
