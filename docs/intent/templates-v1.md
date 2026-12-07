@@ -959,37 +959,6 @@ SHALL stay the retry's, and the skip SHALL NOT stop it.
 enforced-by: tests/api/test_skip.py::test_a_skip_cancelled_as_a_retry_takes_the_item_leaves_it_the_retrys[node], tests/api/test_skip.py::test_a_skip_cancelled_as_a_retry_takes_the_item_leaves_it_the_retrys[task]
 origin: src/kraft/api/routes/lifecycle.py §skip_work_item
 
-## REQ a-node-skip-walks-on-once-its-stopped-sessions-have-left
-
-WHEN a node skip stops sessions a restart adopted, the system SHALL hold the
-item's slot for the walk past the node at once and SHALL start that walk only
-once those sessions' tasks have finished leaving the worktree, whether or not
-a resumed walk was waiting on them.
-enforced-by: tests/api/test_skip.py::test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left[no-walk-behind-it], tests/api/test_skip.py::test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left[its-resumed-walk]
-origin: src/kraft/api/routes/lifecycle.py §skip_work_item
-
-## REQ a-resumed-walk-is-stopped-by-its-adopted-sessions-crash
-
-WHILE a resumed walk waits for a session a restart adopted, a door that
-cancels the walk SHALL NOT cancel that session's task, and an error that task
-raises SHALL still reach the walk.
-enforced-by: tests/executor/test_resuming.py::test_an_adopted_sessions_crash_reaches_the_resumed_walk, tests/api/test_skip.py::test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left[its-resumed-walk]
-origin: src/kraft/executor/resuming.py §reconcile_current_node
-
-## REQ an-adopted-writer-a-person-stopped-keeps-no-outputs
-
-WHEN a person stops a writer session a restart adopted, the system SHALL NOT
-keep that writer's outputs for later readers, however its process then ends.
-enforced-by: tests/worker/test_reattach_outputs.py::test_a_writer_a_person_stopped_keeps_nothing
-origin: src/kraft/worker/reattach.py §_exit_from_file
-
-## REQ ending-an-item-first-ends-its-adopted-sessions-tasks
-
-WHEN abandon or archive removes an item's worktree or folders, the system
-SHALL first end the tasks of the sessions a restart adopted for that item, so
-none of them writes into what is removed.
-enforced-by: tests/api/test_archive.py::test_archiving_or_abandoning_ends_a_stopped_sessions_exit_first[archive], tests/api/test_archive.py::test_archiving_or_abandoning_ends_a_stopped_sessions_exit_first[abandon]
-origin: src/kraft/api/deps.py §end_adopted
 ## REQ an-adopted-session-a-person-stopped-is-killed
 
 WHEN a person stops a local session a restart adopted and its process is
