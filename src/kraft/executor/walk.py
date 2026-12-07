@@ -1063,7 +1063,7 @@ async def _resolve_conflict(
             round=round,
             loop_severities=loop_severities,
         )
-        if result == "needs_human":
+        if result != CONFLICT_RESOLVED:
             text = steer.take()
             await db.write(lambda c: store.set_steer(c, work_item_id, text))
         return result
