@@ -940,6 +940,25 @@ def _conflicted_paths(worktree) -> list[str] | None:
     return out.splitlines() if out is not None else None
 
 
+def _conflict_files(db, work_item_id: str, node: ResolvedNode, conflicted) -> list[str]:
+    """The files a forge task's forced rebase left unmerged, from its
+    `conflict` session's log (`forge.run.CONFLICT_FILE_LINE`), in order, once."""
+    prefix = forge_mod.run.CONFLICT_FILE_LINE
+    found = [
+        line.removeprefix(prefix).strip()
+        for t in conflicted
+        for line in _task_log(db, work_item_id, node, t, CONFLICT).splitlines()
+        if line.startswith(prefix)
+    ]
+    return list(dict.fromkeys(f for f in found if f))
+
+
+def _listed(files: list[str], most: int = 5) -> str:
+    """`files` for a stop's reason: the first `most`, then how many more."""
+    more = len(files) - most
+    return ", ".join(files[:most]) + (f" and {more} more" if more > 0 else "")
+
+
 def _unfinished_rebase(worktree, branch: str) -> str | None:
     """Why `worktree` is not a finished rebase of `branch` -- an operation
     still under way in its own git dir, or HEAD off the branch -- or None.
@@ -2605,11 +2624,17 @@ async def _walk_node_once(
                 and s["status"] == CONFLICT
             ]
             if conflicted:
+                # Not "retry": the CI wait's branch is pushed, so a retry's
+                # refresh leaves it be and the wait conflicts again.
                 detail = _conflict_detail(db, work_item_id, node, conflicted, excs)
+                files = _conflict_files(db, work_item_id, node, conflicted)
+                named_files = f", in {_listed(files)}" if files else ""
                 return _Stuck(
-                    f"{named} hit a rebase conflict in node {node.id}: {detail}. Rebase the "
-                    "branch in the worktree, resolve it and commit, then retry.",
+                    f"{named} hit a rebase conflict in node {node.id}{named_files}: {detail}. "
+                    "Escalate it for an agent to resolve, or rebase the branch in the "
+                    "worktree, resolve it and commit, then retry.",
                     kind=StopKind.CONFLICT,
+                    facts={"resolved": [], "unresolved": files},
                 )
             cause, forbidden = _forge_cause(db, work_item_id, node, blind_failures)
             # What to do depends on why it failed: a refused credential or an
