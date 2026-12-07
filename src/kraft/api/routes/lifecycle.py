@@ -310,24 +310,27 @@ async def _stop_live_sessions(
     running on this node -- the common case at both call sites, since most
     gates and stops have nothing auto-dispatched onto them at all.
 
-    `gate` (a gate door's) pauses only while that gate still waits, checked in
-    the pause's own write: a retry whose claim landed first closed the gate, and
-    a pause over it would leave the retry's re-run `paused`. Nothing is paused or
-    signalled then (the retry stops its own sessions), and the door is refused.
+    `gate` (a gate door's) pauses the item only while that gate still waits,
+    checked in the pause's own write: a retry whose claim landed first closed
+    the gate, and a pause over it would leave the retry's re-run `paused`. The
+    sessions are still stopped then, without the item (the retry stops only an
+    escalation turn, never a gate's reviewer), and the door is refused.
     """
     sessions = st.db.read(lambda c: store.running_sessions_for_node(c, wid))
     ids = [s["id"] for s in sessions]
+    overtaken = False
     if ids:
         if pause_item:
 
             def pause(c) -> bool:
                 if gate is not None and store.gate_waiting(c, wid) != gate:
+                    for sid in ids:
+                        store.stop_escalation_session(c, wid, sid)
                     return False
                 store.pause_work_item(c, wid, ids)
                 return True
 
-            if not await st.db.write(pause):
-                raise HTTPException(409, f"gate {gate!r} is not pending")
+            overtaken = not await st.db.write(pause)
         else:
             # `retry` stops the turn without moving the item: it goes on to
             # claim the item out of `needs_human` itself, and a status left
@@ -338,6 +341,8 @@ async def _stop_live_sessions(
                 await st.db.write(lambda c, sid=sid: store.stop_escalation_session(c, wid, sid))
         for s in sessions:
             _terminate(s["pid"], started=s["pid_start_time"])
+    if overtaken:
+        raise HTTPException(409, f"gate {gate!r} is not pending")
     return ids
 
 

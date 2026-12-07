@@ -917,9 +917,8 @@ origin: src/kraft/executor/gates.py §apply_rejection
 ## REQ a-gate-decision-never-pauses-a-retrys-re-run
 
 IF a retry closes the gate before a person's approval or rejection pauses the
-gate's live sessions, THEN the system SHALL refuse the decision and SHALL
-leave the item and its sessions as the retry left them, neither paused nor
-signalled.
+gate's live sessions, THEN the system SHALL refuse the decision, SHALL leave
+the item's status as the retry left it, and SHALL still stop those sessions.
 enforced-by: tests/api/test_gates.py::test_a_decision_a_retry_overtook_is_refused[approve-while-its-sessions-pause], tests/api/test_gates.py::test_a_decision_a_retry_overtook_is_refused[reject-while-its-sessions-pause]
 origin: src/kraft/api/routes/lifecycle.py §_stop_live_sessions
 

@@ -790,7 +790,9 @@ def test_a_decision_a_retry_overtook_is_refused(
 
     assert r.status_code == 409 and "is not pending" in r.text
     types = [e["type"] for e in client.get(f"/api/work-items/{wid}/events").json()]
-    assert decided not in types and "pause_requested" not in types and terminated == []
+    assert decided not in types and "pause_requested" not in types
+    # A reviewer the door found is still stopped: the retry stops only an escalation turn.
+    assert terminated == ([4242] if window == "while-its-sessions-pause" else [])
     key = store.reject_loop_key("spec_approval")
     assert client.portal.call(lambda: db.read(lambda c: store.read_counter(c, wid, key))) is None
     # The retry's claim stands: the refused decision stopped nothing it did not own.
