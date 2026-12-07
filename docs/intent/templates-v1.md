@@ -959,14 +959,6 @@ SHALL stay the retry's, and the skip SHALL NOT stop it.
 enforced-by: tests/api/test_skip.py::test_a_skip_cancelled_as_a_retry_takes_the_item_leaves_it_the_retrys[node], tests/api/test_skip.py::test_a_skip_cancelled_as_a_retry_takes_the_item_leaves_it_the_retrys[task]
 origin: src/kraft/api/routes/lifecycle.py §skip_work_item
 
-## REQ a-node-skip-walks-on-once-its-stopped-sessions-have-left
-
-WHEN a node skip stops sessions a restart adopted, the system SHALL hold the
-item's slot for the walk past the node at once and SHALL start that walk only
-once those sessions' tasks have finished leaving the worktree.
-enforced-by: tests/api/test_skip.py::test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left[no-walk-behind-it], tests/api/test_skip.py::test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left[its-resumed-walk]
-origin: src/kraft/api/routes/lifecycle.py §skip_work_item
-
 ## REQ an-adopted-session-a-person-stopped-is-killed
 
 WHEN a person stops a local session a restart adopted and its process is

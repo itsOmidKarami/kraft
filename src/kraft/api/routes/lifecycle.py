@@ -2798,23 +2798,25 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
                 _terminate(s["pid"], started=s["pid_start_time"])
             await _clear_outputs(st, wid, row, node_id)
 
-            walk = executor.run(
-                st.db,
-                st.run_dirs,
-                work_item_id=wid,
-                bd_cwd=deps.bd_cwd(),
-                start_index=node_index + 1,
-                policy=st.policy,
-                launch=deps.launch(st, row["repo"]),
-                on_approve=deps._on_approve(st),
-            )
-            if exiting := deps.adopted_tasks(st, wid, exited=True):
-                # Sessions a restart adopted, which the skip just stopped: their tasks still
-                # close, sync and sweep in the worktree. The walk holds the slot meanwhile, so
-                # every door sees it, and starts once they have left, as a resumed walk does.
-                walk = deps.after(exiting, walk)
             try:
-                deps.spawn(request.app, wid, deps.guard(st.db, wid, walk))
+                deps.spawn(
+                    request.app,
+                    wid,
+                    deps.guard(
+                        st.db,
+                        wid,
+                        executor.run(
+                            st.db,
+                            st.run_dirs,
+                            work_item_id=wid,
+                            bd_cwd=deps.bd_cwd(),
+                            start_index=node_index + 1,
+                            policy=st.policy,
+                            launch=deps.launch(st, row["repo"]),
+                            on_approve=deps._on_approve(st),
+                        ),
+                    ),
+                )
             except deps.AlreadyRunning:
                 raise HTTPException(409, "a walk is already running for this work item") from None
             return deps.work_item_answer(st, wid)

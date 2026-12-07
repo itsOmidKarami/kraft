@@ -144,7 +144,7 @@ def discard(coro) -> None:
     it wraps, so that one is closed too."""
     for arg in coro.cr_frame.f_locals.values() if coro.cr_frame else ():
         if asyncio.iscoroutine(arg):
-            discard(arg)
+            arg.close()
     coro.close()
 
 
@@ -157,19 +157,6 @@ async def answer_through_cancels(task: asyncio.Task):
         with contextlib.suppress(asyncio.CancelledError):
             await asyncio.wait([task])
     return None if task.cancelled() or task.exception() is not None else task.result()
-
-
-async def after(tasks: list[asyncio.Task], coro):
-    """`coro` once `tasks` have finished, however they end: a walk held, in the
-    item's slot, until the sessions a restart adopted and a door stopped
-    (`adopted_tasks`) have left the worktree. A cancel while it waits closes
-    `coro` unrun."""
-    try:
-        await asyncio.wait(tasks)
-    except BaseException:
-        coro.close()
-        raise
-    return await coro
 
 
 def _start(app: FastAPI, wid: str, coro) -> asyncio.Task:
