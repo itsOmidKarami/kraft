@@ -642,9 +642,11 @@ async def _adopt(
         next_progress = time.monotonic() + progress_s
         # A person's stop SIGINTs it (`interrupt_group`). Still here a tick after the stop was
         # seen, past the flush `run_task` allows, it gets the kill below, as a launched one does.
+        # Not a remote one: its pid is the stand-in, which lives on until the result is
+        # delivered, and a kill would cut that short.
         if stopped:
             break
-        stopped = SessionStatus.PAUSED == db.read(
+        stopped = not row["runner"] and SessionStatus.PAUSED == db.read(
             lambda c: store.session_status(c, session_id, work_item_id=work_item_id)
         )
         if idle_s is not None:

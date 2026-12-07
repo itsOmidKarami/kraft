@@ -953,11 +953,12 @@ origin: src/kraft/api/deps.py §refuse_while_a_stopped_session_exits
 
 ## REQ an-adopted-session-a-person-stopped-is-killed
 
-WHEN a person stops a session a restart adopted and its process is still
-running after the interrupt has had time to take effect, the system SHALL
-terminate it as it terminates a session it launched, rather than leave it
-running in the item's worktree until it ends by itself.
-enforced-by: tests/worker/test_reattach_stopped.py::test_an_adopted_session_a_person_stopped_is_killed_if_it_ignores_the_interrupt
+WHEN a person stops a local session a restart adopted and its process is
+still running after the interrupt has had time to take effect, the system
+SHALL terminate it as it terminates a session it launched, rather than leave
+it running in the item's worktree until it ends by itself. A remote session
+SHALL be left to deliver its result.
+enforced-by: tests/worker/test_reattach_stopped.py::test_an_adopted_session_a_person_stopped_is_killed_if_it_ignores_the_interrupt[local], tests/worker/test_reattach_stopped.py::test_an_adopted_session_a_person_stopped_is_killed_if_it_ignores_the_interrupt[remote-left-to-deliver]
 origin: src/kraft/worker/reattach.py §_adopt
 
 ## REQ an-adopted-escalations-retry-is-the-items-own-walk
