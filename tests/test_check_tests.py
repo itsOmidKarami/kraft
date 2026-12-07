@@ -636,7 +636,7 @@ class TestDuplicateHelpers:
         copy = public.replace("commit_all", "_commit") + "\n\ndef test_c():\n    assert _commit\n"
         write(tmp_path, "tests/support/harness.py", public)
         write(tmp_path, "tests/test_a.py", copy)
-        write(tmp_path, f"{ct.PLUGIN_TESTS.as_posix()}/test_p.py", copy)
+        write(tmp_path, "plugins/kraft-lite/tests/test_p.py", copy)
         monkeypatch.setattr(ct, "ROOT", tmp_path)
         monkeypatch.setattr(ct, "LINE_BUDGET_ALLOWLIST", {})
         monkeypatch.setattr(ct, "EXPECTATION_ALLOWLIST", set())
@@ -770,12 +770,12 @@ class TestUnreadableFileIsAFailure:
             path.chmod(0o644)
 
 
+@pytest.mark.parametrize("testpath", ["plugins/kraft-lite/tests", "plugins/herdr/tests"])
 class TestPluginTestsAreChecked:
-    """`plugins/kraft-lite/tests` is the second testpath, held to the same
-    rules as `tests/`."""
+    """Each plugin's testpath in pyproject is held to the same rules as `tests/`."""
 
-    def _tree_with(self, ct, tmp_path, monkeypatch, body: str) -> None:
-        plugin = tmp_path / ct.PLUGIN_TESTS
+    def _tree_with(self, ct, tmp_path, monkeypatch, testpath, body: str) -> None:
+        plugin = tmp_path / testpath
         plugin.mkdir(parents=True)
         (plugin / "test_lite.py").write_text(body)
         (tmp_path / "tests").mkdir()
@@ -785,13 +785,13 @@ class TestPluginTestsAreChecked:
         monkeypatch.setattr(ct, "LINE_BUDGET_ALLOWLIST", {})
         monkeypatch.setattr(ct, "DUPLICATE_HELPER_CEILING", dict(_ZERO))
 
-    def test_a_bad_plugin_test_fails_the_check(self, ct, tmp_path, monkeypatch, capsys):
-        self._tree_with(ct, tmp_path, monkeypatch, "def test_x():\n    1 + 1\n")
+    def test_a_bad_plugin_test_fails_the_check(self, ct, tmp_path, monkeypatch, capsys, testpath):
+        self._tree_with(ct, tmp_path, monkeypatch, testpath, "def test_x():\n    1 + 1\n")
         assert ct.main() == 1
-        assert "plugins/kraft-lite/tests/test_lite.py:1: test_x has no assert" in (
-            capsys.readouterr().out
-        )
+        assert f"{testpath}/test_lite.py:1: test_x has no assert" in (capsys.readouterr().out)
 
-    def test_a_good_plugin_test_passes_it(self, ct, tmp_path, monkeypatch):
-        self._tree_with(ct, tmp_path, monkeypatch, "def test_x():\n    assert 1 + 1 == 2\n")
+    def test_a_good_plugin_test_passes_it(self, ct, tmp_path, monkeypatch, testpath):
+        self._tree_with(
+            ct, tmp_path, monkeypatch, testpath, "def test_x():\n    assert 1 + 1 == 2\n"
+        )
         assert ct.main() == 0

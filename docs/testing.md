@@ -327,8 +327,8 @@ when `NEW` doesn't collect.
 `dev/check_tests.py`, run in CI's `lint` job, next to
 `dev/check_docs_coverage.py`. It checks what can be checked statically:
 not "did you prove a mutation," which needs a human or an agent, but the
-shape rules that don't, over both testpaths, `tests/` and
-`plugins/kraft-lite/tests/`:
+shape rules that don't, over every testpath pyproject lists: `tests/` and
+each plugin's own (`plugins/kraft-lite/tests/`, `plugins/herdr/tests/`):
 
 - **(a)** every `pytest.mark.e2e` names at least one CLI.
 - **(b)** no test file outside the e2e tier launches a real `bd`, agent CLI

@@ -277,7 +277,7 @@ def _read(root: Path) -> _Read:
     errors: list[str] = []
     for path in check_tests._test_files(root):
         if not path.is_relative_to(root / check_tests.TESTS):
-            continue  # the plugin's testpath is not `tests/`
+            continue  # a plugin's testpath is not `tests/`
         relpath = path.relative_to(root).as_posix()
         tree, error = check_tests._parse(path, root)
         if error is not None:
@@ -381,7 +381,7 @@ def format_report(shape: dict) -> str:
 def helper_ceiling(root: Path = ROOT) -> tuple[dict[str, int], list[str]]:
     """Rule (e)'s two numbers for `root`, and any parse failures: what
     `dev/check_tests.py` itself computes, over the files its `main()` walks
-    (`plugins/kraft-lite/tests/` included), so a ceiling seeded from here is
+    (every plugin's testpath included), so a ceiling seeded from here is
     the one the check holds the tree to."""
     trees, support, errors = check_tests.trees_and_support(Path(root))
     counts = check_tests.duplicate_helper_counts(trees, support)
@@ -395,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
         "--print-helper-ceiling",
         action="store_true",
         help="print rule (e)'s DUPLICATE_HELPER_CEILING for dev/check_tests.py: duplicated "
-        "helper groups and copies over both testpaths, as that checker counts them",
+        "helper groups and copies over every testpath, as that checker counts them",
     )
     parser.add_argument(
         "--root", type=Path, default=ROOT, help="repo root to measure (default: this checkout)"
