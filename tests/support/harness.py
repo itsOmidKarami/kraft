@@ -58,7 +58,7 @@ def entry_of(fields: dict) -> Any:
     return RepoEntry.model_validate({"path": "/repo", **fields})
 
 
-#: A repo that needs no preparation (an entry with no setup command cuts no worktree).
+#: A repo that deliberately needs no preparation: its `setup_command` is "", not unset.
 NO_SETUP = entry_of({"setup_command": ""})
 NO_SETUP_LAUNCH = LaunchContext(repo_entry=NO_SETUP)
 
