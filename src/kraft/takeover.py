@@ -68,9 +68,9 @@ class Released:
     session_id: str | None
 
 
-#: What a person reads for each agent; an unlisted harness shows its id. Parts 2-4 add
+#: What a person reads for each agent; an unlisted harness shows its id. Parts 3-4 add
 #: their own names here.
-_AGENT_NAMES = {"claude": "Claude Code"}
+_AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex"}
 
 
 def agent_name(h: _harness.Harness) -> str:

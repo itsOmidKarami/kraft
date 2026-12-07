@@ -60,6 +60,13 @@ def _log_init(it, sid, provider_id):
     log.write_text(json.dumps({"type": "system", "subtype": "init", "session_id": provider_id}))
 
 
+def _log_codex_thread(it, sid, provider_id):
+    """A `codex exec --json` log whose `thread.started` names the thread `codex fork` takes."""
+    log = it.run_dirs.logs / f"{sid}.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(json.dumps({"type": "thread.started", "thread_id": provider_id}) + "\n")
+
+
 def _log_acp_session(it, sid, provider_id):
     """An ACP client log whose `session` event names the agent's session id."""
     log = it.run_dirs.logs / f"{sid}.log"
