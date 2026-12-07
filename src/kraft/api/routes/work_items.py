@@ -20,6 +20,7 @@ from kraft.api import SENTENCE_ERROR, api_router, deps, item_ids
 from kraft.api.routes import board, gates, lifecycle
 from kraft.executor import entry
 from kraft.overrides import (
+    AGENT_FIELDS,
     harness_refusal,
     item_harness_refusal,
     model_id_problem,
@@ -1208,7 +1209,10 @@ def _validate_node_overrides(st, row, patch: dict[str, dict]) -> None:
         nodes,
         deps.instance_policy(st).maxima,
         pins=v1.chain.addons if v1 is not None else None,
-        repo_id=deps.launch(st, row["repo"]).item_repo_id,
+        # Only a model or effort is judged against the item's harnesses.
+        repo_id=deps.launch(st, row["repo"]).item_repo_id
+        if any(f.get(k) for f in patch.values() for k in AGENT_FIELDS)
+        else None,
     )
     _check_placement(st, row, {f["runner"] for f in patch.values() if f.get("runner")})
 

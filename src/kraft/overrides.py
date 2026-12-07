@@ -200,6 +200,10 @@ def extra_prompt_note(text: str | None) -> str:
     return f"\n\nThe operator added this note for this node, on top of the task above:\n\n{text}"
 
 
+#: The override fields judged against a harness.
+AGENT_FIELDS = ("model", "escalate_model", "effort")
+
+
 def harness_refusal(node, fields: dict, *, pins, repo_id: str | None) -> str | None:
     """Why the harness one of `node`'s agent tasks launches on would refuse
     this override's model/effort, or None (Kraft-a7ers): said at the override,
@@ -212,7 +216,7 @@ def harness_refusal(node, fields: dict, *, pins, repo_id: str | None) -> str | N
     from kraft.adapters import agent as _agent
     from kraft.templates.models import AgentTask
 
-    asked = {k: fields[k] for k in ("model", "escalate_model", "effort") if fields.get(k)}
+    asked = {k: fields[k] for k in AGENT_FIELDS if fields.get(k)}
     if not asked:
         return None
     try:
