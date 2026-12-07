@@ -499,20 +499,21 @@ async def test_a_summary_that_moves_the_branch_stops_before_final_review(
 
 
 @pytest.mark.parametrize(
-    ("node", "seen"),
+    ("node", "authors", "undelivered"),
     [
-        ("draft_merge_request", [("triage", False), ("author", False)]),
-        ("describe_merge_request", [("author", True), ("triage", False), ("author", False)]),
+        ("draft_merge_request", [None], True),
+        ("describe_merge_request", ["rebase onto main", None], False),
     ],
     ids=["re-enters-a-node-with-no-agent", "re-enters-a-node-with-an-agent"],
 )
 async def test_a_rejection_note_reaches_only_the_node_it_re_enters(
-    item_on, script, default_chain, node, seen
+    item_on, script, default_chain, node, authors, undelivered
 ):
     """Kraft-aio76. A `final_review` rejection aimed at `draft_merge_request`
     (no agent of its own) used to ride on to the next agent that ran, the
     summary's, which acted on it. The note is for the node the rejection
-    re-enters: past it, unspent, it is reported undelivered."""
+    re-enters: its agent takes it (`describe_merge_request`'s `author`), and
+    with none there it is reported undelivered. No later agent gets it."""
     it = await item_on(default_chain, "final_review")
     for gate in _GATES[:-1]:
         await approve(it, gate)
@@ -527,16 +528,6 @@ async def test_a_rejection_note_reaches_only_the_node_it_re_enters(
         note=note,
         node=node,
     )
-    offered = []
-
-    def records(tid):
-        async def effect(_row):
-            offered.append((tid, bool(script.steers[tid][-1])))
-
-        return effect
-
-    script.effects = {tid: records(tid) for tid in ("author", "triage")}
-
     status = await executor.run_once(
         it.database,
         it.run_dirs,
@@ -548,5 +539,6 @@ async def test_a_rejection_note_reaches_only_the_node_it_re_enters(
     )
 
     assert status == "awaiting_gate"
-    assert offered == seen
-    assert [e["payload"]["steer"] for e in it.events("steer_undelivered")] == [note]
+    # `author` is both `describe_merge_request`'s task and the summary's.
+    assert (script.taken["author"], script.taken["triage"]) == (authors, [None])
+    assert [e["payload"]["steer"] for e in it.events("steer_undelivered")] == [note] * undelivered
