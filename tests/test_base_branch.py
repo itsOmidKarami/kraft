@@ -307,18 +307,28 @@ async def test_an_escalations_self_retry_rebases_onto_the_items_base_branch(
     assert bases == rebased
 
 
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (RuntimeError("could not fetch origin"), "infra"),
+        # Kraft-fese8: a conflict rides into the retry as one, and stops as
+        # one -- no library resolver for an escalation's own retry.
+        (kraft_builtins.RebaseConflict("rebase failed for x", ("a.md",)), "conflict"),
+    ],
+    ids=["a-fetch-failure", "a-conflict"],
+)
 async def test_an_escalations_self_retry_that_cannot_rebase_stops_infra(
-    item_on, run_dirs, repo, monkeypatch
+    item_on, run_dirs, repo, monkeypatch, error, kind
 ):
     """The self-retry's own `RuntimeError` catch (`executor.gates.resume_after_escalation`,
     distinct from `api.routes.lifecycle`'s `/resume`/`/retry` doors): a git
     failure here is outside the code too, so it is `infra`, not the generic
-    `failed`."""
+    `failed`. A rebase conflict is a `conflict` stop instead."""
     from kraft import events, store
     from kraft.executor import gates
 
     async def refresh(*_args, **_kwargs):
-        raise RuntimeError("could not fetch origin")
+        raise error
 
     monkeypatch.setattr(kraft_builtins, "refresh_worktree_base", refresh)
     it = await item_on(_ONE_NODE, "n")
@@ -337,45 +347,7 @@ async def test_an_escalations_self_retry_that_cannot_rebase_stops_infra(
 
     assert result == "needs_human"
     assert it.status() == "needs_human"
-    assert it.row()["stop_kind"] == "infra"
-
-
-async def test_an_escalations_self_retry_hands_its_conflict_to_the_retry(
-    item_on, run_dirs, repo, monkeypatch
-):
-    """Kraft-fese8: a conflict the self-retry's rebase hit is not a git failure
-    to stop on: it rides into the retry, as `/retry`'s does, for the node's
-    handler or the library's resolver."""
-    from kraft import events, store
-    from kraft.executor import gates
-
-    async def refresh(*_args, **_kwargs):
-        raise kraft_builtins.RebaseConflict("rebase failed for x", ("a.md",))
-
-    retried = {}
-
-    async def walk(*_args, **kwargs):
-        retried.update(kwargs)
-        return "completed"
-
-    monkeypatch.setattr(kraft_builtins, "refresh_worktree_base", refresh)
-    monkeypatch.setattr(sys.modules["kraft.executor.retry"], "retry", walk)
-    it = await item_on(_ONE_NODE, "n")
-    await it.database.write(
-        lambda c: store.mark_needs_human(c, it.id, "n", "stuck", stuck=True, kind="stuck")
-    )
-    cursor = it.events()[-1]["seq"]
-    request = {"node_id": "n", "key": None, "gate_key": None, "steer": None}
-    await it.database.write(
-        lambda c: events.append(c, it.id, "work_item_self_retry_requested", request)
-    )
-
-    result = await gates.resume_after_escalation(
-        it.database, run_dirs, work_item_id=it.id, cursor=cursor
-    )
-
-    assert result == "completed"
-    assert retried["conflict"] == "rebase failed for x"
+    assert it.row()["stop_kind"] == kind
 
 
 async def test_the_straggler_sweep_runs_under_the_items_base_branch(item_on, tmp_path, monkeypatch):

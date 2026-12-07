@@ -1,7 +1,8 @@
 """`on_base_changed`: a node whose work moves the worktree base restarts the
 chain at its declared `restart_from`, spending no recovery and no fix-loop
 attempt; and a rebase conflict is resolved only by the node's explicit
-`on_conflict` handler, whose successful rebase restarts the same span."""
+`on_conflict` handler, whose successful rebase restarts the same span. A
+conflict a retry or resume hits before the walk: tests/executor/test_door_conflict.py."""
 
 import subprocess
 from pathlib import Path
@@ -432,6 +433,15 @@ _UNFINISHED = (
             "conflict",
             {"resolved": [], "unresolved": []},
         ),
+        # In place: the person's own checkout, whose autostash a forced
+        # checkout could lose. The task's own after-check stops it first.
+        (
+            "done",
+            "a-paused-rebase-in-place",
+            "the conflict handler in node rebase could not resolve it: ",
+            "conflict",
+            {"resolved": [], "unresolved": []},
+        ),
     ],
     ids=[
         "did-not-rebase",
@@ -440,6 +450,7 @@ _UNFINISHED = (
         "rebase-left-paused",
         "head-left-detached",
         "rebase-state-left",
+        "in-place-rebase-left-paused",
     ],
 )
 async def test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human(
@@ -454,7 +465,9 @@ async def test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human(
     (`git add`) before answering -- the stop's `facts` tell the file it
     resolved from the one still conflicted. The `question` branch gets no
     `facts` (B7's rule): it is not naming conflicted files, it is asking."""
-    it = await item_on(_chain(**_with_handler()))
+    in_place = leaves.endswith("-in-place")
+    leaves = leaves.removesuffix("-in-place")
+    it = await item_on(_chain(**_with_handler()), target=IN_PLACE if in_place else None)
     await _prepared(it)
     if leaves == "one-file-staged":
         _unmerge(it.worktree, "file_a.txt", "ours a", "theirs a")
@@ -490,8 +503,10 @@ async def test_a_conflict_handler_that_did_not_resolve_it_stops_for_a_human(
     payload = it.events("work_item_needs_human")[-1]["payload"]
     assert payload["reason"].startswith(reason)
     if leaves == "a-paused-rebase":
-        # The way back from the paused rebase names the item's branch.
-        assert f"git checkout -f {store.branch_for(it.row())}" in payload["reason"]
+        # The way back from the paused rebase names the item's branch -- never
+        # in the person's own checkout.
+        forced = f"git checkout -f {store.branch_for(it.row())}" in payload["reason"]
+        assert forced != in_place, payload["reason"]
     assert not it.events("base_change_restart")
     assert it.row()["stop_kind"] == kind
     if facts is None:

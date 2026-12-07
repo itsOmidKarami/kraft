@@ -80,8 +80,8 @@ async def test_a_conflict_at_the_door_goes_to_the_nodes_handler(
     assert recovery["payload"]["tasks"] == ["rebase.on_base_changed.on_conflict.main.resolve"]
     assert it.row()["base_ref"] == sha
     assert [e["payload"]["gate"] for e in it.events("gate_reopened")] == reopened
-    told = [p for p in fake_agent.prompts() if "Re-run the rebase the note names" in p]
-    assert len(told) == (1 if "resolve" in script.real else 0)
+    # Only the resolver is a real launch here: the shipped task ran as itself.
+    assert len(fake_agent.prompts()) == (1 if "resolve" in script.real else 0)
 
 
 @pytest.mark.parametrize(
@@ -91,12 +91,14 @@ async def test_a_conflict_at_the_door_goes_to_the_nodes_handler(
         ("retry", None, False),
         ("retry", _RESOLVER, True),
         ("retry:review", _RESOLVER, False),
+        ("escalated", _RESOLVER, False),
     ],
     ids=[
         "a-resume",
         "a-retry-with-no-resolver",
         "a-retry-past-the-final-gate",
         "a-retry-at-a-gate",
+        "an-escalations-own-retry",
     ],
 )
 async def test_a_conflict_at_the_door_with_no_handler_stops_for_a_human(
@@ -107,7 +109,8 @@ async def test_a_conflict_at_the_door_with_no_handler_stops_for_a_human(
     row for the next attempt. Only a retry takes the library's resolver, and
     not with none to take, nor past a `chain_finalized` gate, whose approval
     would let what the resolver wrote reach the merge unseen, nor at a gate,
-    which has no `on_conflict` for it to stand in.
+    which has no `on_conflict` for it to stand in, nor an escalation's own
+    retry, which no person may be behind.
 
     B7: no handler clears anything, so a real two-file conflict names both
     files `unresolved` and none `resolved`."""
@@ -131,10 +134,64 @@ async def test_a_conflict_at_the_door_with_no_handler_stops_for_a_human(
     assert payload["facts"] == {"resolved": [], "unresolved": ["file_a.txt", "file_b.txt"]}
 
 
+@pytest.mark.parametrize(
+    ("door", "kept"),
+    [("retry", False), ("agents-retry", True)],
+    ids=["a-persons-retry-clears-them", "an-agents-retry-keeps-them"],
+)
+async def test_a_resolved_conflicts_restart_resets_cap_counters_only_for_a_person(
+    item_on, script, door, kept
+):
+    """`only-a-person-resets-a-cap-counter`: the span a resolved door conflict
+    restarts gets fresh fix-loop counters on a person's retry, and keeps them
+    on one an assistant asked for."""
+    it = await item_on(_gated(**_RESTART), "rebase")
+    await approve(it, "review")
+    await _prepared(it)
+    sha = await _upstream_moves(it)
+    script.effects = {"resolve": lambda _row: _rebase_onto(it, sha)}
+    cap = _policy.Cap(3, 3600)
+    await it.database.write(lambda c: store.bump_counter(c, it.id, "verify.fix_loop", cap))
+
+    await _enter_with_conflict(it, door, resolver=_RESOLVER)
+
+    counts = it.database.read(lambda c: store.cap_counts(c, it.id))
+    assert ("verify.fix_loop" in counts) == kept, counts
+
+
+async def test_a_resolved_conflict_past_its_restart_cap_keeps_the_steer(item_on, script):
+    """The library's resolver resolved it, but the node's restarts are spent:
+    the item stops, and the steer the retry carried -- never the resolver's --
+    waits on the row for the next attempt. An assistant's retry: a person's
+    would have given the restarts a fresh count."""
+    it = await item_on(_gated(**_RESTART), "rebase")
+    await _prepared(it)
+    sha = await _upstream_moves(it)
+    script.effects = {"resolve": lambda _row: _rebase_onto(it, sha)}
+    cap = _policy.Cap(3, 3600)
+    for _ in range(3):
+        await it.database.write(
+            lambda c: store.bump_counter(c, it.id, "rebase.on_base_changed", cap)
+        )
+
+    stopped = await _enter_with_conflict(
+        it, "agents-retry", steer="mind the auth", resolver=_RESOLVER
+    )
+
+    assert stopped == "needs_human"
+    assert script.calls == ["resolve"]
+    assert it.row()["pending_steer_context"] == "mind the auth"
+
+
+async def _rebase_onto(it, sha):
+    git(it.worktree, "rebase", sha)
+
+
 async def _enter_with_conflict(it, door, steer=None, resolver=None):
     """What `/retry` and `/resume` hand the walk once their refresh conflicted,
     with `resolver` as the library's rebase-conflict resolver. `retry:<node>`
-    retries at that node instead of `rebase`."""
+    retries at that node instead of `rebase`; `agents-retry` is one no person
+    asked for, `escalated` an escalation agent's own."""
     launch = executor.LaunchContext(
         repo_entry=NO_SETUP, rebase_conflict_handler=lambda _chain, _repo: resolver
     )
@@ -143,17 +200,18 @@ async def _enter_with_conflict(it, door, steer=None, resolver=None):
         launch=launch,
         conflict="rebase failed for x",
     )
-    if door.startswith("retry"):
+    kind, _, at = door.partition(":")
+    if kind != "resume":
         from kraft.templates.forks import ChainPath
 
-        at = door.partition(":")[2] or "rebase"
-        target = ChainPath.parse(store.materialized_chain_of(it.row()), at)
+        target = ChainPath.parse(store.materialized_chain_of(it.row()), at or "rebase")
         return await executor.retry(
             it.database,
             it.run_dirs,
             work_item_id=it.id,
             target=target,
-            by_person=True,
+            by_person=kind == "retry",
+            escalated=kind == "escalated",
             steer=steer,
             **kwargs,
         )

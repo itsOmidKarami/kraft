@@ -50,7 +50,8 @@ async def retry(
     the fork's starting node's `on_conflict` handler takes it (`walk.run_once`),
     or, when it declares none, the library's `resolve_rebase_conflict`: a retry
     is someone choosing to go on, so its conflict is not left for a person
-    first (Kraft-fese8).
+    first (Kraft-fese8). Not an escalation's own retry (`escalated`), which no
+    person may be behind: its conflict stops as one.
     """
     row = db.read(
         lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (work_item_id,)).fetchone()
@@ -95,5 +96,8 @@ async def retry(
         launch=launch,
         on_approve=on_approve,
         conflict=conflict,
-        conflict_fallback=True,
+        # An escalation's own retry is unattended -- auto-escalation runs with
+        # no person -- and its agent can resolve the rebase itself.
+        conflict_fallback=not escalated,
+        by_person=by_person,
     )

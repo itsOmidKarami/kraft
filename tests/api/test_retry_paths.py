@@ -311,7 +311,7 @@ def test_a_refresh_conflict_at_the_door_is_handed_to_the_walk(client, repo, monk
     _wait_for(lambda: "conflict" in seen)
     assert seen["conflict"] == "rebase failed for x"
     [task] = seen["resolver"].tasks
-    assert task.prompt.startswith("Re-run the rebase the note names")
+    assert task.id == "resolve"
 
 
 def _escalation_running(wid, sid="s-esc"):

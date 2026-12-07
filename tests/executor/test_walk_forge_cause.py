@@ -84,8 +84,8 @@ class _RaisingForge:
             {},
             None,
             False,
-            ["hit a rebase conflict in node checks: rebase onto main did not run"],
-            ["Reinstall", "daemon", "pipeline"],
+            ["could not rebase the branch in node checks: rebase onto main did not run"],
+            ["Reinstall", "daemon", "pipeline", "hit a rebase conflict"],
             "nothing-rebased",
             True,
         ),
@@ -208,9 +208,9 @@ async def test_an_in_process_blind_failure_opens_no_fix_cycle_of_its_own(
         # auto-escalation answers it; an infra stop or a question does not.
         assert gates.stuck_stop(it.events()) is bool(conflicting)
         if conflicting and fix_loop:
-            files = ["a.md"] if conflicting == "raised" else []
             facts = it.events("work_item_needs_human")[-1]["payload"].get("facts")
-            assert facts == {"resolved": [], "unresolved": files}
+            named = {"resolved": [], "unresolved": ["a.md"]}
+            assert facts == (named if conflicting == "raised" else None)
 
 
 class _RaisingWith(_RaisingForge):
