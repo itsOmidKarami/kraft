@@ -964,7 +964,7 @@ origin: src/kraft/api/routes/lifecycle.py §skip_work_item
 WHEN a node skip stops sessions a restart adopted, the system SHALL hold the
 item's slot for the walk past the node at once and SHALL start that walk only
 once those sessions' tasks have finished leaving the worktree.
-enforced-by: tests/api/test_skip.py::test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left
+enforced-by: tests/api/test_skip.py::test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left[no-walk-behind-it], tests/api/test_skip.py::test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left[its-resumed-walk]
 origin: src/kraft/api/routes/lifecycle.py §skip_work_item
 
 ## REQ an-adopted-session-a-person-stopped-is-killed

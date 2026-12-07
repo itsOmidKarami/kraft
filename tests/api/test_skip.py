@@ -581,7 +581,8 @@ def test_a_skip_cancelled_as_a_retry_takes_the_item_leaves_it_the_retrys(
     """A skip request cancelled while its claim is in flight still learns
     that claim's answer before the cancel goes on: a retry that claimed
     first, its walk not yet spawned, keeps the item, and the skip stops
-    nothing it does not own."""
+    nothing it does not own. The cancel comes again while it waits, as a
+    request's middleware delivers it every loop turn."""
     from kraft import store
     from kraft.api import deps
 
@@ -600,8 +601,9 @@ def test_a_skip_cancelled_as_a_retry_takes_the_item_leaves_it_the_retrys(
             lambda c: store.claim_for_run(c, wid, from_statuses=["needs_human"])
         )
         claimed = await real_write(fn)
-        request[0].cancel()  # the request goes away with its claim already answered
-        await asyncio.sleep(0)
+        for _ in range(2):  # the request goes away with its claim already answered
+            request[0].cancel()
+            await asyncio.sleep(0)
         return claimed
 
     monkeypatch.setattr(deps, "refuse_while_a_stopped_session_exits", note_the_request)
@@ -615,18 +617,21 @@ def test_a_skip_cancelled_as_a_retry_takes_the_item_leaves_it_the_retrys(
     assert not {"node_skipped", "scope_skipped"} & set(_types(client, wid))
 
 
+@pytest.mark.parametrize("resumed", [False, True], ids=["no-walk-behind-it", "its-resumed-walk"])
 def test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left(
-    client, repo, monkeypatch
+    client, repo, monkeypatch, resumed
 ):
     """An item a restart left `active` has its running sessions adopted, each
     under its own task, which goes on closing its sandbox, syncing refs and
     sweeping the worktree once its process ends. The skip stops them and
     holds the item's slot at once, but its walk past the node starts only once
-    they have finished, as a resumed walk waits for them."""
+    they have finished, as a resumed walk waits for them. Cancelling that
+    resumed walk, as the skip does first, leaves the sessions' tasks running."""
     from support.sessions import _adopted
 
-    from kraft import executor
+    from kraft import executor, ids
     from kraft.api import deps
+    from kraft.executor import resuming, walk
 
     wid = _stopped_in_verification(client, repo)
     db = client.app.state.db
@@ -647,17 +652,30 @@ def test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left(
         )
     )
     started_once_left = []
+    if resumed:  # parked on the session, as `executor.resume` is after a restart
 
-    async def walk(*_a, **_k):
-        started_once_left.append(adopted.done())
+        async def resume():
+            row = db.read(
+                lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (wid,)).fetchone()
+            )
+            node = next(n for n in walk.chain_of(row).chain.nodes if n.id == "verification")
+            await resuming.reconcile_current_node(
+                db, wid, node, {ids.qualified(wid, "x1"): adopted}
+            )
 
-    monkeypatch.setattr(executor, "run", walk)
+        client.portal.call(lambda: _spawn(client.app, wid, resume()))
+
+    async def run(*_a, **_k):
+        started_once_left.append(adopted.done() and not adopted.cancelled())
+
+    monkeypatch.setattr(executor, "run", run)
     monkeypatch.setattr("kraft.api.routes.lifecycle._terminate", lambda pid, **_: None)
     try:
         r = client.post(f"/api/work-items/{wid}/skip", json={})
         assert r.status_code == 200, r.text
         client.portal.call(asyncio.sleep, 0.2)
         assert started_once_left == [] and deps.task_is_live(client.app, wid)
+        assert not adopted.done()
         client.portal.call(left.set)
         deadline = time.monotonic() + 5
         while not started_once_left and time.monotonic() < deadline:
@@ -669,3 +687,9 @@ def test_a_node_skip_starts_its_walk_once_the_sessions_it_stopped_have_left(
 
 def _types(client, wid):
     return [e["type"] for e in client.get(f"/api/work-items/{wid}/events").json()]
+
+
+async def _spawn(app, wid, coro):
+    from kraft.api import deps
+
+    deps.spawn(app, wid, coro)

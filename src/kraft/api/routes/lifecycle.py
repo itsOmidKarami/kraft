@@ -2771,7 +2771,7 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
             except asyncio.CancelledError:
                 # The write goes on regardless: its answer, not the cancel, says whether this
                 # request owns the item, or a retry that claimed first does.
-                claimed = await claim
+                claimed = await deps.answer_through_cancels(claim)
                 raise
             if not claimed:
                 raise checkout_refusal(st, wid) or HTTPException(409, TAKEN_FIRST)
@@ -2888,7 +2888,7 @@ async def _skip_within_node(st, request: Request, wid: str, row, target: ChainPa
         try:
             claimed = await asyncio.shield(claim)
         except asyncio.CancelledError:
-            claimed = await claim  # as the node skip's: the answer outlives the cancel
+            claimed = await deps.answer_through_cancels(claim)  # as the node skip's
             raise
         if not claimed:
             raise checkout_refusal(st, wid) or HTTPException(409, TAKEN_FIRST)
