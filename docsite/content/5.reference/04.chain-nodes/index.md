@@ -179,6 +179,11 @@ The same goes for a conflict that node's own tasks hit as the retry runs it: `dr
 
 If the agent resolves it, that node runs again on the new base, and the gates after it ask again as the walk reaches them. If the agent can't resolve it, the item stops with a `conflict` stop. A steer you gave the retry goes to the node, not to the agent that resolves the conflict, and it waits for your next retry if the item stops.
 
+A gate runs no task, so a retry at a gate hands the conflict to the node before
+it instead. That node runs again on the new base, and your steer goes to it. A
+gate between the two that you approved asks again, and so does the gate you
+retried.
+
 A gate before that node keeps its approval over what the agent changed, which is why the final review's document opens with a section from Kraft that names the node and the files both the base and your branch changed: look at those first.
 
 The same goes for a retry through `retry_work_item` or `kraft item retry`. A node's own `on_conflict` still wins. These still stop for you:
@@ -189,7 +194,8 @@ The same goes for a retry through `retry_work_item` or `kraft item retry`. A nod
 - a retry at a node after a `chain_finalized` gate, whose approval would let the agent's resolution reach the merge unseen;
 - a retry at a node after any gate when no `chain_finalized` gate comes after it: the approval before it would stand over the agent's resolution, and no final review would show it to you;
 - a conflict in a workspace member's repository, which the agent can't resolve: it works in the root checkout only. The stop names the member and its files;
-- a retry that starts at a gate or a group of slices, not at a node that runs a task;
+- a retry at a group of slices, or at a gate whose closest earlier node other than a gate is one: resolving there would run every slice again;
+- a retry at a gate with a `chain_finalized` gate between it and the node before it;
 - a library with no `resolve_rebase_conflict`.
 
 The shipped chains don't change, and none of them names `on_conflict`.
