@@ -989,10 +989,24 @@ def _cmd_enable(ns: argparse.Namespace) -> None:
         _short_entry(raw, ns.addon)
         if on:
             _parent_loads(raw, config_dir, addons_dir, ns.addon)
+            _breaks_nothing(raw, config_dir, addons_dir)
 
     _edit(change, loads=True)
     _reload()
     print(f"{ns.addon}: {'enabled' if on else 'disabled'}")
+
+
+def _breaks_nothing(raw: dict, config_dir: Path, addons_dir: Path) -> None:
+    """The check install makes (`update.breaks`), of `addons.yaml` as `raw` would
+    leave it: what resolves now, a profile's add-on provider among them, keeps
+    resolving."""
+    now = load.installed(config_dir, addons_dir)
+    then = load.installed(config_dir, addons_dir, config=AddonsConfig.model_validate(raw))
+    broken = addon_update.breaks(
+        addon_update.state_of(config_dir, now), addon_update.state_of(config_dir, then), config_dir
+    )
+    if broken:
+        raise _refuse("; ".join(broken))
 
 
 def _cmd_uninstall(ns: argparse.Namespace) -> None:

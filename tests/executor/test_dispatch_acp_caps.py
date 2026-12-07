@@ -15,6 +15,8 @@ from support.review_reply import _item as _reply_item
 from kraft import escalate, executor, gate_review, harness, review_reply, store
 from kraft import policy as _policy
 from kraft.addons import harnesses as addon_harnesses
+from kraft.addons import load as addons_load
+from kraft.addons.load import InstalledAddon
 from kraft.executor import dispatch
 
 #: An entry that reports nothing: no dollar cap can be counted against it.
@@ -124,12 +126,17 @@ async def test_every_launch_path_runs_the_entry_the_item_pinned(
     item_on, database, run_dirs, acp_reports_nothing, driver, monkeypatch
 ):
     """An add-on update landed mid-item: the lock serves `fake` mapping `shell` to Read,
-    the item's pinned store to Bash, and only once its pins are restored. Each path
-    launches with Bash: one reading the lock's harnesses launches with Read, and one
-    building its harnesses before the restore has no `fake` at all."""
+    the item's pinned store to Bash, and that store reads only once its pins are
+    restored. Each path launches with Bash: one reading the lock's harnesses launches
+    with Read, and one building its harnesses before the restore launches the
+    fixture's own `fake`, which maps nothing."""
     real = harness.load(None, addons=False)
     live = harness.Harness.from_mapping({**NOTHING, "tool_names": {"shell": "Read"}}, where="t")
     pinned = harness.Harness.from_mapping({**NOTHING, "tool_names": {"shell": "Bash"}}, where="t")
+    # The item's pinned add-on, loadable once its store is restored; its profiles are not read.
+    store = InstalledAddon(
+        "rel@acme", "rel", "rel", "1.1.0", Path("/pinned"), left_out="-", quiet=True
+    )
     restored = []
 
     def load(_dir=None, *, addons=True):
@@ -141,8 +148,9 @@ async def test_every_launch_path_runs_the_entry_the_item_pinned(
         restored.append(True)
 
     monkeypatch.setattr(harness, "load", load)
+    monkeypatch.setattr(addons_load, "for_item", lambda *a, **k: [store] if restored else [])
     monkeypatch.setattr(
-        addon_harnesses, "entries", lambda a: ({"fake": pinned} if restored else {}, {})
+        addon_harnesses, "entries", lambda addons: ({"fake": pinned} if store in addons else {}, {})
     )
     monkeypatch.setattr(dispatch, "restore_pins", restore)
     monkeypatch.setattr(executor, "restore_pins", restore)

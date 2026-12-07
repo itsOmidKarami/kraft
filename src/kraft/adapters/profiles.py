@@ -84,11 +84,11 @@ def harness_profile(profile_id: str, harnesses: _harness.HarnessSet) -> HarnessP
 
 
 def resolve_profile(
-    name: str, harness: HarnessProfile, table: HarnessProfileTable, providers
+    name: str, harness: HarnessProfile, table: HarnessProfileTable
 ) -> tuple[str, str | None]:
     """The (model, effort) agent profile `name` gives a task on `harness`, or
     `ProfileUnavailable` in `pairing_problem`'s words."""
-    if why := table.pairing_problem(name, harness, providers):
+    if why := table.pairing_problem(name, harness):
         raise ProfileUnavailable(why)
     entry = table.agent_profiles[name].providers[harness.provider]
     return entry.model, entry.effort

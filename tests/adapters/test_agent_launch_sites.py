@@ -54,7 +54,14 @@ def test_every_launch_site_is_listed():
 
 
 #: The sites that launch an item's agent: each runs the ACP entry the item pinned.
-_ITEM_LAUNCHES = ["executor/dispatch.py", "gate_review.py", "escalate.py", "review_reply.py"]
+_ITEM_LAUNCHES = [
+    "executor/dispatch.py",
+    "gate_review.py",
+    "escalate.py",
+    "review_reply.py",
+    # The permission route: it answers an ACP session's asks under its launch's policy.
+    "api/routes/sessions.py",
+]
 
 
 @pytest.mark.parametrize("site", _ITEM_LAUNCHES)
@@ -73,7 +80,7 @@ def test_an_items_launch_runs_its_pinned_acp_entries(site):
     ]
     assert built, f"{site} no longer builds the item's harnesses with item_harnesses"
     for call in built:  # from the item's own pins, never none
-        assert "frozen_steering" in ast.unparse(call.args[0]), f"{site}:{call.lineno}"
+        assert "addons" in ast.unparse(call.args[0]), f"{site}:{call.lineno}"
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Call)

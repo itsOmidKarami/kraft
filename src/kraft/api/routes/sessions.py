@@ -234,11 +234,13 @@ def _resolved_tools(st, row) -> tuple[tuple[str, ...] | None, tuple[str, ...], t
         agent_task = scope.task
         policy = scope_policy(item, scope)
     launch = deps.launch(st, item["repo"])
+    harnesses = _agent.item_harnesses(snapshot.chain.addons, launch.item_repo_id)
     inv = _agent.resolve_agent_task(
         agent_task,
         launch.repo_entry,
         launch.library_steering,
         skills_dir=launch.skills_dir,
+        harnesses=harnesses,
         steering=snapshot.chain.steering,
         repository_steering=snapshot.repository_steering,
         addons=snapshot.chain.addons,

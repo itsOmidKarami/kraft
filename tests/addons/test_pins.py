@@ -259,9 +259,26 @@ def test_an_item_keeps_the_acp_entry_it_pinned(home):
     (config_dir / "library.yaml").write_text(yaml.safe_dump(library))
     in_flight = resolve_chain(config_dir, addons_dir, "acp").addons
 
-    publish(repo, "release", version="1.2.0", files=acp_entry(tool_names={"shell": "Read"}))
+    options = {"model": {"config": "model"}}
+    publish(
+        repo,
+        "release",
+        version="1.2.0",
+        files=acp_entry(tool_names={"shell": "Read"}, options=options),
+    )
     update_addons(config_dir, addons_dir, [ID])
     filed_now = resolve_chain(config_dir, addons_dir, "acp").addons
+    # A profile default only 1.2.0's entry takes: an item filed now runs on it, while one
+    # pinned to 1.1.0 waits on that profile alone, its other tasks still launching.
+    written["harnesses"]["oc"]["defaults"] = {"model": "m"}
+    # And a route whose effort no release's entry takes: it waits too, failing nothing.
+    written["profiles"] = {
+        "deep2": {"providers": {"release:opencode": {"model": "m", "effort": "max"}}}
+    }
+    harnesses.write_text(yaml.safe_dump(written))
+    _launches(filed_now, "oc")
+    _launches(in_flight, "oc", stops="'model' is not a capability 'release:opencode' declares")
+    _launches(in_flight, "codex")
 
     assert in_flight["release"]["version"] == "1.1.0"
     for pins, shell in ((in_flight, ("Bash",)), (filed_now, ("Read",))):
@@ -285,6 +302,20 @@ def test_an_item_keeps_the_acp_entry_it_pinned(home):
     load.restore(pinned, config_dir, addons_dir)
     entry = agent.item_harnesses(in_flight, None).valid["release:opencode"]
     assert entry.tool_names["shell"] == ("Bash",)
+
+    # Its entry edited in the store: the whole add-on is left out at launch, as for any
+    # other file of it, and a task on the entry stops naming the file.
+    edit_store(pinned.root, "harnesses/opencode.yaml", "id: opencode\nkind: acp\n")
+    (edited,) = [
+        p for p in load.for_item(in_flight, config_dir, addons_dir, repo_id=None) if p.id == ID
+    ]
+    assert "harnesses/opencode.yaml" in (edited.left_out or "")
+    _launches(in_flight, "oc", stops="harnesses/opencode.yaml")
+
+    # Left out by the real load (disabled): a new item's task on it waits, naming why.
+    edit_addons_yaml(config_dir, lambda w: w["addons"].update({ID: False}))
+    _launches(None, "oc", stops="add-on release@acme 1.2.0 is not loaded")
+    _launches(None, "codex")
 
 
 @pytest.mark.parametrize("scope", ["policy-yaml", "chain", "repos-yaml"])

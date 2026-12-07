@@ -859,7 +859,7 @@ def connected_ids(
 
 def _launch_problem(addon: InstalledAddon) -> str | None:
     """Why `addon`'s store cannot be read at this launch: its manifest, its
-    `profiles.yaml`, and its `library.yaml`, which every launch's profile
+    `profiles.yaml`, its ACP entries and its `library.yaml`, which every launch's profile
     table reads (a child's inherited profiles go through each ancestor's
     library), checked against the digest the store was written with. An
     edited store leaves only this add-on out, and its descendants with it
@@ -871,7 +871,8 @@ def _launch_problem(addon: InstalledAddon) -> str | None:
         return None  # the load checks say why
     try:
         store = fetch.open_store(addon.root)
-        for rel in ("profiles.yaml", "library.yaml"):
+        # Its ACP entries too: a launch's `tool_names` come from them.
+        for rel in ("profiles.yaml", "library.yaml", *store.paths("harnesses/")):
             store.read(rel, optional=True)
     except fetch.StoreMismatch as exc:
         return str(exc)

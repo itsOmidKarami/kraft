@@ -497,7 +497,7 @@ def resolve_agent_task(
     # The task's own rung: its agent profile, read live, or its own fields.
     model, effort = task.model, task.effort
     if task.profile is not None:
-        model, effort = resolve_profile(task.profile, profile, table, harnesses.valid)
+        model, effort = resolve_profile(task.profile, profile, table)
     inv = resolve_invocation(
         {
             "kind": "agent",

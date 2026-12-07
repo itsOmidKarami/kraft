@@ -414,7 +414,6 @@ class HarnessProfile:
 
     @classmethod
     def waiting_for(cls, id: str, parsed: HarnessProfileInput, why: str) -> HarnessProfile:
-        _split_executable(id, parsed.executable)
         return cls(
             id=id,
             provider=parsed.provider,
@@ -553,28 +552,27 @@ class AgentProfile:
             providers = {
                 p: ProviderEntry(m, parsed.effort) for p, m in (parsed.model or {}).items()
             }
-        # An add-on's entry not installed yet waits, like the harness profile that runs it.
-        unknown = sorted(p for p in set(providers) - set(harnesses) if ":" not in p)
+        # A route for an add-on's entry is judged when a task selects it
+        # (`pairing_detail`): one its entry does not fit, or does not serve, waits
+        # like the harness profile that runs it, never failing the whole file.
+        local = {p: e for p, e in providers.items() if ":" not in p}
+        unknown = sorted(set(local) - set(harnesses))
         if unknown:
             raise TemplateEnvironmentError(
                 f"profiles.{id}: model names {unknown}, which is no installed provider; "
                 f"known: {sorted(harnesses)}"
             )
         if parsed.providers is not None:
-            for p, entry in providers.items():
-                if (
-                    entry.effort is not None
-                    and p in harnesses
-                    and not harnesses[p].value_ok("effort", entry.effort)
-                ):
+            for p, entry in local.items():
+                if entry.effort is not None and not harnesses[p].value_ok("effort", entry.effort):
                     raise TemplateEnvironmentError(
                         f"profiles.{id}.providers.{p}: effort {entry.effort!r} is not accepted "
                         f"by provider {p!r}"
                     )
         elif (
             parsed.effort is not None
-            and (installed := [p for p in providers if p in harnesses])
-            and not any(harnesses[p].value_ok("effort", parsed.effort) for p in installed)
+            and local
+            and not any(harnesses[p].value_ok("effort", parsed.effort) for p in local)
         ):
             raise TemplateEnvironmentError(
                 f"profiles.{id}: effort {parsed.effort!r} is accepted by none of its providers "
@@ -750,6 +748,10 @@ class HarnessProfileTable:
     filled: frozenset[str] = frozenset()
     #: The same for harnesses (a name may be in both).
     filled_harnesses: frozenset[str] = frozenset()
+    #: Every provider this table was judged against, by id: the harness files', and the
+    #: ACP entries of the add-ons it was built with (a namespace they hold read only from
+    #: them). What a check of one of its profiles reads, so no check mixes two views.
+    providers: Mapping[str, Harness] = field(default_factory=dict)
 
     @classmethod
     def from_yaml(
@@ -795,9 +797,10 @@ class HarnessProfileTable:
         # entries: a namespace they hold is read from them alone, never from another
         # version of it in `harnesses`.
         held = {a.namespace for a in addons}
+        served, broken = addon_harnesses.entries(addons)
         harnesses = {
             k: v for k, v in harnesses.items() if ":" not in k or k.partition(":")[0] not in held
-        } | addon_harnesses.entries(addons)[0]
+        } | served
         filled_harnesses = builtin.filled_harnesses(data)
         data, filled = builtin.harness_fallback(data)
         path = Path(path)
@@ -812,7 +815,12 @@ class HarnessProfileTable:
             harness = harnesses.get(parsed.provider)
             if harness is None and ":" in parsed.provider:
                 # Not in this view: it waits, and only a task that selects it stops.
-                profiles[id] = HarnessProfile.waiting_for(id, parsed, _unavailable(parsed, addons))
+                why = (
+                    f"provider {parsed.provider!r}: {broken[parsed.provider]}"
+                    if parsed.provider in broken  # an entry that does not load
+                    else _unavailable(parsed, addons)
+                )
+                profiles[id] = HarnessProfile.waiting_for(id, parsed, why)
                 continue
             if harness is None:
                 raise TemplateEnvironmentError(
@@ -822,6 +830,10 @@ class HarnessProfileTable:
             try:
                 profiles[id] = HarnessProfile.from_input(id, parsed, harness=harness)
             except TemplateEnvironmentError as exc:
+                if ":" in parsed.provider:
+                    # It does not fit the add-on's entry in this view: it waits, saying why.
+                    profiles[id] = HarnessProfile.waiting_for(id, parsed, str(exc))
+                    continue
                 raise TemplateEnvironmentError(f"{path}: {exc}") from exc
         agent_profiles = _agent_profiles(_section(data, "profiles", path), path, harnesses)
         for addon in addons:
@@ -876,11 +888,10 @@ class HarnessProfileTable:
             agent_profiles=agent_profiles,
             filled=frozenset(filled),
             filled_harnesses=frozenset(filled_harnesses),
+            providers=harnesses,
         )
 
-    def pairing_detail(
-        self, name: str, harness: HarnessProfile, providers: Mapping[str, Harness]
-    ) -> PairingProblem | None:
+    def pairing_detail(self, name: str, harness: HarnessProfile) -> PairingProblem | None:
         """`pairing_problem` with what it is about: the provider and the field
         (`model` or `effort`) that does not pair."""
         profile = self.agent_profiles.get(name)
@@ -902,7 +913,7 @@ class HarnessProfileTable:
                 f"profile {name!r} has no model for provider {provider!r} {at}",
             )
         for option, value in (("model", entry.model), ("effort", entry.effort)):
-            if value is not None and not providers[provider].value_ok(option, value):
+            if value is not None and not self.providers[provider].value_ok(option, value):
                 return PairingProblem(
                     name,
                     provider,
@@ -911,14 +922,12 @@ class HarnessProfileTable:
                 )
         return None
 
-    def pairing_problem(
-        self, name: str, harness: HarnessProfile, providers: Mapping[str, Harness]
-    ) -> str | None:
+    def pairing_problem(self, name: str, harness: HarnessProfile) -> str | None:
         """Why agent profile `name` cannot run a task on `harness`, or None: the
         one reason text the Settings view, doctor and the launch all give
         (`adapters.agent.resolve_profile`). No model is inferred for a
         provider the profile does not name."""
-        found = self.pairing_detail(name, harness, providers)
+        found = self.pairing_detail(name, harness)
         return found.message if found else None
 
 

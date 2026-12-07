@@ -497,11 +497,20 @@ class State:
     steering: frozenset[str]
     profiles: frozenset[str]
     table_error: str | None
+    #: Every provider the profile table can run, an add-on's ACP entries among them.
+    providers: frozenset[str] = frozenset()
+    #: `(harness profile, why)` of each one that waits (`HarnessProfile.waiting`).
+    waiting: frozenset[tuple[str, str]] = frozenset()
 
     def resolves(self, kind: str, value: str) -> bool:
         return (
             value
-            in {"chain": self.chains, "steering": self.steering, "profile": self.profiles}[kind]
+            in {
+                "chain": self.chains,
+                "steering": self.steering,
+                "profile": self.profiles,
+                "provider": self.providers,
+            }[kind]
         )
 
 
@@ -526,6 +535,8 @@ def state_of(config_dir: Path, addons: Sequence[load.InstalledAddon]) -> State:
     except TemplateLibraryError:
         library = None
     profiles: frozenset[str] = frozenset()
+    providers: frozenset[str] = frozenset()
+    waiting: frozenset[tuple[str, str]] = frozenset()
     table_error = None
     try:
         table = HarnessProfileTable.from_yaml(
@@ -534,6 +545,8 @@ def state_of(config_dir: Path, addons: Sequence[load.InstalledAddon]) -> State:
             addons=addons,
         )
         profiles = frozenset(table.agent_profiles)
+        providers = frozenset(table.providers)
+        waiting = frozenset((p.id, p.waiting) for p in table.profiles.values() if p.waiting)
     except TemplateEnvironmentError as exc:
         table_error = str(exc)
     return State(
@@ -543,6 +556,8 @@ def state_of(config_dir: Path, addons: Sequence[load.InstalledAddon]) -> State:
         steering=frozenset(library.steering) if library else frozenset(),
         profiles=profiles,
         table_error=table_error,
+        providers=providers,
+        waiting=waiting,
     )
 
 
@@ -635,8 +650,7 @@ def scoped_references(
             else {"default_chain": "chain", "chain": "chain", "profile": "profile"}
         )
         if rel == "harnesses.yaml":
-            # An add-on's ACP entry; the table itself says when one stops resolving.
-            keys["provider"] = None
+            keys["provider"] = "provider"  # an add-on's ACP entry
         for at, mapping in _mappings(data, ""):
             found = [(key, kind, mapping.get(key)) for key, kind in keys.items()]
             steering = mapping.get("steering")
@@ -656,7 +670,7 @@ def scoped_references(
                     keyed = body.get(section) if isinstance(body, Mapping) else None
                     for provider in keyed if isinstance(keyed, Mapping) else ():
                         if _qualifier(provider) is not None:
-                            yield f"{rel}: profiles.{name}", section, None, provider, None
+                            yield f"{rel}: profiles.{name}", section, "provider", provider, None
 
 
 def scope_problems(
@@ -724,6 +738,14 @@ def breaks(
             continue  # a reference into a repo library breaks only through its chain
         if kind and before.resolves(kind, value) and not after.resolves(kind, value):
             out.append(f"{where}: {key} {value!r} would stop resolving")
+    # A harness profile that runs now and would wait: its add-on's entry gone, or no
+    # longer fitting it (`HarnessProfile.waiting`).
+    ran = {pid for pid, _ in before.waiting}
+    out += [
+        f"harnesses.yaml: harnesses.{pid} would stop running: {why}"
+        for pid, why in sorted(after.waiting)
+        if pid not in ran
+    ]
     return out
 
 

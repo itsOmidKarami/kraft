@@ -789,7 +789,7 @@ def _agent_checks() -> list[dict]:
         if profile.waiting:
             checks.append(_check(f"agent: {pid}", False, profile.waiting))
             continue
-        provider = harnesses.valid.get(profile.provider)
+        provider = table.providers.get(profile.provider)
         if provider is None:
             checks.append(
                 _check(
@@ -864,7 +864,7 @@ async def _acp_checks() -> list[dict]:
     done: set[str] = set()
     for pid in sorted(_selected_profiles(_resolved_chains(live))):
         profile = table.profiles.get(pid)
-        provider = harnesses.valid.get(profile.provider) if profile else None
+        provider = table.providers.get(profile.provider) if profile else None
         if provider is None or provider.acp is None or provider.id in done:
             continue
         exe = harness.program(provider, profile.executable)
@@ -946,7 +946,7 @@ def _cost_checks(live: Path, harnesses) -> list[dict]:
                         steering_mod.SteeringError,
                     ):
                         continue
-                    reader = harnesses.valid[inv.harness].capabilities["usage"].reader
+                    reader = table.providers[inv.harness].capabilities["usage"].reader
                     if reader in usage.READERS and not usage.READERS[reader].reports_cost:
                         if not usage.priced(inv.model):
                             # Named by its harnesses.yaml profile, as a person set it up.
@@ -986,10 +986,10 @@ def _pairing_checks(live: Path, table: HarnessProfileTable, harnesses) -> list[d
                     if (
                         task.profile is None
                         or harness_profile is None
-                        or harness_profile.provider not in harnesses.valid
+                        or harness_profile.provider not in table.providers
                     ):
                         continue
-                    why = table.pairing_problem(task.profile, harness_profile, harnesses.valid)
+                    why = table.pairing_problem(task.profile, harness_profile)
                     if why:
                         refused.setdefault(task.profile, []).append(
                             f"chain {chain.id!r} task {t.path!r}{at}: {why}"

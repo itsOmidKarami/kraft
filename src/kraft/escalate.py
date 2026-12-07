@@ -17,7 +17,6 @@ import os
 from pathlib import Path
 
 from kraft import caps, events, executor, inplace, item_paths, reviewed_head, store
-from kraft import harness as _harness
 from kraft import policy as _policy
 from kraft import usage as _usage
 from kraft.adapters import agent as _agent
@@ -745,7 +744,7 @@ async def dispatch(
 
     # The thread's own harness's reader: `inv.harness` is the provider the turn
     # ran on, the thread's original one when it resumed.
-    provider = _harness.load(None).valid.get(inv.harness)
+    provider = harnesses.valid.get(inv.harness)  # the item's own view, its pins' entries
     reader = _agent.log_reader(provider) if provider is not None else None
     cli_session_id = _usage.READERS[reader].session_id(files.log) if reader else None
     if cli_session_id:
