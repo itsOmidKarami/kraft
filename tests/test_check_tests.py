@@ -670,7 +670,10 @@ class TestNoImportFromATestModule:
         ],
     )
     def test_an_import_from_a_test_module_is_flagged(self, ct, source, relpath, flagged):
-        assert bool(ct.check_no_import_from_a_test_module(_tree(source), relpath)) is flagged
+        found = ct.check_no_import_from_a_test_module(_tree(source), relpath)
+        assert bool(found) is flagged
+        home = "plugins/kraft-lite/tests" if relpath.startswith("plugins/") else "tests"
+        assert all(v.endswith(f"share through {home}/support/") for v in found)
 
 
 class TestParseFailureIsAFailure:

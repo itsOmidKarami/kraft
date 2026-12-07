@@ -771,9 +771,15 @@ def check_expectation_allowlist_is_current(all_test_ids: set[str]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _support_of(relpath: str) -> Path:
+    """Where a file at `relpath` shares helpers: its own testpath's `support/`
+    (the kraft-lite plugin's tests import nothing from Kraft's)."""
+    return (PLUGIN_TESTS if Path(relpath).is_relative_to(PLUGIN_TESTS) else TESTS) / "support"
+
+
 def _in_support(relpath: str) -> bool:
-    """A file under `tests/support/`, where the shared helpers live."""
-    return Path(relpath).is_relative_to(TESTS / "support")
+    """A file in a `support/` package, where the shared helpers live."""
+    return Path(relpath).is_relative_to(_support_of(relpath))
 
 
 def _module_constants(module: ast.Module) -> dict[str, list[ast.expr]]:
@@ -928,7 +934,8 @@ def _group_line(group: HelperGroup) -> str:
         listed = group.copies[1:]
         fix = f"use {original.dotted} ({original.relpath}:{original.lineno})"
     else:
-        listed, fix = group.copies, "move it into tests/support/ and import it"
+        home = _support_of(group.copies[0].relpath).as_posix()
+        listed, fix = group.copies, f"move it into {home}/ and import it"
     where = ", ".join(f"{h.relpath}:{h.lineno}" for h in listed)
     return f"{group.name} ({len(group.copies)} copies): {where} -- {fix}"
 
@@ -969,7 +976,7 @@ def check_duplicate_helper_ceiling_is_current(counts: dict[str, int]) -> list[st
 
 
 # ---------------------------------------------------------------------------
-# (f) no file under tests/ imports from another test file
+# (f) no test file imports from another test file
 # ---------------------------------------------------------------------------
 
 
@@ -993,7 +1000,8 @@ def check_no_import_from_a_test_module(tree: ast.Module, relpath: str) -> list[s
         hit = next((name for name in named if _is_test_module(name)), None)
         if hit:
             out.append(
-                f"{relpath}:{node.lineno}: imports test-named `{hit}`; share through tests/support/"
+                f"{relpath}:{node.lineno}: imports test-named `{hit}`; "
+                f"share through {_support_of(relpath).as_posix()}/"
             )
     return out
 
