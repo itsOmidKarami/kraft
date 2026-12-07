@@ -1021,9 +1021,9 @@ origin: src/kraft/start_queue.py §tick
 ## REQ ending-an-item-first-ends-its-adopted-sessions
 
 WHEN abandon or archive removes an item's worktree or folders, the system SHALL first kill the process group
-of any adopted session whose process still runs (whatever its row's status), cancel the adopted tasks, and wait a bounded time for them and for
+of any adopted session whose process still runs (whatever its row's status), wait a bounded time for the adopted tasks to finish (cancelling any still running) and for
 their in-flight thread work, so none writes into what is removed.
-enforced-by: tests/api/test_archive.py::test_archiving_or_abandoning_ends_a_stopped_sessions_exit_first[archive], tests/api/test_archive.py::test_archiving_or_abandoning_ends_a_stopped_sessions_exit_first[abandon], tests/api/test_deps_stopped_exits.py::test_ending_adopted_sessions_kills_a_live_ones_group_before_cancelling_its_task[live-row], tests/api/test_deps_stopped_exits.py::test_ending_adopted_sessions_kills_a_live_ones_group_before_cancelling_its_task[stopped-row], tests/api/test_deps_stopped_exits.py::test_ending_adopted_sessions_waits_for_thread_work_a_cancel_cannot_stop
+enforced-by: tests/api/test_archive.py::test_archiving_or_abandoning_ends_a_stopped_sessions_exit_first[archive], tests/api/test_archive.py::test_archiving_or_abandoning_ends_a_stopped_sessions_exit_first[abandon], tests/api/test_deps_stopped_exits.py::test_ending_adopted_sessions_kills_a_live_ones_group_before_cancelling_its_task[live-row], tests/api/test_deps_stopped_exits.py::test_ending_adopted_sessions_kills_a_live_ones_group_before_cancelling_its_task[stopped-row], tests/api/test_deps_stopped_exits.py::test_ending_adopted_sessions_waits_for_thread_work_a_cancel_cannot_stop, tests/api/test_deps_stopped_exits.py::test_ending_adopted_sessions_waits_for_a_task_inside_unregistered_thread_work
 origin: src/kraft/api/deps.py §end_adopted
 
 ## REQ an-adopted-session-a-person-stopped-is-killed

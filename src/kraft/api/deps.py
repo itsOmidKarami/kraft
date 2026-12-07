@@ -495,8 +495,9 @@ async def end_adopted(st, wid: str) -> None:
     in-flight thread work, for a door about to remove the worktree and the item's folder those
     tasks write to (abandon, archive). A session whose process still runs (whatever its row says)
     gets its group killed first, all of them together, as `_adopt` would after its loop: a
-    cancelled watcher drops that kill. Then the tasks are cancelled (each closes its sandbox on the
-    way out and skips its capture and sweep)."""
+    cancelled watcher drops that kill. The tasks are then given the same bound to finish on their
+    own (their exit, ref sync and sweep, whose git threads a cancel cannot stop); any still running
+    is cancelled (it closes its sandbox on the way out and skips its capture and sweep)."""
     from kraft.proc_identity import kill_group
     from kraft.worker import reattach
 
@@ -530,9 +531,15 @@ async def end_adopted(st, wid: str) -> None:
             for pid in pids
         )
     )
+    # Let the tasks finish on their own first: their leaving work (ref sync, straggler sweep) runs
+    # git in `asyncio.to_thread` that nothing registers, and cancelling a task mid-await returns
+    # at once while that thread keeps writing. A sweep into a worktree about to go is wasted
+    # work; a git thread still running when it is removed is harm.
+    if tasks:
+        await asyncio.wait(tasks, timeout=CANCEL_TIMEOUT)
     for task in tasks:
         task.cancel()
-    pending = [*tasks, *reattach.threads_in_flight(wid)]
+    pending = [*(t for t in tasks if not t.done()), *reattach.threads_in_flight(wid)]
     if pending:
         await asyncio.wait(pending, timeout=CANCEL_TIMEOUT)
 

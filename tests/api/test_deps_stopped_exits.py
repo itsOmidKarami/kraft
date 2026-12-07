@@ -253,3 +253,33 @@ def test_ending_adopted_sessions_waits_for_thread_work_a_cancel_cannot_stop(
         return waited
 
     assert client.portal.call(check)
+
+
+def test_ending_adopted_sessions_waits_for_a_task_inside_unregistered_thread_work(
+    client, repo, monkeypatch
+):
+    """The straggler sweep's git runs in `asyncio.to_thread` nothing registers: cancelling the
+    task would end it at once and leave that thread writing. The task is let finish first."""
+    from kraft.api import deps
+
+    monkeypatch.setattr(deps, "CANCEL_TIMEOUT", 3.0)
+    wid = _paused(client, repo, chain_template="default")
+    release = threading.Event()
+
+    async def check():
+        inside = asyncio.Event()
+
+        async def sweep():
+            inside.set()
+            await asyncio.to_thread(release.wait)  # stands in for the sweep's git
+
+        await _adopted(client.app, wid, exit_path=sweep())
+        await inside.wait()
+        ending = asyncio.ensure_future(deps.end_adopted(client.app.state, wid))
+        await asyncio.sleep(0.2)
+        waited = not ending.done()
+        release.set()
+        await asyncio.wait_for(ending, 2)
+        return waited
+
+    assert client.portal.call(check)
