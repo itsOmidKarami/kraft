@@ -171,7 +171,8 @@ def test_the_probe_names_a_call_from_the_entrys_source(source, calls):
         session(calls, asked={"c1"}),
         entry(names={"read_files": "Read", "read": "Glob"}, source=source),
     )
-    assert [(c.key, c.kraft) for c in got.calls] == [("read_files", ("Read",))]
+    # keyed on the sourced name; a name from the agent's text keeps its kind's names too
+    assert [(c.key, c.kraft) for c in got.calls] == [("read_files", ("Read", "Glob"))]
 
 
 def test_the_report_lists_every_tool_that_ran_unasked():

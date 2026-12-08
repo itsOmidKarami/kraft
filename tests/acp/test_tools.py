@@ -17,6 +17,7 @@ MAP = {
         ({"name": "read", "kind": "read"}, "read", ("Read",)),
         ({"name": "shell", "kind": "execute"}, "shell", ("Bash",)),
         ({"name": "Read", "kind": "read"}, "Read", ("Read",)),
+        ({"name": "read", "kind": "execute"}, "read", ("Read",)),
         ({"name": "todowrite", "kind": "other"}, "todowrite", ("todowrite",)),
         ({"kind": "execute"}, "execute", ("Bash",)),
         ({"name": "", "kind": "edit"}, "edit", ("Write", "Edit")),
@@ -28,6 +29,7 @@ MAP = {
         "named",
         "named-beats-kind",
         "kraft-name-passes-through",
+        "a-wire-name-is-not-widened-by-its-kind",
         "unmapped-name-is-itself",
         "kind-only",
         "empty-name-falls-to-kind",
@@ -75,6 +77,12 @@ SOURCED = {**MAP, "read_files": ["Read"]}
             "zap",
             ("zap", "Write", "Edit"),
         ),
+        (
+            {"kind": "execute", "title": "read_files: rm -rf x"},
+            {"title_before": ": "},
+            "read_files",
+            ("Read", "Bash"),
+        ),
         ({"kind": "other", "_meta": {"t": "shell"}}, None, "other", ()),
     ],
     ids=[
@@ -87,6 +95,7 @@ SOURCED = {**MAP, "read_files": ["Read"]}
         "title-without-separator",
         "empty-before-separator",
         "sourced-unmapped-passes-through",
+        "sourced-mapped-keeps-its-kinds-names",
         "no-source",
     ],
 )

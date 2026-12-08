@@ -67,14 +67,18 @@ def resolve(
     name_from: Mapping[str, str] | None = None,
 ) -> Tool:
     name, kind = call.get("name"), call.get("kind")
-    if not (isinstance(name, str) and name):
+    sourced = not (isinstance(name, str) and name)
+    if sourced:
         name = source_name(call, name_from)
     if isinstance(name, str) and name:
+        by_kind = tool_names.get(kind) if isinstance(kind, str) and kind != "other" else None
         if name in tool_names:
-            return Tool(name, tuple(tool_names[name]))
+            # A name read from the title or `_meta` is the agent's text, not the protocol's: it
+            # may add names to the kind's, never take them away, so a limit on the kind holds.
+            extra = by_kind or () if sourced else ()
+            return Tool(name, tuple(dict.fromkeys((*tool_names[name], *extra))))
         # A name the entry does not map (a tool renamed in a newer agent, an MCP tool) is still
         # its kind: its kind's names come along, so a limit on them holds.
-        by_kind = tool_names.get(kind) if isinstance(kind, str) and kind != "other" else None
         return Tool(name, tuple(dict.fromkeys((name, *(by_kind or ())))))
     if isinstance(kind, str) and kind != "other" and kind in tool_names:
         return Tool(kind, tuple(tool_names[kind]))
