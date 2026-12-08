@@ -84,6 +84,8 @@ _LOOP = {"fix_loop": {"tasks": [{"id": "fix", "kind": "subprocess", "command": "
         ("mr.ci", _LOOP, None, "nothing-rebased"),
         # The merge's rebase was clean, and the forge still reads a conflict (Kraft-3stmj).
         ("mr.merge", _LOOP, None, "rebased-cleanly"),
+        # With no fix loop it is a failed task's stop: only its cause names the member.
+        ("mr.merge", {}, None, "rebased-cleanly"),
     ],
     ids=[
         "the-ci-wait",
@@ -93,6 +95,7 @@ _LOOP = {"fix_loop": {"tasks": [{"id": "fix", "kind": "subprocess", "command": "
         "no-handler",
         "no-handler-nothing-rebased",
         "no-handler-the-merge-rebased-cleanly",
+        "no-fix-loop-the-merge-rebased-cleanly",
     ],
 )
 async def test_a_members_conflict_at_a_forge_tasks_rebase_goes_to_the_nodes_handler(
@@ -163,11 +166,11 @@ async def test_a_members_conflict_at_a_forge_tasks_rebase_goes_to_the_nodes_hand
     payload = it.events("work_item_needs_human")[-1]["payload"]
     named = stop not in ("nothing-rebased", "rebased-cleanly")
     assert ("repos/pkg/calc.py" in payload["reason"]) is named
-    assert "repos/pkg onto origin/develop" in payload["reason"]
-    clean = "rebase onto develop was clean, but the forge still reads"
+    assert ("repos/pkg onto origin/develop" in payload["reason"]) is bool(fields)
+    clean = "rebase onto develop was clean in workspace member repos/pkg, but the forge still"
     assert (clean in payload["reason"]) is (stop == "rebased-cleanly")
     assert payload.get("facts") == (stop if named else None)
-    assert it.row()["stop_kind"] == "conflict"
+    assert it.row()["stop_kind"] == ("conflict" if fields else "failed")
 
 
 async def test_a_workspace_roots_conflict_at_a_forge_tasks_rebase_stays_the_roots(

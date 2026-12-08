@@ -232,7 +232,9 @@ async def test_merge_waits_when_the_rebased_head_still_reads_conflicting(
     run_forge, repo, monkeypatch, state, no_checks, expected
 ):
     """Kraft-09ze6: just after the rebase's push GitHub can still report the
-    old conflict and no checks. That is a head to wait for, not a stop."""
+    old conflict and no checks. That is a head to wait for, not a stop. A
+    settled green head the forge still reads as conflicting is a conflict,
+    whose cause says the rebase was clean (Kraft-3stmj)."""
 
     async def forced(*_, **__):
         return "new-head"

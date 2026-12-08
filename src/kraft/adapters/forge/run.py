@@ -2309,12 +2309,14 @@ async def _run_one(
                         elif gate_status == "conflict":
                             # Confirmed twice on a settled head the rebase left
                             # on its base's tip: nothing git can resolve, so the
-                            # cause says so, and a workspace member is named, as
-                            # its failed rebase is, so the walk and the stop are
-                            # about the member, not the root (Kraft-3stmj).
+                            # cause says so, naming a workspace member, the stop
+                            # a node with no fix loop makes. Its member line, as
+                            # its failed rebase writes, keeps the walk on the
+                            # member, not the root (Kraft-3stmj).
+                            where = f" in workspace member {mount}" if mount else ""
                             log += (
-                                f"rebase onto {base} was clean, but the forge still reads "
-                                f"{branch} as conflicting with it\n"
+                                f"rebase onto {base} was clean{where}, but the forge still "
+                                f"reads {branch} as conflicting with it\n"
                                 + (_member_line(mount, base, ()) if mount else "")
                             )
                 if rebased:

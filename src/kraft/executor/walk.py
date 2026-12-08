@@ -456,6 +456,7 @@ def _task_cause(
     # memory limit killed it, or a `just` scope's recipe is missing, is the
     # cause; the task's first line is not.
     # So is the forge's `rebase onto <base> failed: <git's words>` (`forge.run`),
+    # or its `rebase onto <base> was clean ...` when the forge still reads a conflict,
     # which follows a pipeline's own first line, and the `CI is red: ...` line a
     # CI-watching review wait leads an observation with: its session's log is
     # appended to, so that line is not the file's first.
