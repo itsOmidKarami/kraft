@@ -345,6 +345,11 @@ loop and no `on_conflict`, a member's conflict at `mr.ci` or `mr.merge` stops
 naming the member's files from the item's folder, as `repos/pkg/calc.py`, and
 the member's base.
 
+A retry's rebase goes on once the member's conflict is resolved, before the
+restart: it rebases the members after that one, then the root, and a conflict
+there goes to the same agent. A member that conflicts a second time stops the
+item for you.
+
 A commit a person pushed to the branch is never overwritten: the push refuses,
 and the item stops for you to pull it in.
 
