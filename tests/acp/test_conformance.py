@@ -132,18 +132,41 @@ def test_the_probe_judges_each_call_by_what_the_entry_declares(asked, settles, m
 
 
 @pytest.mark.parametrize(
-    ("source", "more"),
+    ("source", "calls"),
     [
-        ({"title_before": ": "}, {"title": "read_files: probe-notes.txt"}),
+        (
+            {"title_before": ": "},
+            [("c1", None, "read", "completed", {"title": "read_files: probe-notes.txt"})],
+        ),
         (
             {"meta": "goose.toolCall.toolName"},
-            {"_meta": {"goose": {"toolCall": {"toolName": "read_files"}}}},
+            [
+                (
+                    "c1",
+                    None,
+                    "read",
+                    "completed",
+                    {"_meta": {"goose": {"toolCall": {"toolName": "read_files"}}}},
+                )
+            ],
+        ),
+        (
+            {"meta": "goose.toolCall.toolName"},
+            [
+                (
+                    "c1",
+                    None,
+                    "read",
+                    "pending",
+                    {"_meta": {"goose": {"toolCall": {"toolName": "read_files"}}}},
+                ),
+                ("c1", None, "read", "completed", {"_meta": {"toolNotification": {"type": "x"}}}),
+            ],
         ),
     ],
-    ids=["title-before", "meta"],
+    ids=["title-before", "meta", "a-later-meta-keeps-the-name"],
 )
-def test_the_probe_names_a_call_from_the_entrys_source(source, more):
-    calls = [("c1", None, "read", "completed", more)]
+def test_the_probe_names_a_call_from_the_entrys_source(source, calls):
     got = conformance.analyze(
         session(calls, asked={"c1"}),
         entry(names={"read_files": "Read", "read": "Glob"}, source=source),

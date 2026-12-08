@@ -183,7 +183,8 @@ def run_calls(sid: str, calls: list) -> str | None:
     ask. `end: "declined"`: queued, it fails "declined" when a rejection ends the turn (reported
     `in_progress` first with `started`).
     `wait: false`: go on without the answer. `meta`: the `_meta` sent on the announcing
-    `tool_call` only, never on the ask (Goose names its tools there). Returns "cancelled" when
+    `tool_call` only, never on the ask (Goose names its tools there); `late_meta`: another
+    `_meta` on an unasked call's end (Goose's `toolNotification`). Returns "cancelled" when
     a rejection ends the turn (flag `end_on_reject`)."""
     waiting, queued = [], []
     for i, c in enumerate(calls):
@@ -218,6 +219,7 @@ def run_calls(sid: str, calls: list) -> str | None:
                     "toolCallId": cid,
                     "status": c.get("end", "completed"),
                     **({"name": c["late_name"]} if c.get("late_name") else {}),
+                    **({"_meta": c["late_meta"]} if c.get("late_meta") else {}),
                 },
             )
             continue

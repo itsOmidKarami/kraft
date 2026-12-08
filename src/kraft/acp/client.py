@@ -366,9 +366,7 @@ class Client:
         cid = call.get("toolCallId")
         if isinstance(cid, str):
             known = self.calls.setdefault(cid, {"toolCallId": cid})
-            for key in ("name", "kind", "title", "rawInput", "status", "_meta"):
-                if call.get(key):
-                    known[key] = call[key]
+            tools.merge(known, call, ("name", "kind", "title", "rawInput", "status", "_meta"))
             if call.get("status") == "in_progress":
                 self._ran.add(cid)
 

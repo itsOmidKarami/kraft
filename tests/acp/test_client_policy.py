@@ -472,6 +472,12 @@ def _violation(recs):
             {"tool_name": {"meta": "goose.toolCall.toolName"}},
             True,
         ),
+        (
+            [{**GOOSE_SHELL, "ask": False, "late_meta": {"toolNotification": {"type": "x"}}}],
+            {"Bash": "deny"},
+            {"tool_name": {"meta": "goose.toolCall.toolName"}},
+            True,
+        ),
         ([{"id": "c1", "name": "read", "kind": "read", "ask": False}], {}, {}, False),
         (
             [{"id": "c1", "name": "read", "kind": "read", "ask": False}],
@@ -591,6 +597,7 @@ def _violation(recs):
     ids=[
         "unasked-and-denied",
         "unasked-and-named-from-its-meta",
+        "a-later-meta-keeps-the-name",
         "unasked-but-allowed",
         "unasked-but-settled-by-the-agent",
         "unasked-and-unnameable-under-an-allowlist",

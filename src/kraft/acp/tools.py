@@ -27,6 +27,20 @@ class Tool:
     names: tuple[str, ...]  # Kraft's bare tool names it is; () when Kraft cannot tell
 
 
+def merge(known: dict, call: Mapping, keys: Sequence[str]) -> None:
+    """Fold what one message says of a tool call into `known`. `_meta` merges by top-level key:
+    goose names a call in `_meta.goose` on its `tool_call`, then sends another `_meta` (its
+    `toolNotification`) on an update, which must not lose the name."""
+    for key in keys:
+        if not call.get(key):
+            continue
+        old = known.get(key)
+        if key == "_meta" and isinstance(old, Mapping) and isinstance(call[key], Mapping):
+            known[key] = {**old, **call[key]}
+        else:
+            known[key] = call[key]
+
+
 def source_name(call: Mapping, name_from: Mapping[str, str] | None) -> str | None:
     """The name an entry's `tool_name` source finds in a call with no `name`, else None.
 

@@ -172,9 +172,7 @@ def _merge(seen: dict[str, dict], call: dict) -> None:
     if not isinstance(cid, str):
         return
     known = seen.setdefault(cid, {"toolCallId": cid})
-    for key in ("name", "kind", "title", "status", "_meta"):
-        if call.get(key):
-            known[key] = call[key]
+    tools.merge(known, call, ("name", "kind", "title", "status", "_meta"))
 
 
 NOTES = "kraft conformance probe\n"
