@@ -2306,6 +2306,17 @@ async def _run_one(
                             # The forge has not recomputed mergeability for
                             # the head just pushed; its checks are on the way.
                             gate_status = "waiting"
+                        elif gate_status == "conflict":
+                            # Confirmed twice on a settled head the rebase left
+                            # on its base's tip: nothing git can resolve, so the
+                            # cause says so, and a workspace member is named, as
+                            # its failed rebase is, so the walk and the stop are
+                            # about the member, not the root (Kraft-3stmj).
+                            log += (
+                                f"rebase onto {base} was clean, but the forge still reads "
+                                f"{branch} as conflicting with it\n"
+                                + (_member_line(mount, base, ()) if mount else "")
+                            )
                 if rebased:
                     # Rebased the conflict away, not merged: this node's
                     # `on_base_changed` restart re-verifies the rebased head

@@ -82,6 +82,8 @@ _LOOP = {"fix_loop": {"tasks": [{"id": "fix", "kind": "subprocess", "command": "
         ("mr.ci", _LOOP, None, _BOTH),
         # A forced rebase that did not run in the member: no files, the member still named.
         ("mr.ci", _LOOP, None, "nothing-rebased"),
+        # The merge's rebase was clean, and the forge still reads a conflict (Kraft-3stmj).
+        ("mr.merge", _LOOP, None, "rebased-cleanly"),
     ],
     ids=[
         "the-ci-wait",
@@ -90,6 +92,7 @@ _LOOP = {"fix_loop": {"tasks": [{"id": "fix", "kind": "subprocess", "command": "
         "the-merge-handler-fails",
         "no-handler",
         "no-handler-nothing-rebased",
+        "no-handler-the-merge-rebased-cleanly",
     ],
 )
 async def test_a_members_conflict_at_a_forge_tasks_rebase_goes_to_the_nodes_handler(
@@ -112,6 +115,12 @@ async def test_a_members_conflict_at_a_forge_tasks_rebase_goes_to_the_nodes_hand
             return None
 
         monkeypatch.setattr(forge.run._builtins, "mr_rebase_forced", rebased_nothing)
+    if stop == "rebased-cleanly":
+
+        async def already_on_its_base(worktree, *_, **__):
+            return git(worktree, "rev-parse", "HEAD")
+
+        monkeypatch.setattr(forge.run._builtins, "mr_rebase_forced", already_on_its_base)
 
     async def resolve(_row):
         _IN_THE_MEMBER[handler][0](it, member)
@@ -152,9 +161,11 @@ async def test_a_members_conflict_at_a_forge_tasks_rebase_goes_to_the_nodes_hand
         return
     assert not it.events("rebase_conflict_resolved")
     payload = it.events("work_item_needs_human")[-1]["payload"]
-    named = stop != "nothing-rebased"
+    named = stop not in ("nothing-rebased", "rebased-cleanly")
     assert ("repos/pkg/calc.py" in payload["reason"]) is named
     assert "repos/pkg onto origin/develop" in payload["reason"]
+    clean = "rebase onto develop was clean, but the forge still reads"
+    assert (clean in payload["reason"]) is (stop == "rebased-cleanly")
     assert payload.get("facts") == (stop if named else None)
     assert it.row()["stop_kind"] == "conflict"
 
