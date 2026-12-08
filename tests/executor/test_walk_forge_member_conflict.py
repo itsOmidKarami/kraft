@@ -19,6 +19,7 @@ from kraft import policy as _policy
 from kraft.adapters import forge
 from kraft.config import git_read
 from kraft.executor import walk
+from kraft.templates.models import RecoveryPlan
 
 
 class _Pushes(forge.FakeForge):
@@ -68,6 +69,9 @@ async def test_the_walk_reads_a_members_conflict_from_its_forge_tasks_log(
     assert ("names a member Kraft cannot read" in caplog.text) is not member
 
 
+#: The library's rebase-conflict resolver a retry lends (`LaunchContext.rebase_conflict_handler`).
+_RESOLVER = RecoveryPlan.model_validate({"tasks": [_sub("resolve")]})
+
 _LOOP = {"fix_loop": {"tasks": [{"id": "fix", "kind": "subprocess", "command": "true"}]}}
 
 
@@ -86,6 +90,9 @@ _LOOP = {"fix_loop": {"tasks": [{"id": "fix", "kind": "subprocess", "command": "
         ("mr.merge", _LOOP, None, "rebased-cleanly"),
         # With no fix loop it is a failed task's stop: only its cause names the member.
         ("mr.merge", {}, None, "rebased-cleanly"),
+        # The only handler this ending reaches is a retry's lent resolver: one that moves
+        # nothing resolves nothing.
+        ("mr.merge", _LOOP, "does-not-rebase", "lent-rebased-cleanly"),
     ],
     ids=[
         "the-ci-wait",
@@ -96,6 +103,7 @@ _LOOP = {"fix_loop": {"tasks": [{"id": "fix", "kind": "subprocess", "command": "
         "no-handler-nothing-rebased",
         "no-handler-the-merge-rebased-cleanly",
         "no-fix-loop-the-merge-rebased-cleanly",
+        "a-lent-resolver-that-moves-nothing-the-merge-rebased-cleanly",
     ],
 )
 async def test_a_members_conflict_at_a_forge_tasks_rebase_goes_to_the_nodes_handler(
@@ -118,9 +126,12 @@ async def test_a_members_conflict_at_a_forge_tasks_rebase_goes_to_the_nodes_hand
             return None
 
         monkeypatch.setattr(forge.run._builtins, "mr_rebase_forced", rebased_nothing)
-    if stop == "rebased-cleanly":
+    clean = isinstance(stop, str) and stop.endswith("rebased-cleanly")
+    if clean:
 
         async def already_on_its_base(worktree, *_, **__):
+            git(worktree, "fetch", "-q", "origin")
+            git(worktree, "rebase", "-q", "-X", "theirs", "origin/develop")
             return git(worktree, "rev-parse", "HEAD")
 
         monkeypatch.setattr(forge.run._builtins, "mr_rebase_forced", already_on_its_base)
@@ -134,6 +145,7 @@ async def test_a_members_conflict_at_a_forge_tasks_rebase_goes_to_the_nodes_hand
     script.effects = {"resolve": resolve}
     script.plan = {"resolve": [_IN_THE_MEMBER[handler][1] if handler else "done"]}
 
+    lent = stop == "lent-rebased-cleanly"
     ended = await executor.run_once(
         database,
         run_dirs,
@@ -142,7 +154,9 @@ async def test_a_members_conflict_at_a_forge_tasks_rebase_goes_to_the_nodes_hand
         launch=executor.LaunchContext(
             repo_entry=entry_of({"setup_command": "", "forge": "github"}),
             repositories=repositories(tmp_path, "pkg"),
+            rebase_conflict_handler=(lambda _c, _r: _RESOLVER) if lent else None,
         ),
+        conflict_fallback=lent,
     )
 
     status = "completed" if stop is None else "needs_human"
@@ -152,7 +166,8 @@ async def test_a_members_conflict_at_a_forge_tasks_rebase_goes_to_the_nodes_hand
         assert "workspace member repos/pkg, not in the root" in note
         assert f"checked out at {member} on branch {branch}" in note
         assert "own base origin/develop" in note
-        assert "in the member: calc.py, notes.txt" in note
+        files = "(git named none)" if clean else "calc.py, notes.txt"
+        assert f"in the member: {files}" in note
     if stop is None:
         [resolved] = it.events("rebase_conflict_resolved")
         assert resolved["payload"]["member"] == "repos/pkg"
@@ -164,12 +179,14 @@ async def test_a_members_conflict_at_a_forge_tasks_rebase_goes_to_the_nodes_hand
         return
     assert not it.events("rebase_conflict_resolved")
     payload = it.events("work_item_needs_human")[-1]["payload"]
-    named = stop not in ("nothing-rebased", "rebased-cleanly")
+    named = stop != "nothing-rebased" and not clean
     assert ("repos/pkg/calc.py" in payload["reason"]) is named
     assert ("repos/pkg onto origin/develop" in payload["reason"]) is bool(fields)
-    clean = "rebase onto develop was clean in workspace member repos/pkg, but the forge still"
-    assert (clean in payload["reason"]) is (stop == "rebased-cleanly")
-    assert payload.get("facts") == (stop if named else None)
+    cause = "rebase onto develop was clean in workspace member repos/pkg, but the forge still"
+    assert (cause in payload["reason"]) is clean
+    assert ("finished without rebasing repos/pkg" in payload["reason"]) is lent
+    nothing = {"resolved": [], "unresolved": []} if lent else None
+    assert payload.get("facts") == (stop if named else nothing)
     assert it.row()["stop_kind"] == ("conflict" if fields else "failed")
 
 

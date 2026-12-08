@@ -1506,7 +1506,11 @@ async def _resolve_member_conflict(
         )
         is not None
     )
-    if not contained:
+    # A member already on its base before the handler (the merge's clean rebase the forge
+    # still reads as conflicting, Kraft-3stmj) passes every check below untouched: as the
+    # root's must move its base, the member's HEAD must move, or nothing was resolved.
+    moved = _config.git_read(sub, "rev-parse", "HEAD", expected_failure=True) != old_tip
+    if not (contained and moved):
         return await stop(
             f"{stopped}; the conflict handler finished without rebasing {rel} onto "
             f"origin/{base}: {member}. {advice(base)}"
