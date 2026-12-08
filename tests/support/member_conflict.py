@@ -62,6 +62,22 @@ def _reset_then_recommitted_empty(_it, member):
         git(member, "commit", "-q", "--allow-empty", "-C", sha)
 
 
+def _the_member_then_the_root(it, member):
+    """The member's conflict; run again, the root's, onto the root's `main`."""
+    if git(member, "rev-list", "-1", "HEAD..origin/develop"):
+        _rebased(it, member)
+    else:
+        git(it.worktree, "rebase", "-q", "-X", "theirs", "main")
+
+
+def _rebased_as_develop_moves_again(it, member):
+    """A resolution a further move of the member's base undoes at once."""
+    _rebased(it, member)
+    origin = Path(git(member, "remote", "get-url", "origin"))
+    write(origin, "calc.py", "theirs again\n")
+    commit_all(origin, "the member's develop moves again")
+
+
 async def _asks(it, _member):
     _, _, result = await it.session(
         "s-ask", "rebase.on_base_changed.on_conflict.main.resolve", "needs_context"
@@ -84,6 +100,8 @@ _IN_THE_MEMBER = {
     "leaves-the-root-off-its-branch": (_rebased_with_the_root_detached, "done"),
     "leaves-the-roots-index-locked": (_rebased_with_the_roots_index_locked, "done"),
     "asks": (_asks, "needs_context"),
+    "resolves-then-the-root": (_the_member_then_the_root, "done"),
+    "resolves-as-its-base-moves-again": (_rebased_as_develop_moves_again, "done"),
 }
 
 #: The stop's facts when the handler resolved none of the member's files.
