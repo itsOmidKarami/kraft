@@ -4253,7 +4253,7 @@ async def run_once(
         )
         if isinstance(target, str):
             return target
-        # The door's conflict was this retry's one lend: a second conflict stops.
+        # The door's conflicts were this retry's one lend: one in the walk stops.
         i, step, preserve, lend_at = target, 0, frozenset(), None
     while i < len(nodes):
         # Kraft-e7pm: a session verdict of "paused" is not the only way a walk
