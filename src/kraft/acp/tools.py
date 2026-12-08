@@ -27,8 +27,34 @@ class Tool:
     names: tuple[str, ...]  # Kraft's bare tool names it is; () when Kraft cannot tell
 
 
-def resolve(call: Mapping, tool_names: Mapping[str, Sequence[str]]) -> Tool:
+def source_name(call: Mapping, name_from: Mapping[str, str] | None) -> str | None:
+    """The name an entry's `tool_name` source finds in a call with no `name`, else None.
+
+    `{"meta": "a.b"}` walks `call["_meta"]` by the dotted path; `{"title_before": sep}` takes
+    the title before the first `sep`. Only a non-empty string counts.
+    """
+    if not name_from:
+        return None
+    found: object = None
+    if (path := name_from.get("meta")) is not None:
+        found = call.get("_meta")
+        for part in path.split("."):
+            found = found.get(part) if isinstance(found, Mapping) else None
+    elif (sep := name_from.get("title_before")) is not None:
+        title = call.get("title")
+        if isinstance(title, str) and sep in title:
+            found = title.partition(sep)[0]
+    return (found.strip() or None) if isinstance(found, str) else None
+
+
+def resolve(
+    call: Mapping,
+    tool_names: Mapping[str, Sequence[str]],
+    name_from: Mapping[str, str] | None = None,
+) -> Tool:
     name, kind = call.get("name"), call.get("kind")
+    if not (isinstance(name, str) and name):
+        name = source_name(call, name_from)
     if isinstance(name, str) and name:
         if name in tool_names:
             return Tool(name, tuple(tool_names[name]))

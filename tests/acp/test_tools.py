@@ -38,3 +38,57 @@ MAP = {
 )
 def test_a_tool_call_is_named_by_its_name_else_its_kind(call, key, names):
     assert tools.resolve(call, MAP) == tools.Tool(key, names)
+
+
+SOURCED = {**MAP, "read_files": ["Read"]}
+
+
+@pytest.mark.parametrize(
+    ("call", "name_from", "key", "names"),
+    [
+        (
+            {"kind": "other", "_meta": {"goose": {"toolCall": {"toolName": "shell"}}}},
+            {"meta": "goose.toolCall.toolName"},
+            "shell",
+            ("Bash",),
+        ),
+        (
+            {"kind": "read", "title": "read_files: {...}"},
+            {"title_before": ": "},
+            "read_files",
+            ("Read",),
+        ),
+        (
+            {"name": "read", "kind": "read", "_meta": {"t": "shell"}},
+            {"meta": "t"},
+            "read",
+            ("Read",),
+        ),
+        ({"kind": "execute", "_meta": {}}, {"meta": "a.b"}, "execute", ("Bash",)),
+        ({"kind": "execute", "_meta": {"a": {"b": 3}}}, {"meta": "a.b"}, "execute", ("Bash",)),
+        ({"kind": "execute", "_meta": {"a": "shell"}}, {"meta": "a.b"}, "execute", ("Bash",)),
+        ({"kind": "other", "title": "tree"}, {"title_before": " · "}, "other", ()),
+        ({"kind": "execute", "title": ": x"}, {"title_before": ": "}, "execute", ("Bash",)),
+        (
+            {"kind": "edit", "title": "zap · x"},
+            {"title_before": " · "},
+            "zap",
+            ("zap", "Write", "Edit"),
+        ),
+        ({"kind": "other", "_meta": {"t": "shell"}}, None, "other", ()),
+    ],
+    ids=[
+        "meta",
+        "title-before",
+        "name-wins",
+        "meta-missing",
+        "meta-not-a-string",
+        "meta-path-past-a-string",
+        "title-without-separator",
+        "empty-before-separator",
+        "sourced-unmapped-passes-through",
+        "no-source",
+    ],
+)
+def test_a_call_with_no_name_is_named_from_the_entrys_source(call, name_from, key, names):
+    assert tools.resolve(call, SOURCED, name_from) == tools.Tool(key, names)
