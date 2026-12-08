@@ -182,8 +182,9 @@ def run_calls(sid: str, calls: list) -> str | None:
     `run_anyway`: completes although rejected. `withdraw`: sends `$/cancel_request` for its own
     ask. `end: "declined"`: queued, it fails "declined" when a rejection ends the turn (reported
     `in_progress` first with `started`).
-    `wait: false`: go on without the answer. Returns "cancelled" when a rejection ends the
-    turn (flag `end_on_reject`)."""
+    `wait: false`: go on without the answer. `meta`: the `_meta` sent on the announcing
+    `tool_call` only, never on the ask (Goose names its tools there). Returns "cancelled" when
+    a rejection ends the turn (flag `end_on_reject`)."""
     waiting, queued = [], []
     for i, c in enumerate(calls):
         cid = c["id"]
@@ -195,7 +196,8 @@ def run_calls(sid: str, calls: list) -> str | None:
         }
         if c.get("name"):
             view["name"] = c["name"]
-        update(sid, {"sessionUpdate": "tool_call", "status": "pending", **view})
+        meta = {"_meta": c["meta"]} if c.get("meta") else {}
+        update(sid, {"sessionUpdate": "tool_call", "status": "pending", **view, **meta})
         if c.get("end") == "declined":  # queued: it fails when a rejection ends the turn
             if c.get("started"):  # ...having been reported running first
                 update(

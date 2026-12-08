@@ -11,6 +11,7 @@ import json
 import os
 import signal
 import sys
+from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import TextIO
@@ -271,7 +272,11 @@ class Client:
             self.check(cid)
 
     def names(self, cid: str) -> tuple[str, ...]:
-        return tools.resolve(self.calls.get(cid, {"toolCallId": cid}), self.spec.tool_names).names
+        return self.tool(self.calls.get(cid, {"toolCallId": cid})).names
+
+    def tool(self, call: Mapping) -> tools.Tool:
+        """Which of Kraft's tools `call` is, by the entry's map and its name source."""
+        return tools.resolve(call, self.spec.tool_names, self.spec.tool_name)
 
     def _backstop_done(self, task: asyncio.Future) -> None:
         self._backstops.discard(task)
@@ -281,7 +286,7 @@ class Client:
     async def backstop(self, cid: str) -> None:
         """A call completed with no allowing ask on record: is it one the policy allows?"""
         info = self.calls.get(cid, {"toolCallId": cid})
-        tool = tools.resolve(info, self.spec.tool_names)
+        tool = self.tool(info)
         what = tool.names[0] if tool.names else (tool.key or "an unnamed tool")
         if self.verdicts.get(cid) == "deny":
             self.violate(f"{what} ran although Kraft's permission gate rejected it")
@@ -361,7 +366,7 @@ class Client:
         cid = call.get("toolCallId")
         if isinstance(cid, str):
             known = self.calls.setdefault(cid, {"toolCallId": cid})
-            for key in ("name", "kind", "title", "rawInput", "status"):
+            for key in ("name", "kind", "title", "rawInput", "status", "_meta"):
                 if call.get(key):
                     known[key] = call[key]
             if call.get("status") == "in_progress":
@@ -377,7 +382,7 @@ class Client:
         spec = self.spec
         if not spec.policy:
             return True, "the launch holds no tool policy"
-        tool = tools.resolve(call, spec.tool_names)
+        tool = self.tool(call)
         what = tool.key or "this call"
         if not tool.names:
             if spec.allowlist:
@@ -457,7 +462,7 @@ class Client:
         if allow and option is None:  # only an *_always on offer: never take it
             allow, why = False, "the agent offered no allow_once option"
             option = wire.select_option(options, ("reject_once",))
-        tool = tools.resolve(info, self.spec.tool_names)
+        tool = self.tool(info)
         self.verdict(cid, "allow" if allow else "deny", tool.names)
         if option and not allow:
             what = tool.names[0] if tool.names else (tool.key or "an unnamed tool")
