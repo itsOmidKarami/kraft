@@ -207,3 +207,40 @@ async def test_an_adopted_sessions_crash_reaches_the_resumed_walk(
             adopted=adopted,
             launch=executor.LaunchContext(repo_entry=NO_SETUP),
         )
+
+
+@pytest.mark.parametrize("entry", ["crash-resume", "walk-from-the-cursor"])
+@pytest.mark.parametrize(
+    ("node", "hook", "walked"),
+    [
+        ("verify", "verify.main.test_changed_scopes", False),
+        # Not the last: the cursor stands on it again only for something that must run it (a
+        # rejection's re-run, a held restart), never for the skip, which moved it on.
+        ("implementation", "implementation.main.implement", True),
+    ],
+    ids=["the-last-node", "a-node-the-cursor-came-back-to"],
+)
+async def test_a_skipped_last_node_is_not_walked_again(
+    item_on, database, run_dirs, tmp_path, entry, node, hook, walked
+):
+    """A skip of the chain's last node has no next node to stand the cursor on (`skip_node`), so
+    the cursor stays on it. A walk from the cursor -- a crash resume, or a person's resume after a
+    pause closed the skip's walk before it ran -- counts it passed and does not run it again."""
+    it = await item_on(_quick_task(tmp_path), node, worktree=True)
+    await it.session("s-v", hook, "paused")
+    await database.write(lambda c: store.skip_node(c, it.id, node, None, None))
+    await database.write(lambda c: store.stand_at(c, it.id, node))
+
+    if entry == "crash-resume":
+        result = await _resume(database, run_dirs, it)
+    else:
+        result = await executor.run(
+            database,
+            run_dirs,
+            work_item_id=it.id,
+            launch=executor.LaunchContext(repo_entry=NO_SETUP),
+        )
+
+    assert (len(it.sessions(node)) > 1) is walked
+    if not walked:
+        assert result == "completed"

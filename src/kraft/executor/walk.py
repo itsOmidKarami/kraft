@@ -3971,6 +3971,13 @@ async def run_once(
     nodes = chain_of(row).chain.nodes
     if start_index is None:
         start_index, cursor_step = _cursor(row, nodes)
+        # A skip of the last node has no next node to stand the cursor on (`skip_node`): a walk
+        # from the cursor counts it passed. Only the last: a rejection's re-run or a held restart
+        # stands the cursor on a node, with no `node_started`, that must run.
+        if start_index == len(nodes) - 1 and db.read(
+            lambda c: store.passed_by_skip(c, work_item_id, nodes[-1].id)
+        ):
+            start_index, cursor_step = len(nodes), 0
         start_step = cursor_step if start_step is None else start_step
     elif start_step is None:
         start_step = 0
@@ -3978,7 +3985,11 @@ async def run_once(
     # rejection's re-run, whichever door started it (a person's reject, a gate
     # reviewer's verdict, a held re-run's resume): its note is for that node.
     rejected = db.read(lambda c: store.last_rejection(c, work_item_id)) if carried else None
-    if rejected is not None and rejected.get("node") == nodes[start_index].id:
+    if (
+        rejected is not None
+        and start_index < len(nodes)
+        and rejected.get("node") == nodes[start_index].id
+    ):
         carried.node = rejected["node"]
     # Record the chain as loaded before touching the filesystem: this is
     # bookkeeping about the item, not about the worktree, and a work item
@@ -4107,7 +4118,7 @@ async def run_once(
             else None
         )
     except (RuntimeError, _config.ConfigError) as exc:
-        failing_node = nodes[start_index].id
+        failing_node = nodes[min(start_index, len(nodes) - 1)].id  # past the end: the last's
         reason = str(exc)
         kind = StopKind.CONFIG if isinstance(exc, _config.ConfigError) else StopKind.INFRA
         # A token stop (a base fetch the account's token could not authenticate) names it.

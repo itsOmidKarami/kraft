@@ -970,9 +970,10 @@ origin: src/kraft/worker/reattach.py §_exit_from_file
 
 WHEN a node skip returns, the system SHALL have moved the item's cursor to the node after the skipped
 one, so that a pause, cancel or restart before the next walk runs does not rerun the skipped node. The
-chain's last node has no next node: its skip leaves the cursor, and a resume then stops the item for a
-person.
-enforced-by: tests/api/test_skip.py::test_a_node_skip_moves_the_cursor_before_its_walk_runs[paused], tests/api/test_skip.py::test_a_node_skip_moves_the_cursor_before_its_walk_runs[restarted]
+chain's last node has no next node: its skip leaves the cursor there, and a walk from the cursor (a
+person's resume, a crash resume) SHALL count that node passed rather than run it again. Any other node
+the cursor stands on, a skip of it older than the cursor's move notwithstanding, is run.
+enforced-by: tests/api/test_skip.py::test_a_node_skip_moves_the_cursor_before_its_walk_runs[paused], tests/api/test_skip.py::test_a_node_skip_moves_the_cursor_before_its_walk_runs[restarted], tests/executor/test_resuming.py::test_a_skipped_last_node_is_not_walked_again[the-last-node-crash-resume], tests/executor/test_resuming.py::test_a_skipped_last_node_is_not_walked_again[the-last-node-walk-from-the-cursor], tests/executor/test_resuming.py::test_a_skipped_last_node_is_not_walked_again[a-node-the-cursor-came-back-to-crash-resume], tests/executor/test_resuming.py::test_a_skipped_last_node_is_not_walked_again[a-node-the-cursor-came-back-to-walk-from-the-cursor]
 origin: src/kraft/store/chain.py §skip_node
 
 ## REQ a-node-skip-walks-on-once-its-stopped-sessions-have-left
