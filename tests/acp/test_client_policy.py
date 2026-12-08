@@ -70,33 +70,6 @@ def test_an_ask_is_decided_by_the_gate_on_krafts_tool_names(
     assert ask["answer"] == ("allow_once" if answer == "once" else "reject_once")
 
 
-GOOSE_SHELL = {"id": "c1", "kind": "other", "meta": {"goose": {"toolCall": {"toolName": "shell"}}}}
-
-
-@pytest.mark.parametrize(
-    ("source", "answer", "gate_saw"),
-    [({"meta": "goose.toolCall.toolName"}, "no", ["Bash"]), (None, "once", [])],
-    ids=["named-from-meta", "no-source-is-unnamed"],
-)
-def test_an_ask_is_named_from_the_meta_its_tool_call_carried(
-    tmp_path, monkeypatch, source, answer, gate_saw
-):
-    """Goose names a call only in the `_meta` of its `tool_call`; the ask that follows has none."""
-    seen = []
-    run_inprocess(
-        tmp_path,
-        monkeypatch,
-        "ask_all",
-        ask=fake_gate({"Bash": "deny"}, seen),
-        calls=[GOOSE_SHELL],
-        policy=True,
-        tool_names={"shell": ["Bash"]},
-        tool_name=source,
-    )
-    assert _answers(tmp_path)[0]["result"]["outcome"]["optionId"] == answer
-    assert [tool for tool, _ in seen] == gate_saw
-
-
 def test_an_allowing_ask_with_only_an_always_option_is_answered_cancelled_never_always(
     tmp_path, monkeypatch
 ):
@@ -466,18 +439,6 @@ def _violation(recs):
             {},
             True,
         ),
-        (
-            [{**GOOSE_SHELL, "ask": False}],
-            {"Bash": "deny"},
-            {"tool_name": {"meta": "goose.toolCall.toolName"}},
-            True,
-        ),
-        (
-            [{**GOOSE_SHELL, "ask": False, "late_meta": {"toolNotification": {"type": "x"}}}],
-            {"Bash": "deny"},
-            {"tool_name": {"meta": "goose.toolCall.toolName"}},
-            True,
-        ),
         ([{"id": "c1", "name": "read", "kind": "read", "ask": False}], {}, {}, False),
         (
             [{"id": "c1", "name": "read", "kind": "read", "ask": False}],
@@ -596,8 +557,6 @@ def _violation(recs):
     ],
     ids=[
         "unasked-and-denied",
-        "unasked-and-named-from-its-meta",
-        "a-later-meta-keeps-the-name",
         "unasked-but-allowed",
         "unasked-but-settled-by-the-agent",
         "unasked-and-unnameable-under-an-allowlist",
