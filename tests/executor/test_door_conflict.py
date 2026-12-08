@@ -629,8 +629,9 @@ async def test_a_workspace_members_conflict_goes_to_the_nodes_handler(
     pointers = []
     conflict = None
     if forced:
-        # Pushed: only a forced rebase reaches the member's branch.
-        git(member, "update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+        # Pushed: only a forced rebase reaches the member's branch, or the root's.
+        for pushed in (member, it.worktree):
+            git(pushed, "update-ref", f"refs/remotes/origin/{branch}", "HEAD")
         with pytest.raises(_builtins.RebaseConflict) as raised:
             await _builtins.rebase_with_members(
                 database, run_dirs, it.row(), it.worktree, it.repo, branch,
