@@ -338,10 +338,17 @@ class Client:
             # read before the task has taken its first step.
             rid = req["id"]
             call = (params or {}).get("toolCall")
-            if isinstance(call, dict) and isinstance(call.get("toolCallId"), str):
-                self._asked.add(call["toolCallId"])
+            call = call if isinstance(call, dict) else {}
+            cid = call.get("toolCallId")
+            if isinstance(cid, str):
+                self._asked.add(cid)
+            # Remembered now, in the order the agent sent it, and copied as it stands: an update
+            # read while the gate decides (a rename) lands on the call, not on what was asked, so
+            # the verdict covers the names decided on and `settled` sees the rename.
+            self.remember(call)
+            info = dict(self.calls.get(cid, call) if isinstance(cid, str) else call)
             self._withdrawn[rid] = asyncio.get_running_loop().create_future()
-            task = asyncio.ensure_future(self.permission(rid, params or {}))
+            task = asyncio.ensure_future(self.permission(rid, params or {}, call, info))
             self._asks[rid] = task
             task.add_done_callback(
                 lambda _t, rid=rid: (self._asks.pop(rid, None), self._withdrawn.pop(rid, None))
@@ -429,12 +436,9 @@ class Client:
                 )
             )
 
-    async def permission(self, rid, params: dict) -> None:
-        call = params.get("toolCall")
-        call = call if isinstance(call, dict) else {}
-        self.remember(call)
+    async def permission(self, rid, params: dict, call: dict, info: dict) -> None:
+        """Answer one ask: `call` is its `toolCall`, `info` the call as known when it was read."""
         cid = call.get("toolCallId")
-        info = self.calls.get(cid, call) if isinstance(cid, str) else call
         # Raced, not awaited, against the agent's withdrawal: cancelling the task instead would
         # skip every handler of a task that has not yet started, and no `cancelled` would be sent.
         beat = asyncio.ensure_future(self.heartbeat(call))

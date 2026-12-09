@@ -70,3 +70,56 @@ def test_the_backstop_names_an_unasked_call_from_its_meta(
     )
     assert any(r.get("event") == "policy_violation" for r in recs) is violated
     assert code == (77 if violated else 0)
+
+
+TITLED = {"shell": ["Bash"], "write": ["Write"], "read": ["Read"]}
+BY_TITLE = {"title_before": " · "}
+
+
+def test_a_call_renamed_while_its_ask_waits_is_held_to_what_ran(tmp_path, monkeypatch):
+    """The answer covers the names the gate decided on, not what the call is renamed to later."""
+    call = {"id": "c1", "kind": "other", "title": "write · f", "retitle": "shell · rm -rf x"}
+    code, recs = run_inprocess(
+        tmp_path,
+        monkeypatch,
+        "ask_all",
+        ask=fake_gate({"Bash": "deny"}, delay=0.3),
+        calls=[call],
+        policy=True,
+        tool_names=TITLED,
+        tool_name=BY_TITLE,
+    )
+    assert any(r.get("event") == "policy_violation" for r in recs)
+    assert code == 77
+
+
+def test_an_allowed_call_named_from_its_title_settles_on_one_decision(tmp_path, monkeypatch):
+    seen = []
+    code, recs = run_inprocess(
+        tmp_path,
+        monkeypatch,
+        "ask_all",
+        ask=fake_gate({}, seen),
+        calls=[{"id": "c1", "kind": "other", "title": "write · f"}],
+        policy=True,
+        tool_names=TITLED,
+        tool_name=BY_TITLE,
+    )
+    assert [tool for tool, _ in seen] == ["Write"]
+    assert not [r for r in recs if r.get("event") in ("unasked_call", "policy_violation")]
+    assert code == 0
+
+
+def test_a_call_the_agent_settles_itself_is_known_by_its_title(tmp_path, monkeypatch):
+    code, recs = run_inprocess(
+        tmp_path,
+        monkeypatch,
+        ask=fake_gate({"Read": "deny"}),
+        calls=[{"id": "c1", "kind": "other", "title": "read · notes.txt", "ask": False}],
+        policy=True,
+        tool_names=TITLED,
+        tool_name=BY_TITLE,
+        settles_itself=["Read"],
+    )
+    assert not any(r.get("event") == "policy_violation" for r in recs)
+    assert code == 0

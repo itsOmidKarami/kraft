@@ -183,7 +183,8 @@ def run_calls(sid: str, calls: list) -> str | None:
     ask. `end: "declined"`: queued, it fails "declined" when a rejection ends the turn (reported
     `in_progress` first with `started`).
     `wait: false`: go on without the answer. `meta`: the `_meta` sent on the announcing
-    `tool_call` only, never on the ask (Goose names its tools there); `late_meta`: another
+    `tool_call` only, never on the ask (Goose names its tools there); `retitle`: a new title sent
+    while its ask waits. `late_meta`: another
     `_meta` on an unasked call's end (Goose's `toolNotification`). Returns "cancelled" when
     a rejection ends the turn (flag `end_on_reject`)."""
     waiting, queued = [], []
@@ -253,6 +254,11 @@ def run_calls(sid: str, calls: list) -> str | None:
                 },
             }
         )
+        if c.get("retitle"):  # the title changes while the ask is out
+            update(
+                sid,
+                {"sessionUpdate": "tool_call_update", "toolCallId": cid, "title": c["retitle"]},
+            )
         if c.get("withdraw"):
             send(
                 {
