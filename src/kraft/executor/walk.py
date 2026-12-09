@@ -3883,7 +3883,8 @@ async def _rebase_the_rest(
     base = await _builtins.base_branch(db, work_item_id, repo)
     hit = db.read(lambda c: caps.for_turn(c, row, node_id))
     deadline = None if hit is None or hit.remaining_s <= 0 else time.monotonic() + hit.remaining_s
-    # No `reviewed_head.repin`: the resolution moved both tips (its repoint too), so none is pinned.
+    # No `reviewed_head.repin`: the resolved member and the root (its repoint) have moved, so no pin
+    # matches them; a later member is re-pinned at the final review the span restart reopens.
     try:
         _, head = await _builtins.rebase_with_members(
             db,
