@@ -48,7 +48,8 @@ def source_name(call: Mapping, name_from: Mapping[str, str] | None) -> str | Non
     """The name an entry's `tool_name` source finds in a call with no `name`, else None.
 
     `{"meta": "a.b"}` walks `call["_meta"]` by the dotted path; `{"title_before": sep}` takes
-    the title before the first `sep`. Only a non-empty string counts.
+    the title before the first `sep`, or the whole title when it has none. Only a non-empty
+    string counts.
     """
     if not name_from:
         return None
@@ -59,7 +60,7 @@ def source_name(call: Mapping, name_from: Mapping[str, str] | None) -> str | Non
             found = found.get(part) if isinstance(found, Mapping) else None
     elif (sep := name_from.get("title_before")) is not None:
         title = call.get("title")
-        if isinstance(title, str) and sep in title:
+        if isinstance(title, str):  # with no `sep`, the whole title (goose's bare `tree`)
             found = title.partition(sep)[0]
     return (found.strip() or None) if isinstance(found, str) else None
 
@@ -81,8 +82,10 @@ def resolve(
             extra = by_kind or () if sourced else ()
             return Tool(name, tuple(dict.fromkeys((*tool_names[name], *extra))))
         # A name the entry does not map (a tool renamed in a newer agent, an MCP tool) is still
-        # its kind: its kind's names come along, so a limit on them holds.
-        return Tool(name, tuple(dict.fromkeys((name, *(by_kind or ())))))
+        # its kind: its kind's names come along, so a limit on them holds. A sourced one is not
+        # itself a Kraft tool name: the agent's text counts only through `tool_names`.
+        own = () if sourced else (name,)
+        return Tool(name, tuple(dict.fromkeys((*own, *(by_kind or ())))))
     if isinstance(kind, str) and kind != "other" and kind in tool_names:
         return Tool(kind, tuple(tool_names[kind]))
     return Tool(kind if isinstance(kind, str) else "", ())

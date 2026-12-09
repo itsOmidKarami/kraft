@@ -87,6 +87,10 @@ def test_the_goose_entry_names_each_call_from_its_title_so_a_tool_policy_launche
     assert h.acp.asks_everything.config == {"mode": "approve"}
     shell = {"kind": "other", "title": "shell · echo kraft-sub > sub-out.txt"}
     assert tools.resolve(shell, h.tool_names, h.acp.tool_name) == tools.Tool("shell", ("Bash",))
+    # measured: a call with no arguments is titled with the bare name; `delegate` maps to nothing
+    for title, names in (("tree", ("Glob",)), ("delegate", ())):
+        call = {"kind": "other", "title": title}
+        assert tools.resolve(call, h.tool_names, h.acp.tool_name) == tools.Tool(title, names)
     # measured: a running cost; the prompt's `usage` is the last request's context, not the spend
     assert h.acp.reports == frozenset({"cost"})
     assert h.acp.options == {"model": "model", "effort": "thinking_effort"}

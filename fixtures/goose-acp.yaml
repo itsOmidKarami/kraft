@@ -26,11 +26,12 @@ reports: [cost]
 # Measured: the `mode` config option `approve` makes goose send `session/request_permission`
 # before each call. A call has no `name`, and its `kind` is `other` on every call. goose's title
 # is the tool's name, " · ", then its arguments (`shell · cat notes.txt`), on the call and on its
-# ask. `_meta.goose.toolCall.toolName` names it too, but a `delegate` sub-agent's ask carries no
+# ask; a call with no arguments is titled with the bare name (`tree`). `_meta.goose.toolCall.toolName` names it too, but a `delegate` sub-agent's ask carries no
 # `_meta`, so the title is the source. Under a deny list of [Bash] on goose 1.62.0, 9 December
 # 2026, the shell call was rejected and never ran, the write after it ran, and a sub-agent's
-# shell call was rejected too. `delegate` (title `delegate`) names no tool: a deny list lets it
-# through and an allowlist rejects it. goose reads and searches with `shell` (`cat`, `rg`), so a
+# shell call was rejected too, and under [Glob] a bare `tree` was. A deny list holds only for the
+# tools mapped here: `delegate`, `analyze` and an extension's tools name no Kraft tool, so a deny
+# list lets them through and an allowlist rejects them. goose reads and searches with `shell` (`cat`, `rg`), so a
 # limit on Read or Grep alone holds nothing those can't do.
 asks_everything: { config: { mode: approve } }
 tool_name: { title_before: " · " }
