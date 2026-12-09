@@ -79,12 +79,13 @@ def test_the_pi_entry_never_asks_so_any_tool_policy_refuses(limits, refused):
     [{}, {"deny_tools": ["Bash"]}, {"allowed_tools": ["Read", "Write", "Edit", "Bash"]}],
     ids=["no-limit", "deny-list", "allowlist"],
 )
-def test_the_goose_entry_names_each_call_from_its_meta_so_a_tool_policy_launches(limits):
+def test_the_goose_entry_names_each_call_from_its_title_so_a_tool_policy_launches(limits):
     h = load("goose-acp")
     assert (h.kind, h.command) == ("acp", ("goose", "acp"))
-    # measured: `mode: approve` asks before each call; a call is `other`, named only in `_meta`
+    # measured: `mode: approve` asks before each call; a call is `other`, and the title names it,
+    # on a sub-agent's ask too, which carries no `_meta`
     assert h.acp.asks_everything.config == {"mode": "approve"}
-    shell = {"kind": "other", "_meta": {"goose": {"toolCall": {"toolName": "shell"}}}}
+    shell = {"kind": "other", "title": "shell · echo kraft-sub > sub-out.txt"}
     assert tools.resolve(shell, h.tool_names, h.acp.tool_name) == tools.Tool("shell", ("Bash",))
     # measured: a running cost; the prompt's `usage` is the last request's context, not the spend
     assert h.acp.reports == frozenset({"cost"})

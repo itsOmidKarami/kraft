@@ -24,13 +24,16 @@ options:
 # The prompt's `usage` is the last request's context, not the turn's spend, so no `tokens`.
 reports: [cost]
 # Measured: the `mode` config option `approve` makes goose send `session/request_permission`
-# before each call. A call has no `name`, and its `kind` is `other` on every call: goose names
-# the tool in `_meta.goose.toolCall.toolName` on the `tool_call` that announces it, before the
-# ask. A deny list of [Bash] held on goose 1.62.0, 9 December 2026: the shell call was asked
-# about, rejected and never ran, and the write after it went through. goose reads and searches
-# with `shell` (`cat`, `rg`), so a limit on Read or Grep alone holds nothing those can't do.
+# before each call. A call has no `name`, and its `kind` is `other` on every call. goose's title
+# is the tool's name, " · ", then its arguments (`shell · cat notes.txt`), on the call and on its
+# ask. `_meta.goose.toolCall.toolName` names it too, but a `delegate` sub-agent's ask carries no
+# `_meta`, so the title is the source. Under a deny list of [Bash] on goose 1.62.0, 9 December
+# 2026, the shell call was rejected and never ran, the write after it ran, and a sub-agent's
+# shell call was rejected too. `delegate` (title `delegate`) names no tool: a deny list lets it
+# through and an allowlist rejects it. goose reads and searches with `shell` (`cat`, `rg`), so a
+# limit on Read or Grep alone holds nothing those can't do.
 asks_everything: { config: { mode: approve } }
-tool_name: { meta: goose.toolCall.toolName }
+tool_name: { title_before: " · " }
 tool_names:
   shell: [Bash]
   write: [Write]
