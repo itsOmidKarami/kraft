@@ -4048,7 +4048,7 @@ async def run_once(
         if blocked_by:
             await db.write(
                 lambda c: store.mark_blocked_by_dependency(
-                    c, work_item_id, nodes[start_index].id, blocked_by
+                    c, work_item_id, nodes[min(start_index, len(nodes) - 1)].id, blocked_by
                 )
             )
             return "paused"
@@ -4118,7 +4118,9 @@ async def run_once(
             else None
         )
     except (RuntimeError, _config.ConfigError) as exc:
-        failing_node = nodes[min(start_index, len(nodes) - 1)].id  # past the end: the last's
+        # Past the end (a skip passed the last node): stopped on the last, never entered, or
+        # its `node_started` would undo the skip (`store.passed_by_skip`).
+        failing_node = nodes[min(start_index, len(nodes) - 1)].id
         reason = str(exc)
         kind = StopKind.CONFIG if isinstance(exc, _config.ConfigError) else StopKind.INFRA
         # A token stop (a base fetch the account's token could not authenticate) names it.
@@ -4126,7 +4128,10 @@ async def run_once(
             reason, {"reason": getattr(exc, "reason", None)}
         )
         facts = {"cause": cause, "account": exc.account, "source": exc.source} if cause else None
-        await node_runs.entered(db, inplace.item_folder(run_dirs, row), work_item_id, failing_node)
+        if start_index < len(nodes):
+            await node_runs.entered(
+                db, inplace.item_folder(run_dirs, row), work_item_id, failing_node
+            )
         await db.write(
             lambda c: store.mark_needs_human(
                 c, work_item_id, failing_node, reason, kind=kind, facts=facts
@@ -4162,7 +4167,8 @@ async def run_once(
             run_dirs,
             work_item_id,
             nodes,
-            i,
+            # Past the end: the last node's handler, as when the cursor stood on it.
+            min(i, len(nodes) - 1),
             row,
             worktree,
             conflict,

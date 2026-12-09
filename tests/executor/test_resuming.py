@@ -244,3 +244,45 @@ async def test_a_skipped_last_node_is_not_walked_again(
     assert (len(it.sessions(node)) > 1) is walked
     if not walked:
         assert result == "completed"
+
+
+@pytest.mark.parametrize("trouble", ["setup-fails", "bead-blocked", "rebase-conflict"])
+async def test_a_walk_past_a_skipped_last_node_stops_without_entering_it(
+    item_on, database, run_dirs, tmp_path, monkeypatch, trouble
+):
+    """A walk that starts past the chain's end (the node a skip passed, `passed_by_skip`) can still
+    stop before it finishes: its worktree set-up fails, a bead it implements is blocked, or the
+    door's rebase conflicts. It stops on the last node without crashing and without entering it,
+    so the skip still stands for the walk after."""
+    it = await item_on(_quick_task(tmp_path), "verify", worktree=True)
+    await database.write(lambda c: store.skip_node(c, it.id, "verify", None, None))
+    kwargs = {}
+    if trouble == "setup-fails":
+
+        async def fails(*_a, **_k):
+            raise RuntimeError("no checkout")
+
+        monkeypatch.setattr(walk_mod._builtins, "ensure_worktree", fails)
+    elif trouble == "bead-blocked":
+
+        async def blocked(*_a, **_k):
+            return ["other-bead"]
+
+        await database.write(
+            lambda c: c.execute("UPDATE work_items SET bead_id = 'b-1' WHERE id = ?", (it.id,))
+        )
+        monkeypatch.setattr(walk_mod.beads, "blocked_by", blocked)
+    else:
+        kwargs["conflict"] = "rebase onto main conflicted"
+
+    result = await executor.run(
+        database,
+        run_dirs,
+        work_item_id=it.id,
+        launch=executor.LaunchContext(repo_entry=NO_SETUP),
+        **kwargs,
+    )
+
+    assert result in ("needs_human", "paused")
+    assert it.row()["current_node_id"] == "verify"
+    assert database.read(lambda c: store.passed_by_skip(c, it.id, "verify"))
