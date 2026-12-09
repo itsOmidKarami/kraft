@@ -42,9 +42,19 @@ def test_an_ask_is_named_from_the_meta_its_tool_call_carried(
             GOOSE_NAME,
             True,
         ),
+        (
+            {**GOOSE_SHELL, "ask": False, "late_meta": {"goose": {"subagentSessionId": "s"}}},
+            GOOSE_NAME,
+            True,
+        ),
         ({**GOOSE_SHELL, "ask": False}, None, False),
     ],
-    ids=["unasked-and-named-from-its-meta", "a-later-meta-keeps-the-name", "no-source-is-unnamed"],
+    ids=[
+        "unasked-and-named-from-its-meta",
+        "a-later-meta-keeps-the-name",
+        "a-later-goose-meta-keeps-the-name",
+        "no-source-is-unnamed",
+    ],
 )
 def test_the_backstop_names_an_unasked_call_from_its_meta(
     tmp_path, monkeypatch, call, source, violated

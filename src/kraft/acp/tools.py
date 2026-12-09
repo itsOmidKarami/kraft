@@ -28,17 +28,20 @@ class Tool:
 
 
 def merge(known: dict, call: Mapping, keys: Sequence[str]) -> None:
-    """Fold what one message says of a tool call into `known`. `_meta` merges by top-level key:
-    goose names a call in `_meta.goose` on its `tool_call`, then sends another `_meta` (its
-    `toolNotification`) on an update, which must not lose the name."""
+    """Fold what one message says of a tool call into `known`. `_meta` merges key by key, at
+    every depth: goose names a call in `_meta.goose.toolCall` on its `tool_call`, then sends
+    `_meta.toolNotification` or `_meta.goose.subagentSessionId` on an update, which must not
+    lose the name."""
     for key in keys:
-        if not call.get(key):
-            continue
-        old = known.get(key)
-        if key == "_meta" and isinstance(old, Mapping) and isinstance(call[key], Mapping):
-            known[key] = {**old, **call[key]}
-        else:
-            known[key] = call[key]
+        if call.get(key):
+            new = call[key]
+            known[key] = _deep(known.get(key), new) if key == "_meta" else new
+
+
+def _deep(old: object, new: object) -> object:
+    if isinstance(old, Mapping) and isinstance(new, Mapping):
+        return {**old, **{k: _deep(old.get(k), v) for k, v in new.items()}}
+    return new
 
 
 def source_name(call: Mapping, name_from: Mapping[str, str] | None) -> str | None:
