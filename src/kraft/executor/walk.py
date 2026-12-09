@@ -3883,7 +3883,7 @@ async def _rebase_the_rest(
     base = await _builtins.base_branch(db, work_item_id, repo)
     hit = db.read(lambda c: caps.for_turn(c, row, node_id))
     deadline = None if hit is None or hit.remaining_s <= 0 else time.monotonic() + hit.remaining_s
-    before = reviewed_head.tips(db, work_item_id, row, worktree)
+    # No `reviewed_head.repin`: the resolution moved both tips (its repoint too), so none is pinned.
     try:
         _, head = await _builtins.rebase_with_members(
             db,
@@ -3899,8 +3899,6 @@ async def _rebase_the_rest(
         )
     except _builtins.RebaseConflict as exc:
         return exc
-    after = reviewed_head.tips(db, work_item_id, row, worktree)
-    await reviewed_head.repin(db, work_item_id, before, after, cause="rebase")
     if head and head != dispatch._current_base_ref(db, work_item_id):
         verified = {
             "reported_head": head,

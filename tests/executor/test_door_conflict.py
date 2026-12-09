@@ -532,6 +532,7 @@ _STOPPED = ["sync", "resolve"]
 
 _HANDLER = _with_handler()
 _SPLIT = {"resolved": ["repos/pkg/calc.py"], "unresolved": ["repos/pkg/notes.txt"]}
+_INFRA = "infra"
 _AGAIN = {"resolved": [], "unresolved": ["repos/pkg/calc.py"]}
 
 
@@ -568,6 +569,7 @@ _AGAIN = {"resolved": [], "unresolved": ["repos/pkg/calc.py"]}
         ("forced-retry+moves", {}, "resolves", _ITSELF, None),
         ("forced-retry+conflicts", {}, "resolves-then-the-root", ["resolve", *_ITSELF], None),
         ("forced-retry", {}, "resolves-as-its-base-moves-again", ["resolve"], _AGAIN),
+        ("forced-retry+moves", {}, "resolves-as-the-base-goes", ["resolve"], _INFRA),
     ],
     ids=[
         "a-declared-handler",
@@ -593,6 +595,7 @@ _AGAIN = {"resolved": [], "unresolved": ["repos/pkg/calc.py"]}
         "a-forced-retry-rebases-the-root-after-the-member",
         "a-forced-retry-hands-the-roots-conflict-on",
         "a-member-that-conflicts-again-stops",
+        "the-rebase-after-it-fails",
     ],
 )
 async def test_a_workspace_members_conflict_goes_to_the_nodes_handler(
@@ -617,7 +620,7 @@ async def test_a_workspace_members_conflict_goes_to_the_nodes_handler(
     after = ("after",) if door.endswith(":after") else ()
     it, member = await _workspace_at(database, run_dirs, tmp_path, fields, gates=after)
     branch = store.branch_for(it.row())
-    base_ref = it.row()["base_ref"]
+    base_ref = forked = it.row()["base_ref"]
     if root == "conflicts":
         write(it.worktree, "app.py", "ours\n")
         commit_all(it.worktree, "the item changes app.py")
@@ -680,7 +683,12 @@ async def test_a_workspace_members_conflict_goes_to_the_nodes_handler(
         assert "the member's develop moves" in note
         # A retry's steer is for the node it retried, never the lent resolver's.
         assert ("mind the auth" in note) == (not lent and not after)
-    assert it.row()["base_ref"] == base_ref
+    # The member resolved, the root's rebase after it failed: its base stays.
+    assert it.row()["base_ref"] == (forked if stop == _INFRA else base_ref)
+    if stop == _INFRA:
+        assert it.row()["stop_kind"] == "infra"
+        assert it.events("work_item_needs_human")[-1]["payload"]["facts"] == {"cause": "git"}
+        return
     if stop in (None, "gate"):
         [resolved, *rooted] = it.events("rebase_conflict_resolved")
         assert [r["payload"] for r in rooted] == (
@@ -698,13 +706,15 @@ async def test_a_workspace_members_conflict_goes_to_the_nodes_handler(
         assert pointers[-1] == git_read(member, "rev-parse", "HEAD")
         assert git_read(it.worktree, "rev-parse", "HEAD:repos/pkg") == pointers[-1]
         assert git(it.worktree, "status", "--porcelain") == ""
-        # The root on the base `base_ref` names, moved or not.
+        # The root on the base `base_ref` names, moved or not, and a clean move verified.
         git(it.worktree, "merge-base", "--is-ancestor", base_ref, "HEAD")
+        verified = [e["payload"]["reported_head"] for e in it.events("worktree_rebase_verified")]
+        assert verified == ([base_ref] if root == "moves" else [])
         # Borrowed at a gate, which asks again once its node reran.
         assert gates.pending_gate(it.database, it.id) == ("after" if after else None)
         return
     again = stop is _AGAIN
-    assert len(it.events("rebase_conflict_resolved")) == again
+    assert len(it.events("rebase_conflict_resolved")) == (1 if again else 0)
     payload = it.events("work_item_needs_human")[-1]["payload"]
     assert ("again after its conflict handler resolved it" in payload["reason"]) == again
     if stop == "question":

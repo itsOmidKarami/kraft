@@ -184,8 +184,10 @@ conflict goes to the agent as a member's: see
 [Builtin task keys](#builtin-task-keys).
 
 Once the agent resolves the member, the retry's rebase goes on to the members
-after it and the root, and a conflict there goes to the same agent. Any other
-retry, and a resume, leaves every member as it is.
+after it and the root, and a conflict there goes to the same agent. A member
+that conflicts a second time stops the item for you, and so does any other
+failure of that rebase, as `infra`. Any other retry, and a resume, leaves every
+member as it is.
 
 When that rebase conflicts and the node the retry starts at has no `on_conflict` of its own, Kraft hands the conflict to `resolve_rebase_conflict`: your library's, else `kraft-default`'s. A retry is you choosing to go on, so the conflict doesn't stop for you first.
 
@@ -343,11 +345,6 @@ the item stops naming the member, its files and its base. In a node with a fix
 loop and no `on_conflict`, a member's conflict at `mr.ci` or `mr.merge` stops
 naming the member's files from the item's folder, as `repos/pkg/calc.py`, and
 the member's base.
-
-A retry's rebase goes on once the member's conflict is resolved, before the
-restart: it rebases the members after that one, then the root, and a conflict
-there goes to the same agent. A member that conflicts a second time stops the
-item for you.
 
 A commit a person pushed to the branch is never overwritten: the push refuses,
 and the item stops for you to pull it in.
