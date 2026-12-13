@@ -1,5 +1,5 @@
 ---
-name: status
+name: chain-status
 description: "Reports where Kraft Lite chains have got to, without changing them. Use when asked where a Kraft Lite chain or its slices are, whether it is stuck, or how long a run took or what it cost, and when `kraft-lite:run-slices` hands over its report; `kraft-lite:next` continues a chain, `kraft-lite:gate` answers a gate and `kraft-lite:run-slices` starts and merges slices."
 ---
 

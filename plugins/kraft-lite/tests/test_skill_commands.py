@@ -18,7 +18,7 @@ from .support.skill_wording import section
 PLUGIN = Path(__file__).resolve().parents[1]
 
 #: Every skill: each walks Kraft's V1 chains.
-V1_SKILLS = ["init", "start", "next", "gate", "status", "run-slices", "build-slice"]
+V1_SKILLS = ["init", "start", "next", "gate", "chain-status", "run-slices", "build-slice"]
 #: The two that slice a chain and run its slices.
 SLICE_SKILLS = ["run-slices", "build-slice"]
 #: What no skill names: a hook, and the legacy chains' own nodes, gate verb and files.
@@ -153,7 +153,7 @@ def test_every_skill_says_where_the_helper_is_before_its_first_command(texts, na
     assert body.index("is unset") < body.index('kl.py"')
 
 
-@pytest.mark.parametrize("name", ["next", "gate", "status"])
+@pytest.mark.parametrize("name", ["next", "gate", "chain-status"])
 def test_a_walking_skills_description_says_what_then_when(texts, name):
     """One clause on what the skill does, then the triggers: a description that
     summarises the process is a shortcut the agent follows instead of the skill."""
@@ -166,4 +166,4 @@ def test_a_walking_skills_description_says_what_then_when(texts, name):
 def test_only_the_status_skill_triggers_on_what_a_run_took(texts):
     for name in V1_SKILLS:
         description = re.search(r'^description: "(.*)"$', texts[name], re.M).group(1)
-        assert ("how long" in description) is (name == "status"), name
+        assert ("how long" in description) is (name == "chain-status"), name

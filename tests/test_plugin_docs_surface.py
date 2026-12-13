@@ -23,7 +23,7 @@ PLUGIN_DOCS = (
     "plugins/kraft-lite/skills/init/SKILL.md",
     "plugins/kraft-lite/skills/next/SKILL.md",
     "plugins/kraft-lite/skills/start/SKILL.md",
-    "plugins/kraft-lite/skills/status/SKILL.md",
+    "plugins/kraft-lite/skills/chain-status/SKILL.md",
 )
 
 
