@@ -62,7 +62,7 @@ BLIND: tuple[tuple[str, bool], ...] = (
     ("tests/support/fake_codex_app_server.py", False),
     # Copied into a repo and run by its own test command.
     ("tests/support/sample_repo", False),
-    ("plugins/kraft/skills", False),
+    ("plugins/kraft", False),
     # kraft-lite's skills, methods, evals, bundled config and manifests are read
     # by its own tests; its `.py` is imported in-process, which testmon traces.
     ("plugins/kraft-lite", True),
@@ -78,14 +78,15 @@ EDIT_TESTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # The sandbox's `kraft` shim: only test_shim runs it. The backends mount its
     # directory (`shim.HOST_DIR`) and never read the script.
     ("src/kraft/worker/bin/kraft", ("tests/worker/test_shim.py",)),
-    # The plugin's skills: copied by `kraft admin init`, and read for their
-    # frontmatter, wording and leaks.
+    # The Kraft plugin: its skills are copied by `kraft admin init --repo` and
+    # read for their frontmatter, wording and leaks; its manifests are stamped.
     (
-        "plugins/kraft/skills",
+        "plugins/kraft",
         (
             "tests/test_init.py",
             "tests/skills/test_shipped_skills_are_generic.py",
             "tests/test_plugin_docs_surface.py",
+            "tests/test_stamp_plugin_versions.py",
         ),
     ),
     # kraft-lite: the readers span subtrees (the parity test reads skills/run-slices,

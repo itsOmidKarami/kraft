@@ -36,7 +36,9 @@ CHECKOUT = Path(__file__).resolve().parents[2] / "plugins"
 BUNDLED_PLUGINS = paths.BUNDLED / "plugins"
 
 _MANIFESTS = (".claude-plugin/plugin.json", ".cursor-plugin/plugin.json", "gemini-extension.json")
-_IGNORE = shutil.ignore_patterns("tests", "evals", "__pycache__", ".pytest_cache", ".gitignore")
+_IGNORE = shutil.ignore_patterns(
+    "tests", "evals", "__pycache__", ".pytest_cache", ".ruff_cache", ".gitignore"
+)
 _LOCK_WAIT_S = 30
 
 

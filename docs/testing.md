@@ -282,8 +282,8 @@ when `NEW` doesn't collect.
   the merge base with `origin/main` (committed on the branch or not),
   `just test <paths>` names the files and runs the paths with `--no-testmon`;
   a bare `just test` only warns, since its fallback would be the whole suite.
-  `src/kraft/_bundled` is built from `config/` and `plugins/kraft/skills`,
-  which are watched in its place. Environment variables are the same blind
+  `src/kraft/_bundled` is built from `config/`, `plugins/kraft` and
+  `plugins/kraft-lite`, which are watched in its place. Environment variables are the same blind
   spot and aren't watched. `just test-targeted`, which verification runs,
   runs the full suite for these, with four exceptions that add named tests
   instead (`dev/targeted_tests.py` lists them): `docs/intent/` runs
@@ -292,7 +292,7 @@ when `NEW` doesn't collect.
   whose change is whole-line comments and blank lines not at its end, with
   equal data at both ends, runs the tests that read that text; and an
   edit (not an add or delete) to `src/kraft/console/kraft.tcss`,
-  `plugins/kraft/skills` or `src/kraft/skills` runs the tests that read those
+  `plugins/kraft` or `src/kraft/skills` runs the tests that read those
   (the fake agents skip a skill's method, so its text steers no other test). An edit to a
   non-Python file under `plugins/kraft-lite` runs that plugin's tests and the bundle parity
   test, and so does an edit under `src/kraft/skills`, whose methods the plugin copies. It runs on your

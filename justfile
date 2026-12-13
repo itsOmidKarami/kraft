@@ -254,10 +254,12 @@ bundle:
     cp -R frontend/dist src/kraft/_bundled/web
     cp -R config src/kraft/_bundled/config
     cp -R config src/kraft/_bundled/kraft-default
-    # The agent skills live in plugins/kraft/ so they can be published beside
-    # kraft-lite in one marketplace. An installed Kraft has no plugins/ beside
-    # it, so they ride into the wheel here with the SPA.
-    cp -R plugins/kraft/skills src/kraft/_bundled/plugin-skills
+    # Both agent plugins, whole: an installed Kraft has no plugins/ beside it,
+    # and `kraft admin init` installs them from $KRAFT_HOME/plugins, copied from
+    # here (kraft.plugin_home). Their tests, evals and caches don't ship.
+    mkdir -p src/kraft/_bundled/plugins
+    cp -R plugins/kraft plugins/kraft-lite src/kraft/_bundled/plugins/
+    find src/kraft/_bundled/plugins \( -name tests -o -name evals -o -name __pycache__ -o -name .pytest_cache -o -name .ruff_cache \) -prune -exec rm -rf {} +
     # never ship a local access.yaml or notify.yaml: one holds this machine's
     # password hash, the other a webhook URL that usually embeds a bearer
     # token. `cp -R` does not know either is secret -- `.gitignore` only keeps
@@ -327,7 +329,7 @@ install: bundle
 # staged, unstaged or untracked), named paths run with --no-testmon, saying
 # which files made it; a bare `just test` only warns, since its fallback would
 # be the whole suite. src/kraft/_bundled is gitignored and built from
-# config/ and plugins/kraft/skills, which are watched instead.
+# config/, plugins/kraft and plugins/kraft-lite, which are watched instead.
 [positional-arguments]
 [doc("Backend tests affected by your changes (testmon); --no-testmon for all")]
 test *ARGS:
