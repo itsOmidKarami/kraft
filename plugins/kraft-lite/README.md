@@ -20,7 +20,7 @@ claude plugin marketplace add itsOmidKarami/kraft
 claude plugin install kraft-lite@kraft
 ```
 
-Add `--scope project` to either command to keep it to one repo. Update with `claude plugin update kraft-lite`. Cursor, Gemini CLI, Antigravity, Amp and OpenCode load it too: see [other harnesses](https://kraft-sdlc.dev/guides/kraft-lite#other-harnesses).
+Add `--scope project` to either command to keep it to one repo. Update with `claude plugin update kraft-lite`. Cursor, Gemini CLI, Antigravity, Amp and OpenCode load it too: see [other harnesses](https://kraft-sdlc.dev/guides/kraft-lite#other-harnesses). With Kraft installed, `kraft admin init` installs Lite in every agent it finds.
 
 ## Your first run
 

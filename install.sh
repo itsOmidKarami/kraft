@@ -100,9 +100,8 @@ main() {
         echo "a new terminal."
     fi
     echo "next: kraft              # start the server"
-    echo "then, in Claude Code:  /plugin marketplace add itsOmidKarami/kraft"
-    echo "                       /plugin install kraft@kraft, then /kraft:onboard in your repo"
-    echo "or, terminal only:     kraft admin init, then kraft repo connect in your repo"
+    echo "then: kraft admin init   # sets up the agents installed here"
+    echo "then, in Claude Code:  /kraft:onboard in your repo"
 }
 
 main "$@"

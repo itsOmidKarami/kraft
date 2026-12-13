@@ -359,7 +359,7 @@ export function FirstRun({ onDone }: { onDone?: () => void }) {
                 <p>Claude workers need Kraft's MCP server, or Kraft refuses to launch them. Install the Kraft plugin, which also adds the /kraft:* skills:</p>
                 <pre className="fr-cmd">{PLUGIN_COMMANDS}</pre>
                 <Button onClick={() => copy(PLUGIN_COMMANDS)}><Copy size={14} aria-hidden />{copied === PLUGIN_COMMANDS ? "Copied" : "Copy commands"}</Button>
-                <p>Then open a Claude Code session in your repo and run <code>/kraft:onboard</code>. The repo is connected already: it checks the setup and test commands against the repo's own docs and CI, offers to rehearse them with <code>kraft repo connect --verify</code>, and confirms <code>kraft admin doctor</code> passes. Without the plugin, run <code>kraft admin init</code> instead. Not both.</p>
+                <p>Then open a Claude Code session in your repo and run <code>/kraft:onboard</code>. The repo is connected already: it checks the setup and test commands against the repo's own docs and CI, offers to rehearse them with <code>kraft repo connect --verify</code>, and confirms <code>kraft admin doctor</code> passes. Or run <code>kraft admin init</code>, which installs it in every agent it finds.</p>
               </li>
               <li>
                 <h3>File the first work item</h3>
@@ -391,7 +391,7 @@ export function FirstRun({ onDone }: { onDone?: () => void }) {
           Or drive it from an agent session <code>kraft admin init</code>
           <Button onClick={() => copy("kraft admin init")}><Copy size={12} aria-hidden />{copied === "kraft admin init" ? "Copied" : "Copy"}</Button>
         </p>
-        <p className="fr-note"><code>kraft admin init</code> registers the MCP server and the /kraft:* skills. Everything Settings writes is plain YAML: diff it, revert it, git init it.</p>
+        <p className="fr-note"><code>kraft admin init</code> sets up Kraft and Kraft Lite in each agent installed here. Everything Settings writes is plain YAML: diff it, revert it, git init it.</p>
       </div>
     </div>
   );
