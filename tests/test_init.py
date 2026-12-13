@@ -230,7 +230,8 @@ def test_yes_skips_the_repoint_question(tmp_path):
     assert _init(run, answers=(), assume_yes=True) == 0
 
     assert not any(call[:3] == ["claude", "plugin", "marketplace"] for call in run.calls)
-    assert ["claude", "plugin", "install", "kraft@kraft-local"] in run.calls
+    # Installing would take the plugins from the other home it kept.
+    assert ["claude", "plugin", "install", "kraft@kraft-local"] not in run.calls
     assert plugin_home.home().is_symlink()
 
 

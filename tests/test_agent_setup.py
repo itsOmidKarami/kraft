@@ -239,13 +239,46 @@ def test_codex_marketplace(tmp_path, where, first, ask):
     ]
 
 
-def test_codex_removes_the_github_plugin_after_installing():
-    _put(Path.home() / ".codex" / "config.toml", '[plugins."kraft@kraft"]\nenabled = true\n')
+@pytest.mark.parametrize(
+    ("market", "removed"),
+    [
+        ("itsOmidKarami/kraft", True),
+        ("https://github.com/itsOmidKarami/kraft.git", True),
+        ("someone/kraft", False),
+        (None, False),
+    ],
+    ids=["owner-name", "git-url", "another-kraft", "no-marketplace"],
+)
+def test_codex_removes_the_github_plugin_after_installing(market, removed):
+    """Only a `kraft` marketplace that is Kraft's own repository: never by name alone."""
+    lines = ['[plugins."kraft@kraft"]', "enabled = true"]
+    if market:
+        lines += ["[marketplaces.kraft]", 'source_type = "git"', f'source = "{market}"']
+    _put(Path.home() / ".codex" / "config.toml", "\n".join(lines) + "\n")
 
     acts = actions(_agent("codex"), PLUGINS)
 
-    assert acts[-1].cleanup
-    assert acts[-1].argv == (("codex", "plugin", "remove", "kraft@kraft"),)
+    remove = (("codex", "plugin", "remove", "kraft@kraft"),)
+    assert (acts[-1].argv == remove and acts[-1].cleanup) is removed
+    assert any(a.argv == remove for a in acts) is removed
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        ("claude", ".claude/plugins/known_marketplaces.json", {"kraft-local": {"source": "x"}}),
+        ("claude", ".claude/plugins/installed_plugins.json", {"plugins": ["x"]}),
+        ("codex", ".codex/config.toml", 'marketplaces = "x"\nplugins = "y"\n'),
+        ("amp", ".config/amp/settings.json", {"amp.mcpServers": ["kraft"]}),
+    ],
+    ids=["claude-source", "claude-installed", "codex-tables", "amp-servers"],
+)
+def test_an_odd_config_shape_reads_as_unset(config):
+    """A config of the wrong shape below the top level plans a fresh setup, not a traceback."""
+    harness, rel, content = config
+    _put(Path.home() / rel, content)
+
+    assert actions(_agent(harness), PLUGINS)
 
 
 @pytest.mark.parametrize("old_exists", [True, False], ids=["old-folder-there", "old-folder-gone"])

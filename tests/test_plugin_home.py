@@ -82,6 +82,22 @@ def test_refresh_keeps_one_previous_folder(source):
     assert not list(paths.kraft_home().glob(".plugins-*"))
 
 
+@pytest.mark.parametrize("codex_home", [False, True], ids=["home", "CODEX_HOME"])
+def test_refresh_keeps_the_folder_codex_recorded(source, tmp_path, monkeypatch, codex_home):
+    """Codex reads the folder it recorded until `codex plugin add` runs again,
+    so neither an `init` nor a server start may delete it."""
+    if codex_home:
+        monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    plugin_home.refresh("1.0.0")
+    recorded = plugin_home.home().resolve()
+    _codex_config(str(recorded), tmp_path / "codex" if codex_home else None)
+    for version in ("1.0.1", "1.0.2", "1.0.3"):
+        plugin_home.refresh(version)
+
+    assert recorded.is_dir()
+    assert len(_generations()) == 3
+
+
 def test_refresh_never_leaves_plugins_missing(source, monkeypatch):
     """Every step that removes or swaps finds `plugins` resolving to a folder."""
     seen: list[bool] = []
@@ -188,8 +204,8 @@ def test_the_real_source_holds_the_skills():
     assert (plugin_home.source() / "kraft-lite" / "kl.py").is_file()
 
 
-def _codex_config(source_path: str | None) -> None:
-    config = Path.home() / ".codex" / "config.toml"
+def _codex_config(source_path: str | None, folder: Path | None = None) -> None:
+    config = (folder or Path.home() / ".codex") / "config.toml"
     config.parent.mkdir(parents=True, exist_ok=True)
     lines = ['[plugins."kraft@kraft-local"]', "enabled = true"]
     if source_path is not None:

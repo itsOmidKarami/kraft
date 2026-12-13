@@ -144,18 +144,20 @@ def install(
         raise SystemExit(f"kraft admin init: could not write the plugin copy: {exc}") from exc
     failed, by_hand = False, []
     for agent, acts in plan:
-        ok = True
+        ok, declined = True, False
         for a in acts:
             if a.printed:
                 by_hand.append(a)
-            elif a.done:
+            elif a.done or declined:
                 continue
             elif a.cleanup and not ok:
                 print(f"kraft: {agent.id}: kept the old setup, since a step above failed")
             elif a.ask and (
                 assume_yes or _answer(ask, f"{agent.id}: {a.describe}? [y/N] ") not in ("y", "yes")
             ):
-                print(f"kraft: {agent.id}: left as it is: {a.describe}")
+                # The rest would install from, or clean up for, the setup kept.
+                print(f"kraft: {agent.id}: left as it is (skipped: {a.describe})")
+                declined = True
             else:
                 ok = _run(agent, a, run) and ok
         failed = failed or not ok

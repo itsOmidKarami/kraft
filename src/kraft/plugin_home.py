@@ -7,7 +7,7 @@ rewriting it at the first server start after an upgrade (`cli.admin`) is how
 an update reaches them. Codex keeps
 its own copy per version, which `codex_needs_refresh` notices.
 
-`plugins` is a symlink to a versioned folder beside it, switched with
+`plugins` is a symlink to a `plugins.*` folder beside it, switched with
 `os.replace`, so an agent reading it never finds it missing or half written.
 """
 
@@ -60,12 +60,30 @@ def home() -> Path:
 
 def kraft_folder(path: str) -> bool:
     """Whether `path` is this home's copy, however an agent recorded it: the
-    link, or a versioned folder beside it (Codex records the resolved one)."""
+    link, or a `plugins.*` folder beside it (Codex records the resolved one)."""
     here = home()
     found = Path(os.path.realpath(path))
     return found == Path(os.path.realpath(here)) or (
         found.parent == Path(os.path.realpath(here.parent)) and found.name.startswith("plugins.")
     )
+
+
+def codex_config() -> dict:
+    """Codex's `config.toml`, from `$CODEX_HOME` as Codex itself reads it."""
+    folder = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        config = tomllib.loads((folder / "config.toml").read_text())
+    except (OSError, ValueError):
+        return {}
+    return config if isinstance(config, dict) else {}
+
+
+def codex_source() -> str:
+    """The folder Codex recorded for `kraft-local`, or ''."""
+    markets = codex_config().get("marketplaces")
+    market = markets.get(MARKETPLACE) if isinstance(markets, dict) else None
+    source = market.get("source") if isinstance(market, dict) else None
+    return source if isinstance(source, str) else ""
 
 
 def installed_version() -> str | None:
@@ -125,15 +143,18 @@ def _marketplace(folder: Path) -> None:
 
 
 def refresh(version: str | None = None) -> Path:
-    """Write this Kraft's plugins to a new versioned folder and point
-    `plugins` at it. The folder it replaces stays until the next refresh, so an
-    agent that resolved the link keeps working."""
+    """Write this Kraft's plugins to a new `plugins.*` folder and point
+    `plugins` at it. The folder it replaces stays until the next refresh, and
+    the one Codex recorded until Codex is pointed elsewhere, so an agent that
+    resolved the link keeps working."""
     link = home()
     if link.exists() and not link.is_symlink():
         raise PluginHomeError(f"{link} is a directory, not Kraft's link; move it aside")
     link.parent.mkdir(parents=True, exist_ok=True)
     with _locked(link.parent / "plugins.lock"):
         previous = link.resolve() if link.is_symlink() else None
+        # Codex reads the folder it recorded until `codex plugin add` runs again.
+        codex = codex_source()
         new = Path(tempfile.mkdtemp(prefix="plugins.", dir=link.parent))
         temp = link.parent / f".plugins-{new.name}"
         try:
@@ -148,8 +169,9 @@ def refresh(version: str | None = None) -> Path:
             shutil.rmtree(new, ignore_errors=True)
             temp.unlink(missing_ok=True)
             raise
+        keep = {os.path.realpath(k) for k in (new, previous, codex) if k}
         for old in link.parent.glob("plugins.*"):
-            if old.is_symlink() or not old.is_dir() or old in (new, previous):
+            if old.is_symlink() or not old.is_dir() or os.path.realpath(old) in keep:
                 continue
             shutil.rmtree(old, ignore_errors=True)
         # A refresh killed between its temp link and the swap leaves one.
@@ -164,11 +186,11 @@ def codex_needs_refresh(before: str | None, after: str) -> bool:
     version: Codex keeps its own copy, refreshed only by `codex plugin add`."""
     if before == after:
         return False
-    try:
-        config = tomllib.loads((Path.home() / ".codex" / "config.toml").read_text())
-    except (OSError, ValueError):
-        return False
-    source_path = config.get("marketplaces", {}).get(MARKETPLACE, {}).get("source")
-    plugins = config.get("plugins", {})
-    enabled = any(plugins.get(f"{p}@{MARKETPLACE}", {}).get("enabled") for p in PLUGINS)
-    return enabled and isinstance(source_path, str) and kraft_folder(source_path)
+    plugins = codex_config().get("plugins")
+    plugins = plugins if isinstance(plugins, dict) else {}
+    enabled = any(
+        isinstance(entry, dict) and entry.get("enabled")
+        for entry in (plugins.get(f"{p}@{MARKETPLACE}") for p in PLUGINS)
+    )
+    source_path = codex_source()
+    return bool(enabled and source_path and kraft_folder(source_path))

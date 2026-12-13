@@ -15,7 +15,6 @@ import shutil
 import stat
 import subprocess
 import tempfile
-import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -90,7 +89,7 @@ def _ours(command: str, args) -> bool:
 def _another_home(path: str, describe: str, **fields) -> Action:
     """Moving an agent off another home's copy needs a yes, unless that home
     is gone: a dev home never moves the person's real agents under `-y`. A
-    versioned folder (Codex records one) counts as there while its home's
+    `plugins.*` folder (Codex records one) counts as there while its home's
     `plugins` link is, since every refresh replaces the folder."""
     old = Path(path)
     there = old.exists() or (old.name.startswith("plugins.") and old.with_name("plugins").exists())
@@ -103,13 +102,20 @@ def _user_install(installed: dict, key: str) -> bool:
     )
 
 
+def _dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _krafts_repo(repo) -> bool:
+    """`repo` names Kraft's own repository: `owner/name` or a git URL."""
+    pattern = r"(^|[/:])itsomidkarami/kraft(\.git)?/?$"
+    return isinstance(repo, str) and re.search(pattern, repo.lower()) is not None
+
+
 def _krafts_github(entry) -> bool:
-    """A `kraft` marketplace that is Kraft's own repository, by its recorded source."""
-    source = entry.get("source") if isinstance(entry, dict) else None
-    if not isinstance(source, dict):
-        return False
-    repo = str(source.get("repo") or source.get("url") or "").lower()
-    return re.search(r"(^|[/:])itsomidkarami/kraft(\.git)?/?$", repo) is not None
+    """A Claude Code `kraft` marketplace that is Kraft's own repository."""
+    source = _dict(_dict(entry).get("source"))
+    return _krafts_repo(source.get("repo") or source.get("url"))
 
 
 def _copy_of(path: Path, plugin: str) -> bool:
@@ -124,13 +130,13 @@ def _claude(program: str, plugins: tuple[str, ...], run) -> list[Action]:
     folder = Path.home() / ".claude" / "plugins"
     marketplaces = _read(folder / "known_marketplaces.json")
     known = marketplaces.get(MARKETPLACE)
-    installed = _read(folder / "installed_plugins.json").get("plugins") or {}
+    installed = _dict(_read(folder / "installed_plugins.json").get("plugins"))
     add = ((program, "plugin", "marketplace", "add", _dir()),)
     out = []
     if not isinstance(known, dict):
         out.append(Action(f"add the {MARKETPLACE} marketplace at {_dir()}", argv=add))
     else:
-        path = str((known.get("source") or {}).get("path") or "")
+        path = str(_dict(known.get("source")).get("path") or "")
         if not (path and plugin_home.kraft_folder(path)):
             # `marketplace add` re-points in place; `remove` would uninstall the plugins.
             out.append(
@@ -170,12 +176,8 @@ def _claude(program: str, plugins: tuple[str, ...], run) -> list[Action]:
 
 
 def _codex(program: str, plugins: tuple[str, ...], run) -> list[Action]:
-    try:
-        config = tomllib.loads((Path.home() / ".codex" / "config.toml").read_text())
-    except (OSError, ValueError):
-        config = {}
-    market = (config.get("marketplaces") or {}).get(MARKETPLACE)
-    source = str(market.get("source") or "") if isinstance(market, dict) else ""
+    config = plugin_home.codex_config()
+    source = plugin_home.codex_source()
     add = (program, "plugin", "marketplace", "add", _dir())
     repoint = ((program, "plugin", "marketplace", "remove", MARKETPLACE), add)
     describe = f"point the {MARKETPLACE} marketplace at {_dir()}"
@@ -194,7 +196,8 @@ def _codex(program: str, plugins: tuple[str, ...], run) -> list[Action]:
         )
         for p in plugins
     ]
-    enabled = config.get("plugins") or {}
+    enabled = _dict(config.get("plugins"))
+    github = _krafts_repo(_dict(_dict(config.get("marketplaces")).get("kraft")).get("source"))
     out += [
         Action(
             f"remove {p}@kraft, the copy from GitHub",
@@ -202,7 +205,7 @@ def _codex(program: str, plugins: tuple[str, ...], run) -> list[Action]:
             cleanup=True,
         )
         for p in plugins
-        if f"{p}@kraft" in enabled
+        if github and f"{p}@kraft" in enabled
     ]
     return out
 
@@ -274,7 +277,7 @@ def _opencode(program: str, plugins: tuple[str, ...], run) -> list[Action]:
         return by_hand
     config = Path(folder) / "opencode.json"
     data = _read(config)
-    server = ((data.get("mcp") or {}).get("servers") or {}).get("kraft")
+    server = _dict(_dict(data.get("mcp")).get("servers")).get("kraft")
     if server is None:
         out = [
             Action(
@@ -357,7 +360,7 @@ def _merge_skill(config: Path, want: str, drop: list[str]) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(dir=target.parent, prefix=".opencode.")
     with os.fdopen(fd, "w") as f:
-        json.dump(data, f, indent=2)
+        json.dump(data, f, indent=2, ensure_ascii=False)
         f.write("\n")
     os.chmod(temp, mode)
     os.replace(temp, target)
@@ -369,7 +372,7 @@ def _merge_skill(config: Path, want: str, drop: list[str]) -> None:
 def _amp(program: str, plugins: tuple[str, ...], run) -> list[Action]:
     base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     settings = base / "amp" / "settings.json"
-    server = (_read(settings).get("amp.mcpServers") or {}).get("kraft")
+    server = _dict(_read(settings).get("amp.mcpServers")).get("kraft")
     if server is None:
         out = [
             Action(
