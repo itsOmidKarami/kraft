@@ -18,35 +18,18 @@ from collections.abc import Callable
 from importlib import metadata
 from pathlib import Path
 
-from kraft.paths import BUNDLED
-
-#: Where the source tree keeps the skills. This repository is the marketplace:
-#: its root `.claude-plugin/marketplace.json` lists `./plugins/kraft` and
-#: `./plugins/kraft-lite`. Users add it with
-#: `claude plugin marketplace add itsOmidKarami/kraft`.
-SOURCE_SKILLS = Path(__file__).resolve().parents[2] / "plugins" / "kraft" / "skills"
+from kraft import plugin_home
 
 
 def skills_dir() -> Path:
-    """The skills to install, bundled copy first.
+    """The `kraft` plugin's skills, from the copy `plugin_home.source()` picks:
+    a checkout's own `plugins/`, else what the wheel ships.
 
     One skill per moment you would reach for Kraft, rather than one skill listing
     every tool. The manifest in `_plugin_manifest` turns the written directory
-    into a namespace, so these are invoked as `/kraft:handoff`, `/kraft:board`,
-    `/kraft:gates`, `/kraft:status`.
-
-    Files rather than string literals because this same directory is published as
-    a marketplace plugin, and the same content maintained in two places is the
-    same content that starts disagreeing.
-
-    An installed Kraft has no `plugins/` beside it, so `just bundle` copies these
-    into `_bundled/plugin-skills` exactly as it copies the built SPA, and
-    package-data ships them. The source fallback is for a checkout that has not
-    run `just bundle` - under site-packages that path does not exist, which is
-    what stops it resolving to something meaningless (paths.py:9).
+    into a namespace, so these are invoked as `/kraft:handoff`, `/kraft:board`.
     """
-    bundled = BUNDLED / "plugin-skills"
-    return bundled if bundled.is_dir() else SOURCE_SKILLS
+    return plugin_home.source() / "kraft" / "skills"
 
 
 def _plugin_manifest() -> dict:

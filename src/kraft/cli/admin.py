@@ -1092,7 +1092,27 @@ def prepare_home() -> Path:
         print(f"kraft: {linked_advice(linked)}", file=sys.stderr)
     for line in carry_moved_keys(templates_dir):
         print(f"kraft: {line}", file=sys.stderr)
+    _refresh_plugins()
     return templates_dir
+
+
+def _refresh_plugins() -> None:
+    """Rewrite `$KRAFT_HOME/plugins` for this version. Claude Code, Gemini CLI
+    and OpenCode read it in place; Codex keeps its own copy, so it gets a hint.
+    A failure is a warning: the server runs without it."""
+    from kraft import plugin_home
+
+    before = plugin_home.installed_version()
+    try:
+        plugin_home.refresh()
+    except (plugin_home.PluginHomeError, OSError) as exc:
+        print(f"kraft: could not refresh the agent plugins: {exc}", file=sys.stderr)
+        return
+    if plugin_home.codex_needs_refresh(before, plugin_home.installed_version() or ""):
+        print(
+            "kraft: re-run `kraft admin init --agent codex` so Codex picks up the new plugins",
+            file=sys.stderr,
+        )
 
 
 def _serve() -> None:
