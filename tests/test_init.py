@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from support.agent_cli import Recorder
 
-from kraft import cli, init, plugin_home
+from kraft import agent_setup, cli, init, plugin_home
 
 SKILL_NAMES = ("handoff", "board", "gates", "status")
 
@@ -113,10 +113,15 @@ CLAUDE = {"claude": "/usr/bin/claude"}.get
 def _init(run=None, *, which=CLAUDE, answers=("y",), **kw) -> int:
     """`kraft admin init` at user scope, with a terminal and scripted answers."""
     replies = iter(answers)
+
+    def ask(_prompt):
+        answer = next(replies)
+        if isinstance(answer, type):  # Ctrl-D or Ctrl-C at the prompt
+            raise answer
+        return answer
+
     kw.setdefault("tty", True)
-    return init.install(
-        False, run=run or Recorder(), which=which, ask=lambda _: next(replies), **kw
-    )
+    return init.install(False, run=run or Recorder(), which=which, ask=ask, **kw)
 
 
 def _github_install_and_old_skills() -> Path:
@@ -159,10 +164,13 @@ def test_no_agent_found_names_every_program():
         assert program in str(exc.value)
 
 
-def test_answering_no_runs_nothing():
+@pytest.mark.parametrize(
+    "reply", ["n", EOFError, KeyboardInterrupt], ids=["no", "ctrl-d", "ctrl-c"]
+)
+def test_answering_no_runs_nothing(reply):
     run = Recorder()
 
-    assert _init(run, answers=("n",)) == 1
+    assert _init(run, answers=(reply,)) == 1
 
     assert run.calls == []
     assert not plugin_home.home().is_symlink()
@@ -236,3 +244,21 @@ def test_init_still_dispatches_and_honours_repo_scope(monkeypatch, argv, expecte
         cli.main(["admin", "init", *argv])
     assert exc.value.code == 0
     assert expected.items() <= seen.items()
+
+
+def test_repo_scope_prints_each_path_written(tmp_path, capsys):
+    assert init.install(True, cwd=tmp_path) == 0
+
+    assert f"kraft: wrote {tmp_path / '.mcp.json'}" in capsys.readouterr().out
+
+
+def test_a_change_that_cannot_apply_fails_its_agent(monkeypatch, capsys):
+    def apply():
+        raise ValueError("opencode.json is no longer plain JSON; left as it is")
+
+    broken = agent_setup.Action("list the skills", apply=apply)
+    monkeypatch.setattr(agent_setup, "actions", lambda *_args, **_kw: [broken])
+
+    assert _init() == 1
+
+    assert "no longer plain JSON" in capsys.readouterr().out

@@ -63,7 +63,7 @@ def kraft_folder(path: str) -> bool:
     here = home()
     found = Path(os.path.realpath(path))
     return found == Path(os.path.realpath(here)) or (
-        found.parent == here.parent and found.name.startswith("plugins.")
+        found.parent == Path(os.path.realpath(here.parent)) and found.name.startswith("plugins.")
     )
 
 
@@ -151,6 +151,10 @@ def refresh(version: str | None = None) -> Path:
             if old.is_symlink() or not old.is_dir() or old in (new, previous):
                 continue
             shutil.rmtree(old, ignore_errors=True)
+        # A refresh killed between its temp link and the swap leaves one.
+        for stale in link.parent.glob(".plugins-*"):
+            if stale.is_symlink():
+                stale.unlink(missing_ok=True)
     return link
 
 

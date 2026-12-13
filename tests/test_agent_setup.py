@@ -60,6 +60,14 @@ def _opencode(tmp_path, config=None, version="opencode v2.5.1", **kw) -> tuple[R
     return Recorder(answers, **kw), folder / "opencode.json"
 
 
+def _github_marketplace(repo: str = "itsOmidKarami/kraft") -> None:
+    """The `kraft` marketplace as `claude plugin marketplace add <repo>` records it."""
+    _put(
+        Path.home() / ".claude" / "plugins" / "known_marketplaces.json",
+        {"kraft": {"source": {"source": "github", "repo": repo}}},
+    )
+
+
 def _ours_in_opencode() -> dict:
     return {"mcp": {"servers": {"kraft": {"type": "local", "command": list(MCP)}}}}
 
@@ -80,7 +88,15 @@ def test_detect_finds_programs_by_harness_id():
     }
 
 
-def test_claude_fresh_home():
+@pytest.mark.parametrize("installed", [None, "project"], ids=["nothing", "project-scope-only"])
+def test_claude_fresh_home(tmp_path, installed):
+    if installed:
+        record = {"scope": installed, "projectPath": str(tmp_path)}
+        _put(
+            Path.home() / ".claude" / "plugins" / "installed_plugins.json",
+            {"plugins": {f"{p}@kraft-local": [record] for p in PLUGINS}},
+        )
+
     acts = actions(_agent("claude"), PLUGINS)
 
     assert _argvs(acts) == [
@@ -91,8 +107,19 @@ def test_claude_fresh_home():
     assert not any(a.cleanup or a.ask for a in acts)
 
 
-@pytest.mark.parametrize(("manifest_name", "removed"), [("kraft", True), ("someone-else", False)])
-def test_claude_replaces_the_github_plugin_and_old_skills(manifest_name, removed):
+@pytest.mark.parametrize(
+    ("manifest_name", "removed", "repo", "uninstalled"),
+    [
+        ("kraft", True, "itsOmidKarami/kraft", True),
+        ("someone-else", False, "itsOmidKarami/kraft", True),
+        ("kraft", True, "someone/else", False),
+    ],
+    ids=["ours", "old-skills-not-krafts", "marketplace-not-krafts"],
+)
+def test_claude_replaces_the_github_plugin_and_old_skills(
+    manifest_name, removed, repo, uninstalled
+):
+    _github_marketplace(repo)
     plugins = Path.home() / ".claude" / "plugins"
     _put(
         plugins / "installed_plugins.json",
@@ -107,7 +134,7 @@ def test_claude_replaces_the_github_plugin_and_old_skills(manifest_name, removed
     assert [a.argv for a in cleanups if a.argv] == [
         (("claude", "plugin", "uninstall", "kraft@kraft"),),
         (("claude", "plugin", "uninstall", "kraft-lite@kraft"),),
-    ]
+    ][: 2 * uninstalled]
     assert acts[: -len(cleanups)] == [a for a in acts if not a.cleanup]
     removals = [a for a in cleanups if a.apply]
     assert len(removals) == removed
@@ -152,6 +179,15 @@ def test_a_marketplace_at_another_home_is_not_moved_under_yes(tmp_path, where, a
             True,
         ),
         (
+            # That home refreshed since: the folder Codex recorded is gone, the home is not.
+            "another-home-moved-on",
+            (
+                ("codex", "plugin", "marketplace", "remove", "kraft-local"),
+                ("codex", "plugin", "marketplace", "add", "{dir}"),
+            ),
+            True,
+        ),
+        (
             "this-homes-resolved-folder",
             (
                 ("codex", "plugin", "marketplace", "remove", "kraft-local"),
@@ -166,10 +202,15 @@ def test_codex_marketplace(tmp_path, where, first, ask):
     home's link is Kraft's own and moves without a question."""
     sources = {
         "another-home": tmp_path / "real-home" / "plugins.1.0-1-1",
+        "another-home-moved-on": tmp_path / "real-home" / "plugins.1.0-1-1",
         "this-homes-resolved-folder": plugin_home.home().parent / "plugins.1.0-1-1",
     }
-    if where in sources:
+    if where == "another-home-moved-on":
+        (tmp_path / "real-home" / "plugins.1.0-2-2").mkdir(parents=True)
+        (tmp_path / "real-home" / "plugins").symlink_to("plugins.1.0-2-2")
+    elif where in sources:
         sources[where].mkdir(parents=True)
+    if where in sources:
         _put(
             Path.home() / ".codex" / "config.toml",
             f'[marketplaces.kraft-local]\nsource_type = "local"\nsource = "{sources[where]}"\n',
@@ -179,6 +220,9 @@ def test_codex_marketplace(tmp_path, where, first, ask):
 
     expected = tuple(tuple(_dir() if part == "{dir}" else part for part in cmd) for cmd in first)
     assert (acts[0].argv, acts[0].ask) == (expected, ask)
+    if where in sources:
+        # A remove that works and an add that fails leaves Codex with neither.
+        assert f"codex plugin marketplace add {sources[where]}" in acts[0].on_failure
     assert [a.argv for a in acts[1:]] == [
         (("codex", "plugin", "add", "kraft@kraft-local"),),
         (("codex", "plugin", "add", "kraft-lite@kraft-local"),),
@@ -255,6 +299,34 @@ def test_opencode_skills_merge_keeps_other_keys(tmp_path):
         f"{_dir()}/kraft/skills",
         f"{_dir()}/kraft-lite/skills",
     ]
+
+
+def test_a_config_changed_under_the_merge_is_left_alone(tmp_path):
+    """The file is checked when the plan is shown, and the person may edit it
+    before answering: a file that stopped being plain JSON is never rewritten."""
+    run, config = _opencode(tmp_path, _ours_in_opencode() | {"theme": "x"})
+    acts = actions(_agent("opencode"), ("kraft",), run=run)
+    edited = '{\n  // mine\n  "theme": "x"\n}\n'
+    config.write_text(edited)
+
+    with pytest.raises(ValueError, match="plain JSON"):
+        next(a for a in acts if a.apply).apply()
+
+    assert config.read_text() == edited
+
+
+def test_the_merge_keeps_a_symlinked_config_and_its_mode(tmp_path):
+    run, config = _opencode(tmp_path)
+    target = _put(tmp_path / "dotfiles" / "opencode.json", _ours_in_opencode())
+    target.chmod(0o640)
+    config.symlink_to(target)
+
+    acts = actions(_agent("opencode"), ("kraft",), run=run)
+    _apply_all(acts, run)
+
+    assert config.is_symlink()
+    assert json.loads(target.read_text())["skills"] == [f"{_dir()}/kraft/skills"]
+    assert target.stat().st_mode & 0o777 == 0o640
 
 
 def test_amp_reads_xdg_config_home(tmp_path, monkeypatch):
@@ -362,6 +434,7 @@ def test_plugins_flag_limits_actions(plugins, untouched):
         Path.home() / ".claude" / "skills" / "kraft" / ".claude-plugin" / "plugin.json",
         {"name": "kraft"},
     )
+    _github_marketplace()
 
     acts = actions(_agent("claude"), plugins)
 

@@ -136,7 +136,7 @@ def install(
     if not assume_yes:
         if not (sys.stdin.isatty() if tty is None else tty):
             raise SystemExit("kraft admin init: no terminal to ask on; pass -y to set them up")
-        if ask("Go on? [Y/n] ").strip().lower() not in ("", "y", "yes"):
+        if _answer(ask, "Go on? [Y/n] ") not in ("", "y", "yes"):
             return 1
     try:
         plugin_home.refresh()
@@ -152,7 +152,9 @@ def install(
                 continue
             elif a.cleanup and not ok:
                 print(f"kraft: {agent.id}: kept the old setup, since a step above failed")
-            elif a.ask and (assume_yes or not _yes(ask(f"{agent.id}: {a.describe}? [y/N] "))):
+            elif a.ask and (
+                assume_yes or _answer(ask, f"{agent.id}: {a.describe}? [y/N] ") not in ("y", "yes")
+            ):
                 print(f"kraft: {agent.id}: left as it is: {a.describe}")
             else:
                 ok = _run(agent, a, run) and ok
@@ -190,8 +192,13 @@ def _kind(action: agent_setup.Action) -> str:
     return "clean" if action.cleanup else "run"
 
 
-def _yes(answer: str) -> bool:
-    return answer.strip().lower() in ("y", "yes")
+def _answer(ask, prompt: str) -> str:
+    """The reply, lowered; Ctrl-D or Ctrl-C at the prompt is a no."""
+    try:
+        return ask(prompt).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return "n"
 
 
 def _run(agent: agent_setup.Agent, action: agent_setup.Action, run) -> bool:
@@ -208,7 +215,7 @@ def _run(agent: agent_setup.Agent, action: agent_setup.Action, run) -> bool:
     if action.apply:
         try:
             action.apply()
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             return _failed(action, action.describe, str(exc))
     return True
 

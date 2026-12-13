@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import tomllib
@@ -87,9 +88,23 @@ def _ours(command: str, args) -> bool:
 
 
 def _another_home(path: str, describe: str, **fields) -> Action:
-    """Moving an agent off another home's copy needs a yes, unless that copy
-    is gone: a dev home never moves the person's real agents under `-y`."""
-    return Action(describe, ask=Path(path).exists(), **fields)
+    """Moving an agent off another home's copy needs a yes, unless that home
+    is gone: a dev home never moves the person's real agents under `-y`. A
+    versioned folder (Codex records one) counts as there while its home's
+    `plugins` link is, since every refresh replaces the folder."""
+    old = Path(path)
+    there = old.exists() or (old.name.startswith("plugins.") and old.with_name("plugins").exists())
+    return Action(describe, ask=there, **fields)
+
+
+def _user_install(installed: dict, key: str) -> bool:
+    return any(isinstance(i, dict) and i.get("scope") == "user" for i in installed.get(key) or ())
+
+
+def _krafts_github(entry) -> bool:
+    """A `kraft` marketplace that is Kraft's own repository, by its recorded source."""
+    source = entry.get("source") if isinstance(entry, dict) else None
+    return "itsomidkarami/kraft" in json.dumps(source).lower()
 
 
 def _copy_of(path: Path, plugin: str) -> bool:
@@ -102,7 +117,8 @@ def _copy_of(path: Path, plugin: str) -> bool:
 
 def _claude(program: str, plugins: tuple[str, ...], run) -> list[Action]:
     folder = Path.home() / ".claude" / "plugins"
-    known = _read(folder / "known_marketplaces.json").get(MARKETPLACE)
+    marketplaces = _read(folder / "known_marketplaces.json")
+    known = marketplaces.get(MARKETPLACE)
     installed = _read(folder / "installed_plugins.json").get("plugins") or {}
     add = ((program, "plugin", "marketplace", "add", _dir()),)
     out = []
@@ -119,16 +135,13 @@ def _claude(program: str, plugins: tuple[str, ...], run) -> list[Action]:
             )
     for p in plugins:
         key = f"{p}@{MARKETPLACE}"
-        if key in installed:
+        if _user_install(installed, key):
             out.append(Action(f"{key} is installed", done=True))
         else:
             out.append(Action(f"install {key}", argv=((program, "plugin", "install", key),)))
+    github = _krafts_github(marketplaces.get("kraft"))
     for p in plugins:
-        if any(
-            i.get("scope") == "user"
-            for i in installed.get(f"{p}@kraft") or ()
-            if isinstance(i, dict)
-        ):
+        if github and _user_install(installed, f"{p}@kraft"):
             out.append(
                 Action(
                     f"uninstall {p}@kraft, the copy from GitHub",
@@ -161,13 +174,14 @@ def _codex(program: str, plugins: tuple[str, ...], run) -> list[Action]:
     add = (program, "plugin", "marketplace", "add", _dir())
     repoint = ((program, "plugin", "marketplace", "remove", MARKETPLACE), add)
     describe = f"point the {MARKETPLACE} marketplace at {_dir()}"
+    back = f"to put the old one back: codex plugin marketplace add {source}"
     if not source:
         out = [Action(f"add the {MARKETPLACE} marketplace at {_dir()}", argv=(add,))]
     elif plugin_home.kraft_folder(source):
         # Codex records the resolved folder, which each refresh replaces.
-        out = [Action(describe, argv=repoint)]
+        out = [Action(describe, argv=repoint, on_failure=back)]
     else:
-        out = [_another_home(source, f"{describe} (now {source})", argv=repoint)]
+        out = [_another_home(source, f"{describe} (now {source})", argv=repoint, on_failure=back)]
     # `plugin add` refreshes Codex's own copy, kept per version.
     out += [
         Action(
@@ -321,16 +335,27 @@ def _output(run, argv: tuple[str, ...]) -> str | None:
 
 
 def _merge_skill(config: Path, want: str, drop: list[str]) -> None:
-    """Read `config` now (an `mcp add` may have just written it), put `want` in
-    its `skills` in place of `drop`, and swap the file in whole."""
-    data = _read(config)
+    """Read `config` now (an `mcp add` may have just written it, or the person
+    edited it since the plan was shown), put `want` in its `skills` in place of
+    `drop`, and swap the file in whole: through a symlink, keeping its mode."""
+    target = config.resolve()
+    try:
+        data = json.loads(target.read_text())
+    except FileNotFoundError:
+        data = {}
+    except ValueError as exc:
+        raise ValueError(f"{config} is no longer plain JSON; left as it is") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("skills", []), list):
+        raise ValueError(f"{config} is no longer plain JSON with a skills list; left as it is")
     data["skills"] = [s for s in data.get("skills", []) if s not in drop] + [want]
-    config.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(dir=config.parent, prefix=".opencode.")
+    mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o644
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=target.parent, prefix=".opencode.")
     with os.fdopen(fd, "w") as f:
         json.dump(data, f, indent=2)
         f.write("\n")
-    os.replace(temp, config)
+    os.chmod(temp, mode)
+    os.replace(temp, target)
 
 
 # Amp ------------------------------------------------------------------------

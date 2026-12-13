@@ -146,7 +146,8 @@ def _plugin_entry(name: str, installs, repo: Path | None, scope: str) -> dict:
     known = _read(Path.home() / ".claude" / "plugins" / "known_marketplaces.json").get(marketplace)
     source = known.get("source") if isinstance(known, dict) else None
     if isinstance(source, dict) and source.get("source") == "directory":
-        if isinstance(folder := source.get("path"), str):
+        # A clone keeps its plugin under `plugins/`: read as any other then.
+        if isinstance(folder := source.get("path"), str) and (Path(folder) / plugin).is_dir():
             config = _read(Path(folder) / plugin / ".mcp.json")
             return _kraft(config) if _names_kraft(config) else {}
     key = _checkout(repo) if repo is not None else None

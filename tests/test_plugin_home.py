@@ -69,6 +69,9 @@ def test_refresh_stamps_the_running_version(source):
 
 
 def test_refresh_keeps_one_previous_folder(source):
+    # A refresh killed between its temp link and the swap leaves one behind.
+    paths.kraft_home().mkdir(parents=True, exist_ok=True)
+    (paths.kraft_home() / ".plugins-plugins.crashed").symlink_to("plugins.crashed")
     for version in ("1.0.0", "1.0.1", "1.0.2"):
         plugin_home.refresh(version)
 
@@ -76,11 +79,13 @@ def test_refresh_keeps_one_previous_folder(source):
     assert len(kept) == 2
     assert plugin_home.home().resolve() in kept
     assert plugin_home.installed_version() == "1.0.2"
+    assert not list(paths.kraft_home().glob(".plugins-*"))
 
 
 def test_refresh_never_leaves_plugins_missing(source, monkeypatch):
     """Every step that removes or swaps finds `plugins` resolving to a folder."""
     seen: list[bool] = []
+    swaps: list[Path] = []
     real_rmtree, real_replace = shutil.rmtree, os.replace
 
     def rmtree(path, *args, **kwargs):
@@ -90,6 +95,7 @@ def test_refresh_never_leaves_plugins_missing(source, monkeypatch):
     def replace(src, dst, *args, **kwargs):
         if Path(dst) == plugin_home.home():
             seen.append(plugin_home.home().resolve().is_dir())
+            swaps.append(Path(dst))
         return real_replace(src, dst, *args, **kwargs)
 
     plugin_home.refresh("1.0.0")
@@ -99,6 +105,8 @@ def test_refresh_never_leaves_plugins_missing(source, monkeypatch):
     plugin_home.refresh("1.0.2")
 
     assert seen and all(seen)
+    # Each refresh swaps the link in one step, never unlink-then-create.
+    assert len(swaps) == 2
 
 
 def test_refresh_holds_the_lock(source, monkeypatch):
@@ -139,12 +147,21 @@ def test_a_dangling_link_is_replaced(source):
     assert (home / "kraft" / ".mcp.json").is_file()
 
 
-def test_kraft_folder_recognises_this_homes_copy(source, tmp_path):
+@pytest.mark.parametrize("linked", [False, True], ids=["plain-home", "home-through-a-symlink"])
+def test_kraft_folder_recognises_this_homes_copy(source, tmp_path, monkeypatch, linked):
+    if linked:
+        real = tmp_path / "dotfiles" / "kraft"
+        real.mkdir(parents=True)
+        (tmp_path / "linked-home").symlink_to(real)
+        monkeypatch.setenv("KRAFT_HOME", str(tmp_path / "linked-home"))
     plugin_home.refresh("1.0.0")
+    previous = plugin_home.home().resolve()
+    plugin_home.refresh("1.0.1")
     home = plugin_home.home()
 
     assert plugin_home.kraft_folder(str(home))
     assert plugin_home.kraft_folder(str(home.resolve()))
+    assert plugin_home.kraft_folder(str(previous))
     assert not plugin_home.kraft_folder(str(tmp_path / "elsewhere" / "plugins"))
 
 
