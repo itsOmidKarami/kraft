@@ -3,7 +3,8 @@
 `$KRAFT_HOME/plugins` holds `kraft` and `kraft-lite` exactly as this Kraft
 ships them, stamped with its version, beside a `marketplace.json` named
 `kraft-local`. Claude Code, Gemini CLI and OpenCode read it in place, so
-rewriting it at every server start is how an update reaches them. Codex keeps
+rewriting it at the first server start after an upgrade (`cli.admin`) is how
+an update reaches them. Codex keeps
 its own copy per version, which `codex_needs_refresh` notices.
 
 `plugins` is a symlink to a versioned folder beside it, switched with
@@ -76,7 +77,7 @@ def installed_version() -> str | None:
         return None
 
 
-def _version() -> str:
+def running_version() -> str:
     try:
         return metadata.version("kraft-sdlc")
     except metadata.PackageNotFoundError:
@@ -138,7 +139,7 @@ def refresh(version: str | None = None) -> Path:
         try:
             for plugin in PLUGINS:
                 shutil.copytree(source() / plugin, new / plugin, ignore=_IGNORE)
-            _stamp(new, version or _version())
+            _stamp(new, version or running_version())
             _marketplace(new)
             new.chmod(0o755)
             os.symlink(new.name, temp)

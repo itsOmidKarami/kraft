@@ -1112,6 +1112,11 @@ def _refresh_plugins() -> None:
     A failure is a warning: the server runs without it."""
 
     before = plugin_home.installed_version()
+    # An installed Kraft's plugins change only with its version, and Codex
+    # records the folder a refresh replaces: leave the same version's copy be.
+    # A checkout's files change between commits, so it always rewrites.
+    if plugin_home.source() != plugin_home.CHECKOUT and before == plugin_home.running_version():
+        return
     try:
         plugin_home.refresh()
     except (plugin_home.PluginHomeError, OSError) as exc:

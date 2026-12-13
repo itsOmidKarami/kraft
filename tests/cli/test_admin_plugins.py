@@ -5,6 +5,8 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
+
 from kraft import plugin_home
 from kraft.cli import admin
 
@@ -45,3 +47,27 @@ def test_a_start_hints_codex_when_its_copy_is_stale(tmp_path, monkeypatch, capsy
     admin.prepare_home()
 
     assert "kraft admin init --agent codex" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("checkout", "rewritten"),
+    [(False, False), (True, True)],
+    ids=["installed-same-version-kept", "checkout-always-rewritten"],
+)
+def test_a_start_keeps_an_installed_copy_of_the_same_version(
+    tmp_path, monkeypatch, checkout, rewritten
+):
+    """An installed Kraft's plugins change only with its version, and Codex
+    records the folder a refresh replaces: a start at the same version leaves
+    the copy alone. A checkout's files change between commits, so it rewrites."""
+    home = _home(tmp_path, monkeypatch)
+    admin.prepare_home()
+    first = (home / "plugins").resolve()
+    if not checkout:
+        monkeypatch.setattr(plugin_home, "CHECKOUT", tmp_path / "no-checkout")
+        # What an installed Kraft has: no checkout, only the copy the wheel ships.
+        monkeypatch.setattr(plugin_home, "BUNDLED_PLUGINS", REPO_CONFIG.parent / "plugins")
+
+    admin.prepare_home()
+
+    assert ((home / "plugins").resolve() != first) is rewritten
