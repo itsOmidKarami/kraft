@@ -219,20 +219,34 @@ def test_ctrl_c_at_a_steps_question_stops_the_run(tmp_path):
     assert old.is_dir()
 
 
-def test_yes_skips_the_repoint_question(tmp_path):
+@pytest.mark.parametrize("harness", ["claude", "gemini"])
+def test_yes_skips_the_repoint_question(tmp_path, harness):
     other = tmp_path / "real-home" / "plugins"
-    other.mkdir(parents=True)
-    known = Path.home() / ".claude" / "plugins" / "known_marketplaces.json"
-    known.parent.mkdir(parents=True)
-    known.write_text(json.dumps({"kraft-local": {"source": {"path": str(other)}}}))
+    (other / "kraft").mkdir(parents=True)
+    if harness == "claude":
+        known = Path.home() / ".claude" / "plugins" / "known_marketplaces.json"
+        known.parent.mkdir(parents=True)
+        known.write_text(json.dumps({"kraft-local": {"source": {"path": str(other)}}}))
+    else:
+        install = Path.home() / ".gemini" / "extensions" / "kraft"
+        install.mkdir(parents=True)
+        (install / ".gemini-extension-install.json").write_text(
+            json.dumps({"source": str(other / "kraft"), "type": "link"})
+        )
     run = Recorder()
 
-    assert _init(run, answers=(), assume_yes=True) == 0
+    assert _init(run, which={harness: f"/usr/bin/{harness}"}.get, answers=(), assume_yes=True) == 0
 
-    assert not any(call[:3] == ["claude", "plugin", "marketplace"] for call in run.calls)
-    # Installing would take the plugins from the other home it kept.
-    assert ["claude", "plugin", "install", "kraft@kraft-local"] not in run.calls
     assert plugin_home.home().is_symlink()
+    if harness == "claude":
+        assert not any(call[:3] == ["claude", "plugin", "marketplace"] for call in run.calls)
+        # Installing would take the plugins from the other home the marketplace kept.
+        assert ["claude", "plugin", "install", "kraft@kraft-local"] not in run.calls
+    else:
+        # Each extension is linked on its own: kraft-lite's has no other home to keep.
+        assert not any(call[:3] == ["gemini", "extensions", "uninstall"] for call in run.calls)
+        lite = ["gemini", "extensions", "link", f"{plugin_home.home()}/kraft-lite", "--consent"]
+        assert lite in run.calls
 
 
 def test_printed_steps_come_last(capsys):

@@ -155,9 +155,10 @@ def install(
             elif a.ask and (
                 assume_yes or _answer(ask, f"{agent.id}: {a.describe}? [y/N] ") not in ("y", "yes")
             ):
-                # The rest would install from, or clean up for, the setup kept.
-                print(f"kraft: {agent.id}: left as it is (skipped: {a.describe})")
-                declined = True
+                print(f"kraft: {agent.id}: left as it is: {a.describe}")
+                if a.gates:
+                    print(f"kraft: {agent.id}: so the rest of its setup is left undone too")
+                    declined = True
             else:
                 ok = _run(agent, a, run) and ok
         failed = failed or not ok

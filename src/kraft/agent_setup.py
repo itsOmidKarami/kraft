@@ -51,6 +51,9 @@ class Action:
     cleanup: bool = False
     #: Asks its own question; `-y` skips it.
     ask: bool = False
+    #: A no to its question leaves the agent's later steps undone too: they
+    #: would install from, or clean up for, the marketplace it kept.
+    gates: bool = False
     #: Already set up: nothing runs.
     done: bool = False
 
@@ -97,8 +100,9 @@ def _another_home(path: str, describe: str, **fields) -> Action:
 
 
 def _user_install(installed: dict, key: str) -> bool:
-    return any(
-        isinstance(i, dict) and i.get("scope", "user") == "user" for i in installed.get(key) or ()
+    entries = installed.get(key)
+    return isinstance(entries, list) and any(
+        isinstance(i, dict) and i.get("scope", "user") == "user" for i in entries
     )
 
 
@@ -141,7 +145,10 @@ def _claude(program: str, plugins: tuple[str, ...], run) -> list[Action]:
             # `marketplace add` re-points in place; `remove` would uninstall the plugins.
             out.append(
                 _another_home(
-                    path, f"move the {MARKETPLACE} marketplace from {path} to {_dir()}", argv=add
+                    path,
+                    f"move the {MARKETPLACE} marketplace from {path} to {_dir()}",
+                    argv=add,
+                    gates=True,
                 )
             )
     for p in plugins:
@@ -188,7 +195,11 @@ def _codex(program: str, plugins: tuple[str, ...], run) -> list[Action]:
         # Codex records the resolved folder, which each refresh replaces.
         out = [Action(describe, argv=repoint, on_failure=back)]
     else:
-        out = [_another_home(source, f"{describe} (now {source})", argv=repoint, on_failure=back)]
+        out = [
+            _another_home(
+                source, f"{describe} (now {source})", argv=repoint, on_failure=back, gates=True
+            )
+        ]
     # `plugin add` refreshes Codex's own copy, kept per version.
     out += [
         Action(
@@ -287,8 +298,9 @@ def _opencode(program: str, plugins: tuple[str, ...], run) -> list[Action]:
         ]
     elif (
         isinstance(server, dict)
-        and server.get("command")
-        and _ours(server["command"][0], server["command"])
+        and isinstance(server.get("command"), list)
+        and server["command"]
+        and _ours(str(server["command"][0]), server["command"])
     ):
         out = [Action("the kraft MCP server is set up", done=True)]
     else:
