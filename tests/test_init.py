@@ -197,11 +197,18 @@ def test_a_failed_install_keeps_the_old_setup(capsys):
 
 def test_ctrl_c_at_a_steps_question_stops_the_run(tmp_path):
     """Ctrl-C means stop: nothing after the question runs, uninstalls included."""
-    _github_install_and_old_skills()
+    old = _github_install_and_old_skills()
     other = tmp_path / "real-home" / "plugins"
     other.mkdir(parents=True)
     known = Path.home() / ".claude" / "plugins" / "known_marketplaces.json"
-    known.write_text(json.dumps({"kraft-local": {"source": {"path": str(other)}}}))
+    known.write_text(
+        json.dumps(
+            {
+                "kraft-local": {"source": {"path": str(other)}},
+                "kraft": {"source": {"source": "github", "repo": "itsOmidKarami/kraft"}},
+            }
+        )
+    )
     run = Recorder()
 
     with pytest.raises(SystemExit) as stopped:
@@ -209,6 +216,7 @@ def test_ctrl_c_at_a_steps_question_stops_the_run(tmp_path):
 
     assert stopped.value.code == 130
     assert run.calls == []
+    assert old.is_dir()
 
 
 def test_yes_skips_the_repoint_question(tmp_path):
