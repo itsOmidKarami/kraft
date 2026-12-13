@@ -1,0 +1,368 @@
+"""`kraft.agent_setup`: what `kraft admin init` would do in each agent, read
+from that agent's own files. Nothing here runs a real agent CLI."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from support.agent_cli import Recorder
+
+from kraft import agent_setup, plugin_home
+from kraft.agent_setup import Agent, actions
+
+PLUGINS = plugin_home.PLUGINS
+MCP = ("kraft", "admin", "mcp")
+
+
+def _agent(harness: str) -> Agent:
+    return Agent(harness, agent_setup.AGENTS[harness], f"/usr/bin/{agent_setup.AGENTS[harness]}")
+
+
+def _put(path: Path, data) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(data if isinstance(data, str) else json.dumps(data))
+    return path
+
+
+def _dir() -> str:
+    return str(plugin_home.home())
+
+
+def _argvs(acts) -> list[tuple[str, ...]]:
+    return [cmd for a in acts for cmd in a.argv]
+
+
+def _apply_all(acts, run) -> None:
+    """Run the actions as `init` does, minus its questions."""
+    for a in acts:
+        for cmd in a.argv:
+            run(list(cmd))
+        if a.apply:
+            a.apply()
+
+
+def _opencode(tmp_path, config=None, version="opencode v2.5.1", **kw) -> tuple[Recorder, Path]:
+    folder = tmp_path / "oc-config"
+    folder.mkdir(exist_ok=True)
+    if config is not None:
+        _put(folder / "opencode.json", config)
+    paths = f"home       {Path.home()}\nconfig     {folder}\nstate      {tmp_path}/state\n"
+    answers = {
+        ("opencode", "--version"): (0, version, ""),
+        ("opencode", "debug", "paths"): (0, paths, ""),
+    }
+    return Recorder(answers, **kw), folder / "opencode.json"
+
+
+def _ours_in_opencode() -> dict:
+    return {"mcp": {"servers": {"kraft": {"type": "local", "command": list(MCP)}}}}
+
+
+def test_detect_finds_programs_by_harness_id():
+    which = {"codex": "/bin/codex", "agy": "/bin/agy"}.get
+
+    found = {a.id: (a.program, a.found) for a in agent_setup.detect(which=which)}
+
+    assert found == {
+        "claude": ("claude", None),
+        "codex": ("codex", "/bin/codex"),
+        "gemini": ("gemini", None),
+        "opencode": ("opencode", None),
+        "amp": ("amp", None),
+        "cursor": ("agent", None),
+        "antigravity": ("agy", "/bin/agy"),
+    }
+
+
+def test_claude_fresh_home():
+    acts = actions(_agent("claude"), PLUGINS)
+
+    assert _argvs(acts) == [
+        ("claude", "plugin", "marketplace", "add", _dir()),
+        ("claude", "plugin", "install", "kraft@kraft-local"),
+        ("claude", "plugin", "install", "kraft-lite@kraft-local"),
+    ]
+    assert not any(a.cleanup or a.ask for a in acts)
+
+
+@pytest.mark.parametrize(("manifest_name", "removed"), [("kraft", True), ("someone-else", False)])
+def test_claude_replaces_the_github_plugin_and_old_skills(manifest_name, removed):
+    plugins = Path.home() / ".claude" / "plugins"
+    _put(
+        plugins / "installed_plugins.json",
+        {"version": 2, "plugins": {f"{p}@kraft": [{"scope": "user"}] for p in PLUGINS}},
+    )
+    old = Path.home() / ".claude" / "skills" / "kraft"
+    _put(old / ".claude-plugin" / "plugin.json", {"name": manifest_name})
+
+    acts = actions(_agent("claude"), PLUGINS)
+
+    cleanups = [a for a in acts if a.cleanup]
+    assert [a.argv for a in cleanups if a.argv] == [
+        (("claude", "plugin", "uninstall", "kraft@kraft"),),
+        (("claude", "plugin", "uninstall", "kraft-lite@kraft"),),
+    ]
+    assert acts[: -len(cleanups)] == [a for a in acts if not a.cleanup]
+    removals = [a for a in cleanups if a.apply]
+    assert len(removals) == removed
+    for a in removals:
+        a.apply()
+    assert old.exists() is not removed
+
+
+@pytest.mark.parametrize(
+    ("where", "ask"),
+    [("another-home", True), ("another-home-gone", False), ("this-home", None)],
+)
+def test_a_marketplace_at_another_home_is_not_moved_under_yes(tmp_path, where, ask):
+    old = tmp_path / "real-home" / "plugins"
+    if where == "another-home":
+        old.mkdir(parents=True)
+    path = _dir() if where == "this-home" else str(old)
+    _put(
+        Path.home() / ".claude" / "plugins" / "known_marketplaces.json",
+        {"kraft-local": {"source": {"source": "directory", "path": path}}},
+    )
+
+    acts = actions(_agent("claude"), PLUGINS)
+
+    adds = [
+        a for a in acts if a.argv and a.argv[0][:4] == ("claude", "plugin", "marketplace", "add")
+    ]
+    assert [a.ask for a in adds] == ([] if ask is None else [ask])
+    assert not any("remove" in cmd for cmd in _argvs(acts))
+
+
+@pytest.mark.parametrize(
+    ("where", "first", "ask"),
+    [
+        ("none", (("codex", "plugin", "marketplace", "add", "{dir}"),), False),
+        (
+            "another-home",
+            (
+                ("codex", "plugin", "marketplace", "remove", "kraft-local"),
+                ("codex", "plugin", "marketplace", "add", "{dir}"),
+            ),
+            True,
+        ),
+        (
+            "this-homes-resolved-folder",
+            (
+                ("codex", "plugin", "marketplace", "remove", "kraft-local"),
+                ("codex", "plugin", "marketplace", "add", "{dir}"),
+            ),
+            False,
+        ),
+    ],
+)
+def test_codex_marketplace(tmp_path, where, first, ask):
+    """Codex records the resolved folder, so a `plugins.<version>` beside this
+    home's link is Kraft's own and moves without a question."""
+    sources = {
+        "another-home": tmp_path / "real-home" / "plugins.1.0-1-1",
+        "this-homes-resolved-folder": plugin_home.home().parent / "plugins.1.0-1-1",
+    }
+    if where in sources:
+        sources[where].mkdir(parents=True)
+        _put(
+            Path.home() / ".codex" / "config.toml",
+            f'[marketplaces.kraft-local]\nsource_type = "local"\nsource = "{sources[where]}"\n',
+        )
+
+    acts = actions(_agent("codex"), PLUGINS)
+
+    expected = tuple(tuple(_dir() if part == "{dir}" else part for part in cmd) for cmd in first)
+    assert (acts[0].argv, acts[0].ask) == (expected, ask)
+    assert [a.argv for a in acts[1:]] == [
+        (("codex", "plugin", "add", "kraft@kraft-local"),),
+        (("codex", "plugin", "add", "kraft-lite@kraft-local"),),
+    ]
+
+
+def test_codex_removes_the_github_plugin_after_installing():
+    _put(Path.home() / ".codex" / "config.toml", '[plugins."kraft@kraft"]\nenabled = true\n')
+
+    acts = actions(_agent("codex"), PLUGINS)
+
+    assert acts[-1].cleanup
+    assert acts[-1].argv == (("codex", "plugin", "remove", "kraft@kraft"),)
+
+
+@pytest.mark.parametrize("old_exists", [True, False], ids=["old-folder-there", "old-folder-gone"])
+@pytest.mark.parametrize("harness", ["gemini", "opencode"])
+def test_another_homes_copy_needs_a_yes(tmp_path, harness, old_exists):
+    old = tmp_path / "real-home" / "plugins" / "kraft"
+    if old_exists:
+        (old / "skills").mkdir(parents=True)
+    run = Recorder()
+    if harness == "gemini":
+        _put(
+            Path.home() / ".gemini" / "extensions" / "kraft" / ".gemini-extension-install.json",
+            {"source": str(old), "type": "link"},
+        )
+    else:
+        run, _ = _opencode(tmp_path, _ours_in_opencode() | {"skills": [str(old / "skills")]})
+
+    acts = actions(_agent(harness), ("kraft",), run=run)
+
+    moving = [a for a in acts if a.argv or a.apply]
+    assert [a.ask for a in moving] == [old_exists]
+    if harness == "gemini":
+        assert moving[0].argv == (
+            ("gemini", "extensions", "uninstall", "kraft"),
+            ("gemini", "extensions", "link", f"{_dir()}/kraft", "--consent"),
+        )
+        assert str(old) in moving[0].on_failure
+
+
+def test_opencode_mcp_add_then_both_skills_applies(tmp_path):
+    def mcp_add(argv):
+        if argv[:3] == ["opencode", "mcp", "add"]:
+            _put(config, _ours_in_opencode())
+
+    run, config = _opencode(tmp_path, on_call=mcp_add)
+
+    acts = actions(_agent("opencode"), PLUGINS, run=run)
+    assert not config.exists()
+    _apply_all(acts, run)
+
+    written = json.loads(config.read_text())
+    assert written["mcp"]["servers"]["kraft"]["command"] == list(MCP)
+    assert written["skills"] == [f"{_dir()}/kraft/skills", f"{_dir()}/kraft-lite/skills"]
+    assert ["opencode", "mcp", "add", "--global", "kraft", "--", *MCP] in run.calls
+
+
+def test_opencode_skills_merge_keeps_other_keys(tmp_path):
+    stale = plugin_home.home().parent / "plugins.0.9-1-1" / "kraft" / "skills"
+    run, config = _opencode(
+        tmp_path, _ours_in_opencode() | {"theme": "x", "skills": ["/elsewhere/skills", str(stale)]}
+    )
+
+    acts = actions(_agent("opencode"), PLUGINS, run=run)
+    assert not any(a.ask for a in acts)
+    _apply_all(acts, run)
+
+    written = json.loads(config.read_text())
+    assert written["theme"] == "x"
+    assert written["skills"] == [
+        "/elsewhere/skills",
+        f"{_dir()}/kraft/skills",
+        f"{_dir()}/kraft-lite/skills",
+    ]
+
+
+def test_amp_reads_xdg_config_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    _put(
+        tmp_path / "xdg" / "amp" / "settings.json",
+        {"amp.mcpServers": {"kraft": {"command": "kraft", "args": ["admin", "mcp"]}}},
+    )
+
+    acts = actions(_agent("amp"), PLUGINS)
+
+    assert not _argvs(acts)
+    assert any(a.done for a in acts)
+
+
+@pytest.mark.parametrize("harness", ["gemini", "opencode", "amp"])
+def test_a_second_run_is_already_set_up(tmp_path, monkeypatch, harness):
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    run = Recorder()
+    if harness == "gemini":
+        for p in PLUGINS:
+            _put(
+                Path.home() / ".gemini" / "extensions" / p / ".gemini-extension-install.json",
+                {"source": f"{_dir()}/{p}", "type": "link"},
+            )
+    elif harness == "opencode":
+        skills = [f"{_dir()}/{p}/skills" for p in PLUGINS]
+        run, _ = _opencode(tmp_path, _ours_in_opencode() | {"skills": skills})
+    else:
+        _put(
+            Path.home() / ".config" / "amp" / "settings.json",
+            {"amp.mcpServers": {"kraft": {"command": "kraft", "args": ["admin", "mcp"]}}},
+        )
+
+    acts = actions(_agent(harness), PLUGINS, run=run)
+
+    assert not any(a.argv or a.apply for a in acts)
+    assert any(a.done for a in acts)
+
+
+@pytest.mark.parametrize("harness", ["amp", "opencode", "gemini"])
+def test_a_foreign_kraft_entry_is_left_alone(tmp_path, monkeypatch, harness):
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    run = Recorder()
+    if harness == "amp":
+        _put(
+            Path.home() / ".config" / "amp" / "settings.json",
+            {"amp.mcpServers": {"kraft": {"command": "kraft-cli", "args": ["serve"]}}},
+        )
+    elif harness == "opencode":
+        foreign = {"mcp": {"servers": {"kraft": {"type": "local", "command": ["npx", "kraft"]}}}}
+        run, _ = _opencode(tmp_path, foreign)
+    else:
+        _put(
+            Path.home() / ".gemini" / "extensions" / "kraft" / ".gemini-extension-install.json",
+            {"source": "/opt/other", "type": "link"},
+        )
+
+    acts = actions(_agent(harness), ("kraft",), run=run)
+
+    assert not _argvs(acts)
+    assert any(a.printed and "isn't Kraft's" in a.describe for a in acts)
+
+
+def test_opencode_1x_is_printed(tmp_path):
+    run, _ = _opencode(tmp_path, version="1.19.6")
+
+    acts = actions(_agent("opencode"), PLUGINS, run=run)
+
+    assert acts and all(a.printed for a in acts)
+    assert run.calls == [["opencode", "--version"]]
+
+
+@pytest.mark.parametrize("beside", ["opencode.jsonc", "config.json"])
+def test_opencode_jsonc_beside_is_printed(tmp_path, beside):
+    run, config = _opencode(tmp_path, _ours_in_opencode())
+    _put(config.parent / beside, "{}")
+
+    acts = actions(_agent("opencode"), PLUGINS, run=run)
+
+    assert not any(a.apply for a in acts)
+    assert any(a.printed and "skills" in a.describe for a in acts)
+
+
+@pytest.mark.parametrize("harness", ["cursor", "antigravity"])
+def test_cursor_and_antigravity_are_printed(harness):
+    acts = actions(_agent(harness), PLUGINS)
+
+    assert acts and all(a.printed and a.describe for a in acts)
+    if harness == "antigravity":
+        assert any(f"agy plugin import {_dir()}/kraft" in a.describe for a in acts)
+
+
+@pytest.mark.parametrize(
+    ("plugins", "untouched"),
+    [(("kraft",), "kraft-lite"), (("kraft-lite",), "kraft@kraft")],
+    ids=["kraft-only", "kraft-lite-only"],
+)
+def test_plugins_flag_limits_actions(plugins, untouched):
+    _put(
+        Path.home() / ".claude" / "plugins" / "installed_plugins.json",
+        {"plugins": {f"{p}@kraft": [{"scope": "user"}] for p in PLUGINS}},
+    )
+    _put(
+        Path.home() / ".claude" / "skills" / "kraft" / ".claude-plugin" / "plugin.json",
+        {"name": "kraft"},
+    )
+
+    acts = actions(_agent("claude"), plugins)
+
+    assert not any(untouched in " ".join(cmd) for cmd in _argvs(acts))
+    if plugins == ("kraft-lite",):
+        assert not any(a.apply for a in acts)
+    else:
+        assert not any("kraft-lite" in a.describe for a in acts)
