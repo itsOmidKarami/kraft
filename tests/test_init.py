@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -165,12 +166,17 @@ def test_no_agent_found_names_every_program():
 
 
 @pytest.mark.parametrize(
-    "reply", ["n", EOFError, KeyboardInterrupt], ids=["no", "ctrl-d", "ctrl-c"]
+    ("reply", "code"),
+    [("n", 1), (EOFError, 1), (KeyboardInterrupt, 130)],
+    ids=["no", "ctrl-d", "ctrl-c"],
 )
-def test_answering_no_runs_nothing(reply):
+def test_answering_no_runs_nothing(reply, code):
     run = Recorder()
 
-    assert _init(run, answers=(reply,)) == 1
+    with pytest.raises(SystemExit) if code == 130 else nullcontext() as stopped:
+        assert _init(run, answers=(reply,)) == code
+    if stopped:
+        assert stopped.value.code == code
 
     assert run.calls == []
     assert not plugin_home.home().is_symlink()
@@ -187,6 +193,22 @@ def test_a_failed_install_keeps_the_old_setup(capsys):
     out = capsys.readouterr().out
     assert "boom" in out
     assert "claude plugin install kraft@kraft-local" in out
+
+
+def test_ctrl_c_at_a_steps_question_stops_the_run(tmp_path):
+    """Ctrl-C means stop: nothing after the question runs, uninstalls included."""
+    _github_install_and_old_skills()
+    other = tmp_path / "real-home" / "plugins"
+    other.mkdir(parents=True)
+    known = Path.home() / ".claude" / "plugins" / "known_marketplaces.json"
+    known.write_text(json.dumps({"kraft-local": {"source": {"path": str(other)}}}))
+    run = Recorder()
+
+    with pytest.raises(SystemExit) as stopped:
+        _init(run, answers=("y", KeyboardInterrupt))
+
+    assert stopped.value.code == 130
+    assert run.calls == []
 
 
 def test_yes_skips_the_repoint_question(tmp_path):

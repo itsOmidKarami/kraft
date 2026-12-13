@@ -98,13 +98,18 @@ def _another_home(path: str, describe: str, **fields) -> Action:
 
 
 def _user_install(installed: dict, key: str) -> bool:
-    return any(isinstance(i, dict) and i.get("scope") == "user" for i in installed.get(key) or ())
+    return any(
+        isinstance(i, dict) and i.get("scope", "user") == "user" for i in installed.get(key) or ()
+    )
 
 
 def _krafts_github(entry) -> bool:
     """A `kraft` marketplace that is Kraft's own repository, by its recorded source."""
     source = entry.get("source") if isinstance(entry, dict) else None
-    return "itsomidkarami/kraft" in json.dumps(source).lower()
+    if not isinstance(source, dict):
+        return False
+    repo = str(source.get("repo") or source.get("url") or "").lower()
+    return re.search(r"(^|[/:])itsomidkarami/kraft(\.git)?/?$", repo) is not None
 
 
 def _copy_of(path: Path, plugin: str) -> bool:

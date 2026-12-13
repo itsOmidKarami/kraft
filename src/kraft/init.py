@@ -193,12 +193,15 @@ def _kind(action: agent_setup.Action) -> str:
 
 
 def _answer(ask, prompt: str) -> str:
-    """The reply, lowered; Ctrl-D or Ctrl-C at the prompt is a no."""
+    """The reply, lowered. Ctrl-D is a no; Ctrl-C stops the whole run."""
     try:
         return ask(prompt).strip().lower()
-    except (EOFError, KeyboardInterrupt):
+    except EOFError:
         print()
         return "n"
+    except KeyboardInterrupt:
+        print()
+        raise SystemExit(130) from None
 
 
 def _run(agent: agent_setup.Agent, action: agent_setup.Action, run) -> bool:

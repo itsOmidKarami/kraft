@@ -88,10 +88,16 @@ def test_detect_finds_programs_by_harness_id():
     }
 
 
-@pytest.mark.parametrize("installed", [None, "project"], ids=["nothing", "project-scope-only"])
-def test_claude_fresh_home(tmp_path, installed):
+@pytest.mark.parametrize(
+    ("installed", "argv"),
+    [(None, 3), ("project", 3), ("no-scope", 1)],
+    ids=["nothing", "project-scope-only", "a-record-without-scope-is-the-users"],
+)
+def test_claude_fresh_home(tmp_path, installed, argv):
     if installed:
         record = {"scope": installed, "projectPath": str(tmp_path)}
+        if installed == "no-scope":
+            record = {"installPath": str(tmp_path)}
         _put(
             Path.home() / ".claude" / "plugins" / "installed_plugins.json",
             {"plugins": {f"{p}@kraft-local": [record] for p in PLUGINS}},
@@ -99,11 +105,14 @@ def test_claude_fresh_home(tmp_path, installed):
 
     acts = actions(_agent("claude"), PLUGINS)
 
-    assert _argvs(acts) == [
-        ("claude", "plugin", "marketplace", "add", _dir()),
-        ("claude", "plugin", "install", "kraft@kraft-local"),
-        ("claude", "plugin", "install", "kraft-lite@kraft-local"),
-    ]
+    assert (
+        _argvs(acts)
+        == [
+            ("claude", "plugin", "marketplace", "add", _dir()),
+            ("claude", "plugin", "install", "kraft@kraft-local"),
+            ("claude", "plugin", "install", "kraft-lite@kraft-local"),
+        ][:argv]
+    )
     assert not any(a.cleanup or a.ask for a in acts)
 
 
@@ -113,8 +122,9 @@ def test_claude_fresh_home(tmp_path, installed):
         ("kraft", True, "itsOmidKarami/kraft", True),
         ("someone-else", False, "itsOmidKarami/kraft", True),
         ("kraft", True, "someone/else", False),
+        ("kraft", True, "itsOmidKarami/kraft-fork", False),
     ],
-    ids=["ours", "old-skills-not-krafts", "marketplace-not-krafts"],
+    ids=["ours", "old-skills-not-krafts", "marketplace-not-krafts", "a-repo-named-like-it"],
 )
 def test_claude_replaces_the_github_plugin_and_old_skills(
     manifest_name, removed, repo, uninstalled
