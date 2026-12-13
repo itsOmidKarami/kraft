@@ -4,8 +4,12 @@ from that agent's own files. Nothing here runs a real agent CLI."""
 from __future__ import annotations
 
 import json
+import socket
+import subprocess
+import time
 from pathlib import Path
 
+import httpx
 import pytest
 from support.agent_cli import Recorder
 
@@ -366,3 +370,47 @@ def test_plugins_flag_limits_actions(plugins, untouched):
         assert not any(a.apply for a in acts)
     else:
         assert not any("kraft-lite" in a.describe for a in acts)
+
+
+@pytest.mark.e2e("opencode")
+@pytest.mark.timeout(180)
+def test_opencode_loads_the_skills(tmp_path, monkeypatch):
+    """The real OpenCode, set up by these actions, lists both plugins' skills."""
+    for name in ("CONFIG", "DATA", "STATE", "CACHE"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / f"xdg-{name.lower()}"))
+    plugin_home.refresh()
+
+    acts = actions(_agent("opencode"), PLUGINS)
+    _apply_all(acts, lambda argv: subprocess.run(argv, check=True, stdin=subprocess.DEVNULL))
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = subprocess.Popen(
+        ["opencode", "serve", "--port", str(port)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    names: set[str] = set()
+    try:
+        password = next(
+            line.split()[-1] for line in server.stdout if line.startswith("server password")
+        )
+        # OpenCode loads configured skills shortly after it starts listening.
+        deadline = time.monotonic() + 60
+        while not {"board", "chain-status"} <= names and time.monotonic() < deadline:
+            time.sleep(1)
+            listed = httpx.get(
+                f"http://127.0.0.1:{port}/api/skill",
+                params={"location[directory]": str(tmp_path)},
+                auth=("opencode", password),
+                timeout=60,
+                trust_env=False,
+            ).json()["data"]
+            names = {skill["name"] for skill in listed}
+    finally:
+        server.terminate()
+        server.wait(10)
+    assert {"board", "chain-status"} <= names

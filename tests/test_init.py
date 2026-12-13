@@ -3,35 +3,12 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
+from support.agent_cli import Recorder
 
-from kraft import init
-
-
-class _Recorder:
-    """Stands in for subprocess.run so no test shells out to a real `claude`."""
-
-    def __init__(self, returncode=0, stderr=None):
-        self.calls = []
-        self.returncode = returncode
-        self.stderr = stderr
-
-    def __call__(self, cmd, **kwargs):
-        self.calls.append(cmd)
-
-        class Result:
-            pass
-
-        result = Result()
-        result.returncode = self.returncode
-        result.stdout = ""
-        if self.stderr is not None:
-            result.stderr = self.stderr
-        else:
-            result.stderr = "" if self.returncode == 0 else "claude: no such command"
-        return result
-
+from kraft import cli, init, plugin_home
 
 SKILL_NAMES = ("handoff", "board", "gates", "status")
 
@@ -41,7 +18,7 @@ def _plugin_root(base):
 
 
 def test_repo_scope_writes_mcp_json_and_the_plugin(tmp_path):
-    written = init.install(repo_scope=True, cwd=tmp_path, run=_Recorder())
+    written = init.install_repo(tmp_path)
 
     config = json.loads((tmp_path / ".mcp.json").read_text())
     assert config["mcpServers"]["kraft"]["command"] == "kraft"
@@ -54,7 +31,7 @@ def test_the_manifest_is_what_makes_the_directory_a_namespace(tmp_path):
     """A skills directory without .claude-plugin/plugin.json loads unprefixed.
     The manifest's `name` IS the slash-command prefix, so if it drifts every
     /kraft:* invocation silently becomes something else."""
-    init.install(repo_scope=True, cwd=tmp_path, run=_Recorder())
+    init.install_repo(tmp_path)
 
     manifest = json.loads(
         (_plugin_root(tmp_path / ".claude") / ".claude-plugin" / "plugin.json").read_text()
@@ -67,7 +44,7 @@ def test_the_manifest_is_what_makes_the_directory_a_namespace(tmp_path):
 def test_every_skill_is_installed_and_names_itself_after_its_directory(tmp_path):
     """Claude matches the frontmatter `name`, not the path. A mismatch means the
     skill is invoked as something other than its directory suggests."""
-    init.install(repo_scope=True, cwd=tmp_path, run=_Recorder())
+    init.install_repo(tmp_path)
 
     for skill in SKILL_NAMES:
         path = _plugin_root(tmp_path / ".claude") / "skills" / skill / "SKILL.md"
@@ -78,7 +55,7 @@ def test_every_skill_is_installed_and_names_itself_after_its_directory(tmp_path)
 def test_every_skill_says_when_to_use_it(tmp_path):
     """`description` is what the model matches a request against. An empty or
     stub one means the skill never fires."""
-    init.install(repo_scope=True, cwd=tmp_path, run=_Recorder())
+    init.install_repo(tmp_path)
 
     for skill in SKILL_NAMES:
         text = (_plugin_root(tmp_path / ".claude") / "skills" / skill / "SKILL.md").read_text()
@@ -94,7 +71,7 @@ def test_a_stale_flat_skill_is_removed(tmp_path):
     stale.mkdir(parents=True)
     (stale / "SKILL.md").write_text("---\nname: kraft\n---\nold\n")
 
-    init.install(repo_scope=True, cwd=tmp_path, run=_Recorder())
+    init.install_repo(tmp_path)
     assert not (stale / "SKILL.md").exists()
 
 
@@ -102,7 +79,7 @@ def test_repo_scope_does_not_touch_claude_md(tmp_path):
     """Design §1.4: Kraft's process never lands in an ambient, repo-owned file.
     `kraft init` writes files a human opted into, and CLAUDE.md is not one."""
     (tmp_path / "CLAUDE.md").write_text("# mine\n")
-    init.install(repo_scope=True, cwd=tmp_path, run=_Recorder())
+    init.install_repo(tmp_path)
     assert (tmp_path / "CLAUDE.md").read_text() == "# mine\n"
 
 
@@ -110,69 +87,10 @@ def test_repo_scope_preserves_other_servers_in_an_existing_mcp_json(tmp_path):
     (tmp_path / ".mcp.json").write_text(
         json.dumps({"mcpServers": {"other": {"command": "other-server"}}})
     )
-    init.install(repo_scope=True, cwd=tmp_path, run=_Recorder())
+    init.install_repo(tmp_path)
 
     servers = json.loads((tmp_path / ".mcp.json").read_text())["mcpServers"]
     assert set(servers) == {"other", "kraft"}
-
-
-def test_user_scope_delegates_registration_to_the_claude_cli(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    recorder = _Recorder()
-    init.install(repo_scope=False, cwd=tmp_path, run=recorder)
-
-    assert recorder.calls, "user scope must shell out rather than edit ~/.claude.json"
-    cmd = recorder.calls[0]
-    assert cmd[:3] == ["claude", "mcp", "add"]
-    assert "--scope" in cmd and "user" in cmd
-    # ~/.claude.json is large shared user state; an installer must not rewrite it
-    assert not (tmp_path / ".claude.json").exists()
-
-
-@pytest.mark.parametrize(
-    "run",
-    [_Recorder(), _Recorder(returncode=1, stderr="MCP server kraft already exists in user config")],
-    ids=["new-registration", "already-registered"],
-)
-def test_user_scope_installs_the_same_plugin(tmp_path, monkeypatch, capsys, run):
-    """Verified against the CLI: .claude/skills/<name>/ with a manifest loads as
-    <name>@skills-dir in user and project scope alike."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    root = _plugin_root(tmp_path / ".claude")
-    stale = root / "skills" / "board" / "SKILL.md"
-    stale.parent.mkdir(parents=True)
-    stale.write_text("outdated skill\n")
-    written = init.install(repo_scope=False, cwd=tmp_path, run=run)
-
-    assert (root / ".claude-plugin" / "plugin.json").is_file()
-    for skill in SKILL_NAMES:
-        path = root / "skills" / skill / "SKILL.md"
-        assert path.is_file()
-        assert str(path) in written
-        assert f"name: {skill}\n" in path.read_text()
-    output = capsys.readouterr().out
-    if run.returncode:
-        assert "MCP server already registered" in output
-    else:
-        assert not output
-
-
-def _no_claude_on_path(cmd, **kwargs):
-    raise FileNotFoundError(2, "No such file or directory", cmd[0])
-
-
-@pytest.mark.parametrize(
-    "run",
-    [_Recorder(returncode=1), _Recorder(returncode=1, stderr=""), _no_claude_on_path],
-    ids=["claude-refused", "empty-stderr", "no-claude"],
-)
-def test_a_missing_claude_cli_reports_the_command_instead_of_guessing(tmp_path, monkeypatch, run):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    with pytest.raises(SystemExit) as exc:
-        init.install(repo_scope=False, cwd=tmp_path, run=run)
-    assert "claude mcp add" in str(exc.value)
-    # Nothing written into the user's own config in its place.
-    assert not (tmp_path / ".claude").exists()
 
 
 def test_the_status_skill_carries_the_phase_line_and_a_bounded_follow(tmp_path):
@@ -181,9 +99,140 @@ def test_the_status_skill_carries_the_phase_line_and_a_bounded_follow(tmp_path):
     that ends itself. An unfiltered `-f` stops on work_item_completed /
     work_item_abandoned; a `--type` filter would go silent through exactly the
     escalation a person needs to hear about."""
-    init.install(repo_scope=True, cwd=tmp_path, run=_Recorder())
+    init.install_repo(tmp_path)
 
     body = (_plugin_root(tmp_path / ".claude") / "skills" / "status" / "SKILL.md").read_text()
     assert "next_node_id" in body
     assert "kraft view events ID -f" in body
     assert "Do not pass `--type`" in body
+
+
+CLAUDE = {"claude": "/usr/bin/claude"}.get
+
+
+def _init(run=None, *, which=CLAUDE, answers=("y",), **kw) -> int:
+    """`kraft admin init` at user scope, with a terminal and scripted answers."""
+    replies = iter(answers)
+    kw.setdefault("tty", True)
+    return init.install(
+        False, run=run or Recorder(), which=which, ask=lambda _: next(replies), **kw
+    )
+
+
+def _github_install_and_old_skills() -> Path:
+    plugins = Path.home() / ".claude" / "plugins"
+    plugins.mkdir(parents=True)
+    (plugins / "installed_plugins.json").write_text(
+        json.dumps({"version": 2, "plugins": {"kraft@kraft": [{"scope": "user"}]}})
+    )
+    old = Path.home() / ".claude" / "skills" / "kraft"
+    (old / ".claude-plugin").mkdir(parents=True)
+    (old / ".claude-plugin" / "plugin.json").write_text('{"name": "kraft"}')
+    return old
+
+
+def test_a_worker_is_refused_even_with_yes(monkeypatch):
+    monkeypatch.setenv("KRAFT_WORK_ITEM_ID", "abc")
+    run = Recorder()
+
+    with pytest.raises(SystemExit, match="a worker does not set up agents"):
+        _init(run, assume_yes=True)
+
+    assert run.calls == []
+
+
+def test_no_terminal_needs_yes():
+    run = Recorder()
+
+    with pytest.raises(SystemExit, match="pass -y to set them up"):
+        _init(run, tty=False)
+
+    assert run.calls == []
+    assert not plugin_home.home().is_symlink()
+
+
+def test_no_agent_found_names_every_program():
+    with pytest.raises(SystemExit) as exc:
+        _init(which=lambda _: None)
+
+    for program in ("claude", "codex", "gemini", "opencode", "amp", "agent", "agy"):
+        assert program in str(exc.value)
+
+
+def test_answering_no_runs_nothing():
+    run = Recorder()
+
+    assert _init(run, answers=("n",)) == 1
+
+    assert run.calls == []
+    assert not plugin_home.home().is_symlink()
+
+
+def test_a_failed_install_keeps_the_old_setup(capsys):
+    old = _github_install_and_old_skills()
+    run = Recorder({("claude", "plugin", "install", "kraft@kraft-local"): (1, "", "boom")})
+
+    assert _init(run) == 1
+
+    assert not any("uninstall" in call for call in run.calls)
+    assert old.is_dir()
+    out = capsys.readouterr().out
+    assert "boom" in out
+    assert "claude plugin install kraft@kraft-local" in out
+
+
+def test_yes_skips_the_repoint_question(tmp_path):
+    other = tmp_path / "real-home" / "plugins"
+    other.mkdir(parents=True)
+    known = Path.home() / ".claude" / "plugins" / "known_marketplaces.json"
+    known.parent.mkdir(parents=True)
+    known.write_text(json.dumps({"kraft-local": {"source": {"path": str(other)}}}))
+    run = Recorder()
+
+    assert _init(run, answers=(), assume_yes=True) == 0
+
+    assert not any(call[:3] == ["claude", "plugin", "marketplace"] for call in run.calls)
+    assert ["claude", "plugin", "install", "kraft@kraft-local"] in run.calls
+    assert plugin_home.home().is_symlink()
+
+
+def test_printed_steps_come_last(capsys):
+    which = {"claude": "/usr/bin/claude", "agent": "/usr/bin/agent"}.get
+
+    assert _init(which=which) == 0
+
+    out = capsys.readouterr().out
+    tail = out[out.index("Do these yourself:") :]
+    assert "Cursor:" in tail
+    assert "install kraft-lite@kraft-local" not in tail
+    assert out.index("install kraft-lite@kraft-local") < out.index("Do these yourself:")
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["--repo"], {"repo_scope": True, "agents": (), "assume_yes": False}),
+        (
+            ["--agent", "codex,claude", "--plugins", "kraft", "-y"],
+            {
+                "repo_scope": False,
+                "agents": ("codex", "claude"),
+                "plugins": ("kraft",),
+                "assume_yes": True,
+            },
+        ),
+    ],
+    ids=["repo", "agents-plugins-yes"],
+)
+def test_init_still_dispatches_and_honours_repo_scope(monkeypatch, argv, expected):
+    seen = {}
+
+    def fake_install(repo_scope, **kw):
+        seen.update(kw, repo_scope=repo_scope)
+        return 0
+
+    monkeypatch.setattr(init, "install", fake_install)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["admin", "init", *argv])
+    assert exc.value.code == 0
+    assert expected.items() <= seen.items()

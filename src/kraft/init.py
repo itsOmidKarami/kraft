@@ -1,24 +1,27 @@
-"""`kraft admin init` — install the agent-facing surface at user or repo scope.
+"""`kraft admin init`: set Kraft up in the agents installed here, or in one repo.
 
-Design §8. User scope delegates MCP registration to the `claude` CLI:
-`~/.claude.json` is large, shared, agent-owned user state, and hand-editing it is
-how an installer corrupts somebody's whole configuration. The repo-scope
-`.mcp.json` is written directly — small documented schema, and the file belongs
-to the repo the human pointed Kraft at.
+At user scope it finds the agent CLIs on PATH, shows what it will do in each
+(`agent_setup`), asks, then installs Kraft's MCP server and plugins from this
+home's copy (`plugin_home`). It drives each agent's own CLI wherever one was
+measured, and edits only files no CLI writes: `~/.claude.json` and the like are
+large shared agent state that an installer has no business rewriting. With
+`--repo` it writes `.mcp.json` and the skills into the repo instead.
 
 Nothing here touches `CLAUDE.md`, `AGENTS.md`, or any other ambient repo file
-(§1.4 as amended in §8.1): every path written is one `kraft admin init` was asked for.
-"""
+(§1.4 as amended in §8.1): every path written is one `kraft admin init` was asked for."""
 
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from importlib import metadata
 from pathlib import Path
 
-from kraft import plugin_home
+from kraft import agent_setup, plugin_home
 
 
 def skills_dir() -> Path:
@@ -92,29 +95,128 @@ def _write_repo_mcp_json(cwd: Path) -> str:
     return str(path)
 
 
+def install_repo(cwd: Path) -> list[str]:
+    """`--repo`: the MCP server and the skills, written into this repo. Returns
+    the paths written."""
+    return [_write_repo_mcp_json(cwd), *_write_plugin(cwd / ".claude")]
+
+
 def install(
     repo_scope: bool,
     cwd: Path | None = None,
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-) -> list[str]:
-    """Install the Kraft agent surface. Returns the paths written."""
-    cwd = Path(cwd or Path.cwd())
+    *,
+    agents: tuple[str, ...] = (),
+    plugins: tuple[str, ...] = plugin_home.PLUGINS,
+    assume_yes: bool = False,
+    which: Callable[[str], str | None] = shutil.which,
+    ask: Callable[[str], str] = input,
+    tty: bool | None = None,
+) -> int:
+    """Set Kraft up in the agents installed here, or in this repo with
+    `repo_scope`. Shows what it will do and asks first. Returns the exit code."""
     if repo_scope:
-        return [_write_repo_mcp_json(cwd), *_write_plugin(cwd / ".claude")]
-
-    command = ["claude", "mcp", "add", "--scope", "user", "kraft", "--", "kraft", "admin", "mcp"]
-    try:
-        result = run(command, capture_output=True, text=True)
-    except FileNotFoundError:
-        result = None
-    if result is not None and result.returncode != 0 and "already exists" in result.stderr:
-        print("kraft: MCP server already registered; refreshing skills.")
-    elif result is None or result.returncode != 0:
-        # A missing agent CLI is a thing to report, not to work around by
-        # rewriting user state we do not own.
-        raise SystemExit(
-            "kraft admin init: could not register the MCP server automatically. "
-            "Run this yourself:\n"
-            f"  {' '.join(command)}"
+        for path in install_repo(Path(cwd or Path.cwd())):
+            print(f"kraft: wrote {path}")
+        return 0
+    if os.environ.get("KRAFT_WORK_ITEM_ID"):
+        raise SystemExit("kraft admin init: a worker does not set up agents on its machine")
+    chosen, claude_found = _choose(agents, which)
+    if not claude_found:
+        print(
+            "kraft: Claude Code isn't installed here. Kraft refuses Claude Code tasks "
+            "until Claude Code knows the `kraft` server."
         )
-    return _write_plugin(Path.home() / ".claude")
+    plan = [(agent, agent_setup.actions(agent, plugins, run)) for agent in chosen]
+    print(f"kraft admin init sets up {' and '.join(plugins)} in:")
+    for agent, acts in plan:
+        print(f"  {agent.id}  {agent.found}")
+        for a in acts:
+            print(f"    {_kind(a):<6} {a.describe}")
+    if not assume_yes:
+        if not (sys.stdin.isatty() if tty is None else tty):
+            raise SystemExit("kraft admin init: no terminal to ask on; pass -y to set them up")
+        if ask("Go on? [Y/n] ").strip().lower() not in ("", "y", "yes"):
+            return 1
+    try:
+        plugin_home.refresh()
+    except (plugin_home.PluginHomeError, OSError) as exc:
+        raise SystemExit(f"kraft admin init: could not write the plugin copy: {exc}") from exc
+    failed, by_hand = False, []
+    for agent, acts in plan:
+        ok = True
+        for a in acts:
+            if a.printed:
+                by_hand.append(a)
+            elif a.done:
+                continue
+            elif a.cleanup and not ok:
+                print(f"kraft: {agent.id}: kept the old setup, since a step above failed")
+            elif a.ask and (assume_yes or not _yes(ask(f"{agent.id}: {a.describe}? [y/N] "))):
+                print(f"kraft: {agent.id}: left as it is: {a.describe}")
+            else:
+                ok = _run(agent, a, run) and ok
+        failed = failed or not ok
+    if by_hand:
+        print("Do these yourself:")
+        for a in by_hand:
+            print(f"  {a.describe}")
+    return 1 if failed else 0
+
+
+def _choose(agents: tuple[str, ...], which) -> tuple[list[agent_setup.Agent], bool]:
+    """The agents to set up, and whether Claude Code is installed."""
+    detected = {a.id: a for a in agent_setup.detect(which)}
+    if agents:
+        missing = [detected[i].program for i in agents if not detected[i].found]
+        if missing:
+            raise SystemExit(f"kraft admin init: not found on PATH: {', '.join(missing)}")
+        chosen = [detected[i] for i in agents]
+    else:
+        chosen = [a for a in detected.values() if a.found]
+    if not chosen:
+        programs = ", ".join(agent_setup.AGENTS.values())
+        raise SystemExit(f"kraft admin init: found no agent on PATH (looked for {programs})")
+    return chosen, bool(detected["claude"].found)
+
+
+def _kind(action: agent_setup.Action) -> str:
+    if action.printed:
+        return "print"
+    if action.done:
+        return "done"
+    if action.ask:
+        return "ask"
+    return "clean" if action.cleanup else "run"
+
+
+def _yes(answer: str) -> bool:
+    return answer.strip().lower() in ("y", "yes")
+
+
+def _run(agent: agent_setup.Agent, action: agent_setup.Action, run) -> bool:
+    print(f"kraft: {agent.id}: {action.describe}")
+    for cmd in action.argv:
+        try:
+            result = run(
+                list(cmd), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return _failed(action, " ".join(cmd), str(exc))
+        if result.returncode != 0:
+            return _failed(action, " ".join(cmd), (result.stderr or result.stdout or "").strip())
+    if action.apply:
+        try:
+            action.apply()
+        except OSError as exc:
+            return _failed(action, action.describe, str(exc))
+    return True
+
+
+def _failed(action: agent_setup.Action, what: str, output: str) -> bool:
+    print(f"kraft: failed: {what}")
+    if output:
+        print(f"  {output}")
+    if action.on_failure:
+        print(f"  {action.on_failure}")
+    return False
