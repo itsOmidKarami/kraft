@@ -290,11 +290,14 @@ def _opencode(program: str, plugins: tuple[str, ...], run) -> list[Action]:
     if not folder:
         return by_hand
     config = Path(folder) / "opencode.json"
-    beside = any((Path(folder) / name).exists() for name in ("opencode.jsonc", "config.json"))
-    # What is already in a plain opencode.json shows as done; anything to add or
-    # change, with a file beside it or comments in it, is left to the person:
-    # a server named kraft could be where Kraft can't read, and `mcp add` replaces it.
-    writable = not beside and _plain_json(config)
+    if (Path(folder) / "opencode.jsonc").exists():
+        # It overrides opencode.json, so what opencode.json holds settles nothing.
+        return by_hand
+    # What a plain opencode.json already holds shows as done (a `config.json`
+    # beside it loses to it). Anything to add or change, with that file beside it
+    # or comments in it, is left to the person: a server named kraft could be
+    # where Kraft can't read, and `mcp add` replaces it.
+    writable = not (Path(folder) / "config.json").exists() and _plain_json(config)
     data = _read(config)
     server = _dict(_dict(data.get("mcp")).get("servers")).get("kraft")
     if server is None:
