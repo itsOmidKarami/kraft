@@ -486,6 +486,18 @@ def test_opencode_jsonc_is_printed(tmp_path, beside, config):
     assert any(a.printed and "skills" in a.describe for a in acts)
 
 
+def test_opencode_set_up_beside_a_legacy_config_is_done(tmp_path):
+    """What a plain opencode.json already holds shows as done, a `config.json`
+    beside it or not: nothing left to do is never printed as a step."""
+    done = {**_ours_in_opencode(), "skills": [f"{_dir()}/{p}/skills" for p in PLUGINS]}
+    run, path = _opencode(tmp_path, done)
+    _put(path.parent / "config.json", "{}")
+
+    acts = actions(_agent("opencode"), PLUGINS, run=run)
+
+    assert acts and all(a.done for a in acts)
+
+
 @pytest.mark.parametrize("harness", ["cursor", "antigravity"])
 def test_cursor_and_antigravity_are_printed(harness):
     acts = actions(_agent(harness), PLUGINS)

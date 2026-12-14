@@ -82,6 +82,9 @@ _INSTANCE_ENV_VARS = (
     # Stops Kraft checking for a release on its own, and with it auto-update.
     # A service never saw it before.
     "KRAFT_NO_UPDATE_CHECK",
+    # Where Codex keeps its config: a plugin refresh keeps the folder Codex
+    # recorded there, and reminds you to re-run init for Codex.
+    "CODEX_HOME",
 )
 
 
