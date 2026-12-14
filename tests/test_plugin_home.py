@@ -103,6 +103,22 @@ def test_refresh_keeps_the_folder_codex_recorded(source, tmp_path, monkeypatch, 
     assert len(_generations()) == 3
 
 
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt], ids=["disk", "ctrl-c"])
+def test_an_interrupted_refresh_leaves_no_folder(source, monkeypatch, error):
+    plugin_home.refresh("1.0.0")
+    before = _generations()
+
+    def copytree(*_args, **_kwargs):
+        raise error("stopped")
+
+    monkeypatch.setattr(plugin_home.shutil, "copytree", copytree)
+    with pytest.raises(error):
+        plugin_home.refresh("1.0.1")
+
+    assert _generations() == before
+    assert plugin_home.installed_version() == "1.0.0"
+
+
 def test_refresh_never_leaves_plugins_missing(source, monkeypatch):
     """Every step that removes or swaps finds `plugins` resolving to a folder."""
     seen: list[bool] = []

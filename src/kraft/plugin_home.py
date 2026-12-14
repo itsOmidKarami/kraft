@@ -160,14 +160,22 @@ def refresh(version: str | None = None) -> Path:
         new = Path(tempfile.mkdtemp(prefix="plugins.", dir=link.parent))
         temp = link.parent / f".plugins-{new.name}"
         try:
+            # First, so a refresh killed outright leaves a folder the next one deletes.
+            _marketplace(new)
             for plugin in PLUGINS:
                 shutil.copytree(source() / plugin, new / plugin, ignore=_IGNORE)
             _stamp(new, version or running_version())
-            _marketplace(new)
             new.chmod(0o755)
             os.symlink(new.name, temp)
-            os.replace(temp, link)
         except BaseException:
+            shutil.rmtree(new, ignore_errors=True)
+            temp.unlink(missing_ok=True)
+            raise
+        try:
+            os.replace(temp, link)
+        except OSError:
+            # Only a swap that failed: a signal raised once it is done must not
+            # delete the folder `plugins` now names.
             shutil.rmtree(new, ignore_errors=True)
             temp.unlink(missing_ok=True)
             raise

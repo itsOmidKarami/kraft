@@ -274,8 +274,12 @@ jobs:
               exit 1
             }
           done
-          # And the installed package copies them from there, not from a checkout.
-          /tmp/smoke/bin/python -c "from kraft import plugin_home as p; assert p.source() == p.BUNDLED_PLUGINS"
+          # And the installed package finds them where `kraft admin init` copies them from.
+          if ! /tmp/smoke/bin/python -c \
+              "import sys; from kraft import plugin_home as p; sys.exit(0 if (p.source() / 'kraft' / '.claude-plugin' / 'plugin.json').is_file() and (p.source() / 'kraft-lite' / 'kl.py').is_file() else 1)"; then
+            echo "::error::the installed package has no plugins where plugin_home.source() looks"
+            exit 1
+          fi
           # Never this machine's password hash or webhook: `just bundle` strips them.
           # unzip exits 11 when none of the named files is in the wheel, 0 when
           # one is, and anything else when it cannot read the wheel: only 11 passes.
