@@ -95,7 +95,9 @@ def _another_home(path: str, describe: str, **fields) -> Action:
     `plugins.*` folder (Codex records one) counts as there while its home's
     `plugins` link is, since every refresh replaces the folder."""
     old = Path(path)
-    there = old.exists() or (old.name.startswith("plugins.") and old.with_name("plugins").exists())
+    there = bool(path) and (
+        old.exists() or (old.name.startswith("plugins.") and old.with_name("plugins").exists())
+    )
     return Action(describe, ask=there, **fields)
 
 
@@ -172,7 +174,8 @@ def _claude(program: str, plugins: tuple[str, ...], run) -> list[Action]:
         out.append(
             Action(
                 f"remove {old}, the skills an older init copied",
-                apply=partial(shutil.rmtree, old),
+                # A link to a clone goes, never the clone.
+                apply=old.unlink if old.is_symlink() else partial(shutil.rmtree, old),
                 cleanup=True,
             )
         )
@@ -287,6 +290,10 @@ def _opencode(program: str, plugins: tuple[str, ...], run) -> list[Action]:
     if not folder:
         return by_hand
     config = Path(folder) / "opencode.json"
+    beside = any((Path(folder) / name).exists() for name in ("opencode.jsonc", "config.json"))
+    if beside or not _plain_json(config):
+        # A server named kraft could be in a file Kraft can't read; `mcp add` would replace it.
+        return by_hand
     data = _read(config)
     server = _dict(_dict(data.get("mcp")).get("servers")).get("kraft")
     if server is None:
@@ -311,8 +318,7 @@ def _opencode(program: str, plugins: tuple[str, ...], run) -> list[Action]:
             )
         ]
     listed = data.get("skills", [])
-    beside = any((Path(folder) / name).exists() for name in ("opencode.jsonc", "config.json"))
-    if beside or not _plain_json(config) or not isinstance(listed, list):
+    if not isinstance(listed, list):
         return [*out, by_hand[1]]
     for p, want in zip(plugins, skills, strict=True):
         if want in listed:

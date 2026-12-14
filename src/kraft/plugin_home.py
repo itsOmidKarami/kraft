@@ -149,7 +149,9 @@ def refresh(version: str | None = None) -> Path:
     resolved the link keeps working."""
     link = home()
     if link.exists() and not link.is_symlink():
-        raise PluginHomeError(f"{link} is a directory, not Kraft's link; move it aside")
+        raise PluginHomeError(
+            f"{link} is a directory, not Kraft's link; move it out of {link.parent}"
+        )
     link.parent.mkdir(parents=True, exist_ok=True)
     with _locked(link.parent / "plugins.lock"):
         previous = link.resolve() if link.is_symlink() else None
@@ -165,13 +167,13 @@ def refresh(version: str | None = None) -> Path:
             new.chmod(0o755)
             os.symlink(new.name, temp)
             os.replace(temp, link)
-        except OSError:
+        except BaseException:
             shutil.rmtree(new, ignore_errors=True)
             temp.unlink(missing_ok=True)
             raise
         keep = {os.path.realpath(k) for k in (new, previous, codex) if k}
         for old in link.parent.glob("plugins.*"):
-            if old.is_symlink() or not old.is_dir() or os.path.realpath(old) in keep:
+            if old.is_symlink() or os.path.realpath(old) in keep or not _written_here(old):
                 continue
             shutil.rmtree(old, ignore_errors=True)
         # A refresh killed between its temp link and the swap leaves one.
@@ -179,6 +181,16 @@ def refresh(version: str | None = None) -> Path:
             if stale.is_symlink():
                 stale.unlink(missing_ok=True)
     return link
+
+
+def _written_here(folder: Path) -> bool:
+    """A folder `refresh` wrote, by the marketplace it generates: a
+    `plugins.bak` the person made beside it is never deleted."""
+    try:
+        market = json.loads((folder / ".claude-plugin" / "marketplace.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(market, dict) and market.get("name") == MARKETPLACE
 
 
 def codex_needs_refresh(before: str | None, after: str) -> bool:

@@ -117,17 +117,24 @@ def test_claude_fresh_home(tmp_path, installed, argv):
 
 
 @pytest.mark.parametrize(
-    ("manifest_name", "removed", "repo", "uninstalled"),
+    ("manifest_name", "removed", "repo", "uninstalled", "linked"),
     [
-        ("kraft", True, "itsOmidKarami/kraft", True),
-        ("someone-else", False, "itsOmidKarami/kraft", True),
-        ("kraft", True, "someone/else", False),
-        ("kraft", True, "itsOmidKarami/kraft-fork", False),
+        ("kraft", True, "itsOmidKarami/kraft", True, False),
+        ("someone-else", False, "itsOmidKarami/kraft", True, False),
+        ("kraft", True, "someone/else", False, False),
+        ("kraft", True, "itsOmidKarami/kraft-fork", False, False),
+        ("kraft", True, "itsOmidKarami/kraft", True, True),
     ],
-    ids=["ours", "old-skills-not-krafts", "marketplace-not-krafts", "a-repo-named-like-it"],
+    ids=[
+        "ours",
+        "old-skills-not-krafts",
+        "marketplace-not-krafts",
+        "a-repo-named-like-it",
+        "old-skills-a-link-to-a-clone",
+    ],
 )
 def test_claude_replaces_the_github_plugin_and_old_skills(
-    manifest_name, removed, repo, uninstalled
+    tmp_path, manifest_name, removed, repo, uninstalled, linked
 ):
     _github_marketplace(repo)
     plugins = Path.home() / ".claude" / "plugins"
@@ -136,7 +143,11 @@ def test_claude_replaces_the_github_plugin_and_old_skills(
         {"version": 2, "plugins": {f"{p}@kraft": [{"scope": "user"}] for p in PLUGINS}},
     )
     old = Path.home() / ".claude" / "skills" / "kraft"
-    _put(old / ".claude-plugin" / "plugin.json", {"name": manifest_name})
+    clone = tmp_path / "clone" / "skills" / "kraft" if linked else old
+    _put(clone / ".claude-plugin" / "plugin.json", {"name": manifest_name})
+    if linked:
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.symlink_to(clone)
 
     acts = actions(_agent("claude"), PLUGINS)
 
@@ -151,6 +162,7 @@ def test_claude_replaces_the_github_plugin_and_old_skills(
     for a in removals:
         a.apply()
     assert old.exists() is not removed
+    assert clone.is_dir() or not linked, "the clone a link points at stays"
 
 
 @pytest.mark.parametrize(
@@ -267,18 +279,27 @@ def test_codex_removes_the_github_plugin_after_installing(market, removed):
     "config",
     [
         ("claude", ".claude/plugins/known_marketplaces.json", {"kraft-local": {"source": "x"}}),
+        (
+            "claude",
+            ".claude/plugins/known_marketplaces.json",
+            {"kraft-local": {"source": {"source": "github", "repo": "someone/else"}}},
+        ),
         ("claude", ".claude/plugins/installed_plugins.json", {"plugins": ["x"]}),
         ("codex", ".codex/config.toml", 'marketplaces = "x"\nplugins = "y"\n'),
         ("amp", ".config/amp/settings.json", {"amp.mcpServers": ["kraft"]}),
     ],
-    ids=["claude-source", "claude-installed", "codex-tables", "amp-servers"],
+    ids=["claude-source", "claude-no-path", "claude-installed", "codex-tables", "amp-servers"],
 )
 def test_an_odd_config_shape_reads_as_unset(config):
     """A config of the wrong shape below the top level plans a fresh setup, not a traceback."""
     harness, rel, content = config
     _put(Path.home() / rel, content)
 
-    assert actions(_agent(harness), PLUGINS)
+    acts = actions(_agent(harness), PLUGINS)
+
+    assert acts and not any(a.ask for a in acts)
+    if harness == "claude":
+        assert ("claude", "plugin", "marketplace", "add", _dir()) in _argvs(acts)
 
 
 @pytest.mark.parametrize("old_exists", [True, False], ids=["old-folder-there", "old-folder-gone"])
@@ -443,14 +464,25 @@ def test_opencode_1x_is_printed(tmp_path):
     assert run.calls == [["opencode", "--version"]]
 
 
-@pytest.mark.parametrize("beside", ["opencode.jsonc", "config.json"])
-def test_opencode_jsonc_beside_is_printed(tmp_path, beside):
-    run, config = _opencode(tmp_path, _ours_in_opencode())
-    _put(config.parent / beside, "{}")
+@pytest.mark.parametrize(
+    ("beside", "config"),
+    [
+        ("opencode.jsonc", None),
+        ("config.json", None),
+        (None, '{\n  // a comment\n  "mcp": {"servers": {"kraft": {"command": ["unikraft"]}}}\n}'),
+    ],
+    ids=["opencode.jsonc", "config.json", "comments"],
+)
+def test_opencode_jsonc_is_printed(tmp_path, beside, config):
+    """A config Kraft can't read may hold another `kraft` server, which
+    `opencode mcp add` would silently replace."""
+    run, path = _opencode(tmp_path, config)
+    if beside:
+        _put(path.parent / beside, '{"mcp": {"servers": {"kraft": {"command": ["unikraft"]}}}}')
 
     acts = actions(_agent("opencode"), PLUGINS, run=run)
 
-    assert not any(a.apply for a in acts)
+    assert not _argvs(acts) and not any(a.apply for a in acts)
     assert any(a.printed and "skills" in a.describe for a in acts)
 
 

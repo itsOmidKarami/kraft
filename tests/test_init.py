@@ -131,6 +131,9 @@ def _github_install_and_old_skills() -> Path:
     (plugins / "installed_plugins.json").write_text(
         json.dumps({"version": 2, "plugins": {"kraft@kraft": [{"scope": "user"}]}})
     )
+    (plugins / "known_marketplaces.json").write_text(
+        json.dumps({"kraft": {"source": {"source": "github", "repo": "itsOmidKarami/kraft"}}})
+    )
     old = Path.home() / ".claude" / "skills" / "kraft"
     (old / ".claude-plugin").mkdir(parents=True)
     (old / ".claude-plugin" / "plugin.json").write_text('{"name": "kraft"}')
@@ -182,21 +185,29 @@ def test_answering_no_runs_nothing(reply, code):
     assert not plugin_home.home().is_symlink()
 
 
-def test_a_failed_install_keeps_the_old_setup(capsys):
+@pytest.mark.parametrize("install_fails", [True, False], ids=["install-fails", "install-works"])
+def test_the_old_setup_goes_only_once_the_install_works(capsys, install_fails):
     old = _github_install_and_old_skills()
-    run = Recorder({("claude", "plugin", "install", "kraft@kraft-local"): (1, "", "boom")})
+    failing = {("claude", "plugin", "install", "kraft@kraft-local"): (1, "", "boom")}
+    run = Recorder(failing if install_fails else {})
 
-    assert _init(run) == 1
+    assert _init(run) == (1 if install_fails else 0)
 
-    assert not any("uninstall" in call for call in run.calls)
-    assert old.is_dir()
-    out = capsys.readouterr().out
-    assert "boom" in out
-    assert "claude plugin install kraft@kraft-local" in out
+    uninstall = ["claude", "plugin", "uninstall", "kraft@kraft"]
+    assert (uninstall in run.calls) is not install_fails
+    assert old.is_dir() is install_fails
+    if install_fails:
+        out = capsys.readouterr().out
+        assert "boom" in out
+        assert "claude plugin install kraft@kraft-local" in out
 
 
-def test_ctrl_c_at_a_steps_question_stops_the_run(tmp_path):
-    """Ctrl-C means stop: nothing after the question runs, uninstalls included."""
+@pytest.mark.parametrize(
+    "reply", [KeyboardInterrupt, "y", "n", ""], ids=["ctrl-c", "yes", "no", "blank"]
+)
+def test_a_steps_own_question(tmp_path, reply):
+    """Moving off a home that still exists defaults to no. Ctrl-C means stop:
+    nothing after the question runs, uninstalls included."""
     old = _github_install_and_old_skills()
     other = tmp_path / "real-home" / "plugins"
     other.mkdir(parents=True)
@@ -211,12 +222,18 @@ def test_ctrl_c_at_a_steps_question_stops_the_run(tmp_path):
     )
     run = Recorder()
 
-    with pytest.raises(SystemExit) as stopped:
-        _init(run, answers=("y", KeyboardInterrupt))
+    if reply is KeyboardInterrupt:
+        with pytest.raises(SystemExit) as stopped:
+            _init(run, answers=("y", reply))
+        assert stopped.value.code == 130
+    else:
+        assert _init(run, answers=("y", reply)) == 0
 
-    assert stopped.value.code == 130
-    assert run.calls == []
-    assert old.is_dir()
+    moved = reply == "y"
+    add = ["claude", "plugin", "marketplace", "add", str(plugin_home.home())]
+    assert (add in run.calls) is moved
+    assert (["claude", "plugin", "install", "kraft@kraft-local"] in run.calls) is moved
+    assert old.is_dir() is not moved
 
 
 @pytest.mark.parametrize("harness", ["claude", "gemini"])
@@ -301,9 +318,11 @@ def test_a_change_that_cannot_apply_fails_its_agent(monkeypatch, capsys):
     def apply():
         raise ValueError("opencode.json is no longer plain JSON; left as it is")
 
-    broken = agent_setup.Action("list the skills", apply=apply)
+    broken = agent_setup.Action("list the skills", apply=apply, on_failure="put it back")
     monkeypatch.setattr(agent_setup, "actions", lambda *_args, **_kw: [broken])
 
     assert _init() == 1
 
-    assert "no longer plain JSON" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "no longer plain JSON" in out
+    assert "put it back" in out, "how to restore the old setup"

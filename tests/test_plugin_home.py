@@ -72,10 +72,15 @@ def test_refresh_keeps_one_previous_folder(source):
     # A refresh killed between its temp link and the swap leaves one behind.
     paths.kraft_home().mkdir(parents=True, exist_ok=True)
     (paths.kraft_home() / ".plugins-plugins.crashed").symlink_to("plugins.crashed")
+    # What refresh's own refusal tells a person to do with a real `plugins` directory.
+    mine = paths.kraft_home() / "plugins.bak" / "notes.txt"
+    mine.parent.mkdir()
+    mine.write_text("mine")
     for version in ("1.0.0", "1.0.1", "1.0.2"):
         plugin_home.refresh(version)
 
-    kept = _generations()
+    assert mine.read_text() == "mine"
+    kept = [p for p in _generations() if p != mine.parent]
     assert len(kept) == 2
     assert plugin_home.home().resolve() in kept
     assert plugin_home.installed_version() == "1.0.2"
