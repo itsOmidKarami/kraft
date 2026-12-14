@@ -290,10 +290,14 @@ def _opencode(program: str, plugins: tuple[str, ...], run) -> list[Action]:
     if not folder:
         return by_hand
     config = Path(folder) / "opencode.json"
-    beside = any((Path(folder) / name).exists() for name in ("opencode.jsonc", "config.json"))
-    if beside or not _plain_json(config):
-        # A server named kraft could be in a file Kraft can't read; `mcp add` would replace it.
+    if (Path(folder) / "opencode.jsonc").exists():
+        # It overrides opencode.json, so what opencode.json holds settles nothing.
         return by_hand
+    # What a plain opencode.json already holds shows as done (a `config.json`
+    # beside it loses to it). Anything to add or change, with that file beside it
+    # or comments in it, is left to the person: a server named kraft could be
+    # where Kraft can't read, and `mcp add` replaces it.
+    writable = not (Path(folder) / "config.json").exists() and _plain_json(config)
     data = _read(config)
     server = _dict(_dict(data.get("mcp")).get("servers")).get("kraft")
     if server is None:
@@ -302,6 +306,8 @@ def _opencode(program: str, plugins: tuple[str, ...], run) -> list[Action]:
                 "add the kraft MCP server",
                 argv=((program, "mcp", "add", "--global", "kraft", "--", *MCP_COMMAND),),
             )
+            if writable
+            else by_hand[0]
         ]
     elif (
         isinstance(server, dict)
@@ -319,6 +325,10 @@ def _opencode(program: str, plugins: tuple[str, ...], run) -> list[Action]:
         ]
     listed = data.get("skills", [])
     if not isinstance(listed, list):
+        return [*out, by_hand[1]]
+    if not writable:
+        if all(want in listed for want in skills):
+            return [*out, *(Action(f"{p}'s skills are listed", done=True) for p in plugins)]
         return [*out, by_hand[1]]
     for p, want in zip(plugins, skills, strict=True):
         if want in listed:

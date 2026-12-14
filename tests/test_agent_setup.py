@@ -486,6 +486,26 @@ def test_opencode_jsonc_is_printed(tmp_path, beside, config):
     assert any(a.printed and "skills" in a.describe for a in acts)
 
 
+@pytest.mark.parametrize(
+    ("beside", "done"),
+    [("config.json", True), ("opencode.jsonc", False)],
+    ids=["config.json-loses-to-it", "opencode.jsonc-overrides-it"],
+)
+def test_opencode_set_up_beside_another_config(tmp_path, beside, done):
+    """What a plain opencode.json already holds shows as done beside a
+    `config.json`, which it overrides; never beside an `opencode.jsonc`, which
+    overrides it and could hold another `kraft` server."""
+    finished = {**_ours_in_opencode(), "skills": [f"{_dir()}/{p}/skills" for p in PLUGINS]}
+    run, path = _opencode(tmp_path, finished)
+    _put(path.parent / beside, "{}")
+
+    acts = actions(_agent("opencode"), PLUGINS, run=run)
+
+    assert acts
+    assert all(a.done for a in acts) is done
+    assert not _argvs(acts) and not any(a.apply for a in acts)
+
+
 @pytest.mark.parametrize("harness", ["cursor", "antigravity"])
 def test_cursor_and_antigravity_are_printed(harness):
     acts = actions(_agent(harness), PLUGINS)

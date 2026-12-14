@@ -19,7 +19,7 @@ from support.harness import fake_templates_dir
 from support.pidfile import hold_pidfile
 from support.server import child_env, health_pid, on_a_free_port, output_of
 
-from kraft import cli, client
+from kraft import cli, client, init
 from kraft.paths import RunDirs
 
 # `app` (tests/conftest.py) wires client.transport.http() to the ASGI app, lifespan per client.
@@ -749,3 +749,33 @@ def test_reload_exits_1_on_a_chain_that_does_not_resolve(app, capsys):
     assert caught.value.code == 1
     out = capsys.readouterr().out
     assert "invalid: chain broken" in out and "no_such_node" in out
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["--repo"], {"repo_scope": True, "agents": (), "assume_yes": False}),
+        (
+            ["--agent", "codex,claude", "--plugins", "kraft", "-y"],
+            {
+                "repo_scope": False,
+                "agents": ("codex", "claude"),
+                "plugins": ("kraft",),
+                "assume_yes": True,
+            },
+        ),
+    ],
+    ids=["repo", "agents-plugins-yes"],
+)
+def test_init_still_dispatches_and_honours_repo_scope(monkeypatch, argv, expected):
+    seen = {}
+
+    def fake_install(repo_scope, **kw):
+        seen.update(kw, repo_scope=repo_scope)
+        return 0
+
+    monkeypatch.setattr(init, "install", fake_install)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["admin", "init", *argv])
+    assert exc.value.code == 0
+    assert expected.items() <= seen.items()

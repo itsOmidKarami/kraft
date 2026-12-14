@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from support.agent_cli import Recorder
 
-from kraft import agent_setup, cli, init, plugin_home
+from kraft import agent_setup, init, plugin_home
 
 SKILL_NAMES = ("handoff", "board", "gates", "status")
 
@@ -276,36 +276,6 @@ def test_printed_steps_come_last(capsys):
     assert "Cursor:" in tail
     assert "install kraft-lite@kraft-local" not in tail
     assert out.index("install kraft-lite@kraft-local") < out.index("Do these yourself:")
-
-
-@pytest.mark.parametrize(
-    ("argv", "expected"),
-    [
-        (["--repo"], {"repo_scope": True, "agents": (), "assume_yes": False}),
-        (
-            ["--agent", "codex,claude", "--plugins", "kraft", "-y"],
-            {
-                "repo_scope": False,
-                "agents": ("codex", "claude"),
-                "plugins": ("kraft",),
-                "assume_yes": True,
-            },
-        ),
-    ],
-    ids=["repo", "agents-plugins-yes"],
-)
-def test_init_still_dispatches_and_honours_repo_scope(monkeypatch, argv, expected):
-    seen = {}
-
-    def fake_install(repo_scope, **kw):
-        seen.update(kw, repo_scope=repo_scope)
-        return 0
-
-    monkeypatch.setattr(init, "install", fake_install)
-    with pytest.raises(SystemExit) as exc:
-        cli.main(["admin", "init", *argv])
-    assert exc.value.code == 0
-    assert expected.items() <= seen.items()
 
 
 def test_repo_scope_prints_each_path_written(tmp_path, capsys):
