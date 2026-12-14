@@ -450,6 +450,9 @@ def _isolated_kraft_home(request, tmp_path, tmp_path_factory, monkeypatch):
     for name in kraft_names_to_scrub(os.environ):
         monkeypatch.delenv(name)
     monkeypatch.setenv("KRAFT_HOME", str(tmp_path / "kraft-home"))
+    # `kraft admin init` reads Codex's and Amp's configs from these before `~`.
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     # Nor a real `kraft admin start` on the default port 8765: a test that
     # doesn't opt into the `app` fixture's ASGI transport falls through to a
     # real HTTP call in `client.base_url()`, and a developer machine running

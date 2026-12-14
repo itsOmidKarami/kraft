@@ -452,7 +452,7 @@ def test_mcp_check_passes_on_a_committed_repo_scope_mcp_json(app, tmp_path):
 
 @pytest.mark.parametrize("plugins, ok", [({"kraft@kraft": True}, True), ({}, False)])
 def test_mcp_check_passes_on_the_plugin_alone_and_fails_on_nothing(app, tmp_path, plugins, ok):
-    """The plugin alone is the recommended install, no `kraft admin init`; with
+    """The plugin alone passes, from GitHub or `kraft admin init`; with
     nothing registered a Claude launch is refused, a real failure."""
     (Path.home() / ".claude.json").unlink()
     (Path.home() / ".claude" / "plugins").mkdir(parents=True)

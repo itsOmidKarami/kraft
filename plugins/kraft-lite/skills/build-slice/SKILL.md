@@ -134,7 +134,7 @@ binding and the refusal; it tells the user. You rebind nothing, substitute
 nothing, and put no question to the user.
 
 When the user speaks to you, reply with status only, from your own
-`state --chain-id <id>`, not `kraft-lite:status`, in one line: `Slice <key> is at
+`state --chain-id <id>`, not `kraft-lite:chain-status`, in one line: `Slice <key> is at
 <node>; I asked the controller <what>; meanwhile I <what>.` Invite no answer, even one meant for the controller. An
 instruction or answer they volunteer goes to the controller, verbatim in a
 `status`; the controller decides what it changes. When the user types

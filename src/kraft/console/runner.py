@@ -25,7 +25,7 @@ QUIT_GRACE_S = 3.0
 
 #: Typed lines refused before anything runs, and why (by their first words).
 REFUSED = {
-    ("admin", "mcp"): "`admin mcp` serves an agent over stdin; `admin init` registers it.",
+    ("admin", "mcp"): "`admin mcp` serves an agent over stdin; `admin init` sets it up.",
     ("admin", "permission-hook"): "A harness's hook runs `admin permission-hook`, not a person.",
     ("console",): "This is the console.",
 }

@@ -5,12 +5,13 @@ and the name depends on how the `kraft` MCP server got registered. Measured
 against claude 2.1.281, launched the way a worker is (`claude -p`, the
 `worker.env` allowlist, cwd a project directory):
 
-- registered directly -- user scope (`kraft admin init`, `~/.claude.json`),
+- registered directly -- user scope (`claude mcp add`, `~/.claude.json`),
   local scope (`~/.claude.json` `projects.<repo>`, which a git worktree of
   that repo shares), repo scope (`.mcp.json`) or managed (`managed-mcp.json`)
   -- the tool is `mcp__kraft__permission_request`;
 - loaded from the Kraft plugin, it is `mcp__plugin_kraft_kraft__...`
-  (`plugin:<plugin>:<server>`), whatever marketplace the plugin came from;
+  (`plugin:<plugin>:<server>`), whatever marketplace the plugin came from,
+  `kraft admin init`'s `kraft-local` included;
 - both at once, Claude Code drops the plugin's copy as a duplicate of the
   direct one (same command), so the direct name is the one that exists;
 - a `managed-mcp.json` takes exclusive control while it exists: only its
@@ -47,15 +48,16 @@ MANAGED_MCP = (
 )
 
 #: What an operator is told when nothing registers the server.
-FIX = "install the Kraft plugin (then `/kraft:onboard`), or run `kraft admin init`"
+FIX = (
+    "install the Kraft plugin (then `/kraft:onboard`), or run "
+    "`kraft admin init --agent claude --plugins kraft`"
+)
 
 #: What an operator is told when the registered command is not on the PATH a
 #: worker gets: Claude then cannot start the server, and the first ask fails.
 PATH_FIX = (
     "put `kraft` on that PATH (install it as the install docs say, or `just install` in a "
-    "checkout), register the server by its absolute path (`claude mcp add --scope user kraft "
-    "-- /path/to/kraft admin mcp`, after `claude mcp remove --scope user kraft` if `kraft "
-    "admin init` registered it there already), or give "
+    "checkout), register the server by its absolute path, or give "
     "the service a PATH that has it (`kraft admin uninstall-service`, then `kraft admin "
     "install-service` from a shell where `kraft` runs)"
 )
@@ -129,12 +131,25 @@ def _kraft(config: dict) -> dict:
     return entry if isinstance(entry, dict) else {}
 
 
-def _plugin_entry(installs, repo: Path | None, scope: str) -> dict:
+def _plugin_entry(name: str, installs, repo: Path | None, scope: str) -> dict:
     """The `kraft` entry of the installed plugin's own `.mcp.json`, from an
     install that applies to a worker in `repo` -- user scope, or a project's
     for that repo -- the one in `scope` first. Nothing to check when no
     install applies, or its `.mcp.json` names no `kraft`: the plugin may
-    declare its servers elsewhere (`plugin.json`), and a guess may refuse."""
+    declare its servers elsewhere (`plugin.json`), and a guess may refuse.
+
+    `name` is the install's `plugin@marketplace`. A `directory` marketplace
+    (`kraft admin init`'s `kraft-local`) is loaded from its folder, so its
+    plugin's `.mcp.json` is read there: `installPath` is a cache copy Claude
+    Code no longer reads (measured, 2.1.346)."""
+    plugin, _, marketplace = name.partition("@")
+    known = _read(Path.home() / ".claude" / "plugins" / "known_marketplaces.json").get(marketplace)
+    source = known.get("source") if isinstance(known, dict) else None
+    if isinstance(source, dict) and source.get("source") == "directory":
+        # A clone keeps its plugin under `plugins/`: read as any other then.
+        if isinstance(folder := source.get("path"), str) and (Path(folder) / plugin).is_dir():
+            config = _read(Path(folder) / plugin / ".mcp.json")
+            return _kraft(config) if _names_kraft(config) else {}
     key = _checkout(repo) if repo is not None else None
     installs = installs if isinstance(installs, list) else [installs]
     usable = [
@@ -192,10 +207,10 @@ def permission_tool(repo: Path | None) -> tuple[str, str, list[tuple[str, dict]]
     installed = installed if isinstance(installed, dict) else {}
     if key := _kraft_on(project_plugins, installed):
         where = str(repo / ".claude" / "settings.json")
-        return PLUGIN, where, [(where, _plugin_entry(installed[key], repo, "project"))]
+        return PLUGIN, where, [(where, _plugin_entry(key, installed[key], repo, "project"))]
     if key := _kraft_on(user_plugins | project_plugins, installed):
         where = str(user_settings)
-        return PLUGIN, where, [(where, _plugin_entry(installed[key], repo, "user"))]
+        return PLUGIN, where, [(where, _plugin_entry(key, installed[key], repo, "user"))]
     return None
 
 

@@ -311,3 +311,34 @@ def test_a_copy_is_handed_no_kraft_a_commit_dropped_since_it_was_found(home, tmp
     _json(repo / ".mcp.json", {"mcpServers": {"other": {"command": "x"}}})
     commit_all(repo)
     assert registration.copy_servers(repo, str(repo / ".mcp.json")) == {}
+
+
+@pytest.mark.parametrize(
+    ("layout", "command"),
+    [("plugin-beside-the-marketplace", "kraft"), ("plugin-elsewhere", "cached")],
+)
+def test_a_directory_marketplace_is_read_from_its_folder(home, tmp_path, layout, command):
+    """`kraft admin init`'s `kraft-local` is a directory marketplace: Claude
+    Code loads the plugin from that folder, and `installPath` is a cache copy
+    it no longer reads (measured, 2.1.346). A directory marketplace that keeps
+    its plugin somewhere else (a clone: `plugins/kraft`) is read as before."""
+    folder = tmp_path / "kraft-home" / "plugins"
+    folder.mkdir(parents=True)
+    if layout == "plugin-beside-the-marketplace":
+        _json(folder / "kraft" / ".mcp.json", KRAFT_SERVER)
+    _json(tmp_path / "cache" / ".mcp.json", {"mcpServers": {"kraft": {"command": "cached"}}})
+    _json(
+        home / ".claude" / "plugins" / "known_marketplaces.json",
+        {"kraft-local": {"source": {"source": "directory", "path": str(folder)}}},
+    )
+    _json(
+        home / ".claude" / "plugins" / "installed_plugins.json",
+        {
+            "plugins": {
+                "kraft@kraft-local": [{"scope": "user", "installPath": str(tmp_path / "cache")}]
+            }
+        },
+    )
+    _json(home / ".claude" / "settings.json", {"enabledPlugins": {"kraft@kraft-local": True}})
+
+    assert registration.permission_tool(None)[2][0][1]["command"] == command

@@ -8,6 +8,10 @@ plugin. It also registers Kraft's MCP server, which the skills call, so the
 
 ## Install
 
+With Kraft installed, `kraft admin init` installs this plugin and Kraft Lite in
+every agent it finds, from the copy that ships with Kraft, so the plugin always
+matches the server's version. To install from GitHub instead, per agent:
+
 ### Claude Code
 
 ```bash

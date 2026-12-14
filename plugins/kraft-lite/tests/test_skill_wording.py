@@ -195,7 +195,7 @@ SAYS = {
         ),
         "gate-reject-lands-on-reject-to": "A plain `reject` lands on `gate.reject_to`",
     },
-    ("status", 0): {
+    ("chain-status", 0): {
         "status-early": "once the controller's review of that slice found nothing or only small",
         "status-early-template": "| can start early from <key> |",
         "status-starts-nothing": "not even a slice in `ready` or `early`",
@@ -370,7 +370,7 @@ SAYS = {
         ),
     },
     ("run-slices", 8): {
-        "controller-status-report-owned-by-status": "Report by invoking `kraft-lite:status`",
+        "controller-status-report-owned-by-status": "Report by invoking `kraft-lite:chain-status`",
     },
     ("run-slices", 10): {
         "controller-no-reference-walks-here": (

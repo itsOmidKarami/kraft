@@ -20,15 +20,15 @@ claude plugin marketplace add itsOmidKarami/kraft
 claude plugin install kraft-lite@kraft
 ```
 
-Add `--scope project` to either command to keep it to one repo. Update with `claude plugin update kraft-lite`. Cursor, Gemini CLI, Antigravity, Amp and OpenCode load it too: see [other harnesses](https://kraft-sdlc.dev/guides/kraft-lite#other-harnesses).
+Add `--scope project` to either command to keep it to one repo. Update with `claude plugin update kraft-lite`. Cursor, Gemini CLI, Antigravity, Amp and OpenCode load it too: see [other harnesses](https://kraft-sdlc.dev/guides/kraft-lite#other-harnesses). With Kraft installed, `kraft admin init` installs Lite in every agent it finds.
 
 ## Your first run
 
-1. In a session in the repo, run `/kraft-lite:status`. It reports that no chain exists yet.
+1. In a session in the repo, run `/kraft-lite:chain-status`. It reports that no chain exists yet.
 2. Run `/kraft-lite:start "<work>"`. Lite freezes Kraft's default chain and runs the first node.
 3. Run `/kraft-lite:next` to run each node after it. It also resumes after a gate, a new session or a cleared context.
 4. At a gate, run `/kraft-lite:gate` to read what needs deciding, then approve or reject.
-5. Run `/kraft-lite:status` at any time to see the live node and the fix attempts spent.
+5. Run `/kraft-lite:chain-status` at any time to see the live node and the fix attempts spent.
 
 `/kraft-lite:init` is optional. Run it once per repo to write a `.kraft-lite/bindings.yaml` that binds a task to your own skill, instruction or test command. A task you leave unbound follows [Kraft's own method](https://kraft-sdlc.dev/reference/kraft-lite#krafts-methods) for it, the spec writer and the planner included.
 
@@ -40,7 +40,7 @@ Add `--scope project` to either command to keep it to one repo. Update with `cla
 | `/kraft-lite:start "<work>"` | Freezes the chain and runs the first node. |
 | `/kraft-lite:next` | Runs the next node. Also the resume point. |
 | `/kraft-lite:gate` | Presents a gate and records your answer. |
-| `/kraft-lite:status` | Reports where each chain has got to. |
+| `/kraft-lite:chain-status` | Reports where each chain has got to. |
 | `/kraft-lite:run-slices` | Controller: builds the parts of a plan that stand alone as slices, one session each. |
 | `/kraft-lite:build-slice` | Child: builds one slice for its controller. |
 

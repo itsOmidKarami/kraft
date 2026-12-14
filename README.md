@@ -96,7 +96,9 @@ On macOS, Homebrew works too:
 brew tap itsOmidKarami/kraft && brew install kraft
 ```
 
-To drive Kraft from Claude Code, add the plugin:
+To drive Kraft from your agents, `kraft admin init` sets up Kraft and Kraft Lite
+in each one installed here. For Claude Code alone you can add the plugin from
+GitHub instead:
 
 ```bash
 claude plugin marketplace add itsOmidKarami/kraft

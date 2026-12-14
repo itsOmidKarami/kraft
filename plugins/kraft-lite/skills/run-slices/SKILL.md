@@ -1,6 +1,6 @@
 ---
 name: run-slices
-description: "Controls a sliced Kraft Lite run as its controller, with one child session building each slice of the plan. Use when `kraft-lite:next` reaches a Kraft Lite chain's slice gate (`state.gate.slice_gate` true, `sliced` null), when `state` reports `sliced.action: run_slices`, when a plan's parts that stand alone should be split across sessions, when resuming a sliced run, or when a `kraft-lite:run-slices check-in` message or a child's report arrives, or a slice's PR is ready to review or merge; a read-only progress question is `kraft-lite:status`."
+description: "Controls a sliced Kraft Lite run as its controller, with one child session building each slice of the plan. Use when `kraft-lite:next` reaches a Kraft Lite chain's slice gate (`state.gate.slice_gate` true, `sliced` null), when `state` reports `sliced.action: run_slices`, when a plan's parts that stand alone should be split across sessions, when resuming a sliced run, or when a `kraft-lite:run-slices check-in` message or a child's report arrives, or a slice's PR is ready to review or merge; a read-only progress question is `kraft-lite:chain-status`."
 ---
 
 # Running slices as the controller
@@ -395,7 +395,7 @@ It holds state only (no product code, specs or plans) and is never merged.
 
 ## 8. Status
 
-Report by invoking `kraft-lite:status`: it reads `slices` and the decisions log,
+Report by invoking `kraft-lite:chain-status`: it reads `slices` and the decisions log,
 marks what it reports, and gives the report its shape.
 
 ## 9. Wrap-up

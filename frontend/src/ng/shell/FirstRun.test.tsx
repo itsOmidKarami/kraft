@@ -396,7 +396,7 @@ describe("FirstRun", () => {
     expect(register).toHaveTextContent(/register Kraft with Claude Code/);
     expect(file).toHaveTextContent("File the first work item");
     expect(screen.getByText(/Claude workers need Kraft's MCP server, or Kraft refuses to launch them/)).toBeInTheDocument();
-    expect(screen.getByText(/Without the plugin, run/)).toHaveTextContent("kraft admin init");
+    expect(screen.getByText(/Or run/)).toHaveTextContent("kraft admin init, which installs the plugin in every agent it finds");
     // Step 1 connected the repo, so onboard checks it rather than connecting it.
     const onboard = screen.getByText(/open a Claude Code session in your repo and run/);
     expect(onboard).toHaveTextContent("/kraft:onboard");

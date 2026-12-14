@@ -1063,9 +1063,9 @@ async def _mcp_check(health: dict | None) -> dict:
     Next to `_agent_checks` because it answers the same question: can this
     machine actually launch a worker. Every unsandboxed Claude launch names
     Kraft's permission tool, by the name `registration.permission_tool`
-    resolves -- direct (`kraft admin init`, a committed `.mcp.json`) or the
-    Kraft plugin's -- and a launch with none registered is refused by name. A
-    plugin-only install passes: no `kraft admin init` needed.
+    resolves -- direct (an older `kraft admin init`, a committed `.mcp.json`)
+    or the Kraft plugin's, which `kraft admin init` installs -- and a launch
+    with none registered is refused by name.
 
     `ok=False`, unlike `bd` or shell completion: those are choices an operator
     made, this one stops every Claude worker.

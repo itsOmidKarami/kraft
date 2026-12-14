@@ -266,6 +266,20 @@ jobs:
             echo "::error::uv did not hard-link the wheel's files, so the smoke check is vacuous"
             exit 1
           fi
+          # Both agent plugins, hidden manifests included: `kraft admin init` installs
+          # them from here, and package-data's `**/*` skips dot-folders.
+          for f in plugins/kraft/.mcp.json plugins/kraft/.claude-plugin/plugin.json plugins/kraft/.cursor-plugin/plugin.json plugins/kraft/gemini-extension.json plugins/kraft-lite/.claude-plugin/plugin.json plugins/kraft-lite/gemini-extension.json plugins/kraft-lite/kl.py; do
+            unzip -l "$WHEEL" "kraft/_bundled/$f" >/dev/null 2>&1 || {
+              echo "::error::the wheel has no kraft/_bundled/$f"
+              exit 1
+            }
+          done
+          # And the installed package finds them where `kraft admin init` copies them from.
+          if ! /tmp/smoke/bin/python -c \
+              "import sys; from kraft import plugin_home as p; sys.exit(0 if (p.source() / 'kraft' / '.claude-plugin' / 'plugin.json').is_file() and (p.source() / 'kraft-lite' / 'kl.py').is_file() else 1)"; then
+            echo "::error::the installed package has no plugins where plugin_home.source() looks"
+            exit 1
+          fi
           # Never this machine's password hash or webhook: `just bundle` strips them.
           # unzip exits 11 when none of the named files is in the wheel, 0 when
           # one is, and anything else when it cannot read the wheel: only 11 passes.

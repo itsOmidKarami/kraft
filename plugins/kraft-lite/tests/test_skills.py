@@ -19,7 +19,7 @@ from .support.skill_wording import section
 
 PLUGIN = Path(__file__).resolve().parents[1]
 
-SKILLS = ["init", "start", "next", "gate", "status", "run-slices", "build-slice"]
+SKILLS = ["init", "start", "next", "gate", "chain-status", "run-slices", "build-slice"]
 #: Every gate node the bundled library's chains have, and `chain_finalized`, the
 #: gate field a skill reads by name.
 V1_GATES = {
@@ -112,10 +112,10 @@ def test_the_skills_distinguish_unstarted_from_done(texts):
     """`state` reports `unstarted` for a repo with no chain. A skill that only
     knows `done` tells the human a chain that never existed has finished."""
     assert "unstarted" in texts["next"]
-    assert "unstarted" in texts["status"]
+    assert "unstarted" in texts["chain-status"]
 
 
-@pytest.mark.parametrize("name", ["next", "gate", "status"])
+@pytest.mark.parametrize("name", ["next", "gate", "chain-status"])
 def test_every_stateful_skill_passes_the_chain_id(texts, name):
     """A cleared context has only the skill prose and the disk. If the skills do
     not carry the id, two chains in one directory stall on the ambiguity error."""
@@ -133,7 +133,7 @@ def test_the_start_skill_documents_the_chain_argument(texts):
 def test_the_status_skill_uses_the_chains_verb(texts):
     """It is told to report every chain in the directory. Before the verb existed
     the only way to enumerate them was to trigger the ambiguity error."""
-    assert 'kl.py" chains' in texts["status"], "it must invoke the verb, not describe it"
+    assert 'kl.py" chains' in texts["chain-status"], "it must invoke the verb, not describe it"
 
 
 def test_the_gate_skill_offers_a_rewind(texts):
@@ -332,7 +332,7 @@ def test_the_next_skill_hands_each_sliced_action_to_its_owner(texts):
 
 
 def test_the_status_skill_reports_slices_and_held_questions(texts):
-    body = texts["status"]
+    body = texts["chain-status"]
     for verb in ('kl.py" slices', "decisions --held", "decisions --unreported --mark"):
         assert verb in body, verb
     assert "`ready`" in body

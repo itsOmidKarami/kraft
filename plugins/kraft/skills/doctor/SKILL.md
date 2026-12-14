@@ -36,7 +36,7 @@ paused unless they were created with `--autostart`. If both checks pass, run
 | `server` fails | `kraft admin start --detach`: `restart` refuses when there is nothing to restart |
 | Server wedged, or `restart` warns it runs old code | `kraft admin restart`: stops, then starts it the way it was running. A server running in a terminal is only stopped: `kraft admin start --detach`, or ask the person to run `kraft` there |
 | `version` says a newer release is available | `kraft admin update [--restart]` |
-| `mcp server` not `ok` | Install the Kraft plugin, or `kraft admin init` for a terminal-only setup; then doctor again |
+| `mcp server` not `ok` | Install the Kraft plugin, or have the person run `kraft admin init --agent claude --plugins kraft`; then doctor again |
 | A `repo <name>` row not `ok` | `kraft:onboard` |
 | A `kraft-default` row that warns, or a `chains`, `agent: <profile>`, `capabilities` or `setup <repo>` row not `ok` | That is config drift, not server health: hand it to `kraft:check` |
 | Any other row | Its entry at https://kraft-sdlc.dev/troubleshooting/doctor-failures; run nothing outside this table without asking |

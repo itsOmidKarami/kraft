@@ -46,6 +46,7 @@ def tt():
         (["addons/a/library.yaml"], False),
         ([".kraft/collection.json"], False),
         (["plugins/kraft/skills/a/SKILL.md"], True),
+        (["plugins/kraft/.mcp.json"], True),
         (["plugins/kraft-lite/skills/gate/SKILL.md"], True),
         (["plugins/kraft-lite/evals/gate.json"], True),
         (["plugins/kraft-lite/kl.py"], False),
@@ -68,6 +69,7 @@ def tt():
         "kraft-collection-addon",
         "kraft-collection-manifest",
         "skill",
+        "kraft-plugin-manifest",
         "kraft-lite-skill",
         "kraft-lite-eval",
         "kraft-lite-python",
@@ -239,6 +241,7 @@ _LITE_EVAL = "plugins/kraft-lite/evals/gate.json"
         (_SHIM, "#!/bin/sh\n", "#!/bin/sh\nset -u\n", ("tests/worker/test_shim.py",)),
         (_SKILL, "---\nname: board\n---\n", "---\nname: board\n---\nMore.\n", "edit"),
         (_SKILL, None, "---\nname: board\n---\n", None),
+        ("plugins/kraft/.mcp.json", '{"a": 1}\n', '{"a": 2}\n', "edit"),
         (_METHOD, "---\nname: plan\n---\n", "---\nname: plan\n---\nMore.\n", "edit"),
         (_METHOD, None, "---\nname: plan\n---\n", None),
         (_LITE_SKILL, "---\nname: gate\n---\n", "---\nname: gate\n---\nMore.\n", "edit"),
@@ -266,6 +269,7 @@ _LITE_EVAL = "plugins/kraft-lite/evals/gate.json"
         "sandbox-shim-edited",
         "plugin-skill-edited",
         "plugin-skill-added",
+        "kraft-plugin-manifest-edited",
         "kraft-skill-edited",
         "kraft-skill-added",
         "kraft-lite-skill-edited",
@@ -302,7 +306,7 @@ def test_a_blind_change_with_known_readers_adds_them_instead_of_the_full_suite(
         # Readers that print or `replace` the raw text, found only in review.
         assert {"tests/cli/test_admin.py", "tests/api/test_skip.py"} <= set(expected)
     elif adds == "edit":
-        expected = next(t for prefix, t in tt.EDIT_TESTS if path.startswith(prefix))
+        expected = next(t for prefix, t in tt.EDIT_TESTS if tt._within(path, prefix))
         if path.startswith("plugins/kraft-lite"):
             assert expected == (
                 "plugins/kraft-lite/tests",

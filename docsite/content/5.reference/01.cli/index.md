@@ -112,7 +112,7 @@ Each command links to its entry.
 | Read a chain or a [library](/concepts/vocabulary#library) component | [`kraft admin templates show`](/reference/cli/server#admin-templates-show), [`templates library`](/reference/cli/server#admin-templates-library) |
 | See the [harness profiles](/concepts/vocabulary#harness-profile) and what selects each | [`kraft admin harnesses`](/reference/cli/server#admin-harnesses) |
 | Rescan documents into the search index | [`kraft admin reindex`](/reference/cli/server#admin-reindex) |
-| Register Kraft with an agent | [`kraft admin init`](/reference/cli/server#admin-init) |
+| Set up Kraft in the agents installed here | [`kraft admin init`](/reference/cli/server#admin-init) |
 
 `kraft item progress` and `kraft item reply` are [called by a worker](/reference/cli/item#verbs-a-worker-calls), not by you.
 
@@ -139,7 +139,7 @@ Each verb prints this without `--json`, and this with it:
 | `admin mcp`, `admin permission-hook`, `admin acp-client` | A protocol on stdio. | Not accepted. |
 | `admin worker serve`, `attach`, `local` | Status lines on stderr, or a protocol on stdio. | Not accepted. |
 | `admin addon enable`, `disable` | One line. | Not accepted. Use `kraft admin addon list --json`. |
-| `admin init` | It reports an existing MCP registration before printing one `kraft: wrote PATH` line per file. | Accepted and ignored. |
+| `admin init` | It lists each agent and its steps, asks, then prints each step it runs; `--repo` prints one `kraft: wrote PATH` line per file. | Accepted and ignored. |
 | `kraft item approve`, `reject`, `pause`, `unblock`, `resume`, `retry`, `raise-budget`, `skip`, `complete`, `cancel`, `escalate` | One line saying what they did, most of them with where the item stands now, such as `approved spec_approval on 4f2c…; the item is now running`. | The API payload. |
 | `kraft item review approve` or `request-changes` at a pending gate | The same one line. | The API payload. |
 | `kraft item review request-changes` or `comment`, with no gate pending | The review's fields as `key  value` lines. | The API payload. |

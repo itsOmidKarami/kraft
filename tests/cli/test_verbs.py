@@ -28,20 +28,6 @@ def test_mcp_still_dispatches(monkeypatch):
     assert called == [True]
 
 
-def test_init_still_dispatches_and_honours_repo_scope(monkeypatch, tmp_path, capsys):
-    seen = {}
-    import kraft.init as init_mod
-
-    def fake_install(repo_scope):
-        seen["repo_scope"] = repo_scope
-        return [tmp_path / "written.json"]
-
-    monkeypatch.setattr(init_mod, "install", fake_install)
-    cli.main(["admin", "init", "--repo"])
-    assert seen["repo_scope"] is True
-    assert "written.json" in capsys.readouterr().out
-
-
 def _connect(repo):
     import asyncio
 

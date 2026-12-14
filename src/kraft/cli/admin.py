@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
@@ -28,7 +29,16 @@ import httpx
 import uvicorn
 import yaml
 
-from kraft import answers, client, config, permission_hooks, pidfile, render
+from kraft import (
+    agent_setup,
+    answers,
+    client,
+    config,
+    permission_hooks,
+    pidfile,
+    plugin_home,
+    render,
+)
 from kraft.cli import addon, common, forge, templates, worker
 from kraft.paths import (
     BUNDLED,
@@ -1092,7 +1102,31 @@ def prepare_home() -> Path:
         print(f"kraft: {linked_advice(linked)}", file=sys.stderr)
     for line in carry_moved_keys(templates_dir):
         print(f"kraft: {line}", file=sys.stderr)
+    _refresh_plugins()
     return templates_dir
+
+
+def _refresh_plugins() -> None:
+    """Rewrite `$KRAFT_HOME/plugins` for this version. Claude Code, Gemini CLI
+    and OpenCode read it in place; Codex keeps its own copy, so it gets a hint.
+    A failure is a warning: the server runs without it."""
+
+    before = plugin_home.installed_version()
+    # An installed Kraft's plugins change only with its version, and Codex
+    # records the folder a refresh replaces: leave the same version's copy be.
+    # A checkout's files change between commits, so it always rewrites.
+    if plugin_home.source() != plugin_home.CHECKOUT and before == plugin_home.running_version():
+        return
+    try:
+        plugin_home.refresh()
+    except (plugin_home.PluginHomeError, OSError) as exc:
+        print(f"kraft: could not refresh the agent plugins: {exc}", file=sys.stderr)
+        return
+    if plugin_home.codex_needs_refresh(before, plugin_home.installed_version() or ""):
+        print(
+            "kraft: re-run `kraft admin init --agent codex` so Codex picks up the new plugins",
+            file=sys.stderr,
+        )
 
 
 def _serve() -> None:
@@ -1906,8 +1940,23 @@ def _cmd_permission_hook(ns: argparse.Namespace) -> None:
 def _cmd_init(ns: argparse.Namespace) -> None:
     from kraft.init import install
 
-    for path in install(repo_scope=ns.repo):
-        print(f"kraft: wrote {path}")
+    raise SystemExit(install(ns.repo, agents=ns.agent, plugins=ns.plugins, assume_yes=ns.yes))
+
+
+def _names(allowed) -> Callable[[str], tuple[str, ...]]:
+    """An argparse `type` for a comma list drawn from `allowed`; `choices`
+    can't check a list."""
+
+    def parse(value: str) -> tuple[str, ...]:
+        names = tuple(dict.fromkeys(n.strip() for n in value.split(",") if n.strip()))
+        unknown = [n for n in names if n not in allowed]
+        if unknown or not names:
+            raise argparse.ArgumentTypeError(
+                f"{', '.join(unknown) or 'nothing'} not one of {', '.join(allowed)}"
+            )
+        return names
+
+    return parse
 
 
 def _version() -> str:
@@ -2381,9 +2430,27 @@ def _add_admin(subs, common: argparse.ArgumentParser) -> None:
     forge.add(subs, common)
 
     init = subs.add_parser(
-        "init", parents=[common], help="register Kraft's MCP server and skills with an agent"
+        "init",
+        parents=[common],
+        help="set up Kraft and Kraft Lite in the agents installed here",
     )
     init.add_argument("--repo", action="store_true", help="install into this repo, not the user")
+    init.add_argument(
+        "--agent",
+        type=_names(agent_setup.AGENTS),
+        default=(),
+        help=f"only these agents, comma-separated ({', '.join(agent_setup.AGENTS)}); "
+        "default: every one found",
+    )
+    init.add_argument(
+        "--plugins",
+        type=_names(plugin_home.PLUGINS),
+        default=plugin_home.PLUGINS,
+        help=f"which plugins, comma-separated (default: {','.join(plugin_home.PLUGINS)})",
+    )
+    init.add_argument(
+        "-y", "--yes", action="store_true", help="set them up without asking; skips re-pointing"
+    )
     init.set_defaults(func=_cmd_init)
 
     mcp = subs.add_parser("mcp", help="serve the MCP tools over stdio")

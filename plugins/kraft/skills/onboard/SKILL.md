@@ -98,10 +98,11 @@ and stop - `kraft admin start --detach` (or the service) comes first.
 
 2. **Register.** Nothing to run when this skill came with the Kraft plugin:
    the plugin registers Kraft's MCP server itself, and workers find it there
-   (`kraft admin doctor`'s `mcp server` row names the tool they use). Do not
-   run `kraft admin init` on top of it. Only a session without the plugin -
-   Kraft's tools unreachable, or the skills installed by hand - needs `kraft
-   admin init` (user scope); say so and let the person run it.
+   (`kraft admin doctor`'s `mcp server` row names the tool they use).
+   `kraft admin init` installs this same plugin from Kraft's own copy, in
+   every agent it finds. A session without the plugin - Kraft's tools
+   unreachable, or the skills installed by hand - needs it: say so and let
+   the person run `kraft admin init`, which asks before it changes anything.
 
 3. **Rehearse.** A worktree is a fresh checkout of HEAD: nothing untracked
    comes with it. Find out now, while you can still ask, rather than on the
