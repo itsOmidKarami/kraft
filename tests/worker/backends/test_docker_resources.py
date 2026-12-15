@@ -7,7 +7,7 @@ import os
 import pytest
 from support.harness import fake_docker_bin
 
-from kraft.worker.backends import docker
+from kraft.worker.backends import LaunchKey, docker
 
 ALL = {"cpu": 2, "memory": "512m", "pids": 100}
 IMAGE = {"kind": "docker", "image": "img"}
@@ -268,3 +268,17 @@ async def test_a_sigkilled_limited_container_gets_a_moment_for_its_oom_flag(
     assert await docker.oom_killed("w1-s1") == oom
     if asked is not None:
         assert len(calls) == asked
+
+
+@pytest.mark.parametrize(
+    ("answer", "alive"),
+    [("running\n", True), ("exited\n", True), (None, False)],
+    ids=["running", "exited-but-present", "absent"],
+)
+async def test_a_container_that_exists_is_alive_until_it_is_torn_down(inspect, answer, alive):
+    """An exited container still holds its name and volumes: membership is
+    existence, not `running` (the controller's override of the plan)."""
+    if answer is not None:
+        inspect(answer)
+    key = LaunchKey("w1-s1")
+    assert await docker.DockerBackend().alive(key) is alive

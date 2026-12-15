@@ -18,19 +18,13 @@ from pathlib import Path
 
 import psutil
 
-from kraft.proc_identity import identity_ok, kill_group
+from kraft.proc_identity import group_alive, identity_ok, kill_group
 
 GRACE_S = 10.0
 _GONE_S = 2.0  # after SIGKILL, how long a stop waits for the kernel to clear the group
 
 
-def _members(pgid: int) -> bool:
-    """Whether the group has a member left; macOS answers a zombie-only group `PermissionError`."""
-    try:
-        os.killpg(pgid, 0)
-    except (ProcessLookupError, PermissionError):
-        return False
-    return True
+_members = group_alive  # kept for its callers and tests
 
 
 @dataclass(frozen=True)

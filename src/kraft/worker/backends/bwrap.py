@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from kraft import ids, item_paths
+from kraft import ids, item_paths, proc_identity
 from kraft.paths import RunDirs, kraft_home
 from kraft.worker import channel as _channel
 from kraft.worker import host_view, os_init, os_seccomp, shim
@@ -42,6 +42,7 @@ from kraft.worker.sandbox import (
 )
 
 if TYPE_CHECKING:
+    from kraft.worker.backends import LaunchKey
     from kraft.worker.backends.seatbelt import SessionFiles
 
 TMP_BYTES = 2147483648
@@ -574,6 +575,17 @@ class OsBackend:
 
     async def collect(self, session_id: str, result_path: Path, *, work_item_id: str) -> None:
         pass
+
+    async def alive(self, key: LaunchKey) -> bool:
+        if sys.platform == "darwin":
+            files = _seatbelt().session_files(_run_dirs().base, key.qualified)
+            # No `stop=`: a scan that stopped what it found would freeze the session it asks about.
+            return bool(
+                await asyncio.to_thread(os_init.session_pids, str(files.marker), str(files.control))
+            )
+        if key.pgid is None:
+            return False
+        return proc_identity.group_alive(key.pgid, key.pid_start_time)
 
     async def oom_killed(self, session_id: str, *, work_item_id: str) -> OomKill | None:
         return None

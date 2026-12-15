@@ -51,6 +51,8 @@ class Remote:
         self.probed: str | None = None
         self.wrap_kw: list[dict] = []
         self.wrap_results: list = []
+        #: What `alive` answers.
+        self.session_alive = False
         #: What `launch_failed` answers: the sandbox command never ran.
         self.never_started = False
 
@@ -115,6 +117,10 @@ class Remote:
         sent = self.outbox / f"{ids.qualified(work_item_id, session_id)}.json"
         if sent.exists():
             shutil.copyfile(sent, result_path)
+
+    async def alive(self, key):
+        self.touched.append("alive")
+        return self.session_alive
 
     async def oom_killed(self, session_id, *, work_item_id):
         self.touched.append("oom_killed")

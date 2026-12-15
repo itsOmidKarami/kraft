@@ -54,6 +54,7 @@ from kraft.worker.sandbox import (
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from kraft.worker.backends import LaunchKey
     from kraft.worker.refstore import RefStore
 
 
@@ -1689,6 +1690,14 @@ class DockerBackend:
         path = client_dir(ids.qualified(work_item_id, session_id))
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    async def alive(self, key: LaunchKey) -> bool:
+        # The container existing is alive: an exited one still holds its name and volumes
+        # until `close` removes it. Docker not answering reads as nothing there.
+        got = await docker_call(
+            "inspect", "--format", "{{.State.Status}}", _container(key.qualified)
+        )
+        return got is not None and got[0] == 0
 
     async def oom_killed(self, session_id: str, *, work_item_id: str) -> OomKill | None:
         return await oom_killed(ids.qualified(work_item_id, session_id))
