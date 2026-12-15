@@ -90,26 +90,36 @@ async def test_a_turn_a_person_stopped_says_so(database, run_dirs, tmp_path, by_
     assert (turn["status"], turn["answer"], turn["node"]) == ("paused", "Done.", "verify")
 
 
-async def test_the_chat_names_an_agent_it_cannot_resolve(database, run_dirs, monkeypatch):
-    """A policy naming no profile: the detail still reads its chat, which names
-    the agent asked for rather than the default, and nothing raises."""
+@pytest.mark.parametrize("unreadable", ["a-profile-it-cannot-find", "a-repos-yaml-it-cannot-read"])
+async def test_the_chat_names_an_agent_it_cannot_resolve(
+    database, run_dirs, monkeypatch, unreadable
+):
+    """A policy naming no profile, or a `repos.yaml` that cannot be read: the
+    detail still reads its chat, which names the agent asked for rather than
+    the default, and nothing raises."""
     from support.escalate import _seed_needs_human
 
-    from kraft import executor
+    from kraft import config, executor
+    from kraft.api.deps import _PoisonedRepoEntry
     from kraft.policy import Budget
 
     await _seed_needs_human(database, run_dirs, "w1")
-    named = escalate._node_policy
-    monkeypatch.setattr(
-        escalate,
-        "_node_policy",
-        lambda row: dataclasses.replace(named(row), escalation_harness="nope"),
-    )
-    launch = executor.LaunchContext(repo_entry=None, skills_dir=None, budget=Budget())
+    entry, asked = None, "nope"
+    if unreadable == "a-repos-yaml-it-cannot-read":
+        entry = _PoisonedRepoEntry(config.ConfigError("repos.yaml: not a mapping"))
+        asked = escalate._node_policy(_row(database)).escalation_harness
+    else:
+        named = escalate._node_policy
+        monkeypatch.setattr(
+            escalate,
+            "_node_policy",
+            lambda row: dataclasses.replace(named(row), escalation_harness="nope"),
+        )
+    launch = executor.LaunchContext(repo_entry=entry, skills_dir=None, budget=Budget())
 
     chat = chat_view.payload(database, run_dirs, _row(database), launch, state="closed", why=None)
 
-    assert (chat["agent"]["harness"], chat["spend_warning"]) == ("nope", None)
+    assert (chat["agent"]["harness"], chat["spend_warning"]) == (asked, None)
 
 
 @pytest.mark.parametrize(

@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 
 from kraft import caps, events, executor, inplace, item_paths, reviewed_head, store
+from kraft import config as _config
 from kraft import policy as _policy
 from kraft import usage as _usage
 from kraft.acp import launch as _acp
@@ -465,7 +466,8 @@ def _turn_runtime(db, row, launch, policy, *, new_thread: bool):
     """`(inv, harnesses)`: what the item's next turn would run on, resolved as
     `dispatch` resolves it, or None when it cannot be (that turn fails on its
     own, as a config error). Never fetches: an add-on store that is missing
-    reads as unresolvable here."""
+    reads as unresolvable here, and so does a `repos.yaml` that cannot be read
+    (`deps.launch`'s poisoned entry): the detail that asks still answers."""
     harness_id = policy.escalation_harness
     if harness_id == _policy.FOLLOW_ITEM:
         harness_id = item_harness(db, row)
@@ -486,7 +488,7 @@ def _turn_runtime(db, row, launch, policy, *, new_thread: bool):
             policy=policy,
             repo_id=launch.item_repo_id,
         )
-    except (_agent.HarnessUnavailable, _steering.SteeringError):
+    except (_agent.HarnessUnavailable, _steering.SteeringError, _config.ConfigError):
         return None
     if not new_thread and row["escalation_session_id"]:
         latest = db.read(lambda c: store.latest_escalation_thread(c, row["id"]))
