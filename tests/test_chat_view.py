@@ -198,6 +198,8 @@ async def test_the_chat_warns_up_front_of_spend_it_cannot_count(
 
     if warns:
         assert "dollar cap" in warning and "'fake-acp'" in warning, warning
+        # It names the cap to change, as the item's settings call it.
+        assert "budget.work_item_usd, $10" in warning, warning
     else:
         assert warning is None
 

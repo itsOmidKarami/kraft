@@ -416,6 +416,22 @@ class _On:
 _DAILY_WHERE = "raise budget.daily_usd on Settings › Policy, or wait for local midnight"
 
 
+def _caps_in_effect(budget, spend) -> str:
+    """The caps an uncountable agent is refused under, by the names a person changes:
+    the item's dollar cap, the daily one, and any `budget_usd` or `token_budget` a
+    chain or the item's policy sets."""
+    names = []
+    if budget.work_item_usd is not None:
+        names.append(f"the item's cap (budget.work_item_usd, ${budget.work_item_usd:g})")
+    if budget.daily_usd is not None:
+        names.append(f"budget.daily_usd (${budget.daily_usd:g})")
+    if spend.usd and not names:
+        names.append("budget_usd")
+    if spend.tokens:
+        names.append("token_budget")
+    return ", ".join(names)
+
+
 def breach_facts(breach, work_item_id: str) -> dict:
     """A spend cap's breach as a refused message keeps it: its scope, whether
     `/budget/raise` takes it from the message (`raisable`), and where a person
@@ -525,7 +541,8 @@ def turn_refusal(
             {
                 "scope": "uncountable",
                 "raisable": False,
-                "where": "pick another escalation_harness, or remove the dollar and token caps",
+                "where": "pick another escalation_harness, or remove the caps in effect: "
+                + _caps_in_effect(budget, spend),
             },
         )
     if n := _agent._unknown_acp_today(reader, wid, budget):

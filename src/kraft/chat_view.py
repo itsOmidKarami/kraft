@@ -251,7 +251,7 @@ def payload(
         refusal = escalate.turn_refusal(db, row, launch)
         scope = (refusal.breach or {}).get("scope") if refusal is not None else None
         if scope in ("uncountable", "unknown_today"):
-            warning = refusal.reason
+            warning = f"{refusal.reason}. To talk to this agent, {refusal.breach['where']}."
     latest = db.read(lambda c: store.latest_escalation_thread(c, wid))
     return {
         "state": state,
