@@ -4,11 +4,20 @@
 // render and a test agree. The states and words are the app's own; the timings and example names are made up, and the
 // wrapper says so under every animation.
 
-export type Look = 'todo' | 'run' | 'done' | 'amber'
+export type Look = 'todo' | 'run' | 'done' | 'amber' | 'paused'
 
 // An animation's loop and stage, and the moment of its still frame: shown with reduced motion, before the page's
 // script runs, and as the image the feed and copies elsewhere get.
 export type Meta = { loop: number, still: number, height: number }
+
+// The line under an animation, on the page and in the feed (server/utils/feedHtml.ts): what it draws, and that the
+// run is made up. An animation of more than the item page says what it shows instead.
+const ILLUSTRATION = 'Illustration: Kraft\'s item page, drawn with a made-up run.'
+const NOTES: Record<string, string> = {
+  acp: 'Illustration: an ACP session between Kraft and OpenCode, drawn with a made-up run.',
+  takeover: 'Illustration: Kraft\'s board row, the item\'s chain and your terminal, drawn with a made-up run.',
+}
+export const noteFor = (name: string) => NOTES[name] ?? ILLUSTRATION
 
 export type Seg<T extends unknown[]> = [number, ...T]
 // The last segment that has started by t; before the first, the first.
