@@ -51,6 +51,8 @@ class Remote:
         self.probed: str | None = None
         self.wrap_kw: list[dict] = []
         self.wrap_results: list = []
+        #: The session id each `code_out` was given: None at the end of a turn.
+        self.code_out_ids: list = []
         #: What `alive` answers.
         self.session_alive = False
         #: What `launch_failed` answers: the sandbox command never ran.
@@ -107,6 +109,7 @@ class Remote:
 
     def code_out(self, refs, session_id, *, work_item_id):
         self.touched.append("code_out")
+        self.code_out_ids.append(session_id)
         return []
 
     def code_out_item(self, run_base, work_item_id):

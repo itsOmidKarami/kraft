@@ -1675,7 +1675,7 @@ class DockerBackend:
         return launch_failed(cidfile, returncode)
 
     def code_out(
-        self, refs: Sequence[RefStore], session_id: str, *, work_item_id: str
+        self, refs: Sequence[RefStore], session_id: str | None, *, work_item_id: str
     ) -> list[str]:
         return _refstore.sync_all(refs, session_id)
 

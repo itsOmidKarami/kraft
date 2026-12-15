@@ -550,7 +550,7 @@ class OsBackend:
         return any(markers.glob(f"{glob.escape(work_item_id)}-*"))
 
     def code_out(
-        self, refs: Sequence[RefStore], session_id: str, *, work_item_id: str
+        self, refs: Sequence[RefStore], session_id: str | None, *, work_item_id: str
     ) -> list[str]:
         if sys.platform == "darwin":
             base = _run_dirs().base
@@ -560,8 +560,13 @@ class OsBackend:
                 if (p := _refstore.check_direct(base, store, item_live=self._item_live))
             ]
             # `close` swept first; a marker left is a sweep that could not end the session.
-            marker = _seatbelt().markers_dir(base) / ids.qualified(work_item_id, session_id)
-            if marker.exists():
+            # None: the session goes on, so its marker is meant to be there.
+            marker = (
+                None
+                if session_id is None
+                else _seatbelt().markers_dir(base) / ids.qualified(work_item_id, session_id)
+            )
+            if marker is not None and marker.exists():
                 problems.append(
                     f"processes of session {marker.name} outlived it (marker {marker} still exists)"
                 )

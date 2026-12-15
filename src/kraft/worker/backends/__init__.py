@@ -133,10 +133,12 @@ class SandboxBackend(Protocol):
         what it exited with."""
 
     def code_out(
-        self, refs: Sequence[RefStore], session_id: str, *, work_item_id: str
+        self, refs: Sequence[RefStore], session_id: str | None, *, work_item_id: str
     ) -> list[str]:
         """Publish what the session committed, in every repository of the
-        checkout; why not, per repository that could not."""
+        checkout; why not, per repository that could not. `session_id` None
+        publishes at the end of a turn of a session that goes on: it forgets no
+        mount record, and a Seatbelt marker still standing is no problem."""
 
     def code_out_item(self, run_base: Path, work_item_id: str) -> list[str]:
         """`code_out` for every session of the item no launch is left to

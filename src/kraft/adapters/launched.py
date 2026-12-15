@@ -161,6 +161,19 @@ class Launched:
                 )
             )
 
+    async def turn_end_sync(self) -> None:
+        """What a turn leaves, brought and published while the session goes on: the result
+        file back from its sandbox, and the item branch out of it. Unlike `teardown` it
+        closes nothing and forgets no mount record. Nothing in production calls it yet."""
+        if self.backend is None or not self.refs:
+            return
+        await self.backend.collect(
+            self.session_id, self.result_path, work_item_id=self.work_item_id
+        )
+        await _sp._sync_refs(
+            self.db, self.backend, self.refs, self.work_item_id, self.session_id, final=False
+        )
+
     async def finish_turn(self, turn_sid: str, log: Path, *, returncode: int) -> str:
         """The session's status once it has been torn down: a time cap's `capped_out`, or the
         result file and exit code read through every adjustment below, written to the row

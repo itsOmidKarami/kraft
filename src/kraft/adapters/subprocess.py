@@ -463,13 +463,22 @@ def _resolve(result_path: Path, returncode: int) -> str:
 
 
 async def _sync_refs(
-    db, backend: _backends.SandboxBackend, refs, work_item_id: str, session_id: str
+    db,
+    backend: _backends.SandboxBackend,
+    refs,
+    work_item_id: str,
+    session_id: str,
+    *,
+    final: bool = True,
 ) -> None:
     """Publish the item branch out of a sandboxed session, in every repository
     of its checkout, and record why not where it could not: the branch there
-    then stays where it was, and a person decides."""
+    then stays where it was, and a person decides. `final=False` is the end of
+    a turn of a session that goes on: the backend is not told whose session it
+    was, so it forgets nothing of it, and problems are still recorded against
+    `session_id`."""
     problems = await asyncio.to_thread(
-        backend.code_out, refs, session_id, work_item_id=work_item_id
+        backend.code_out, refs, session_id if final else None, work_item_id=work_item_id
     )
     branch = refs[0].branch if refs else None
     for problem in problems:
