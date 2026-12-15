@@ -53,3 +53,32 @@ async def _seed_needs_human(database, rd, wid: str, chain=None, node="implementa
             c, wid, node, "task failed in node implementation", kind="failed"
         )
     )
+
+
+def _turn_agent(monkeypatch, harness_id: str, harnesses=None) -> None:
+    """The turn's agent, as `escalate._turn_runtime` resolves it: `harness_id`,
+    out of `harnesses`, else the profiles Kraft ships."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from kraft import escalate, harness
+
+    hs = harnesses or harness.load(Path("/nonexistent-harnesses"), addons=False)
+    monkeypatch.setattr(
+        escalate,
+        "_turn_runtime",
+        lambda *a, **k: (SimpleNamespace(harness=harness_id, model=None), hs),
+    )
+
+
+def _acp_agent(monkeypatch, reports: list[str]) -> None:
+    """The turn's agent, an ACP entry reporting `reports`."""
+    import sys
+
+    from kraft import harness
+
+    entry = {"id": "fake-acp", "kind": "acp", "command": [sys.executable], "reports": reports}
+    hs = harness.HarnessSet(
+        valid={"fake-acp": harness.Harness.from_mapping(entry, where="t")}, invalid={}
+    )
+    _turn_agent(monkeypatch, "fake-acp", hs)

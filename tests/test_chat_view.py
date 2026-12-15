@@ -149,3 +149,91 @@ async def test_the_chat_shows_the_cap_a_turn_spends_against(
     got = chat_view.binding_cap(database, _row(database), Budget(work_item_usd=policy_cap))
 
     assert got == want
+
+
+def _chat(database, run_dirs, budget=None):
+    from kraft import executor
+    from kraft.policy import Budget
+
+    launch = executor.LaunchContext(repo_entry=None, skills_dir=None, budget=budget or Budget())
+    return chat_view.payload(database, run_dirs, _row(database), launch, state="closed", why=None)
+
+
+@pytest.mark.parametrize(
+    ("reports", "spent", "warns"),
+    [
+        ([], 0.0, True),
+        (["cost"], 0.0, False),
+        ([], 20.0, False),
+    ],
+    ids=["an-acp-agent-it-cannot-count", "one-that-reports-its-cost", "a-cap-it-already-hit"],
+)
+async def test_the_chat_warns_up_front_of_spend_it_cannot_count(
+    database, run_dirs, monkeypatch, reports, spent, warns
+):
+    """Before the first message, not on it: an ACP agent that reports nothing
+    countable under a dollar cap would be refused every turn. A cap already
+    hit is the refusal's own to say, not a warning."""
+    from support.escalate import _acp_agent, _seed_needs_human
+
+    await _seed_needs_human(database, run_dirs, "w1")
+    await database.write(lambda c: store.set_budget(c, "w1", 10.0))
+    await database.write(
+        lambda c: store.create_session(
+            c,
+            id="s1",
+            work_item_id="w1",
+            node_id="implementation",
+            hook_point="escalation",
+            log_path="/l",
+            result_path="/r",
+        )
+    )
+    await database.write(
+        lambda c: c.execute("UPDATE worker_sessions SET status = 'done', cost_usd = ?", (spent,))
+    )
+    _acp_agent(monkeypatch, reports)
+
+    warning = _chat(database, run_dirs)["spend_warning"]
+
+    if warns:
+        assert "dollar cap" in warning and "'fake-acp'" in warning, warning
+    else:
+        assert warning is None
+
+
+@pytest.mark.parametrize(
+    ("harness", "where", "want"),
+    [
+        ("claude", None, (False, True, None)),
+        ("fake-acp", None, (True, True, None)),
+        ("codex", None, (False, True, "Codex isn't kept open")),
+        ("gemini", None, (False, False, "Gemini isn't kept open")),
+        ("claude", "remote", (False, True, "the item runs on gpu")),
+        ("claude", "in_place", (False, True, "the item runs in place")),
+    ],
+    ids=["claude", "an-acp-agent", "codex", "gemini-forgets", "remote", "in-place"],
+)
+async def test_the_chat_says_why_its_agent_does_not_stay_open(
+    database, run_dirs, monkeypatch, harness, where, want
+):
+    """None stays open yet; the chat names the reason beyond that, if there
+    is one, and whether the agent remembers the thread between messages."""
+    from support.escalate import _NODE, _acp_agent, _seed_needs_human, _turn_agent
+    from support.harness import IN_PLACE, v1_chain
+
+    chain = v1_chain([_NODE], repo="/r", target=IN_PLACE) if where == "in_place" else None
+    await _seed_needs_human(database, run_dirs, "w1", chain=chain)
+    if where == "remote":
+        await database.write(
+            lambda c: c.execute('UPDATE work_items SET agent_overrides = \'{"runner": "gpu"}\'')
+        )
+    if harness == "fake-acp":
+        _acp_agent(monkeypatch, ["cost"])
+    else:
+        _turn_agent(monkeypatch, harness)
+
+    agent = _chat(database, run_dirs)["agent"]
+
+    assert agent["harness"] == harness and agent["stays_open"] is False
+    assert (agent["acp"], agent["remembers"], agent["why_not_open"]) == want

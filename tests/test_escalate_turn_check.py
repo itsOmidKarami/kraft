@@ -4,7 +4,7 @@ and a person's message that cannot start: refused, or withdrawn first."""
 from __future__ import annotations
 
 import pytest
-from support.escalate import _seed_needs_human
+from support.escalate import _acp_agent, _seed_needs_human
 
 from kraft import escalate, executor, store
 from kraft import events as events_mod
@@ -31,24 +31,6 @@ def _cost(database, sid: str, usd: float | None, *, acp: bool = False, wid: str 
         )
 
     return database.write(write)
-
-
-def _acp_agent(monkeypatch, reports: list[str]):
-    """The turn's agent, as `_turn_runtime` resolves it, an ACP entry reporting `reports`."""
-    import sys
-    from types import SimpleNamespace
-
-    from kraft import harness
-
-    entry = {"id": "fake-acp", "kind": "acp", "command": [sys.executable], "reports": reports}
-    hs = harness.HarnessSet(
-        valid={"fake-acp": harness.Harness.from_mapping(entry, where="t")}, invalid={}
-    )
-    monkeypatch.setattr(
-        escalate,
-        "_turn_runtime",
-        lambda *a, **k: (SimpleNamespace(harness="fake-acp", model=None), hs),
-    )
 
 
 @pytest.mark.parametrize(
