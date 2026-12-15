@@ -89,7 +89,7 @@ def refuse(
     new_thread: bool = False,
 ) -> int:
     """Record a message the pre-turn check refused: `message_id`'s, when the
-    message already has a record, else a new one. Returns its id."""
+    message already has a record (and it still waits), else a new one. Returns its id."""
     if message_id is None:
         _prune(conn, work_item_id)
         cur = conn.execute(
@@ -110,13 +110,14 @@ def refuse(
         return int(cur.lastrowid)
     conn.execute(
         "UPDATE chat_messages SET state = ?, reason = ?, breach = ? "
-        "WHERE id = ? AND work_item_id = ?",
+        "WHERE id = ? AND work_item_id = ? AND state = ?",
         (
             REFUSED,
             reason,
             json.dumps(breach) if breach is not None else None,
             message_id,
             work_item_id,
+            WAITING,
         ),
     )
     return message_id

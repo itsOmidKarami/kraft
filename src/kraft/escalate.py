@@ -19,10 +19,12 @@ from pathlib import Path
 from kraft import caps, events, executor, inplace, item_paths, reviewed_head, store
 from kraft import policy as _policy
 from kraft import usage as _usage
+from kraft.acp import launch as _acp
 from kraft.adapters import agent as _agent
 from kraft.adapters.forge.models import OPEN_THREADS_LINE, OPEN_THREADS_NOTE
 from kraft.executor import LaunchContext, stops
 from kraft.remote import placement as _placement
+from kraft.store import chat as _chat
 from kraft.templates.models import AgentTask, GateNode, TaskKind
 from kraft.vocab import LIVE, ChainEvent, EscalationEvent, GateEvent, LimitEvent, WorkItemEvent
 from kraft.vocab.sql import in_list
@@ -348,10 +350,21 @@ def item_harness(db, row) -> str | None:
     return switched[-1] if switched else declared[last["hook_point"]]
 
 
-async def _refused(db, run_dirs, *, session_id: str, row, log: str) -> str:
+async def _refused(
+    db,
+    run_dirs,
+    *,
+    session_id: str,
+    row,
+    log: str,
+    record=None,
+    chat_message_id: int | None = None,
+) -> str:
     """An escalation turn that could not launch, recorded as its own session so
     the stop names why (the same shape `dispatch.config_error_session` gives a chain
-    task)."""
+    task). The row consumes the turn's chat message, if it has one, and only
+    then is `record` (its `escalation_message`) written: a message withdrawn
+    first raises `MessageWithdrawn` and leaves nothing."""
     from kraft import builtins as _builtins
     from kraft.executor.context import CONFIG_ERROR
 
@@ -363,7 +376,10 @@ async def _refused(db, run_dirs, *, session_id: str, row, log: str) -> str:
         node_id=row["current_node_id"],
         hook_point="escalation",
         round=0,
+        chat_message_id=chat_message_id,
     )
+    if record is not None:
+        await record()
     return await _builtins.finish_session(
         db,
         log_path,
@@ -373,6 +389,151 @@ async def _refused(db, run_dirs, *, session_id: str, row, log: str) -> str:
         status=CONFIG_ERROR,
         log=log,
     )
+
+
+@dataclasses.dataclass(frozen=True)
+class Refusal:
+    """Why the pre-turn check refuses a turn: `reason`, a person's sentence, and
+    `breach`, the cap it hit -- `{scope, raisable, where}` and what else the cap
+    says (`path`, `spent_usd`, `cap_usd`, `unknown_launches`) -- or None when
+    no cap is at fault (no policy)."""
+
+    reason: str
+    breach: dict | None = None
+
+
+class _On:
+    """A connection read as `db.read` reads: the pre-turn check's form for a
+    caller already inside a write."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def read(self, fn):
+        return fn(self._conn)
+
+
+_DAILY_WHERE = "raise budget.daily_usd on Settings › Policy, or wait for local midnight"
+
+
+def breach_facts(breach, work_item_id: str) -> dict:
+    """A spend cap's breach as a refused message keeps it: its scope, whether
+    `/budget/raise` takes it from the message (`raisable`), and where a person
+    changes it otherwise (`where`)."""
+    facts = {
+        k: v
+        for k, v in breach.model_dump().items()
+        if k in ("scope", "path", "spent_usd", "cap_usd", "unknown_launches")
+    }
+    if isinstance(breach, caps.WorkItemBreach):
+        where = f"raise this item's own cap (`kraft item raise-budget {work_item_id} --usd N`)"
+        raisable = True
+    elif isinstance(breach, caps.UsdBreach) and not breach.path:
+        raisable = True
+        where = (
+            "clear the item-wide budget_usd: spend a harness never reported passes no cap"
+            if breach.unknown_launches
+            else "raise the item-wide budget_usd of this item's policy"
+        )
+    elif isinstance(breach, caps.DailyBreach):
+        raisable, where = False, _DAILY_WHERE
+    else:
+        raisable = False
+        name = "token_budget" if isinstance(breach, caps.TokenBreach) else "budget_usd"
+        at = f"`{breach.path}`" if breach.path else "the work item"
+        where = f"change the {name} set on {at} in the item's chain or policy, or skip the node"
+    return {**facts, "raisable": raisable, "where": where}
+
+
+def _turn_runtime(db, row, launch, policy, *, new_thread: bool):
+    """`(inv, harnesses)`: what the item's next turn would run on, resolved as
+    `dispatch` resolves it, or None when it cannot be (that turn fails on its
+    own, as a config error). Never fetches: an add-on store that is missing
+    reads as unresolvable here."""
+    harness_id = policy.escalation_harness
+    if harness_id == _policy.FOLLOW_ITEM:
+        harness_id = item_harness(db, row)
+        if harness_id is None:
+            return None
+    try:
+        harnesses = _agent.item_harnesses(
+            executor.frozen_steering(row)["addons"], launch.item_repo_id
+        )
+        inv = _agent.resolve_agent_task(
+            ESCALATION_TASK.model_copy(update={"harness": harness_id}),
+            launch.repo_entry,
+            launch.library_steering,
+            skills_dir=launch.skills_dir,
+            harnesses=harnesses,
+            **executor.frozen_steering(row),
+            item_repo=row["repo"],
+            policy=policy,
+            repo_id=launch.item_repo_id,
+        )
+    except (_agent.HarnessUnavailable, _steering.SteeringError):
+        return None
+    if not new_thread and row["escalation_session_id"]:
+        latest = db.read(lambda c: store.latest_escalation_thread(c, row["id"]))
+        original = _thread_runtime(db, row["id"], latest or 1)
+        if original is not None:
+            inv = inv._replace(**original)
+    return inv, harnesses
+
+
+def turn_refusal(
+    db, row, launch, *, new_thread: bool = False, conn=None, harness: bool = True
+) -> Refusal | None:
+    """The pre-turn check: why a turn on `row` may not start now, or None. One
+    function for the door, which runs it when a message is posted, and for
+    `dispatch`, which runs it again as the turn starts.
+
+    It refuses a turn with no policy to run under, a spend cap already reached
+    over the node -- the item's effective budget (its own cap or the policy's
+    `work_item_usd`), `budget.daily_usd`, and every scoped cap the node sits
+    under -- and, for an ACP agent, spend it cannot count under the caps in
+    effect or, under the daily cap, ACP launches today that reported no cost.
+
+    `conn`: a caller inside a write passes its connection. `harness=False`
+    leaves out the checks that need the turn's agent resolved (the board
+    list's door facts)."""
+    reader = _On(conn) if conn is not None else db
+    wid, node = row["id"], row["current_node_id"]
+    policy = _node_policy(row)
+    if policy is None:
+        return Refusal(
+            f"escalation has no policy to run under: work item {wid} has "
+            f"no node {node!r} in a materialized chain"
+        )
+    budget = store.effective_budget(row, launch.budget)
+    breach = stops.budget_breach(reader, wid, budget, row=row, path=node)
+    if breach is not None:
+        return Refusal(stops.budget_reason(breach), breach_facts(breach, wid))
+    if not harness:
+        return None
+    resolved = _turn_runtime(reader, row, launch, policy, new_thread=new_thread)
+    if resolved is None:
+        return None
+    inv, harnesses = resolved
+    h = harnesses.valid.get(inv.harness)
+    if h is None or h.kind != "acp":
+        return None
+    spend = _agent._spend_caps(reader, row, node, budget)
+    if why := _acp.cap_refusal(h, spend, inv.model):
+        return Refusal(
+            why,
+            {
+                "scope": "uncountable",
+                "raisable": False,
+                "where": "pick another escalation_harness, or remove the dollar and token caps",
+            },
+        )
+    if n := _agent._unknown_acp_today(reader, wid, budget):
+        return Refusal(
+            f"daily_usd cannot be checked: {n} ACP launch(es) today reported no cost, and "
+            "unknown spend is never counted as free",
+            {"scope": "unknown_today", "raisable": False, "where": _DAILY_WHERE},
+        )
+    return None
 
 
 def _walk():
@@ -452,6 +613,10 @@ async def dispatch(
     #: extra read there costs nothing worth threading a parameter through
     #: `deps.spawn` for.
     evts: list | None = None,
+    #: The person's chat message this turn answers (`store.chat`): its row
+    #: consumes it, a refusal at the pre-turn check is kept on it, and a turn
+    #: whose message was withdrawn first starts nothing ("withdrawn").
+    chat_message_id: int | None = None,
 ) -> str:
     """One escalation turn: send `message` into `work_item_id`'s escalation
     thread, resuming it if `work_items.escalation_session_id` is already set
@@ -478,53 +643,18 @@ async def dispatch(
     session_id = db.read(lambda c: store.new_session_id(c, work_item_id))
     worktree = inplace.item_folder(run_dirs, row)
 
-    # Node-scoped (Kraft-l8ype, `stuck-escalation-is-an-exec-node-control`):
-    # the turn runs under the policy of the node the item stopped at, resolved
-    # from its snapshot like every other agent launch -- instance, repository,
-    # work item, chain and node. Its tool lists, frozen sandbox, harness
-    # allowlist and token budget all bound it; no snapshot, or no such node in
-    # it, is no policy anyone could know, and refused rather than run unbounded.
-    policy = _node_policy(row)
-    breach = (
-        stops.budget_breach(
-            db, work_item_id, _policy.NO_BUDGET, row=row, path=row["current_node_id"]
-        )
-        if policy is not None
-        else None
-    )
-    if policy is None or breach is not None:
-        await _record_message(
-            db,
-            work_item_id,
-            session_id,
-            message,
-            auto,
-            thread,
-            turn,
-            None,
-            node_id=row["current_node_id"],
-        )
+    async def refuse(log: str) -> str:
+        """The turn ends before it launches: a config-error row, which consumes
+        its chat message, then its `escalation_message` (so a refused turn
+        counts toward the auto-escalation bound all the same)."""
         return await _refused(
             db,
             run_dirs,
             session_id=session_id,
             row=row,
-            log=(
-                stops.budget_reason(breach)
-                if breach is not None
-                else f"escalation has no policy to run under: work item {work_item_id} has "
-                f"no node {row['current_node_id']!r} in a materialized chain"
-            )
-            + "\n",
-        )
-
-    # Which profile the turn runs on is policy too (Kraft-wge0e): the node's
-    # `escalation_harness`, or the item's own harness for `item`.
-    harness_id = policy.escalation_harness
-    if harness_id == _policy.FOLLOW_ITEM:
-        harness_id = item_harness(db, row)
-        if harness_id is None:
-            await _record_message(
+            log=log,
+            chat_message_id=chat_message_id,
+            record=lambda: _record_message(
                 db,
                 work_item_id,
                 session_id,
@@ -534,14 +664,87 @@ async def dispatch(
                 turn,
                 None,
                 node_id=row["current_node_id"],
-            )
-            return await _refused(
-                db,
-                run_dirs,
-                session_id=session_id,
-                row=row,
-                log=f"escalation_harness is {_policy.FOLLOW_ITEM!r}, and no agent task of "
-                f"work item {work_item_id} has run for it to follow\n",
+            ),
+        )
+
+    try:
+        # Before the pre-turn check, which resolves the agent from the add-on
+        # versions the item pinned: put back any that is gone.
+        await executor.restore_pins(row)
+        # The pre-turn check (`turn_refusal`), again as the turn starts: the
+        # door ran it when the message was posted, and caps move. A person's
+        # message keeps the refusal on its record, with the cap it hit, and
+        # starts nothing; Kraft's own turn is a config-error row, as before.
+        #
+        # Node-scoped: the turn runs under the policy of the node the item
+        # stopped at, resolved from its snapshot like every other agent launch.
+        # No snapshot, or no such node in it, is refused rather than run unbounded.
+        refusal = turn_refusal(db, row, launch, new_thread=new_thread)
+        if refusal is not None:
+            if chat_message_id is not None:
+                await db.write(
+                    lambda c: _chat.refuse(
+                        c,
+                        work_item_id,
+                        reason=refusal.reason,
+                        breach=refusal.breach,
+                        message_id=chat_message_id,
+                    )
+                )
+                return "refused"
+            return await refuse(refusal.reason + "\n")
+        policy = _node_policy(row)
+        return await _launch(
+            db,
+            run_dirs,
+            row=row,
+            launch=launch,
+            policy=policy,
+            message=message,
+            auto=auto,
+            thread=thread,
+            turn=turn,
+            session_id=session_id,
+            worktree=worktree,
+            resume_session_id=resume_session_id,
+            evts=evts,
+            refuse=refuse,
+            chat_message_id=chat_message_id,
+        )
+    except store.MessageWithdrawn:
+        # Withdrawn, or returned by a door, before its row: nothing started.
+        return "withdrawn"
+
+
+async def _launch(
+    db,
+    run_dirs,
+    *,
+    row,
+    launch: LaunchContext,
+    policy,
+    message: str,
+    auto: bool,
+    thread: int,
+    turn: int,
+    session_id: str,
+    worktree,
+    resume_session_id: str | None,
+    evts: list | None,
+    refuse,
+    chat_message_id: int | None,
+) -> str:
+    """`dispatch`'s turn, past the pre-turn check: resolve its agent and run it."""
+    work_item_id = row["id"]
+    # Which profile the turn runs on is policy too: the node's
+    # `escalation_harness`, or the item's own harness for `item`.
+    harness_id = policy.escalation_harness
+    if harness_id == _policy.FOLLOW_ITEM:
+        harness_id = item_harness(db, row)
+        if harness_id is None:
+            return await refuse(
+                f"escalation_harness is {_policy.FOLLOW_ITEM!r}, and no agent task of "
+                f"work item {work_item_id} has run for it to follow\n"
             )
 
     # Its own `escalate:` kwarg (left at the `False` default) is the fix loop's
@@ -560,18 +763,7 @@ async def dispatch(
         # The item's sandbox, as for every launch of it (Ruling 189).
         sandbox = executor.item_sandbox(row, launch)
     except executor.SandboxUnresolved as exc:
-        await _record_message(
-            db,
-            work_item_id,
-            session_id,
-            message,
-            auto,
-            thread,
-            turn,
-            None,
-            node_id=row["current_node_id"],
-        )
-        return await _refused(db, run_dirs, session_id=session_id, row=row, log=f"{exc}\n")
+        return await refuse(f"{exc}\n")
     task_instruction = _STATE.format(
         opening=_AUTO_OPENING if auto else _MANUAL_OPENING,
         status=row["status"],
@@ -585,7 +777,6 @@ async def dispatch(
         push_line=_PUSH.format(branch=store.branch_for(row)),
         message=message,
     )
-    await executor.restore_pins(row)
     harnesses = _agent.item_harnesses(executor.frozen_steering(row)["addons"], launch.item_repo_id)
     try:
         inv = _agent.resolve_agent_task(
@@ -603,41 +794,15 @@ async def dispatch(
             repo_id=launch.item_repo_id,
         )
     except _agent.HarnessUnavailable as exc:
-        await _record_message(
-            db,
-            work_item_id,
-            session_id,
-            message,
-            auto,
-            thread,
-            turn,
-            None,
-            node_id=row["current_node_id"],
-        )
-        return await _refused(
-            db,
-            run_dirs,
-            session_id=session_id,
-            row=row,
-            log=f"escalation selects harness {harness_id!r}, which is not available: {exc}\n",
+        return await refuse(
+            f"escalation selects harness {harness_id!r}, which is not available: {exc}\n"
         )
     except _steering.SteeringError as exc:
         # A snapshot stored before repository steering was frozen selecting a
         # profile the live library no longer defines (`for_repository`'s
         # pre-freeze branch) stops this turn the same clean way a harness
         # problem does, rather than the walk's generic guard catching it.
-        await _record_message(
-            db,
-            work_item_id,
-            session_id,
-            message,
-            auto,
-            thread,
-            turn,
-            None,
-            node_id=row["current_node_id"],
-        )
-        return await _refused(db, run_dirs, session_id=session_id, row=row, log=f"{exc}\n")
+        return await refuse(f"{exc}\n")
     # A turn that resumes a thread runs on the runtime the thread started on
     # (`resumed-escalation-preserves-original-runtime`): the profile may have
     # changed since, and a resumed conversation on another model or harness is
@@ -653,20 +818,7 @@ async def dispatch(
     if auto:
         hit = db.read(lambda c: caps.for_turn(c, row, row["current_node_id"]))
         if hit is not None and hit.remaining_s <= 0:
-            await _record_message(
-                db,
-                work_item_id,
-                session_id,
-                message,
-                auto,
-                thread,
-                turn,
-                None,
-                node_id=row["current_node_id"],
-            )
-            return await _refused(
-                db, run_dirs, session_id=session_id, row=row, log=f"not started: {hit.reason}\n"
-            )
+            return await refuse(f"not started: {hit.reason}\n")
         time_cap = caps.Deadline(caps.monotonic() + hit.remaining_s, hit) if hit else None
     recorded = False
 
@@ -730,17 +882,20 @@ async def dispatch(
             # Recorded once the session holds the checkout: a turn refused it
             # has started nothing, and its queued replay records the message.
             on_session=record,
+            chat_message_id=chat_message_id,
             runner=_placement.remote(_placement.node_runner(row, row["current_node_id"])),
             follow_node=True,
         )
-    except store.CheckoutBusy:
+    except (store.CheckoutBusy, store.MessageWithdrawn):
         raise
-    except Exception as exc:
+    except _agent.LaunchRefused as exc:
+        if recorded:
+            return await _refused(db, run_dirs, session_id=session_id, row=row, log=f"{exc}\n")
+        return await refuse(f"{exc}\n")  # a refused launch counts as a turn all the same
+    except Exception:
         if not recorded:
             await record()  # a refused launch counts as a turn all the same
-        if not isinstance(exc, _agent.LaunchRefused):
-            raise
-        return await _refused(db, run_dirs, session_id=session_id, row=row, log=f"{exc}\n")
+        raise
 
     # The thread's own harness's reader: `inv.harness` is the provider the turn
     # ran on, the thread's original one when it resumed.
