@@ -807,6 +807,11 @@ def server_stopping(*, keep_local: bool = True) -> None:
         _KEEPING.discard(loop)
 
 
+def server_is_stopping() -> bool:
+    """Whether the server on this loop is shutting down (`server_stopping`)."""
+    return asyncio.get_running_loop() in _STOPPING
+
+
 def keeping_local_sessions() -> bool:
     """Whether the server stopping on this loop leaves running local sessions running."""
     try:

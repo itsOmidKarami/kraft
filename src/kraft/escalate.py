@@ -507,7 +507,8 @@ def turn_refusal(
     budget = store.effective_budget(row, launch.budget)
     breach = stops.budget_breach(reader, wid, budget, row=row, path=node)
     if breach is not None:
-        return Refusal(stops.budget_reason(breach), breach_facts(breach, wid))
+        facts = breach_facts(breach, wid)
+        return Refusal(f"{stops.budget_reason(breach)} To send it, {facts['where']}.", facts)
     if not harness:
         return None
     resolved = _turn_runtime(reader, row, launch, policy, new_thread=new_thread)
@@ -1050,3 +1051,69 @@ def turn_policy(policy: _policy.InstancePolicy) -> _policy.InstancePolicy:
     return dataclasses.replace(
         policy, grants=tuple(dict.fromkeys((*policy.grants, *policy.escalation_grants)))
     )
+
+
+#: A harness's name as a person knows it; anything else shows its id.
+AGENT_NAMES = {
+    "claude": "Claude Code",
+    "codex": "Codex",
+    "cursor": "Cursor",
+    "gemini": "Gemini",
+    "amp": "Amp",
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity",
+}
+
+#: Log schemas whose turns stream: their text and each action show as they happen.
+STREAMING_READERS = frozenset(
+    {"claude-stream-json", "cursor-stream-json", "amp-stream-json", "acp"}
+)
+
+
+def reader_of(h) -> str | None:
+    """The log schema a harness's sessions are read with."""
+    if h is None:
+        return None
+    return "acp" if h.kind == "acp" else _agent.log_reader(h)
+
+
+def chat_agent(db, row, launch) -> dict:
+    """Which agent the item's chat talks to, as the chat introduces it: the
+    thread's own runtime once one exists, else the node's `escalation_harness`.
+    `stays_open` is False in every case today, and `why_not_open` says why
+    when there is a reason beyond that (a remote machine, an in-place item, an
+    agent that is not kept open), else None."""
+    policy = _node_policy(row) if row["current_node_id"] else None
+    resolved = _turn_runtime(db, row, launch, policy, new_thread=False) if policy else None
+    if resolved is None:
+        named = policy.escalation_harness if policy is not None else ESCALATION_TASK.harness
+        harness_id, h = named, None
+    else:
+        inv, harnesses = resolved
+        harness_id, h = inv.harness, harnesses.valid.get(inv.harness)
+    reader = reader_of(h)
+    acp = h is not None and h.kind == "acp"
+    label = AGENT_NAMES.get(harness_id, harness_id)
+    runner = (
+        _placement.remote(_placement.node_runner(row, row["current_node_id"]))
+        if row["current_node_id"]
+        else None
+    )
+    if runner is not None:
+        why = f"the item runs on {runner}"
+    elif store.is_in_place(row):
+        why = "the item runs in place"
+    elif harness_id != _policy.DEFAULT_ESCALATION_HARNESS and not acp:
+        why = f"{label} isn't kept open"
+    else:
+        why = None
+    return {
+        "harness": harness_id,
+        "label": label,
+        "acp": acp,
+        "streams": reader in STREAMING_READERS,
+        # Gemini's `--resume` takes no session id: each message stands alone.
+        "remembers": acp or (h is not None and "resume" in h.capabilities),
+        "stays_open": False,
+        "why_not_open": why,
+    }

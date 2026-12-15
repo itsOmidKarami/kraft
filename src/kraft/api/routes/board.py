@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 
 from kraft import (
     caps,
+    chat_view,
     ci_reruns,
     escalate,
     events,
@@ -28,6 +29,7 @@ from kraft.api import api_router, deps
 from kraft.api.schemas import WorkItemDetail, WorkItemList
 from kraft.cap_levels import SCOPE_CAP_FIELDS
 from kraft.slices import SliceSplit, parse_slices
+from kraft.store import chat as store_chat
 from kraft.templates.forks import ChainPath
 from kraft.vocab import (
     COMMANDS_MAY_START,
@@ -317,6 +319,48 @@ def _ci_rerunnable(row, chain) -> bool:
     return bool(ci_reruns.pipeline_waits(node)) and ci_reruns.pipeline_stopped_for_a_person(row)
 
 
+def budget_held(app, row, stop_payload: dict | None) -> bool:
+    """Whether the item stands on a spend-cap stop whose cap the pre-turn check
+    still finds reached: raised since, it no longer holds the `escalate` door.
+    Read only for a budget stop, so the board pays nothing for the rest."""
+    if row["status"] != WorkItemStatus.NEEDS_HUMAN or not (stop_payload or {}).get("budget"):
+        return False
+    st = app.state
+    refusal = escalate.turn_refusal(st.db, row, deps.launch(st, row["repo"]), harness=False)
+    return refusal is not None and refusal.breach is not None
+
+
+def chat_state(
+    *,
+    taken_over: bool,
+    turn_live: bool,
+    waiting: bool,
+    door_open: bool,
+    refused: bool,
+    budget_held: bool,
+    last_turn: str | None,
+) -> str:
+    """The item's chat state, from the database's facts, in precedence order:
+    `taken_over`, `working` (a turn runs), `not_started` (a message waits to
+    start), `refused` (the newest message was refused; shown on a spend-cap
+    stop that still binds too, since the message says how to raise it),
+    `read_only` (the `escalate` door is closed for any other reason),
+    `failed` (the last turn ended badly), else `closed`."""
+    if taken_over:
+        return "taken_over"
+    if turn_live:
+        return "working"
+    if waiting:
+        return "not_started"
+    if refused and (door_open or budget_held):
+        return "refused"
+    if not door_open:
+        return "read_only"
+    if last_turn in chat_view.FAILED_TURNS:
+        return "failed"
+    return "closed"
+
+
 def item_actions(
     app,
     row,
@@ -331,6 +375,8 @@ def item_actions(
     must_fix_open: bool,
     chain=store.UNREAD,
     taken_over: bool = False,
+    message_waiting: bool = False,
+    cap_held: bool | None = None,
 ) -> list[str]:
     """`actions`: the doors `open_doors` finds open on the facts the routes
     check. The caller reads the per-item facts (the list from its grouped
@@ -359,12 +405,13 @@ def item_actions(
         and next_skippable_node(row, pending_gate, chain) is not None,
         pending_gate=chain is not None and pending_gate is not None,
         question=reason.startswith("needs_context:"),
-        budget_stop=bool((stop_payload or {}).get("budget")),
+        budget_stop=budget_held(app, row, stop_payload) if cap_held is None else cap_held,
         raisable=raisable(stop_payload),
         mr_closed=row["stop_kind"] == StopKind.MR_CLOSED and mr_ref is not None,
         ci_rerunnable=chain is not None and _ci_rerunnable(row, chain),
         walk_live=deps.task_is_live(app, row["id"]),
         escalation_live=escalation_live,
+        message_waiting=message_waiting,
         agent_paused=agent_paused,
         unmet_dependency=unmet_dependency,
         dead_dependency=dead_dependency,
@@ -494,6 +541,16 @@ async def list_work_items(request: Request):
                     (ThreadLabel.MUST_FIX, ThreadState.RESOLVED),
                 )
             },
+            # The chat's state: each item's message records and its newest turn.
+            "chat": store_chat.newest_states(c),
+            "last_turn": {
+                r[0]: r[1]
+                for r in c.execute(
+                    "SELECT work_item_id, status FROM worker_sessions WHERE rowid IN "
+                    "(SELECT MAX(rowid) FROM worker_sessions WHERE hook_point = 'escalation' "
+                    "GROUP BY work_item_id)"
+                )
+            },
         }
         # A slice's children are not board rows: each parent row opens into them,
         # so they ride the parent's row, with their statuses as a summary. The
@@ -586,7 +643,7 @@ async def list_work_items(request: Request):
             {**view, "display_status": _list_shown(kid, taken), "takeover": _takeover(kid, taken)}
         )
 
-    def _list_actions(r, mr_ref: dict | None, chain, taken: bool) -> list[str]:
+    def _list_actions(r, mr_ref: dict | None, chain, taken: bool, held: bool) -> list[str]:
         wid, status = r["id"], r["status"]
         sessions = doors["latest"].get(wid, []) if status == WorkItemStatus.PAUSED else []
         paused = {s["hook_point"] for s in sessions if s["status"] == SessionStatus.PAUSED}
@@ -605,6 +662,20 @@ async def list_work_items(request: Request):
             must_fix_open=wid in doors["must_fix"],
             chain=chain,
             taken_over=taken,
+            message_waiting=doors["chat"].get(wid) == store_chat.WAITING,
+            cap_held=held,
+        )
+
+    def _list_chat_state(r, actions: list[str], taken: bool, held: bool) -> str:
+        wid = r["id"]
+        return chat_state(
+            taken_over=taken,
+            turn_live=wid in doors["escalating"],
+            waiting=doors["chat"].get(wid) == store_chat.WAITING,
+            door_open="escalate" in actions,
+            refused=doors["chat"].get(wid) == store_chat.REFUSED,
+            budget_held=held,
+            last_turn=doors["last_turn"].get(wid),
         )
 
     def _item(r) -> dict:
@@ -618,6 +689,11 @@ async def list_work_items(request: Request):
         summary = slices_summary(r, kids_by_parent.get(r["id"], []), taken_kids)
         taken = takeover.lock_live(r)
         shown = _list_shown(r, taken, summary)
+        # The pre-turn check's spend half, for a budget-stopped row only.
+        held = budget_held(
+            request.app, r, _boundary_payload(boundary_by_item.get(r["id"]), r["status"])
+        )
+        actions = _list_actions(r, mr_ref, parsed[r["id"]], taken, held)
         return {
             "id": r["id"],
             "title": r["title"],
@@ -652,7 +728,9 @@ async def list_work_items(request: Request):
             "step": _step_of(r, chains[r["id"]], task_by_item.get(r["id"]), with_task=True),
             "mr_ref": mr_ref,
             # The doors a request would be admitted through now (`open_doors`).
-            "actions": _list_actions(r, mr_ref, parsed[r["id"]], taken),
+            "actions": actions,
+            # The chat's state, as the detail's `chat.state` has it.
+            "chat_state": _list_chat_state(r, actions, taken, held),
             "takeover": _takeover(r, taken),
             # One `is_dir` per row: the VS Code board offers Open Worktree only
             # while the directory is there, without a detail fetch per row.
@@ -1578,13 +1656,19 @@ async def get_work_item(wid: str, request: Request):
         else []
     )
     taken = takeover.lock_live(row)
+    escalation_live = status not in ENDED and escalate.escalation_running(st.db, wid) is not None
+    newest_record = st.db.read(lambda c: store_chat.newest(c, wid))
+    waiting = st.db.read(lambda c: store_chat.waiting(c, wid)) is not None
+    held = budget_held(request.app, row, stop_payload)
     actions = item_actions(
         request.app,
         row,
         pending_gate=pending,
         stop_payload=stop_payload,
         mr_ref=mr_ref,
-        escalation_live=status not in ENDED and escalate.escalation_running(st.db, wid) is not None,
+        escalation_live=escalation_live,
+        message_waiting=waiting,
+        cap_held=held,
         agent_paused=status == WorkItemStatus.PAUSED
         and executor.resume_steer(st.db, row, None, {}) is not None,
         unmet_dependency=bool(unmet),
@@ -1592,6 +1676,27 @@ async def get_work_item(wid: str, request: Request):
         must_fix_open=pending is not None
         and bool(st.db.read(lambda c: store.open_must_fix(c, wid))),
         taken_over=taken,
+    )
+    state = chat_state(
+        taken_over=taken,
+        turn_live=escalation_live,
+        waiting=waiting,
+        door_open="escalate" in actions,
+        refused=newest_record is not None and newest_record["state"] == store_chat.REFUSED,
+        budget_held=held,
+        last_turn=escalate.last_escalation_status(st.db, wid),
+    )
+    chat = chat_view.payload(
+        st.db,
+        st.run_dirs,
+        row,
+        deps.launch(st, row["repo"]),
+        state=state,
+        why=chat_view.read_only_why(
+            row, budget_stop=held, walk_live=deps.task_is_live(request.app, wid)
+        )
+        if state == "read_only"
+        else None,
     )
     children = st.db.read(lambda c: store.children_of(c, wid))
     taken_kids = {k["id"] for k in children if takeover.lock_live(k)}
@@ -1782,6 +1887,8 @@ async def get_work_item(wid: str, request: Request):
         "mr_ref": mr_ref,
         # The doors a request would be admitted through now (`open_doors`).
         "actions": actions,
+        # The item's chat with its escalation agent (`kraft.chat_view`).
+        "chat": chat,
         # Whether a steer given now would be accepted (Kraft-bz9b, Ruling
         # 183): the detail screen uses this to drop the steer box entirely
         # rather than offer text the route would 409 on. A paused item needs

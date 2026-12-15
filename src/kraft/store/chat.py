@@ -212,6 +212,14 @@ def return_message(
     return cur.rowcount == 1
 
 
+def return_held(conn: sqlite3.Connection, work_item_id: str, request: dict, reason: str) -> None:
+    """A dropped start request (`queued_request`) took its message with it:
+    an `escalate` one's message is returned with `reason`."""
+    mid = (request.get("body") or {}).get("message_id")
+    if request.get("verb") == "escalate" and isinstance(mid, int):
+        return_message(conn, work_item_id, mid, reason)
+
+
 def return_waiting(
     conn: sqlite3.Connection, work_item_id: str, reason: str, *, queued_too: bool = False
 ) -> int:

@@ -19,6 +19,7 @@ from support.api import (
     _poll_events,
     _post_default,
     _set_status,
+    _spend_to,
     _wait_for_status,
 )
 
@@ -147,20 +148,42 @@ def test_escalate_still_409s_from_active(client, repo):
 
 
 @pytest.mark.parametrize(
-    ("scope", "named"),
-    [("work_item", "kraft item raise-budget {wid}"), ("daily", "budget.daily_usd")],
-    ids=["own-cap", "daily-cap"],
+    ("scope", "named", "raised"),
+    [
+        ("work_item", "kraft item raise-budget {wid}", False),
+        ("daily", "budget.daily_usd", False),
+        ("work_item", None, True),
+    ],
+    ids=["own-cap", "daily-cap", "own-cap-raised-since"],
 )
-def test_escalate_refuses_a_budget_stop_up_front(client, repo, scope, named):
-    """R12E-05: the escalation's session was refused by the same cap, and the
-    answer said it had started. Refused here, naming how to raise that cap:
-    raise-budget raises the item's own, not the daily one."""
-    wid = _budget_stopped_item(client, repo, {"scope": scope, "spent_usd": 1.0, "cap_usd": 1.0})
-    r = _escalate(client, wid)
-    assert r.status_code == 409
-    assert named.format(wid=wid) in r.json()["detail"]
-    assert ("raise-budget" in r.json()["detail"]) is (scope == "work_item")
-    assert client.get(f"/api/work-items/{wid}").json()["status"] == "needs_human"
+def test_escalate_runs_the_pre_turn_check_on_a_budget_stop(
+    client, repo, monkeypatch, scope, named, raised
+):
+    """The escalation's agent spends against the same caps, so the door runs the
+    pre-turn check: while the cap still binds it refuses, naming how to raise
+    it (raise-budget takes the item's own, not the daily one), and keeps the
+    message as refused with the cap it hit. A cap raised since passes."""
+    breach = {"scope": scope, "spent_usd": 1.0, "cap_usd": 1.0}
+    wid = _budget_stopped_item(client, repo, breach)
+    undo = _spend_to(client, wid, breach)
+    try:
+        if raised:
+            from kraft.api import deps
+
+            _sql("UPDATE work_items SET budget_usd = 5 WHERE id = ?", wid)
+            monkeypatch.setattr(deps, "spawn", lambda app, w, coro: deps.discard(coro))
+            assert _escalate(client, wid).status_code == 200
+            return
+        r = _escalate(client, wid)
+        assert r.status_code == 409
+        assert named.format(wid=wid) in r.json()["detail"]
+        assert ("raise-budget" in r.json()["detail"]) is (scope == "work_item")
+        assert client.get(f"/api/work-items/{wid}").json()["status"] == "needs_human"
+        [record] = client.get(f"/api/work-items/{wid}").json()["chat"]["records"]
+        assert (record["state"], record["breach"]["scope"]) == ("refused", scope)
+        assert record["breach"]["raisable"] is (scope == "work_item")
+    finally:
+        undo()
 
 
 def test_escalate_requires_a_nonempty_message(client, repo):

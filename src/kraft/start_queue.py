@@ -38,6 +38,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from kraft import events, storage, store, takeover, when_free
+from kraft.store import chat
 from kraft.store._common import joined
 from kraft.vocab import WorkItemEvent, WorkItemStatus
 
@@ -276,9 +277,11 @@ async def _dequeued(st, wid: str, why: str, detail: str, saved: dict) -> None:
     `to` is the status it is in now, which an open board shows: where it came
     from, or the stop of a door that failed after its claim
     (`stops.claimed_or_stopped`)."""
+    unsent = f"Not sent: {detail}"
     detail = joined(detail, saved)
 
     def write(c):
+        chat.return_held(c, wid, saved, unsent)
         to = c.execute("SELECT status FROM work_items WHERE id = ?", (wid,)).fetchone()["status"]
         events.append(c, wid, WorkItemEvent.DEQUEUED, {"why": why, "detail": detail, "to": to})
 

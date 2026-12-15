@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 
 from kraft import events
 from kraft.store import _now as _now  # test seam for wall-clock checks
+from kraft.store import chat
 from kraft.store._common import joined, write_status
 from kraft.store.chain import materialized_chain_of
 from kraft.templates.one_off import ONE_OFF_TEMPLATE
@@ -623,6 +624,9 @@ def dequeue_work_item(
     request = take_queued(conn, work_item_id)
     if request is None:
         return False
+    chat.return_held(
+        conn, work_item_id, request, chat.PAUSED if why == "paused" else chat.CANCELLED_START
+    )
     events.append(
         conn,
         work_item_id,
