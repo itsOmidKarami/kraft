@@ -3458,7 +3458,7 @@ async def stop_escalation(wid: str, request: Request):
             (wid, running),
         ).fetchone()
     )
-    await st.db.write(lambda c: store.stop_escalation_session(c, wid, running))
+    await st.db.write(lambda c: store.stop_escalation_session(c, wid, running, by_person=True))
     _terminate(row and row["pid"], started=row and row["pid_start_time"])
     return {"id": wid, "session_id": running, "status": WorkItemStatus.PAUSED}
 

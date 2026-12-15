@@ -940,11 +940,14 @@ def session_exited(
     events.append(conn, row["work_item_id"], SessionEvent.WORKER_SESSION_EXITED, payload)
 
 
-def stop_escalation_session(conn: sqlite3.Connection, work_item_id: str, session_id: str) -> None:
+def stop_escalation_session(
+    conn: sqlite3.Connection, work_item_id: str, session_id: str, *, by_person: bool = False
+) -> None:
     """Kill a running escalation turn without touching the item's own status
     (06 'Stop agent') -- the item was, and remains, needs_human; only the turn
     stops. Mirrors the per-session half of `pause_work_item`, minus the
-    work_items UPDATE that function also does."""
+    work_items UPDATE that function also does. `by_person`: a person's Stop
+    ended it (`escalate/stop`), which its event says, so the chat can."""
     now = _now()
     conn.execute(
         "UPDATE worker_sessions SET status = 'paused', exited_at = ? "
@@ -952,7 +955,10 @@ def stop_escalation_session(conn: sqlite3.Connection, work_item_id: str, session
         (now, work_item_id, session_id),
     )
     events.append(
-        conn, work_item_id, SessionEvent.WORKER_SESSION_PAUSED, {"session_id": session_id}
+        conn,
+        work_item_id,
+        SessionEvent.WORKER_SESSION_PAUSED,
+        {"session_id": session_id, **({"stopped": "person"} if by_person else {})},
     )
 
 

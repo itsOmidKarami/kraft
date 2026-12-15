@@ -14,7 +14,16 @@ from pathlib import Path
 from kraft import escalate, events, executor, item_paths, store, usage
 from kraft.adapters import agent as _agent
 from kraft.store import chat
-from kraft.vocab import LIVE, EscalationEvent, RemoteEvent, WorkItemStatus
+from kraft.vocab import (
+    LIVE,
+    ChainEvent,
+    EscalationEvent,
+    GateEvent,
+    RemoteEvent,
+    SessionEvent,
+    WorkItemEvent,
+    WorkItemStatus,
+)
 
 #: How much of a session summary stands in for a turn's answer.
 _SUMMARY_MAX = 64 * 1024
@@ -63,7 +72,14 @@ def turns(db, run_dirs, row) -> list[dict]:
     }
     harnesses = _harnesses(row) if sessions else None
     out = []
-    for e in db.read(lambda c: events.read_after(c, 0, wid)):
+    timeline = db.read(lambda c: events.read_after(c, 0, wid))
+    stopped = {
+        e["payload"].get("session_id")
+        for e in timeline
+        if e["type"] == SessionEvent.WORKER_SESSION_PAUSED
+        and e["payload"].get("stopped") == "person"
+    }
+    for e in timeline:
         if e["type"] != EscalationEvent.ESCALATION_MESSAGE:
             continue
         p = e["payload"]
@@ -86,8 +102,49 @@ def turns(db, run_dirs, row) -> list[dict]:
                 if s is not None and status not in LIVE
                 else None,
                 "streams": escalate.reader_of(h) in escalate.STREAMING_READERS,
+                # A person's Stop ended it (`escalate/stop`), Kraft's own turn's included.
+                "stopped_by_you": p.get("session_id") in stopped,
             }
         )
+    return out
+
+
+#: Events that close the conversation for good, and those that take the item
+#: out of the `escalate` door, after which the chat reads as it stood.
+_CLOSES = {WorkItemEvent.RETRIED: "Closed: you retried the item"}
+_LEAVES = (
+    GateEvent.APPROVED,
+    WorkItemEvent.RESUMED,
+    ChainEvent.NODE_SKIPPED,
+    ChainEvent.SCOPE_SKIPPED,
+    WorkItemEvent.COMPLETED,
+    WorkItemEvent.CANCELLED,
+    WorkItemEvent.ABANDONED,
+)
+READ_ONLY = "Read-only from here"
+
+
+def dividers(db, row) -> list[dict]:
+    """The changes to the conversation, in order, each `{at, text}`: a retry
+    after a turn closes it; the item leaving the `escalate` door after one
+    makes the chat read-only from there (once, until the next turn); a new
+    thread starts. Kraft's own restart and reopening under changed rules join
+    these once agents stay open."""
+    out: list[dict] = []
+    turned = False  # a turn since the last divider
+    thread = None
+    for e in db.read(lambda c: events.read_after(c, 0, row["id"])):
+        if e["type"] == EscalationEvent.ESCALATION_MESSAGE:
+            now = e["payload"].get("thread") or 1
+            if thread is not None and now != thread:
+                out.append({"at": e["created_at"], "text": f"Thread {now}: a new conversation"})
+            thread, turned = now, True
+        elif turned and e["type"] in _CLOSES:
+            out.append({"at": e["created_at"], "text": _CLOSES[e["type"]]})
+            turned = False
+        elif turned and e["type"] in _LEAVES:
+            out.append({"at": e["created_at"], "text": READ_ONLY})
+            turned = False
     return out
 
 
@@ -216,5 +273,6 @@ def payload(
             for r in records
         ],
         "turns": turn_list,
+        "dividers": dividers(db, row),
         "cap": binding_cap(db, row, launch.budget),
     }

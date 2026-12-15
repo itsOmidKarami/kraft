@@ -384,6 +384,12 @@ def test_stop_escalation_kills_the_turn_without_changing_item_status(client, rep
 
     assert _sql("SELECT status FROM worker_sessions WHERE id = 'turn-1'") == [("paused",)]
     assert _sql("SELECT status FROM work_items WHERE id = ?", wid) == [("needs_human",)]
+    # The chat shows it as the person's Stop (`turns[].stopped_by_you`).
+    assert _sql(
+        "SELECT json_extract(payload, '$.stopped') FROM events "
+        "WHERE work_item_id = ? AND type = 'worker_session_paused'",
+        wid,
+    ) == [("person",)]
 
 
 def test_stop_escalation_refuses_when_none_is_running(client, repo):
@@ -467,3 +473,142 @@ def test_escalate_consumes_a_self_retry_left_by_a_human_escalated_agent(client, 
 
     _poll_events(client, wid, "work_item_retried")
     assert walk_calls and walk_calls[0]["work_item_id"] == wid
+
+
+_STUCK = {
+    "status": "needs_human",
+    "node": "implementation",
+    "stop": "stuck",
+    "reason": "stuck: 1 finding(s) unchanged across cycle 1",
+}
+
+
+def _waiting(client, repo, *, queued: bool) -> tuple[str, int]:
+    """A stuck item with a person's message waiting to start: in its queue
+    (`queued`, as a busy checkout leaves it), else in its task's slot wait."""
+    import json
+
+    from support.api import _in_state
+
+    from kraft.store import chat
+
+    wid = _in_state(client, repo, _STUCK)
+    db = Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db"
+    with sqlite3.connect(db) as c:
+        mid = chat.create(c, wid, thread=1, text="look at the import", sender="human")
+        if queued:
+            request = {
+                "verb": "escalate",
+                "body": {"message": "look at the import", "message_id": mid},
+                "headers": {},
+                "from": "needs_human",
+                "stop_kind": "stuck",
+                "at": "2026-01-01T00:00:00+00:00",
+            }
+            c.execute(
+                "UPDATE work_items SET status = 'queued', queued_request = ? WHERE id = ?",
+                (json.dumps(request), wid),
+            )
+    c.close()
+    return wid, mid
+
+
+def _records(client, wid):
+    return client.get(f"/api/work-items/{wid}").json()["chat"]["records"]
+
+
+@pytest.mark.parametrize("queued", [True, False], ids=["in-its-queue", "in-its-task"])
+def test_stop_withdraws_a_waiting_message_and_hands_its_text_back(client, repo, queued):
+    """Stop on a message that has not started withdraws it: its record goes,
+    its text comes back for the composer, and the queued start carrying it
+    ends with it, so the item is back where it stopped."""
+    wid, mid = _waiting(client, repo, queued=queued)
+    assert client.get(f"/api/work-items/{wid}").json()["chat"]["state"] == "not_started"
+
+    r = client.post(f"/api/work-items/{wid}/escalate/stop")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["withdrawn"] == {"id": mid, "text": "look at the import"}
+    item = client.get(f"/api/work-items/{wid}").json()
+    assert (item["status"], item["chat"]["records"]) == ("needs_human", [])
+    assert client.post(f"/api/work-items/{wid}/escalate/stop").status_code == 409
+
+
+def test_pausing_a_queued_message_returns_it_with_why(client, repo):
+    """Pause takes a queued escalation out of the queue: its message is not
+    lost silently, it shows as not sent, and why."""
+    wid, mid = _waiting(client, repo, queued=True)
+
+    assert client.post(f"/api/work-items/{wid}/pause").status_code == 200
+
+    [record] = _records(client, wid)
+    assert (record["id"], record["state"], record["reason"]) == (
+        mid,
+        "returned",
+        "Not sent: you paused the item",
+    )
+
+
+def test_a_second_message_is_refused_while_one_waits(client, repo, monkeypatch):
+    """Only the waiting message's own replay passes the door while it waits."""
+    from kraft.api import deps
+
+    wid, mid = _waiting(client, repo, queued=False)
+    monkeypatch.setattr(deps, "spawn", lambda app, w, coro: deps.discard(coro))
+
+    assert _escalate(client, wid, "another").status_code == 409
+    assert _escalate(client, wid, "look at the import", message_id=mid).status_code == 200
+    assert _escalate(client, wid, "x", message_id=mid + 1).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("state", "code"),
+    [("refused", 200), ("returned", 200), ("waiting", 409)],
+)
+def test_dismiss_deletes_a_message_that_will_not_start(client, repo, state, code):
+    wid, mid = _waiting(client, repo, queued=False)
+    if state != "waiting":
+        db = Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db"
+        with sqlite3.connect(db) as c:
+            c.execute("UPDATE chat_messages SET state = ? WHERE id = ?", (state, mid))
+        c.close()
+
+    r = client.delete(f"/api/work-items/{wid}/chat/messages/{mid}")
+
+    assert r.status_code == code, r.text
+    assert [m["id"] for m in _records(client, wid)] == ([] if code == 200 else [mid])
+    assert client.delete(f"/api/work-items/{wid}/chat/messages/999").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("breach", "usd", "code"),
+    [
+        ({"scope": "work_item", "spent_usd": 1.0, "cap_usd": 1.0, "raisable": True}, 5, 200),
+        ({"scope": "work_item", "spent_usd": 1.0, "cap_usd": 1.0, "raisable": True}, 0.5, 422),
+        ({"scope": "daily", "spent_usd": 50, "cap_usd": 50, "raisable": False}, 60, 409),
+    ],
+    ids=["raises-the-items-cap", "not-above-what-is-spent", "a-cap-it-cannot-raise"],
+)
+def test_raise_from_a_refused_message_raises_its_cap_and_retries_nothing(
+    client, repo, breach, usd, code
+):
+    """The message's Raise cap: the cap its record names, whatever the item's
+    stop, and no retry -- the message offers Send again after."""
+    from support.api import _in_state
+
+    from kraft.store import chat
+
+    wid = _in_state(client, repo, _STUCK)
+    db = Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db"
+    with sqlite3.connect(db) as c:
+        mid = chat.refuse(c, wid, reason="cap", breach=breach, text="hi", sender="human")
+    c.close()
+
+    r = client.post(
+        f"/api/work-items/{wid}/budget/raise", json={"budget_usd": usd, "message_id": mid}
+    )
+
+    assert r.status_code == code, r.text
+    item = client.get(f"/api/work-items/{wid}").json()
+    assert item["status"] == "needs_human"
+    assert (item["budget_cap"]["cap_usd"] == usd) is (code == 200)

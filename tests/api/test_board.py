@@ -22,6 +22,7 @@ from support.api import (
 from support.api_board import _append, _seed_events, _seed_repo
 
 from kraft import store
+from kraft.api.routes import board
 
 
 def test_list_work_items_shape_and_cursor(client, tmp_path):
@@ -793,3 +794,45 @@ def test_a_card_marks_an_item_whose_last_launch_ran_on_a_fallback(client, tmp_pa
 
     _append(wid, "worker_session_started", {"session_id": "s3", "node_id": "m"})
     assert card()["fallback"] is None
+
+
+_CALM = {
+    "taken_over": False,
+    "turn_live": False,
+    "waiting": False,
+    "door_open": True,
+    "refused": False,
+    "budget_held": False,
+    "last_turn": "done",
+}
+
+
+@pytest.mark.parametrize(
+    ("facts", "state"),
+    [
+        ({"taken_over": True, "turn_live": True}, "taken_over"),
+        ({"turn_live": True, "door_open": False}, "working"),
+        ({"waiting": True, "door_open": False}, "not_started"),
+        ({"refused": True}, "refused"),
+        ({"refused": True, "door_open": False, "budget_held": True}, "refused"),
+        ({"refused": True, "door_open": False}, "read_only"),
+        ({"door_open": False, "last_turn": "failed"}, "read_only"),
+        ({"last_turn": "config_error"}, "failed"),
+        ({}, "closed"),
+    ],
+    ids=[
+        "a-takeover-first",
+        "a-running-turn",
+        "a-message-waiting",
+        "the-newest-refused",
+        "refused-on-a-cap-that-binds",
+        "refused-but-the-item-moved-on",
+        "a-closed-door-over-a-failure",
+        "the-last-turn-failed",
+        "nothing-open",
+    ],
+)
+def test_the_chat_state_takes_the_first_fact_that_holds(facts, state):
+    """One state from the database, in precedence order, for the column, the
+    phone card and the board."""
+    assert board.chat_state(**{**_CALM, **facts}) == state
