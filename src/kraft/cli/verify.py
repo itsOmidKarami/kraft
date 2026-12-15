@@ -140,7 +140,7 @@ def _changed(worktree: Path, *, setup: bool = False) -> tuple[set[str], set[str]
     return changed, installs
 
 
-def _scopes(entry: config_mod.RepoEntry) -> list[tuple[str, str | None, str, str | None]]:
+def _scopes(entry: config_mod.RepoEntry) -> list[tuple[str | None, str | None, str, str | None]]:
     """(label, setup to run first, command, targeted command) per test scope,
     the repository's then each area's -- `dispatch._select_scopes`' table, with
     every scope selected, as a change touching everything would."""
@@ -148,7 +148,7 @@ def _scopes(entry: config_mod.RepoEntry) -> list[tuple[str, str | None, str, str
         (", ".join(s.paths), None, s.command, s.targeted_command) for s in entry.test_scopes or ()
     ]
     if not scopes and entry.test_command:
-        scopes = [("**", None, entry.test_command, None)]
+        scopes = [(None, None, entry.test_command, None)]
     for name, area in entry.areas.items():
         for s in (area.get("verification") or {}).get("test_scopes") or []:
             scopes.append(
@@ -212,6 +212,7 @@ def _steps(
             ok = False
     ran_setups: set[str] = set()
     for label, area_setup, command, targeted in scopes:
+        step = "test" if label is None else f"test [{label}]"
         refused = [
             (cmd, op)
             for cmd in (area_setup, command, targeted)
@@ -219,7 +220,7 @@ def _steps(
         ]
         for cmd, op in refused:
             say(
-                f"  test [{label}]: {cmd!r} runs without a shell, so {op!r} is passed to it "
+                f"  {step}: {cmd!r} runs without a shell, so {op!r} is passed to it "
                 "as an argument and the rest never runs; write it as sh -c '...' in repos.yaml"
             )
             ok = False
@@ -228,14 +229,14 @@ def _steps(
         if area_setup and area_setup not in ran_setups:
             ran_setups.add(area_setup)
             steps.append((f"area setup ({label})", shlex.split(area_setup), None))
-        steps.append((f"test [{label}]", shlex.split(command), None))
+        steps.append((step, shlex.split(command), None))
         if targeted and change is None:
             say(
-                f"  targeted test [{label}]: skipped: the repo has a single commit, "
+                f"  targeted {step}: skipped: the repo has a single commit, "
                 "so there is no change to hand it"
             )
         elif targeted:
-            steps.append((f"targeted test [{label}]", shlex.split(targeted), change))
+            steps.append((f"targeted {step}", shlex.split(targeted), change))
     return steps, ok
 
 

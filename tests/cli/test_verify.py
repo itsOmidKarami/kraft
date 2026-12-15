@@ -58,17 +58,23 @@ def _worktrees(repo) -> int:
     return listed.count("worktree ")
 
 
-def test_setup_runs_first_in_a_fresh_worktree_and_the_tests_see_it(tmp_path):
+@pytest.mark.parametrize(
+    "scoped, label", [(False, "test"), (True, "test [**]")], ids=["test-command", "explicit-glob"]
+)
+def test_setup_runs_first_in_a_fresh_worktree_and_the_tests_see_it(tmp_path, scoped, label):
     repo = _repo(tmp_path, {".gitignore": "prepared\n"})
     (repo / "untracked.txt").write_text("not in a worktree")
-    entry = _entry(
-        repo,
-        setup_command="touch prepared",
-        test_scopes=[{"paths": ["**"], "command": "test -f prepared -a ! -f untracked.txt"}],
+    command = "test -f prepared -a ! -f untracked.txt"
+    fields = (
+        {"test_scopes": [{"paths": ["**"], "command": command}]}
+        if scoped
+        else {"test_command": command}
     )
+    entry = _entry(repo, setup_command="touch prepared", **fields)
     ok, said = _verify(entry)
     assert ok, said
     assert "setup: touch prepared ...\n    passed" in said
+    assert f"  {label}: test -f prepared" in said
     assert _worktrees(repo) == 1, "the throwaway worktree is removed"
 
 
@@ -98,7 +104,7 @@ def test_a_failed_setup_runs_no_tests(tmp_path):
     ok, said = _verify(_entry(repo, setup_command="exit 1", test_command="true"))
     assert not ok
     assert "the tests were not run" in said
-    assert "test [**]" not in said
+    assert ": true ..." not in said
 
 
 def test_a_test_program_that_is_not_installed_is_a_failure_not_a_crash(tmp_path):

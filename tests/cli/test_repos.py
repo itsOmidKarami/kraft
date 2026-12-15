@@ -354,7 +354,7 @@ def test_connect_verify_json_says_why_it_failed(app, capsys, repo):
     assert caught.value.code == 1
     verified = json.loads(capsys.readouterr().out)["verify"]
     assert verified["passed"] is False
-    assert "  test [**]: false ..." in verified["output"]
+    assert "  test: false ..." in verified["output"]
     assert verified["output"][-1].startswith("verify: failed")
 
 
