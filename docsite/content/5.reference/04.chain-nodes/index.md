@@ -173,7 +173,7 @@ A lost commit includes one the agent squashed, or dropped because the base alrea
 
 ### When a retry hits a conflict
 
-_Added in next_
+_Added in 2.7_
 
 A retry first rebases the item onto its base branch. Once the draft merge request is open, it does so only when a rebase conflict stopped the item and the conflict could go to `resolve_rebase_conflict` as below, and the next push rewrites the merge request's branch. If that rebase is clean, the node's `on_base_changed` span still runs again.
 
@@ -250,7 +250,7 @@ Kraft refuses at load:
 
 ### One-task steps
 
-_Added in next_
+_Added in 2.7_
 
 A step that holds one task with only `id` and `extends` fits on one line, in YAML's inline list. The shipped chains write it this way, and so does a Templates save. Keys beside `tasks` are the step's; keys in the braces are the task's:
 
@@ -359,14 +359,14 @@ CI pipeline by ID.
 |---|---|---|---|---|
 | `target` | string | yes | — | `mr.open_draft`, `mr.sync`, `mr.ci`, `mr.automated_review`, `mr.mark_ready`, `mr.external_approval`, `mr.merge` or `mr.post_merge_ci`. `ci.pipeline` waits for one pipeline by ID. _Added in 2.6_ |
 | `wait` | mapping: `polling` | no | unset | For a target that waits: `polling`, with an `initial_interval` and a `max_interval`. Set the timeout with the task's `policy`. |
-| `config` | mapping | no | unset | This target's own keys, below. A target not listed takes none. _Added in next_ |
+| `config` | mapping | no | unset | This target's own keys, below. A target not listed takes none. _Added in 2.7_ |
 | `reviewers` | list | no | unset | Retired: use `config.reviewers`. Read with a log warning until the next major release; Kraft writes the `config:` form when it saves the file. |
 | `pipeline` | string | no | unset | Retired: use `config.pipeline`. Read with a log warning until the next major release; Kraft writes the `config:` form when it saves the file. |
 | `wait.grace_period` | duration | no | unset | Retired: use `config.grace_period`. Read with a log warning until the next major release; Kraft writes the `config:` form when it saves the file. |
 
 #### `config`
 
-_Added in next_
+_Added in 2.7_
 
 A forge task's `config` holds the keys of its `target`. `mr.automated_review` and `ci.pipeline` take the keys below; any other target takes none. A key the target doesn't take is refused, unless it is `null` or `false`, which is dropped.
 
@@ -374,8 +374,8 @@ A forge task's `config` holds the keys of its `target`. `mr.automated_review` an
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `reviewers` | list of `{bot: LOGIN, replies, resolve_fixed}` or `{check: NAME}` | no | unset | The reviewers it waits for. The item's `reviewers` override and the repo's `automated_review` come first. `[]` names none. A bot's `replies` and `resolve_fixed` switches are _Added in next_ |
-| `watch_ci` | boolean | no | `false` | The wait also watches the merge request's CI. See [`watch_ci`](#watch_ci). _Added in next_ |
+| `reviewers` | list of `{bot: LOGIN, replies, resolve_fixed}` or `{check: NAME}` | no | unset | The reviewers it waits for. The item's `reviewers` override and the repo's `automated_review` come first. `[]` names none. A bot's `replies` and `resolve_fixed` switches are _Added in 2.7_ |
+| `watch_ci` | boolean | no | `false` | The wait also watches the merge request's CI. See [`watch_ci`](#watch_ci). _Added in 2.7_ |
 | `grace_period` | duration | no | `60s` | How long a review bot must stay quiet after its last activity on the head to count as finished. |
 
 `ci.pipeline`:
@@ -394,7 +394,7 @@ An add-on or repository library that writes `config:` needs this release or late
 
 #### `watch_ci`
 
-_Added in next_
+_Added in 2.7_
 
 `config.watch_ci` works only with an `mr.ci` task in a later step of the same node. At every check the wait also pushes the branch and reads the merge request's pipeline, and ends on a red pipeline or a merge conflict. See [How review and CI waits settle](/concepts/how-review-and-ci-waits-settle).
 

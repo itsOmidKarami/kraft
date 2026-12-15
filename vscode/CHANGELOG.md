@@ -6,6 +6,198 @@ Kraft's release notes for that version. The release workflow writes them; do not
 edit this file by hand. Earlier releases are in Kraft's
 [CHANGELOG](https://github.com/itsOmidKarami/kraft/blob/main/CHANGELOG.md).
 
+## 2.7.0
+
+### Highlights
+
+- ACP agents: Kraft runs any agent that speaks the Agent Client Protocol from one harness file with `kind: acp`, no Kraft code per agent. Dollar caps, tool limits, sandboxes and remote machines all hold, Claude Code itself can run this way, and `kraft admin acp-probe` checks an entry against its real agent. (#1611)
+
+### New
+
+- `kraft admin update` copies the configuration and the databases before it installs, and Kraft keeps the copy of the last update until the next one goes through, so you can go back to the version before. (#1469)
+
+- `kraft repo connect` proposes `lein test` and `lein with-profile +test deps` for a Leiningen (Clojure) project. (#1471)
+
+- `kraft repo connect` proposes `dune test` for a dune (OCaml) project that declares tests, and `opam install . --deps-only --with-test --yes` beside a committed `*.opam` file. (#1472)
+
+- Add next and previous file shortcuts to the console's Diff tab. (#1491)
+
+- Add: a review-bot wait can set `watch_ci` to also watch the merge request's pipeline and end early on a red pipeline or a merge conflict. (#1514)
+
+- Add `fix_loop.early`, an opt-in setting that lets a node's fix loop start as soon as one step finds something to fix, without waiting for the node's later steps. (#1515)
+
+- Change: the default chain now waits for the review bots before CI and fixes whichever finds a problem first, and skips the triage when the bots only approved or said nothing. (#1516)
+
+- Fix: a fix loop stopped on CI that failed outside the code now has a Re-run CI button (and `kraft item rerun-ci` works on it), its stop text leads with what to do, and the card lists the findings it stopped on. (#1517)
+
+- A fix loop stopped at its cap on merge-request CI offers **Re-run CI** on the item's banner and the phone's bottom bar. (#1518)
+
+- A person can re-run the failed jobs of a `ci.pipeline` wait's pipeline from a stopped item, with **Re-run CI** or `kraft item rerun-ci`, which then retries the node. Assistants, escalations and the item's own sessions still can't. (#1519)
+
+- Target-specific forge task keys move under `config:` (`reviewers`, `pipeline`, `wait.grace_period`, and the new `watch_ci`). The old flat keys still load from your own files, with a warning naming the file and the key, until the next major release. When Kraft saves a chain or library, or files a one-off chain, it writes the new form; the first time it saves a file still in the old form it keeps the old file as `<file>.pre-config`, and never overwrites that copy. A file with YAML anchors is kept as it is. Before going back to an earlier release, restore the `.pre-config` files: an earlier release cannot read the new form, and cannot read items filed after the upgrade. Restoring a backup discards every edit saved since it was made. An add-on or repo library that writes `config:` needs this release or later. (#1522)
+
+- New: a review-bot entry can set `replies: true` to have Kraft answer its threads, and `resolve_fixed: true` to resolve a thread once Kraft has confirmed the fix. (#1529)
+
+- The final review's brief now says how many review-bot threads are still open and whether the base branch requires resolved conversations, and a merge stopped by that rule names the threads to resolve. (#1538)
+
+- Kraft Lite: a merge request opened by the default `mr.open_draft` now ends with an "Opened by Kraft Lite for chain …" footer. (#1547)
+
+- Add: `kraft item takeover` opens a stopped item's Claude Code session in its worktree, so you can work in it yourself and hand the item back with `resume`, `skip` or `retry`. (#1548)
+
+- Add `kraft view events --all -f` to follow every item's events, and a Herdr plugin that shows each work item as a tab in Herdr. (#1550)
+
+- Kraft Lite: in a repo with no branch naming rule, a sliced run names its feature, state and slice branches from `kraft/<chain-id>`, and a cloud session that may push only to its own branch uses that branch for the state or slice branch. (#1571)
+
+- Add: an item someone has taken over with `kraft item takeover` shows as **taken over since HH:MM** on the board, the phone, the console, VS Code and Herdr, with no buttons until it's handed back. (#1577)
+
+- VS Code: harness files in `config/harnesses/` get completion and structure checks, and an ACP entry is told which cli-only keys it can't take. (#1614)
+
+- `kraft item takeover` opens a Claude-over-ACP (`claude-acp`) session in your own `claude`, when the entry declares `interactive:`. (#1615)
+
+- An add-on can ship an ACP agent entry (`harnesses/<name>.yaml`, with no `command`, variables or credentials). Your harness profile names the program to run in `executable:`, and the review shows every field of the entry as Reach. (#1617)
+
+- Takeover now keeps an item locked while the agent you started is still running, and `kraft item takeover --release` refuses until it exits. (#1619)
+
+- Takeover: `kraft item takeover` now works for items run on opencode, Amp and Antigravity, continuing the agent's own session. (#1626)
+
+- Takeover: `kraft item takeover` can now open a Codex item's session as a fork and records it when you exit. (#1628)
+
+- Takeover now works on a Cursor item. Your Cursor runs on a config folder private to the takeover, so an "always allow" you save never reaches a worker. (#1630)
+
+- A retry that hits a rebase conflict, at a node with no `on_conflict` of its own and before the branch is pushed, now hands the conflict to the library's `resolve_rebase_conflict` agent before stopping. A conflict handler that reports success but leaves its rebase paused, or the worktree off its branch, now stops instead of restarting. The conflict stop Kraft's CI-wait rebase hits now names the conflicting files and suggests an escalation. (#1641)
+
+- When an agent resolves a rebase conflict, the final review's document now opens with a section from Kraft naming the node and the files both the base and your branch changed, until you approve the final review, so you know where to look. A new event, `rebase_conflict_resolved`, records each one. (#1651)
+
+- `kraft admin acp-probe --effort` sets the agent's effort for the probe, through the entry's `options.effort`. (#1653)
+
+- Breaking: `kraft admin init` run without a terminal now needs `-y` (it exits 1 without it), and Kraft Lite's `/kraft-lite:status` skill is renamed `/kraft-lite:chain-status`. `kraft admin init` now sets up Kraft and Kraft Lite in every agent installed on the machine, from a plugin copy that matches the server's version. (#1699)
+
+### Fixes
+
+- A test scope held back only by the local worker's test group says which item holds it, as it does for a remote machine. (#1473)
+
+- Fix: the board, the header crumb, the item page and the console write a GitHub pull request as `#N`; a GitLab merge request still reads `!N`. (#1475)
+
+- The console's Ctrl+P palette no longer lists Textual's own Maximize, Minimize and Screenshot commands. (#1476)
+
+- chore(deps): bump opentelemetry-api from 1.45.1 to 1.45.2 in the uv group across 1 directory (#1481)
+
+- `kraft repo connect --in-place` now says it saved worktrees off on a first connect, as it already did on a reconnect. (#1490)
+
+**Regression test:** fails on base twice (/assert 0 == 1/), passes on fix twice (`.venv/bin/python -m pytest tests/cli/test_repos_connect.py -k test_in_place_saves_worktrees_off -p no:cacheprovider -q`)
+
+Fixes #1485
+
+- chore(deps): bump fastapi from 0.163.0 to 0.163.1 (#1500)
+
+- The document viewer no longer adds a second banner landmark for screen readers. (#1506)
+
+- The chain graph's round menu no longer says "running" for an item that is done, paused or cancelled. (#1507)
+
+- The collapsed item brief shows the same characters as the expanded one, so `__init__` no longer reads as "init". (#1508)
+
+- chore(deps): bump fastapi, ruff and vale (#1509)
+
+- chore(deps): bump frontend dependencies (#1510)
+
+- chore(deps): bump ws and ovsx in /vscode (#1511)
+
+- Fix: the item page's "next check" and "next retry" countdowns now tick down instead of freezing until the page gets new data. (#1512)
+
+- Fix: the review-bot wait now reads every page of what the bots said (comments, reviews, review threads and their comments, GitLab notes and discussions), so the newest rows are no longer dropped on a busy merge request; a list longer than 3,000 rows stops the wait instead of being cut short silently. (#1520)
+
+- Cancelling an item that never started no longer says its branch and worktree are kept. (#1525)
+
+- GitHub pull requests now read `#N` (instead of `!N`) on the phone screens, in the item timeline, and in `kraft view mr` / `kraft view merged`; GitLab merge requests still read `!N`. (#1526)
+
+- Fix: a rebase during a CI wait is no longer lost when the node then parks or stops, so the rebased head is always tested and reviewed again before the final gate. (#1531)
+
+- A node whose `on_failure` repair passed its re-measure no longer drops what that re-measure reported: the findings now reach the fix loop. (#1532)
+
+- A Templates save now keeps a step with one plain task on a single line, `tasks: [{id: triage, extends: x}]`, and the shipped chains are written the same way. (#1536)
+
+- Fix: a final review rejection or retry no longer overwrites a merge request description someone edited on the forge. Kraft keeps it and says so in the review brief. (#1539)
+
+- A forge or git call cut off by the network no longer launches repair agents or spends a fix attempt: the item waits, tries again with backoff, and stops naming the network only after 10 tries. (#1540)
+
+- Fix: when Docker Hub's pull limit blocks the sandbox relay image, Kraft's message now names a mirror with the same image digest. (#1542)
+
+- Fix: Kraft now names every sandbox image to pull in one `kraft admin doctor` run, never pulls the egress relay image at launch, names its pull when a launch stops for it, and warns about it in `kraft admin worker check`. (#1545)
+
+- Fix: on GitLab, Kraft now saves a new merge request's description a second time with a hidden `` line, so it can tell a bot's later edit from a person's; this adds one "changed the description" note. (#1551)
+
+- chore(deps): bump Python dependencies (#1569)
+
+- chore(deps): bump frontend dependencies (#1570)
+
+- Fix: after a node's `on_failure` repair, the fix round's history and the judge's first ruling now include the repair's re-measure, so a finding unchanged since the repair can be stopped as stuck a cycle sooner. (#1576)
+
+- chore(deps): bump Python dependencies (#1594)
+
+- chore(deps): bump frontend dependencies (#1595)
+
+- chore(deps): bump VS Code extension dependencies (#1597)
+
+- Fix: Kraft Lite reads a `library.yaml` with multi-line quoted text when PyYAML is not installed. (#1602)
+
+- Fix: a workspace member's rebase is re-verified even when another wait in its step parks, its push fails, a server stop cuts the task short, or the pre-merge-request rebase then stops, instead of the node completing on it unchecked. (#1604)
+
+- Fix: while someone has an item's session open with `kraft item takeover`, a gate's agent review and reply agent no longer run in its worktree, takeover refuses an in-place item whose checkout another item is using, and takeover never hands you a judge's or a gate reviewer's session instead of the step's. (#1606)
+
+- Fix: a retry from a gate the item was waiting at closes that gate, so it can't be approved while the retried steps re-run; it comes up again when they finish. (#1616)
+
+- Fix: approving a gate at the moment a retry from it starts no longer approves over the re-run; the approval is refused. (#1620)
+
+- Fix: while you have an in-place item taken over, another in-place item in the same checkout waits in the queue instead of starting under you. (#1621)
+
+- Fix: rejecting a gate at the moment a retry from it starts no longer records the rejection over the re-run or counts it against the reject loop; the rejection is refused. Two rejections sent at once now record one. (#1622)
+
+- Fix: approving or rejecting a gate at the moment a retry from it starts no longer leaves the retry's re-run paused; the decision is refused. (#1623)
+
+- Fix: skipping an item, or a task or step of it, at the moment a retry of it starts no longer pauses the retry's re-run, stops it, or records the skip under it; the skip is refused. (#1625)
+
+- Fix: retrying an item after a restart no longer starts its re-run beside a gate reviewer still at work; the retry stops the reviewer first. (#1627)
+
+- Fix: after a restart, approving, rejecting, retrying, resuming, skipping or escalating an item whose agent was just stopped now waits for that agent to finish leaving its worktree, instead of starting new work beside it. (#1629)
+
+- Fix: after a restart, an escalation agent's own retry runs as the item's walk, so pausing, abandoning or retrying the item stops it instead of running beside it. If a person stops that agent, its retry is dropped. (#1638)
+
+- The final-review summary agent can no longer move the branch: a summary that commits or rebases stops the item. A rejection's note now reaches only the node the rejection sends the work back to, and a note no agent there reads is recorded as `steer_undelivered`. (#1639)
+
+- Fix: rejecting a final review back to `draft_merge_request` or `implementation` now rebases the merge request's branch onto the current base branch, in place too, so CI and the next review cover the code as it would merge. A commit you pushed to the branch yourself is never overwritten. (#1642)
+
+- Fix: after a restart, an agent or command that ignores an interrupt is now ended when a person stops it, instead of running on in the item's worktree. (#1643)
+
+- Fix: `kraft repo library` without `--check` now exits 1 when the repo library is refused or cannot be checked, so a script that takes it unattended can tell that nothing was taken; a plain run, `-y` and `--json` included. (#1644)
+
+- A retry now hands a rebase conflict to the library's `resolve_rebase_conflict` agent even when the retried node's own rebase hits it on a branch that's already pushed. That covers `draft_merge_request` after a gate rejection, and Kraft's rebase while it waits on CI. Before, the retry stopped again. (#1645)
+
+- The final review now refuses an approval or skip while the branch has commits Kraft hasn't pushed, so a head CI never ran on can't be approved. The refusal names the retry that pushes it. The gate's reviewer leaves such a head to a person. (#1646)
+
+- When a retry's conflict comes up inside the walk and the resolver fixes it after the node has used up its restarts, the steer you gave the retry now waits for your next retry, as it already did for a conflict caught before the walk. (#1647)
+
+- Fix: a skip cancelled mid-request no longer stops an item a retry just took. (#1648)
+
+- A retry no longer hands a rebase conflict to the library's resolver at a node that has a gate before it and no final review after it, so the resolver's code can't merge unseen. A workspace member's rebase conflict now stops for you and names the member and its files, instead of going to a resolver that works in the root checkout only. (#1649)
+
+- Fix: after a restart, a step a person stopped no longer has its output files kept for the steps after it. (#1652)
+
+- Fix: a work item's sandbox reach, lint, override checks and escalation harness read the add-on ACP entries it pinned, and one profile's bad `executable:` no longer fails all of harnesses.yaml. (#1658)
+
+- Fix: a node skip, takeover, queued start, abandon or archive no longer runs in an item's worktree while a session Kraft just stopped is still leaving it. (#1660)
+
+- A conflict handler that reports success after resetting the item's branch onto its base, or after dropping one of its commits, now stops the item with a `conflict` stop that names the lost commits. Before, the walk went on with the work gone. (#1663)
+
+- Fix: `kraft admin doctor` starts an ACP agent with its entry's `launch_env`, so an entry that needs it (such as Goose's) no longer fails its `acp:` row. (#1667)
+
+- Fix: a skip of a chain's last node is no longer run again when the item is paused and resumed before the skip's own walk starts. (#1673)
+
+- A new schedule with no description no longer writes `description: ''` to `intake.yaml`, and clearing a description removes the key. (#1687)
+
+- chore(deps): bump Python dependencies (#1689)
+
+- A template's `icon:` accepts 184 more lucide icon names. (#1690)
+
 ## 2.6.0
 
 ### Highlights
