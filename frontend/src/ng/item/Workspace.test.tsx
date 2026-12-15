@@ -322,6 +322,20 @@ describe("the chat column", () => {
     expect(chatShown()).toBeInTheDocument();
   });
 
+  it("stays open while the person picks nodes, folds and unfolds the pane and presses Esc", async () => {
+    mount("/work-items/w1", talked);
+    await userEvent.click(screen.getByRole("button", { name: "Agent" }));
+    await userEvent.click(screen.getByRole("button", { name: /^plan, node/ }));
+    expect(where()).toBe("/work-items/w1?sel=plan&chat=1");
+    // The pick unfolds the pane the chat's opening folded: over the chat, where the two don't fit.
+    expect(screen.getByRole("complementary", { name: "plan pane" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Collapse pane" }));
+    await userEvent.click(screen.getByRole("button", { name: "Expand pane" }));
+    await userEvent.keyboard("{Escape}");
+    expect(where()).toContain("chat=1");
+    expect(chatShown()).toBeInTheDocument();
+  });
+
   it("has no column for a server that sends no chat", () => {
     mount("/work-items/w1?chat=1");
     expect(chatShown()).toBeNull();

@@ -131,7 +131,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     // The pass and the fix-loop round shown are the node view's: they stay while the selection moves inside it, and
     // another node has its own. The chain view has neither: `placeUrl` writes them only with a node.
     const stays = next.node === place.node;
-    go({ node: next.level === "node" ? next.node : undefined, sel: next.sel, tab: moved ? undefined : place.tab, attempt: moved ? undefined : place.attempt, round: stays ? place.round : undefined, pass: stays ? place.pass : undefined, ...extra });
+    go({ node: next.level === "node" ? next.node : undefined, sel: next.sel, tab: moved ? undefined : place.tab, attempt: moved ? undefined : place.attempt, round: stays ? place.round : undefined, pass: stays ? place.pass : undefined, chat: place.chat, ...extra });
   };
   // One Escape for the whole page (WI-1, the prototype's `key()`): what is open over the page takes
   // it first (the review, a picker, the escalation card, the full-screen log, a document: each a
@@ -185,7 +185,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   // Opening the chat where it and the node pane don't both fit gives it the room: the pane folds to its rail.
   const chatWas = useRef(chatOn);
   useEffect(() => {
-    if (chatOn && !chatWas.current && pane_.open && columns({ canvas: canvasW, overlay: size.overlay, chat: chatSize.width, pane: size.width, paneOpen: true }).paneOverChat) setPane({ open: false, userCollapsed: true });
+    if (chatOn && !chatWas.current && pane_.open && columns({ canvas: canvasW, overlay: size.overlay, chat: chatSize.width, pane: size.width, paneOpen: true }).paneOverChat) setPane({ open: false, userCollapsed: false });
     chatWas.current = chatOn;
     // Once per opening; the widths are read as they stand then.
     // eslint-disable-next-line react-hooks/exhaustive-deps

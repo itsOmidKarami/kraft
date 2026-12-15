@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionLine, capLine, columns, entries, GRAPH_MIN, RAIL } from "./model";
+import { actionLine, capLine, columns, entries, GRAPH_MIN, RAIL, settled } from "./model";
 import { ran, row, said } from "./testkit";
 
 describe("a turn's log as its answer", () => {
@@ -32,6 +32,14 @@ describe("a turn's log as its answer", () => {
   it("reads a text row the server cut short by its summary", () => {
     expect(entries([row("agent", "The first line only")])).toEqual([{ kind: "text", text: "The first line only" }]);
   });
+});
+
+describe("a finished turn's answer", () => {
+  const read = [{ kind: "text" as const, text: "Looking." }, { kind: "actions" as const, lines: ["Bash ls"] }, { kind: "text" as const, text: "The first line only" }, { kind: "actions" as const, lines: ["Read a.py"] }];
+  it.each([
+    ["its actions, then the final answer read whole", "The first line only\nand the rest of it.", [{ kind: "actions", lines: ["Bash ls", "Read a.py"] }, { kind: "text", text: "The first line only\nand the rest of it." }]],
+    ["the log as read, with no final answer", null, read],
+  ])("is %s", (_n, answer, want) => expect(settled(read, answer)).toEqual(want));
 });
 
 describe("the binding cap", () => {

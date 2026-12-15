@@ -61,6 +61,15 @@ export function entries(lines: LogLine[]): Entry[] {
   return out;
 }
 
+/** A finished turn's answer: its actions from the log, then the final answer the server read whole. A log row's
+ *  raw text is cut at 2000 characters, so a long message reads only by its first line there; with no final answer
+ *  the log's own text stays. */
+export function settled(parts: Entry[], answer: string | null): Entry[] {
+  if (!answer) return parts;
+  const actions = parts.flatMap((p) => (p.kind === "actions" ? p.lines : []));
+  return [...(actions.length ? [{ kind: "actions" as const, lines: actions }] : []), { kind: "text", text: answer }];
+}
+
 /** A run of actions longer than this shows its last `SHOWN_OF_RUN` and a count of the rest, to open. */
 export const COLLAPSE_AT = 4;
 export const SHOWN_OF_RUN = 2;

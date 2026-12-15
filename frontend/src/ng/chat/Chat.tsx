@@ -7,7 +7,7 @@ import { mod, sendOnModEnter } from "../keys";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { LinkButton } from "../ui/LinkButton";
-import { byThread, capLine, COLLAPSE_AT, entries, hasComposer, live, sendsNow, SHOWN_OF_RUN, STATE_WORD, type Entry } from "./model";
+import { byThread, capLine, COLLAPSE_AT, entries, settled, hasComposer, live, sendsNow, SHOWN_OF_RUN, STATE_WORD, type Entry } from "./model";
 import "./chat.css";
 
 /** An action's outcome, as the caller's API gives it: ok with its body, or the server's words for why not. */
@@ -143,6 +143,8 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
     act.reload();
   };
   const ready = sendsNow(chat.state) && !busy && !!draft.trim();
+  // The turn Stop ends: the state says a turn runs, whether or not its row reads as live yet.
+  const runningTurn = chat.state === "working" ? ([...chat.turns].reverse().find(live) ?? chat.turns.at(-1) ?? null) : null;
   const empty = !chat.turns.length && !chat.records.length;
 
   return (
@@ -164,10 +166,13 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
             <div key={`${th.thread}-${i}`} className="chat-thread">
               <p className="chat-divider" role="separator">thread {th.thread}</p>
               {th.turns.map((t) => (
-                <TurnView key={t.session_id} turn={t} logUrl={logUrl} working={chat.state === "working" && live(t) ? since : null} onStop={stop} busy={busy} />
+                <TurnView key={t.session_id} turn={t} logUrl={logUrl} running={t === runningTurn || (chat.state !== "working" && live(t))} since={t === runningTurn ? since : null} onStop={stop} busy={busy} />
               ))}
             </div>
           ))}
+          {chat.state === "working" && !runningTurn && (
+            <p className="chat-working" role="status">working{since ? ` · ${since}` : "…"}<Button disabled={busy} onClick={stop}>Stop</Button></p>
+          )}
           {waiting && (
             <article className="chat-msg is-yours is-waiting" aria-label="Your message, not started">
               <p className="chat-who-line">You · not started</p>
@@ -221,8 +226,7 @@ function Facts({ chat }: { chat: ItemChat }) {
 }
 
 /** One message and the agent's answer under it. */
-function TurnView({ turn, logUrl, working, onStop, busy }: { turn: ChatTurn; logUrl: (s: string) => string; working: string | null; onStop: () => void; busy: boolean }) {
-  const running = live(turn);
+function TurnView({ turn, logUrl, running, since, onStop, busy }: { turn: ChatTurn; logUrl: (s: string) => string; running: boolean; since: string | null; onStop: () => void; busy: boolean }) {
   return (
     <article className="chat-turn" aria-label={`Turn ${turn.turn}`}>
       <div className={`chat-msg ${turn.auto ? "is-auto" : "is-yours"}`}>
@@ -233,7 +237,7 @@ function TurnView({ turn, logUrl, working, onStop, busy }: { turn: ChatTurn; log
         {turn.streams ? <Streamed url={logUrl(turn.session_id)} running={running} answer={turn.answer} /> : !running && turn.answer && <p className="chat-text">{turn.answer}</p>}
         {running && (
           <p className="chat-working" role="status">
-            working{working ? ` · ${working}` : "…"}
+            working{since ? ` · ${since}` : "…"}
             <Button disabled={busy} onClick={onStop}>Stop</Button>
           </p>
         )}
@@ -248,11 +252,12 @@ function TurnView({ turn, logUrl, working, onStop, busy }: { turn: ChatTurn; log
 /** An answer read from the turn's log while it runs, and once after: text, and runs of one-line actions. */
 function Streamed({ url, running, answer }: { url: string; running: boolean; answer: string | null }) {
   const { lines } = useLogLinesAt(url, running);
-  const parts = entries(lines ?? []);
+  const read = entries(lines ?? []);
+  const parts = running ? read : settled(read, answer);
   const grew = useContext(Grew);
   const size = parts.reduce((n, p) => n + (p.kind === "text" ? p.text.length : p.lines.length), 0);
   useLayoutEffect(() => grew(), [size, grew]);
-  if (!parts.length) return !running && answer ? <p className="chat-text">{answer}</p> : null;
+  if (!parts.length) return null;
   return <>{parts.map((p, i) => <Part key={i} part={p} />)}</>;
 }
 

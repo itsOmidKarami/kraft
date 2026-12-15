@@ -78,6 +78,18 @@ describe("the chat's states", () => {
     expect(a.stop).toHaveBeenCalled();
   });
 
+  it.each([
+    ["no turn row yet", []],
+    ["a turn row that does not read as live yet", [turn({ status: "done" })]],
+  ])("offers Stop while the state says a turn runs, with %s", async (_n, turns) => {
+    const a = actions();
+    show(chat({ state: "working", turns }), a);
+    // Under the turn it ends, when there is one.
+    const where = turns.length ? screen.getByRole("article", { name: "Turn 1" }) : conversation();
+    await userEvent.click(within(where).getByRole("button", { name: "Stop" }));
+    expect(a.stop).toHaveBeenCalled();
+  });
+
   it("withdraws a message that has not started: its text comes back ahead of what was typed since", async () => {
     const a = actions({ stop: vi.fn(async () => ({ ok: true as const, body: { withdrawn: { id: 7, text: "Look at the cache." } } })) });
     show(chat({ state: "not_started", why: "waiting for the checkout", records: [record({ state: "waiting", reason: null })] }), a);
@@ -168,6 +180,14 @@ describe("the conversation", () => {
     await userEvent.click(screen.getByRole("button", { name: "▸ 3 more actions" }));
     expect(screen.getAllByText(/^▸ Bash/)).toHaveLength(5);
     expect(calls.find((c) => c.path === "/work-items/w1/sessions/s9/log")?.query.get("format")).toBe("jsonl");
+  });
+
+  it("shows a finished streamed turn's actions, then its final answer whole", async () => {
+    stubFetch({ "GET /work-items/w1/sessions/s8/log": [200, { lines: [said("The sweep runs every 60 s"), ran("Bash", { command: "ls" }, "Bash(ls)")], subagents: [] }] });
+    show(chat({ turns: [turn({ session_id: "s8", streams: true, answer: "The sweep runs every 60 s,\npast the test's 30 s timeout." })] }));
+    expect(await screen.findByText("▸ Bash ls")).toBeInTheDocument();
+    expect(screen.getByText(/past the test's 30 s timeout\./)).toBeInTheDocument();
+    expect(screen.queryByText("The sweep runs every 60 s")).toBeNull();
   });
 
   it("shows working, then the final answer, for an agent that does not stream", () => {
