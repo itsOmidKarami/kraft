@@ -2792,7 +2792,6 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
                     f"({row['current_node_id']!r}) or its pending gate",
                 )
         if target is not None:
-            await _return_messages(st, wid, chat.SKIPPED)
             return await _skip_within_node(st, request, wid, row, target, body.note)
         pending = board._pending_gate(st, wid)
         if refused := head_refusal(st, row, pending, body.head, verb="skipping"):
@@ -2985,6 +2984,7 @@ async def _skip_within_node(st, request: Request, wid: str, row, target: ChainPa
     sessions = st.db.read(lambda c: store.running_sessions_under(c, wid, target.path))
     session_ids = [s["id"] for s in sessions]
     if row["status"] in HOLDS_SLOT:
+        await _return_messages(st, wid, chat.SKIPPED)
         # mark first, then signal: the same race `pause_work_item` guards against.
         await st.db.write(
             lambda c: store.skip_scope(c, wid, target.path, note, session_ids=session_ids)
@@ -3017,6 +3017,7 @@ async def _skip_within_node(st, request: Request, wid: str, row, target: ChainPa
             raise
         if not claimed:
             raise checkout_refusal(st, wid) or HTTPException(409, TAKEN_FIRST)
+        await _return_messages(st, wid, chat.SKIPPED)
         await st.db.write(lambda c: store.skip_scope(c, wid, target.path, note))
         await _clear_outputs(st, wid, row, target.node.id, target.path)
         try:
