@@ -18,4 +18,5 @@ export const itemChatProps = (item: Pick<WorkItem, "id" | "takeover">, reload: (
   act: itemChatActions(item.id, reload),
   logUrl: (session: string) => logUrl(item.id, session),
   heldBy: takenOverText(item),
+  itemId: item.id,
 });
