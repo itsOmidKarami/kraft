@@ -55,6 +55,30 @@ def _records(client, wid):
     return client.get(f"/api/work-items/{wid}").json()["chat"]["records"]
 
 
+def _waiting_in_its_task(client, repo, monkeypatch) -> tuple[str, int, list]:
+    """A stuck item whose message, posted for real, waits in its task for a
+    slot that never frees. The list fills if the wait ever goes on to a turn."""
+    import threading
+
+    from support.api import _in_state
+
+    import kraft.escalate as escalate_mod
+
+    in_wait, went_on = threading.Event(), []
+
+    async def a_slot_that_never_frees(*_a, **_k):
+        in_wait.set()
+        await asyncio.Event().wait()
+        went_on.append(True)
+
+    monkeypatch.setattr(escalate_mod, "dispatch", a_slot_that_never_frees)
+    wid = _in_state(client, repo, _STUCK)
+    r = _escalate(client, wid, "look at the import")
+    assert r.status_code == 200, r.text
+    assert in_wait.wait(10)
+    return wid, r.json()["message_id"], went_on
+
+
 @pytest.mark.parametrize("queued", [True, False], ids=["in-its-queue", "in-its-task"])
 def test_stop_withdraws_a_waiting_message_and_hands_its_text_back(
     client, repo, monkeypatch, queued
@@ -63,29 +87,12 @@ def test_stop_withdraws_a_waiting_message_and_hands_its_text_back(
     its text comes back for the composer, and the queued start or the task's
     slot wait carrying it ends with it, so the item is back where it stopped
     and no turn starts."""
-    import threading
-
-    from support.api import _in_state
-
-    import kraft.escalate as escalate_mod
     from kraft.api import deps
 
     if queued:
         wid, mid = _waiting(client, repo, queued=True)
     else:
-        in_wait, went_on = threading.Event(), []
-
-        async def a_slot_that_never_frees(*_a, **_k):
-            in_wait.set()
-            await asyncio.Event().wait()
-            went_on.append(True)
-
-        monkeypatch.setattr(escalate_mod, "dispatch", a_slot_that_never_frees)
-        wid = _in_state(client, repo, _STUCK)
-        r = _escalate(client, wid, "look at the import")
-        assert r.status_code == 200, r.text
-        mid = r.json()["message_id"]
-        assert in_wait.wait(10)
+        wid, mid, went_on = _waiting_in_its_task(client, repo, monkeypatch)
     assert client.get(f"/api/work-items/{wid}").json()["chat"]["state"] == "not_started"
 
     r = client.post(f"/api/work-items/{wid}/escalate/stop")
@@ -138,9 +145,14 @@ def test_a_door_that_takes_the_item_elsewhere_returns_its_message(
     the item elsewhere: it shows as not sent, and why."""
     from kraft.api import deps
 
-    wid, mid = _waiting(
-        client, repo, queued=queued, state=_DOORS["states"][state] if state else _STUCK
-    )
+    if state == "running":
+        # Its task waits for a slot: pause ends that wait, after saying why.
+        wid, mid, _went_on = _waiting_in_its_task(client, repo, monkeypatch)
+        _sql("UPDATE work_items SET status = 'active' WHERE id = ?", wid)
+    else:
+        wid, mid = _waiting(
+            client, repo, queued=queued, state=_DOORS["states"][state] if state else _STUCK
+        )
     monkeypatch.setattr(deps, "spawn", lambda app, w, coro: deps.discard(coro))
     path = _DOORS["doors"][door]["path"] if door in _DOORS["doors"] else door
     if body is None and door != "pause":
