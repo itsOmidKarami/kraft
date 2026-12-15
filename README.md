@@ -17,7 +17,7 @@
 | src/kraft/acp/tools.py                           |       45 |        0 |    100% |           |
 | src/kraft/acp/wire.py                            |       39 |        1 |     97% |        64 |
 | src/kraft/adapters/\_\_init\_\_.py               |        0 |        0 |    100% |           |
-| src/kraft/adapters/agent.py                      |      474 |       20 |     96% |464, 859, 937-940, 1016-1019, 1135-1136, 1229, 1449-1450, 1482-1488 |
+| src/kraft/adapters/agent.py                      |      474 |       22 |     95% |464, 565-566, 859, 937-940, 1016-1019, 1135-1136, 1229, 1449-1450, 1482-1488 |
 | src/kraft/adapters/artifact\_notes.py            |        2 |        0 |    100% |           |
 | src/kraft/adapters/beads.py                      |       64 |       20 |     69% |61, 94-100, 134, 137-138, 194-202 |
 | src/kraft/adapters/forge/\_\_init\_\_.py         |       10 |        0 |    100% |           |
@@ -25,7 +25,7 @@
 | src/kraft/adapters/forge/ci.py                   |       53 |        0 |    100% |           |
 | src/kraft/adapters/forge/credentials.py          |      316 |       19 |     94% |98-99, 144-145, 157-158, 175-176, 178, 237, 259, 284, 293, 412, 437-439, 458-459 |
 | src/kraft/adapters/forge/gh.py                   |      605 |       28 |     95% |780, 826, 839, 924, 939-940, 949, 981-982, 1050-1052, 1161, 1184, 1203, 1235-1236, 1249-1250, 1301, 1374-1375, 1408, 1457, 1477-1478, 1497-1498 |
-| src/kraft/adapters/forge/git.py                  |      293 |       13 |     96% |275-276, 293-294, 317-318, 351-352, 416-418, 619-620, 1019 |
+| src/kraft/adapters/forge/git.py                  |      293 |       14 |     95% |275-276, 293-294, 317-318, 351-352, 416-418, 613-620, 1019 |
 | src/kraft/adapters/forge/git\_auth.py            |      183 |        1 |     99% |       276 |
 | src/kraft/adapters/forge/github\_api.py          |       27 |        0 |    100% |           |
 | src/kraft/adapters/forge/github\_queries.py      |      108 |        6 |     94% |100, 115, 127, 144-145, 151 |
@@ -87,7 +87,7 @@
 | src/kraft/api/routes/one\_off.py                 |       48 |        0 |    100% |           |
 | src/kraft/api/routes/one\_off\_editor.py         |       86 |        1 |     99% |       119 |
 | src/kraft/api/routes/repos.py                    |      427 |       21 |     95% |114-115, 142-143, 283, 353-354, 365, 431-432, 462, 479-480, 558-559, 734-735, 894-895, 920-921 |
-| src/kraft/api/routes/review.py                   |      364 |       13 |     96% |86, 90, 101, 164, 205, 277, 279, 290, 354, 540, 585-586, 683 |
+| src/kraft/api/routes/review.py                   |      364 |       14 |     96% |86, 90, 101, 164, 205, 237, 277, 279, 290, 354, 540, 585-586, 683 |
 | src/kraft/api/routes/search.py                   |      158 |       11 |     93% |50-51, 85-88, 91, 138, 151-152, 191-192, 253 |
 | src/kraft/api/routes/sessions.py                 |      216 |       10 |     95% |172, 223, 228, 395, 470-472, 476, 478, 481 |
 | src/kraft/api/routes/settings.py                 |      502 |       29 |     94% |102-103, 147-148, 260-261, 270-271, 290-291, 375, 403-404, 570-573, 576, 620-621, 684-687, 690-691, 728-729, 791-792, 807-808, 842 |
@@ -142,7 +142,7 @@
 | src/kraft/console/screens/addons.py              |      245 |        5 |     98% |309-312, 317, 406 |
 | src/kraft/console/screens/board.py               |      405 |        9 |     98% |397, 400, 411, 540, 576-580 |
 | src/kraft/console/screens/item.py                |      495 |       10 |     98% |470, 482-483, 506, 555, 647-648, 674, 733-734 |
-| src/kraft/console/screens/item\_chain.py         |      138 |        4 |     97% |68-69, 172, 192 |
+| src/kraft/console/screens/item\_chain.py         |      138 |        5 |     96% |68-69, 84, 172, 192 |
 | src/kraft/console/screens/item\_menu.py          |      116 |        5 |     96% |136, 144-147 |
 | src/kraft/console/screens/new\_item.py           |      103 |        4 |     96% |143-145, 178 |
 | src/kraft/console/screens/repos.py               |       86 |        2 |     98% |   105-106 |
@@ -174,7 +174,7 @@
 | src/kraft/events.py                              |       34 |        0 |    100% |           |
 | src/kraft/executor/\_\_init\_\_.py               |       10 |        0 |    100% |           |
 | src/kraft/executor/context.py                    |       77 |        2 |     97% |  323, 357 |
-| src/kraft/executor/dispatch.py                   |     1325 |       37 |     97% |153-154, 354, 413, 442, 460, 471, 506, 543, 605, 641-642, 792, 1540-1542, 1596-1597, 1861-1863, 2187-2188, 2200-2202, 2274, 2308-2311, 2794, 2804, 3667, 3727, 4140, 4146 |
+| src/kraft/executor/dispatch.py                   |     1325 |       36 |     97% |153-154, 354, 413, 442, 460, 471, 506, 543, 605, 641-642, 792, 1540-1542, 1596-1597, 1861-1863, 2187-2188, 2201-2202, 2274, 2308-2311, 2794, 2804, 3667, 3727, 4140, 4146 |
 | src/kraft/executor/entry.py                      |      220 |        1 |     99% |       521 |
 | src/kraft/executor/fallback.py                   |       87 |        0 |    100% |           |
 | src/kraft/executor/gates.py                      |      480 |       11 |     98% |281, 498, 501, 504, 509, 1043, 1057, 1074, 1188-1189, 1599 |
@@ -245,7 +245,7 @@
 | src/kraft/remote/local\_jobs.py                  |      145 |       17 |     88% |59, 73, 77, 120-121, 135-136, 141-142, 158-160, 186-189, 205 |
 | src/kraft/remote/local\_link.py                  |      279 |        7 |     97% |89, 322-324, 350, 370, 418 |
 | src/kraft/remote/local\_serve.py                 |      130 |        7 |     95% |42-43, 74-75, 97-98, 158 |
-| src/kraft/remote/machine.py                      |      435 |       42 |     90% |52, 127-130, 144-153, 250, 281-283, 308, 475, 502-504, 507-508, 520-522, 565-566, 674, 680-685, 698-700, 707-712, 733 |
+| src/kraft/remote/machine.py                      |      435 |       43 |     90% |52, 127-130, 144-153, 250, 281-283, 308, 475, 496-504, 507-508, 520-522, 565-566, 674, 680-685, 698-700, 707-712, 733 |
 | src/kraft/remote/machine\_config.py              |       23 |        0 |    100% |           |
 | src/kraft/remote/paths.py                        |       19 |        0 |    100% |           |
 | src/kraft/remote/placement.py                    |       85 |        1 |     99% |       120 |
@@ -350,7 +350,7 @@
 | src/kraft/worker/worktree\_read.py               |       90 |        8 |     91% |52, 165-167, 170-174, 182-183 |
 | src/kraft/ws.py                                  |       72 |        3 |     96% |     77-79 |
 | src/kraft/yamlload.py                            |       11 |        0 |    100% |           |
-| **TOTAL**                                        | **69620** | **3339** | **95%** |           |
+| **TOTAL**                                        | **69620** | **3344** | **95%** |           |
 
 
 ## Setup coverage badge
