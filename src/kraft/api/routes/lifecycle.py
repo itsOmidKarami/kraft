@@ -3380,8 +3380,9 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
 @api_router.delete("/work-items/{wid}/chat/messages/{message_id}")
 async def dismiss_chat_message(wid: str, message_id: int, request: Request):
     """Dismiss a refused or returned chat message. A waiting one is withdrawn
-    with `escalate/stop` instead."""
+    with `escalate/stop` instead. The person's own: an agent dismisses none."""
     st = request.app.state
+    deps.forbid_self_action(st, request, wid, escalation_may=False)
     deps._work_item_row(st, wid)
     record = st.db.read(lambda c: chat.get(c, wid, message_id))
     if record is None:
@@ -3445,8 +3446,11 @@ async def stop_escalation(wid: str, request: Request):
     start one. A killed turn leaves the item needs_human at whatever it was
     stopped for -- only the turn ends. A withdrawn message never starts: its
     record goes, its text comes back in the answer (`withdrawn`), and the
-    queued start or slot wait carrying it ends with it."""
+    queued start or slot wait carrying it ends with it. The person's own:
+    an agent, its own escalation turn included, neither ends a turn nor
+    withdraws a message as the person."""
     st = request.app.state
+    deps.forbid_self_action(st, request, wid, escalation_may=False)
     deps._work_item_row(st, wid)
     running = escalate.escalation_running(st.db, wid)
     if running is None:

@@ -331,6 +331,8 @@ def templates_dir(tmp_path, monkeypatch):
         ("POST", "/api/work-items/w1/complete", {"reason": "done"}),
         ("POST", "/api/work-items/w1/cancel", {"reason": "no"}),
         ("POST", "/api/work-items/w1/escalate", {"message": "help"}),
+        ("POST", "/api/work-items/w1/escalate/stop", None),
+        ("DELETE", "/api/work-items/w1/chat/messages/1", None),
         ("PATCH", "/api/work-items/w1", {"attachments": {"spec": None}}),
         ("PATCH", "/api/work-items/w1", {"agent_overrides": {}}),
         ("PATCH", "/api/work-items/w1", {"node_overrides": {"implementation": {}}}),
@@ -353,6 +355,8 @@ def templates_dir(tmp_path, monkeypatch):
         "complete",
         "cancel",
         "escalate",
+        "stop-escalation",
+        "dismiss-message",
         "set-attachments",
         "agent-overrides",
         "node-overrides",
@@ -374,7 +378,8 @@ def test_a_worker_session_cannot_act_on_its_own_item(client, method, path, body,
     """`deps.forbid_self_action`, the server's twin of the CLI's guard (design
     §6 rule 2): a consistency check, not a boundary, as a caller can omit the
     header. An escalation turn may retry, pause and resume, but nothing that is
-    the person's: a gate, a cap, a message, a skip, an ending, a PATCH."""
+    the person's: a gate, a cap, a message (sending, stopping, withdrawing or
+    dismissing one), a skip, an ending, a PATCH."""
     permissions.seed_session(sid="s-escalation", wid="w1", hook_point="escalation")
     permissions.seed_session(sid="s-other", wid="w2")
     db = Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db"
@@ -390,7 +395,7 @@ def test_a_worker_session_cannot_act_on_its_own_item(client, method, path, body,
         )
     headers = {"X-Kraft-Session-Id": caller} if caller else {}
     persons_own = ("/approve", "/reject", "/budget/raise", "/escalate", "/skip", "/abandon")
-    persons_own += ("/complete", "/cancel")
+    persons_own += ("/complete", "/cancel", "/escalate/stop", "/chat/messages/1")
     if caller == "w1/s-escalation" and (path.endswith(persons_own) or method == "PATCH"):
         refused = True
     persons = caller not in (None, "w1/s-own") and method in ("PUT", "POST") and "/draft" in path
