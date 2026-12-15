@@ -5,6 +5,7 @@ import { vi } from "vitest";
 import type { ChainNode, ScopeRun, WorkItem, WorkerSession } from "../../types";
 import { Shell } from "../shell/Shell";
 import type { ItemDetail } from "./useItem";
+import { chat } from "../chat/testkit";
 
 /** Test helpers for ng/item: a V1 chain, an item on it, a fetch that records
  *  every call and answers by route, and rendering inside the Shell (the
@@ -115,6 +116,9 @@ function emptyAnswer(path: string): [number, unknown] {
   if (path === "/apply") return [200, { restart: [], reload: [], managed: false }];
   return [200, {}];
 }
+
+/** An item with a chat: the server's `chat` payload (`ng/chat/testkit`'s `chat`), the item's other fields as given. */
+export const chatting = (c: Parameters<typeof chat>[0] = {}, over: Partial<ItemDetail> = {}) => detail({ chat: chat(c), ...over });
 
 /** Stub fetch: `answers` maps "METHOD /path" (no /api, no query) to [status, body].
  *  An unrouted read answers its route's empty shape; an unrouted write is

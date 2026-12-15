@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Skeleton } from "../board/Skeleton";
 import { Placeholder } from "../shell/Placeholder";
 import { usePageItem } from "../shell/pageItem";
@@ -14,7 +14,7 @@ import { ComesAfterCard, PausedCard, StateCard } from "./StateCard";
 import { Brief, DiffLine, Title, useDiffFiles } from "./Top";
 import { ESCALATION } from "./nodeGraph";
 import { reviewedBelow } from "./status";
-import { placeUrl, stopPlace } from "./url";
+import { placeUrl, stopPlace, withChat } from "./url";
 import { openBudgetEditor, Workspace } from "./Workspace";
 import { openLimitEditor } from "./RaiseLimit";
 import { runVersion, useItem, type ItemDetail } from "./useItem";
@@ -62,7 +62,10 @@ function Item({ item, version, reload }: { item: ItemDetail; version: string; re
     if (item.stop?.kind === "budget") openBudgetEditor(item.id);
     settings();
   };
-  const threadOf = () => item.stop?.node && navigate(placeUrl(item.id, { node: item.stop.node, sel: { kind: "task", node: item.stop.node, step: ESCALATION, task: ESCALATION } }));
+  const [search, setSearch] = useSearchParams();
+  // The chat column, where the server sends one; an older server keeps the escalation's own pane and its one-message card.
+  const talk = () => (item.chat ? setSearch(withChat(search)) : setEscalating(true));
+  const threadOf = () => (item.chat ? setSearch(withChat(search)) : item.stop?.node && navigate(placeUrl(item.id, { node: item.stop.node, sel: { kind: "task", node: item.stop.node, step: ESCALATION, task: ESCALATION } })));
   // The header's Answer: the question card's box when it is on the page, else the thread the question is in.
   const answer = () => {
     const box = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your answer"]');
@@ -71,14 +74,14 @@ function Item({ item, version, reload }: { item: ItemDetail; version: string; re
   };
   return (
     <div className="item-page">
-      <ItemHeader item={item} reload={reload} onSettings={settings} onRaise={raise} onGate={openGate} onAnswer={answer} cancelOpen={cancelling} onCancelOpen={setCancelling} escalateOpen={escalating} onEscalateOpen={setEscalating} bodyActs />
+      <ItemHeader item={item} reload={reload} onSettings={settings} onRaise={raise} onGate={openGate} onAnswer={answer} cancelOpen={cancelling} onCancelOpen={setCancelling} escalateOpen={escalating} onEscalateOpen={(open) => (open ? talk() : setEscalating(false))} bodyActs />
       <div className="item-top">
         <Title id={item.id} title={item.title} onSaved={reload} />
         {!nodeView && <Brief id={item.id} brief={item.description ?? ""} ended={ENDED.has(item.display_status ?? "")} onSaved={reload} />}
         <DiffLine id={item.id} version={runVersion(item)} files={files} review={!reviewedBelow(item)} />
       </div>
-      <Banner item={item} onRaise={raise} reload={reload} />
-      <StateCard item={item} files={files} reload={reload} onCancel={() => setCancelling(true)} onEscalate={() => setEscalating(true)} onDuplicate={duplicate} onOpenNode={openNode} />
+      <Banner item={item} onRaise={raise} reload={reload} onTalk={item.chat ? talk : undefined} />
+      <StateCard item={item} files={files} reload={reload} onCancel={() => setCancelling(true)} onEscalate={talk} onDuplicate={duplicate} onOpenNode={openNode} />
       {cardError && <p className="item-error" role="alert">{cardError}</p>}
       <ComesAfterCard item={item} reload={reload} />
       <PausedCard item={item} reload={reload} />

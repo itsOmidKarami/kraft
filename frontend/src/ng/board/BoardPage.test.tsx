@@ -1,4 +1,5 @@
 import { ShortcutHelp } from "../shell/ShortcutHelp";
+import { chat } from "../chat/testkit";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -552,7 +553,7 @@ describe("BoardPage", () => {
     stubFetch({ "GET /work-items/f1": [200, { ...failed, worker_sessions: [] }], "GET /work-items/f1/events": [200, []] });
     board("/?sel=f1");
     const pane = await screen.findByRole("complementary", { name: "Item f1 pane" });
-    await userEvent.click(await within(pane).findByRole("button", { name: "Escalate…" }));
+    await userEvent.click(await within(pane).findByRole("button", { name: "Talk to the agent" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Look at the lint step");
     await userEvent.keyboard("{Escape}");
     expect(where()).toBe("/?sel=f1");
@@ -566,8 +567,18 @@ describe("BoardPage", () => {
     stubFetch({ "GET /work-items/f1": [200, { ...failed, worker_sessions: [], escalation_threads: [{ thread: 1, session_id: "s", turns: 2, started_at: "t", ended_at: null, status: "done" }] }], "GET /work-items/f1/events": [200, []] });
     board("/?sel=f1");
     const pane = await screen.findByRole("complementary", { name: "Item f1 pane" });
-    await userEvent.click(await within(pane).findByRole("button", { name: "Escalate…" }));
+    await userEvent.click(await within(pane).findByRole("button", { name: "Talk to the agent" }));
     expect(screen.getByRole("checkbox", { name: "Start a new thread" })).toBeInTheDocument();
+  });
+
+  it("talks to the agent in the item page's chat from the peek, where the server has a chat", async () => {
+    const failed = item("f1", "failed", { status: "needs_human", stop: { kind: "failed", node: "verification", task: null, reason: "The forge refused.", resume_at: null } as WorkItem["stop"] });
+    put(failed);
+    stubFetch({ "GET /work-items/f1": [200, { ...failed, worker_sessions: [], chat: chat() }], "GET /work-items/f1/events": [200, []] });
+    board("/?sel=f1");
+    const pane = await screen.findByRole("complementary", { name: "Item f1 pane" });
+    await userEvent.click(await within(pane).findByRole("button", { name: "Talk to the agent" }));
+    expect(where()).toBe("/work-items/f1?chat=1");
   });
 
   it("hands focus back to the row when Escape closes the peek with focus on the page", async () => {

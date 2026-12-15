@@ -6,7 +6,8 @@ import { useStore } from "../../store";
 import type { WorkerSession } from "../../types";
 import { Shell } from "../shell/Shell";
 import { ItemPage } from "./ItemPage";
-import { detail, stubFetch } from "./testkit";
+import { chatting, detail, stubFetch } from "./testkit";
+import { turn } from "../chat/testkit";
 import { usePaneMemory } from "./Workspace";
 import type { ItemDetail } from "./useItem";
 
@@ -115,8 +116,6 @@ describe("ItemPage", () => {
 
 const sess = (id: string, hook_point: string, attempt: number, over: Partial<WorkerSession> = {}) =>
   ({ id, node_id: "verification", hook_point, status: "failed", attempt, round: 0, thread: 1, created_at: `2026-09-13T09:0${attempt}:00Z`, started_at: null, exited_at: null, wall_ms: 1000, model: "sonnet", ...over }) as WorkerSession;
-const msg = (seq: number, thread: number, message: string, session_id: string) =>
-  ({ seq, work_item_id: "w1", type: "escalation_message", node_id: "verification", payload: { thread, turn: 1, message, session_id }, created_at: "2026-09-13T09:00:00Z" });
 const pane = (name: string) => screen.getByRole("complementary", { name: `${name} pane` });
 /** A live frame for the item, as the socket delivers it: the page reads the item again. */
 const live = (seq: number) => act(() => useStore.getState().applyEvent({ seq, work_item_id: "w1", type: "worker_session_created", payload: {}, created_at: "t" }));
@@ -124,18 +123,29 @@ const live = (seq: number) => act(() => useStore.getState().applyEvent({ seq, wo
 // A new session or a thread message leaves the item's updated_at where it was:
 // what the pane reads beside the item must still follow the new attempt.
 describe("ItemPage, live", () => {
-  it("shows a reply's new thread on the escalation's Thread tab without a reload", async () => {
-    const one = detail({ worker_sessions: [sess("e1", "escalation", 1)] });
-    const answers: Record<string, [number, unknown]> = { "GET /work-items/w1": [200, one], "GET /work-items/w1/events": [200, [msg(1, 1, "Why did lint fail?", "e1")]] };
+  it("shows a reply's new thread in the chat without a reload", async () => {
+    const one = chatting({ turns: [turn({ session_id: "e1", message: "Why did lint fail?" })] });
+    const answers: Record<string, [number, unknown]> = { "GET /work-items/w1": [200, one] };
     stubFetch(answers);
-    mount("/work-items/w1/nodes/verification?sel=verification.escalation.escalation");
-    expect(await within(await screen.findByRole("complementary", { name: "escalation pane" })).findByText("Why did lint fail?")).toBeInTheDocument();
-    answers["GET /work-items/w1"] = [200, { ...one, worker_sessions: [...one.worker_sessions, sess("e2", "escalation", 2, { thread: 2, status: "running" })] }];
-    answers["GET /work-items/w1/events"] = [200, [msg(1, 1, "Why did lint fail?", "e1"), msg(2, 2, "sdas", "e2")]];
+    mount("/work-items/w1?chat=1");
+    const conversation = await screen.findByRole("log", { name: "Conversation" });
+    expect(conversation).toHaveTextContent("Why did lint fail?");
+    answers["GET /work-items/w1"] = [200, { ...one, chat: { ...one.chat!, thread: 2, state: "working", turns: [...one.chat!.turns, turn({ session_id: "e2", thread: 2, message: "sdas", status: "running" })] } }];
     live(2);
-    expect(await within(pane("escalation")).findByText("sdas")).toBeInTheDocument();
-    expect(within(pane("escalation")).getByText("turn 1 of 1 · thread 2")).toBeInTheDocument();
-    expect(within(pane("escalation")).getByRole("region", { name: "Thread 2" })).toHaveTextContent("thread 2 · 1 turn");
+    await waitFor(() => expect(screen.getByRole("log", { name: "Conversation" })).toHaveTextContent("sdas"));
+    expect(within(screen.getByRole("log", { name: "Conversation" })).getAllByRole("separator").map((x) => x.textContent)).toEqual(["thread 1", "thread 2"]);
+  });
+
+  it.each([
+    ["the failed card", { status: "needs_human", display_status: "failed", stop: { kind: "failed", node: "verification", task: null, attempt: 1, resume_at: null, reason: "Tests failed.", facts: {} }, actions: ["retry", "escalate"] }],
+    ["the question card, beside Send & resume", { status: "needs_human", display_status: "needs_you", needs_context_question: "Which policy?", stop: { kind: "question", node: "verification", task: null, resume_at: null, reason: null }, actions: ["resume", "escalate"] }],
+  ])("opens the chat from %s's Talk to the agent", async (_n, over) => {
+    stubFetch({ "GET /work-items/w1": [200, chatting({}, over as never)] });
+    mount("/work-items/w1");
+    await screen.findAllByText(/Tests failed|Which policy/);
+    await userEvent.click(await screen.findByRole("button", { name: "Talk to the agent" }));
+    expect(screen.getByTestId("where")).toHaveTextContent("/work-items/w1?chat=1");
+    expect(screen.getByRole("region", { name: "Agent chat" })).toBeInTheDocument();
   });
 
   it("shows a new attempt's documents on Overview while the pane follows the newest", async () => {

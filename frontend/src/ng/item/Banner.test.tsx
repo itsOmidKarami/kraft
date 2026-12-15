@@ -38,6 +38,19 @@ describe("Banner", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/^✦Stopped at plan\. Budget cap reached: \$0\.035 spent on this work item, cap \$0\.030\. Nothing new was started; a running agent was not interrupted\.Raise cap$/);
   });
 
+  it.each([
+    ["where the server takes a message and the page has a chat", ["escalate", "raise_budget"], true, true],
+    ["not where the server refuses one", ["raise_budget"], true, false],
+    ["not where the page has no chat", ["escalate", "raise_budget"], false, false],
+  ])("offers Talk to the agent beside a cap stop's raise %s", async (_n, actions, chat, shown) => {
+    const onTalk = vi.fn();
+    render(<Banner item={detail({ display_status: "needs_you", stop: stop("budget", { scope: "work_item" }), actions: actions as ItemAction[] })} onRaise={() => {}} reload={() => {}} onTalk={chat ? onTalk : undefined} />);
+    expect(!!screen.queryByRole("button", { name: "Talk to the agent" })).toBe(shown);
+    if (!shown) return;
+    await userEvent.click(screen.getByRole("button", { name: "Talk to the agent" }));
+    expect(onTalk).toHaveBeenCalled();
+  });
+
   it("offers no raise for a budget stop the item cannot raise, and says where it is raised", () => {
     // The daily cap, though the item is at its own $5 too: /budget/raise would answer 409.
     render(<Banner item={detail({ display_status: "needs_you", stop: stop("budget", { reason: "budget cap reached: $50.00 spent on today, across every work item, cap $50.00.", scope: "daily" }), budget_cap: { cap_usd: 5, source: "item", spent_usd: 5 } })} onRaise={() => {}} reload={() => {}} />);
@@ -321,11 +334,11 @@ describe("QuestionCard", () => {
     expect(calls.filter((c) => c.method === "POST")).toEqual([{ method: "POST", path: "/work-items/w1/resume", body: { steer: "Accept the finding." } }]);
   });
 
-  it("offers no answer box and no Send & resume when the server's actions refuse resume (F4), and keeps Open thread", () => {
+  it("offers no answer box and no Send & resume when the server's actions refuse resume (F4), and keeps Talk to the agent", () => {
     render(<QuestionCard item={{ ...asked, actions: ["steer", "cancel"] }} compact={false} reload={() => {}} onOpenThread={() => {}} />);
     expect(screen.queryByRole("button", { name: "Send & resume" })).toBeNull();
     expect(screen.queryByLabelText("Your answer")).toBeNull();
-    expect(screen.getByRole("button", { name: "Open thread" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Talk to the agent" })).toBeInTheDocument();
   });
 
   it("sends the answer on ⌘↵", async () => {
@@ -338,12 +351,12 @@ describe("QuestionCard", () => {
     expect(calls.filter((c) => c.method === "POST")).toEqual([{ method: "POST", path: "/work-items/w1/resume", body: { steer: "Accept the finding." } }]);
   });
 
-  it("is one line with Open thread in a node view", async () => {
+  it("is one line with Talk to the agent in a node view", async () => {
     const onOpenThread = vi.fn();
     render(<QuestionCard item={asked} compact reload={() => {}} onOpenThread={onOpenThread} />);
     expect(screen.queryByLabelText("Your answer")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("escalation is asking you on verification: “Allow the API change?”");
-    await userEvent.click(screen.getByRole("button", { name: "Open thread" }));
+    await userEvent.click(screen.getByRole("button", { name: "Talk to the agent" }));
     expect(onOpenThread).toHaveBeenCalled();
   });
 });

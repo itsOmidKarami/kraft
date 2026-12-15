@@ -4,7 +4,8 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-rou
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkerSession } from "../../types";
 import { layout } from "../graph/layout";
-import { detail, fresh, SLICED, stubFetch } from "./testkit";
+import { chatting, detail, fresh, SLICED, stubFetch } from "./testkit";
+import { turn } from "../chat/testkit";
 import { openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
 
 beforeEach(() => {
@@ -309,6 +310,51 @@ describe("Workspace", () => {
 
 // R11a-05's request to open the budget editor is this item's, and taken at once: one the
 // item page never took does not open the editor on a later visit (#504 review).
+describe("the chat column", () => {
+  const talked = chatting({ turns: [turn()] });
+  const chatShown = () => screen.queryByRole("region", { name: "Agent chat" });
+  it.each([
+    ["?chat=1", "/work-items/w1?chat=1"],
+    ["a board peek's thread link", "/work-items/w1/nodes/verification?tab=thread"],
+    ["the escalation's Thread tab, linked", "/work-items/w1/nodes/verification?sel=verification.escalation.escalation&tab=thread"],
+  ])("opens from %s", (_n, path) => {
+    mount(path, talked);
+    expect(chatShown()).toBeInTheDocument();
+  });
+
+  it("has no column for a server that sends no chat", () => {
+    mount("/work-items/w1?chat=1");
+    expect(chatShown()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Agent" })).toBeNull();
+  });
+
+  it("offers an Agent entry once the item has a thread, and closing the chat brings it back", async () => {
+    mount("/work-items/w1", talked);
+    expect(chatShown()).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Agent" }));
+    expect(where()).toBe("/work-items/w1?chat=1");
+    expect(chatShown()).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Close the chat" }));
+    expect(where()).toBe("/work-items/w1");
+    expect(screen.getByRole("button", { name: "Agent" })).toBeInTheDocument();
+  });
+
+  it("has no Agent entry before the first message", () => {
+    mount("/work-items/w1", chatting());
+    expect(screen.queryByRole("button", { name: "Agent" })).toBeNull();
+  });
+
+  it("opens from the escalation task's Thread tab", async () => {
+    const esc = { id: "e1", node_id: "verification", hook_point: "verification.escalation", status: "done", attempt: 1, thread: 1, created_at: "2026-09-13T09:00:00Z", started_at: "2026-09-13T09:00:00Z" } as unknown as WorkerSession;
+    mount("/work-items/w1/nodes/verification?sel=verification.escalation.escalation&tab=log", { ...talked, worker_sessions: [esc] });
+    expect(chatShown()).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Thread" }));
+    expect(chatShown()).toBeInTheDocument();
+    // jsdom's canvas has no width, so the two don't fit: the pane folds to its rail and the chat has the room.
+    expect(screen.getByRole("complementary", { name: /pane, collapsed$/ })).toBeInTheDocument();
+  });
+});
+
 describe("a request to open the budget editor", () => {
   it.each([
     ["this item's, just made, opens it", "w1", 0, true],

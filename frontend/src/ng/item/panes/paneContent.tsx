@@ -74,6 +74,8 @@ export type PaneArgs = {
   canEdit?: (node: string) => boolean;
   /** What applied drafts set, by path (W11): shown in Config as "changed for this item". */
   applied?: Record<string, Applied>;
+  /** Opens the chat column: the escalation's thread. */
+  openChat: () => void;
 };
 export type PaneContent = {
   crumbs: { label: string; onClick?: () => void }[];
@@ -350,7 +352,7 @@ function taskPane(a: PaneArgs, node: import("../../../types").ChainNode, stepId:
   // only, once it is done. A node's own tasks only, the ones GET /artifacts/{kind} reads for (`ResolvedNode.produces`).
   const produces = (!esc && !rev && !loop && at === sessions.at(-1) && at.status === "done" && frozen && taskAt(frozen, path)?.produces) || undefined;
   const bodies: Record<string, ReactNode> = {
-    thread: <Thread item={item} version={a.version} node={node.id} upTo={at === sessions.at(-1) && !item.earlier_pass ? undefined : at} reload={a.reload} onNode={(n) => a.pick({ kind: "node", node: n })} />,
+    thread: <Thread onOpen={a.openChat} />,
     overview: (
       <>
         {/* The changed-test-scope task says how its round went, and what its canvas frame means, above the usual facts. */}

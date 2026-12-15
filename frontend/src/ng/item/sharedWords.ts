@@ -41,3 +41,6 @@ export const REMOVE_FROM_QUEUE_TEXT = "It is waiting for a free slot and has not
  *  The server's 409 says the same (`api/deps.py`). */
 export const takenOverText = (item: Pick<WorkItem, "id" | "takeover">, now?: Date) =>
   `A person has this item's session open${(t => (t ? ` since ${t}` : ""))(item.takeover && sinceTime(item.takeover.since, now))}. Exiting it hands the item back; if that terminal is gone, run \`kraft item takeover ${item.id} --release\`.`;
+
+/** The way to the escalation agent's chat, wherever a stop offers it. */
+export const TALK = "Talk to the agent";

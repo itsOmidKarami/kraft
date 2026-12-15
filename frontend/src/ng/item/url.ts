@@ -24,6 +24,8 @@ export interface Place {
   doc?: string;
   /** The search that opened `doc` (`?q=`), highlighted in it. */
   q?: string;
+  /** The chat column is open (`?chat=1`). A link to the escalation's thread (`?tab=thread`) opens it too. */
+  chat?: boolean;
 }
 
 /** A selection's canonical path: `node`, `node.step` or `node.step.task`. */
@@ -79,7 +81,7 @@ export function readPlace(nodeParam: string | undefined, search: URLSearchParams
   const raw = search.get("sel");
   const sel = (raw && pathSel(raw, nodes)) || floor;
   const count = (k: string) => { const n = Number(search.get(k)); return Number.isInteger(n) && n > 0 ? n : undefined; };
-  return { node, sel, tab: search.get("tab") ?? undefined, attempt: count("attempt"), round: node ? count("round") : undefined, pass: node ? count("pass") : undefined, scope: (sel.kind === "task" && search.get("scope")) || undefined, agent: (sel.kind === "task" && search.get("agent")) || undefined, doc: search.get("doc") || undefined, q: (search.get("doc") && search.get("q")) || undefined };
+  return { node, sel, tab: search.get("tab") ?? undefined, attempt: count("attempt"), round: node ? count("round") : undefined, pass: node ? count("pass") : undefined, scope: (sel.kind === "task" && search.get("scope")) || undefined, agent: (sel.kind === "task" && search.get("agent")) || undefined, doc: search.get("doc") || undefined, q: (search.get("doc") && search.get("q")) || undefined, chat: search.get("chat") === "1" || search.get("tab") === "thread" || undefined };
 }
 
 /** The URL for a place. */
@@ -95,8 +97,16 @@ export function placeUrl(id: string, p: Place): string {
   if (p.agent && p.sel.kind === "task") q.set("agent", p.agent);
   if (p.doc) q.set("doc", p.doc);
   if (p.doc && p.q) q.set("q", p.q);
+  if (p.chat && p.tab !== "thread") q.set("chat", "1");
   const qs = q.toString();
   return `/work-items/${encodeURIComponent(id)}${p.node ? `/nodes/${encodeURIComponent(p.node)}` : ""}${qs ? `?${qs}` : ""}`;
+}
+
+/** The same address with the chat column open, for a control outside the workspace (a stop's "Talk to the agent"). */
+export function withChat(search: URLSearchParams): URLSearchParams {
+  const q = new URLSearchParams(search);
+  q.set("chat", "1");
+  return q;
 }
 
 /** Entering or leaving a node view pushes (Back works); anything else replaces. */
