@@ -173,6 +173,11 @@ def budget_spend(
         f"WHERE work_item_id IN ({', '.join('?' * len(family))})",
         family,
     ).fetchone()[0]
+    return float(item), spend_since(conn, since)
+
+
+def spend_since(conn: sqlite3.Connection, since: str | None) -> float:
+    """Dollars spent instance-wide since `since` (ever, when None): `budget_spend`'s second half."""
     if since is None:
         daily = conn.execute("SELECT COALESCE(SUM(cost_usd), 0.0) FROM worker_sessions").fetchone()[
             0
@@ -182,7 +187,7 @@ def budget_spend(
             "SELECT COALESCE(SUM(cost_usd), 0.0) FROM worker_sessions WHERE created_at >= ?",
             (since,),
         ).fetchone()[0]
-    return float(item), float(daily)
+    return float(daily)
 
 
 def unknown_acp_launches(

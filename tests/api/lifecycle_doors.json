@@ -202,6 +202,25 @@
       "spend": true,
       "raised_to": 1.0
     },
+    "stuck_over_daily_cap": {
+      "status": "needs_human",
+      "node": "implementation",
+      "stop": "stuck",
+      "reason": "stuck: 1 finding(s) unchanged across cycle 1",
+      "mr": true,
+      "daily_spent": {
+        "spent_usd": 50,
+        "cap_usd": 50
+      }
+    },
+    "paused_over_daily_cap": {
+      "status": "paused",
+      "node": "implementation",
+      "daily_spent": {
+        "spent_usd": 50,
+        "cap_usd": 50
+      }
+    },
     "mr_closed": {
       "status": "needs_human",
       "node": "implementation",
@@ -300,7 +319,8 @@
         "paused_agent",
         "not_started",
         "question",
-        "slices_paused"
+        "slices_paused",
+        "paused_over_daily_cap"
       ]
     },
     "retry": {
@@ -328,7 +348,8 @@
         "mr_closed_no_ref",
         "escalated",
         "slices_needs_human",
-        "message_waiting"
+        "message_waiting",
+        "stuck_over_daily_cap"
       ]
     },
     "skip": {
@@ -359,7 +380,9 @@
         "cap_raised_since",
         "mr_closed",
         "mr_closed_no_ref",
-        "message_waiting"
+        "message_waiting",
+        "stuck_over_daily_cap",
+        "paused_over_daily_cap"
       ]
     },
     "escalate": {
@@ -465,7 +488,9 @@
         "slices_waiting",
         "slices_paused",
         "slices_needs_human",
-        "message_waiting"
+        "message_waiting",
+        "stuck_over_daily_cap",
+        "paused_over_daily_cap"
       ]
     },
     "complete": {
@@ -509,7 +534,9 @@
         "queued",
         "queued_at_gate",
         "blocked",
-        "message_waiting"
+        "message_waiting",
+        "stuck_over_daily_cap",
+        "paused_over_daily_cap"
       ]
     },
     "archive": {
@@ -606,7 +633,9 @@
         "slices_paused",
         "slices_needs_human",
         "slices_waiting",
-        "message_waiting"
+        "message_waiting",
+        "stuck_over_daily_cap",
+        "paused_over_daily_cap"
       ]
     },
     "unblock": {
@@ -620,7 +649,8 @@
         "paused_after_abandoned",
         "not_started",
         "blocked",
-        "slices_paused"
+        "slices_paused",
+        "paused_over_daily_cap"
       ]
     },
     "takeover": {

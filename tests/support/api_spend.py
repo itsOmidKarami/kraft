@@ -58,9 +58,15 @@ def _spend_to(client, wid: str, breach: dict):
 def chat_state(client, wid: str, state: dict) -> None:
     """The door-table state's spend and chat fields, made true of `wid`: the
     budget stop's breach (`_spend_to`), the cap raised past it since
-    (`raised_to`), a person's message waiting to start (`message`). A daily
-    spend is the whole instance's: `undo_spend` takes it back."""
+    (`raised_to`), the daily cap spent with no budget stop (`daily_spent`), a
+    person's message waiting to start (`message`). A daily spend is the whole
+    instance's: `undo_spend` takes it back."""
     db = Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db"
+    if daily := state.get("daily_spent"):
+        client.app.state.spend_undo = [
+            *getattr(client.app.state, "spend_undo", []),
+            _spend_to(client, wid, {"scope": "daily", **daily}),
+        ]
     if state.get("spend"):
         client.app.state.spend_undo = [
             *getattr(client.app.state, "spend_undo", []),

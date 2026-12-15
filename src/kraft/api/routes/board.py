@@ -28,6 +28,7 @@ from kraft.adapters import forge as forge_mod
 from kraft.api import api_router, deps
 from kraft.api.schemas import WorkItemDetail, WorkItemList
 from kraft.cap_levels import SCOPE_CAP_FIELDS
+from kraft.executor import stops
 from kraft.slices import SliceSplit, parse_slices
 from kraft.store import chat as store_chat
 from kraft.templates.forks import ChainPath
@@ -319,15 +320,25 @@ def _ci_rerunnable(row, chain) -> bool:
     return bool(ci_reruns.pipeline_waits(node)) and ci_reruns.pipeline_stopped_for_a_person(row)
 
 
-def budget_held(app, row, stop_payload: dict | None) -> bool:
-    """Whether the item stands on a spend-cap stop whose cap the pre-turn check
-    still finds reached: raised since, it no longer holds the `escalate` door.
-    Read only for a budget stop, so the board pays nothing for the rest."""
-    if row["status"] != WorkItemStatus.NEEDS_HUMAN or not (stop_payload or {}).get("budget"):
-        return False
+def cap_refusal(app, row) -> escalate.Refusal | None:
+    """The pre-turn check's spend half on `row`: its refusal when a spend cap a
+    turn would spend against is reached (the item's own, the daily one, any
+    scope's over its node), else None. Raised since, a cap no longer refuses."""
     st = app.state
     refusal = escalate.turn_refusal(st.db, row, deps.launch(st, row["repo"]), harness=False)
-    return refusal is not None and refusal.breach is not None
+    return refusal if refusal is not None and refusal.breach is not None else None
+
+
+def budget_held(app, row, stop_payload: dict | None, *, daily: bool) -> bool:
+    """The list's `cap_reached`, from what it reads once: the daily cap, which
+    refuses every item's turn alike (`daily`, `stops.daily_breach`), else the
+    pre-turn check run for a budget-stopped row only, so the list pays nothing
+    for the rest. The detail runs the check itself (`cap_refusal`)."""
+    if daily:
+        return True
+    if row["status"] != WorkItemStatus.NEEDS_HUMAN or not (stop_payload or {}).get("budget"):
+        return False
+    return cap_refusal(app, row) is not None
 
 
 def chat_state(
@@ -376,7 +387,7 @@ def item_actions(
     chain=store.UNREAD,
     taken_over: bool = False,
     message_waiting: bool = False,
-    cap_held: bool | None = None,
+    cap_held: bool = False,
 ) -> list[str]:
     """`actions`: the doors `open_doors` finds open on the facts the routes
     check. The caller reads the per-item facts (the list from its grouped
@@ -405,7 +416,7 @@ def item_actions(
         and next_skippable_node(row, pending_gate, chain) is not None,
         pending_gate=chain is not None and pending_gate is not None,
         question=reason.startswith("needs_context:"),
-        budget_stop=budget_held(app, row, stop_payload) if cap_held is None else cap_held,
+        cap_reached=cap_held,
         raisable=raisable(stop_payload),
         mr_closed=row["stop_kind"] == StopKind.MR_CLOSED and mr_ref is not None,
         ci_rerunnable=chain is not None and _ci_rerunnable(row, chain),
@@ -678,6 +689,12 @@ async def list_work_items(request: Request):
             last_turn=doors["last_turn"].get(wid),
         )
 
+    # Read once: the daily cap, reached, refuses every item's turn alike.
+    daily_spent = (
+        stops.daily_breach(st.db, st.policy.budget if st.policy else policy_mod.NO_BUDGET)
+        is not None
+    )
+
     def _item(r) -> dict:
         folder = inplace.folder_for(st.run_dirs, r, parsed[r["id"]])
         in_place = parsed[r["id"]] is not None and parsed[r["id"]].target.in_place
@@ -689,9 +706,13 @@ async def list_work_items(request: Request):
         summary = slices_summary(r, kids_by_parent.get(r["id"], []), taken_kids)
         taken = takeover.lock_live(r)
         shown = _list_shown(r, taken, summary)
-        # The pre-turn check's spend half, for a budget-stopped row only.
+        # The pre-turn check's spend half: the daily cap for every row, the
+        # rest for a budget-stopped row only.
         held = budget_held(
-            request.app, r, _boundary_payload(boundary_by_item.get(r["id"]), r["status"])
+            request.app,
+            r,
+            _boundary_payload(boundary_by_item.get(r["id"]), r["status"]),
+            daily=daily_spent,
         )
         actions = _list_actions(r, mr_ref, parsed[r["id"]], taken, held)
         return {
@@ -1659,7 +1680,13 @@ async def get_work_item(wid: str, request: Request):
     escalation_live = status not in ENDED and escalate.escalation_running(st.db, wid) is not None
     newest_record = st.db.read(lambda c: store_chat.newest(c, wid))
     waiting = st.db.read(lambda c: store_chat.waiting(c, wid)) is not None
-    held = budget_held(request.app, row, stop_payload)
+    # The pre-turn check's spend half, as the door runs it.
+    cap = (
+        cap_refusal(request.app, row)
+        if status in admitting(Verb.ESCALATE) and row["current_node_id"] is not None
+        else None
+    )
+    held = cap is not None
     actions = item_actions(
         request.app,
         row,
@@ -1693,7 +1720,9 @@ async def get_work_item(wid: str, request: Request):
         deps.launch(st, row["repo"]),
         state=state,
         why=chat_view.read_only_why(
-            row, budget_stop=held, walk_live=deps.task_is_live(request.app, wid)
+            row,
+            cap=cap.breach["where"] if cap is not None else None,
+            walk_live=deps.task_is_live(request.app, wid),
         )
         if state == "read_only"
         else None,

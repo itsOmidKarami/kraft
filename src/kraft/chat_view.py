@@ -21,6 +21,7 @@ from kraft.vocab import (
     GateEvent,
     RemoteEvent,
     SessionEvent,
+    StopKind,
     WorkItemEvent,
     WorkItemStatus,
 )
@@ -192,8 +193,9 @@ def _waiting_why(db, row, record: dict) -> str:
     return "starting"
 
 
-def read_only_why(row, *, budget_stop: bool, walk_live: bool) -> str:
-    """One line saying why the item takes no message now."""
+def read_only_why(row, *, cap: str | None, walk_live: bool) -> str:
+    """One line saying why the item takes no message now. `cap`: where to
+    change the spend cap the pre-turn check finds reached, if one is."""
     status = row["status"]
     if row["archived_at"] is not None:
         return "The item is archived."
@@ -201,8 +203,10 @@ def read_only_why(row, *, budget_stop: bool, walk_live: bool) -> str:
         return f"The item is {'done' if status == WorkItemStatus.COMPLETED else 'cancelled'}."
     if row["current_node_id"] is None:
         return "The item hasn't started."
-    if budget_stop:
-        return "A spend cap stopped the item, and it still binds: raise it first."
+    if cap is not None:
+        if row["stop_kind"] == StopKind.BUDGET:
+            return "A spend cap stopped the item, and it still binds: raise it first."
+        return f"A spend cap is reached: to talk to the agent, {cap}."
     if status not in (WorkItemStatus.NEEDS_HUMAN, WorkItemStatus.PAUSED):
         return "The item is running: talk to the agent when it stops or you pause it."
     if walk_live:

@@ -218,9 +218,10 @@ class DoorFacts:
     pending_gate: bool = False
     #: Stopped on a `needs_context` question.
     question: bool = False
-    #: Stopped by a spend cap, the daily one included, that the pre-turn check
-    #: still finds reached (`escalate.turn_refusal`): raised since, it is not.
-    budget_stop: bool = False
+    #: A spend cap over its node, the daily one included, that the pre-turn
+    #: check finds reached (`escalate.turn_refusal`), whatever it stopped for:
+    #: raised since, or past midnight for the daily one, it is not.
+    cap_reached: bool = False
     #: That cap is one `budget/raise` takes: the item's own, or its policy's
     #: item-wide `budget_usd`.
     raisable: bool = False
@@ -309,11 +310,11 @@ def open_doors(f: DoorFacts) -> tuple[ItemAction, ...]:
         and not f.escalation_live
         and not (f.walk_live and s not in RUNNING),
         ItemAction.PAUSE: a(V.PAUSE),
-        # escalate_work_item: started, not a spend-cap stop whose cap still
-        # binds, nothing live, no message already waiting to start.
+        # escalate_work_item: started, no spend cap the pre-turn check finds
+        # reached, nothing live, no message already waiting to start.
         ItemAction.ESCALATE: a(V.ESCALATE)
         and f.started
-        and not (s == S.NEEDS_HUMAN and f.budget_stop)
+        and not f.cap_reached
         and not f.escalation_live
         and not f.message_waiting
         and not f.walk_live,
