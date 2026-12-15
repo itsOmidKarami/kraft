@@ -570,6 +570,7 @@ _DOORS = json.loads((Path(__file__).parent / "lifecycle_doors.json").read_text()
     ("door", "body", "queued", "why", "state"),
     [
         ("pause", None, True, "you paused the item", None),
+        ("pause", None, False, "you paused the item", "running"),
         ("retry", {}, False, "you retried the item", None),
         ("skip", {}, False, "you skipped the step", None),
         ("complete", {"reason": "r"}, False, "you completed the item", None),
@@ -581,6 +582,7 @@ _DOORS = json.loads((Path(__file__).parent / "lifecycle_doors.json").read_text()
     ],
     ids=[
         "pause-a-queued-one",
+        "pause-one-in-its-task",
         "retry",
         "skip",
         "complete",

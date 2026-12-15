@@ -974,6 +974,9 @@ async def pause_work_item(wid: str, request: Request):
     # mark first, then signal: the adapter checks the row when its child dies, and
     # a SIGTERM that lands before the row is paused would resolve as 'failed'
     await st.db.write(lambda c: store.pause_work_item(c, wid, ids))
+    # Before the cancel below ends a message's slot wait, which would say only
+    # that its start was cancelled.
+    await _return_messages(st, wid, chat.PAUSED)
     for s in sessions:
         _terminate(s["pid"], started=s["pid_start_time"])
     if store.group_unjoined(row):
