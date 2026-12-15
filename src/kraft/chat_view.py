@@ -13,6 +13,7 @@ from pathlib import Path
 
 from kraft import escalate, events, executor, item_paths, store, usage
 from kraft.adapters import agent as _agent
+from kraft.index import ingest
 from kraft.store import chat
 from kraft.vocab import (
     LIVE,
@@ -29,8 +30,13 @@ from kraft.vocab import (
 #: How much of a session summary stands in for a turn's answer.
 _SUMMARY_MAX = 64 * 1024
 
-#: The turn statuses that read as a turn that ended badly.
+#: The turn statuses that read as a turn that ended badly, and how a failed
+#: chat says its last turn ended.
 FAILED_TURNS = frozenset({"failed", "config_error"})
+_ENDED = {
+    "failed": "The agent's last turn failed.",
+    "config_error": "The agent's last turn couldn't start.",
+}
 
 
 def _harnesses(row):
@@ -53,7 +59,10 @@ def _answer(run_dirs, row, session, harnesses) -> str | None:
     if not ref:
         return None
     summary = item_paths.read_document(run_dirs, row["id"], ref, limit=_SUMMARY_MAX)
-    return summary.strip() or None if summary is not None else None
+    if summary is None:
+        return None
+    # The front matter is what Kraft indexes the summary by, not what it says.
+    return ingest.split_front_matter(summary)[1].strip() or None
 
 
 def turns(db, run_dirs, row) -> list[dict]:
@@ -245,8 +254,7 @@ def payload(
     if state == "taken_over":
         why = "A person has the item's session open."
     if state == "failed" and turn_list and why is None:
-        last = turn_list[-1]
-        why = f"The agent's last turn ended {last['status']}."
+        why = _ENDED.get(turn_list[-1]["status"], _ENDED["failed"])
     warning = None
     if row["current_node_id"] is not None and row["status"] not in (
         WorkItemStatus.COMPLETED,

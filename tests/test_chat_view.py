@@ -249,3 +249,66 @@ async def test_the_chat_says_why_its_agent_does_not_stay_open(
 
     assert agent["harness"] == harness and agent["stays_open"] is False
     assert (agent["acp"], agent["remembers"], agent["why_not_open"]) == want
+
+
+async def _ended_turn(database, run_dirs, status: str, summary: str | None = None) -> None:
+    """One escalation turn that ended `status`, on no harness Kraft can read a
+    log for, with `summary` as its session summary."""
+    from support.escalate import _seed_needs_human
+
+    await _seed_needs_human(database, run_dirs, "w1")
+    ref = None
+    if summary is not None:
+        ref = "items/w1/sessions/e1.md"
+        path = run_dirs.base / ref
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(summary)
+    await database.write(
+        lambda c: store.create_session(
+            c,
+            id="e1",
+            work_item_id="w1",
+            node_id="implementation",
+            hook_point="escalation",
+            log_path="/l",
+            result_path="/r",
+        )
+    )
+    await database.write(
+        lambda c: c.execute(
+            "UPDATE worker_sessions SET status = ?, session_summary_ref = ? WHERE id = 'e1'",
+            (status, ref),
+        )
+    )
+    await _message(database)
+
+
+@pytest.mark.parametrize(
+    ("status", "why"),
+    [
+        ("failed", "The agent's last turn failed."),
+        ("config_error", "The agent's last turn couldn't start."),
+    ],
+)
+async def test_a_failed_chat_says_plainly_how_its_last_turn_ended(database, run_dirs, status, why):
+    from kraft import executor
+    from kraft.policy import Budget
+
+    await _ended_turn(database, run_dirs, status)
+    launch = executor.LaunchContext(repo_entry=None, skills_dir=None, budget=Budget())
+
+    chat = chat_view.payload(database, run_dirs, _row(database), launch, state="failed", why=None)
+
+    assert chat["why"] == why
+
+
+async def test_a_turns_answer_falls_back_to_its_summary_without_front_matter(database, run_dirs):
+    """No log Kraft reads an answer off: the session summary stands in, as a
+    person reads it, without the front matter Kraft indexes it by."""
+    await _ended_turn(
+        database, run_dirs, "done", '---\nwork_item_ids: ["w1"]\n---\n\nFixed the import.\n'
+    )
+
+    [turn] = chat_view.turns(database, run_dirs, _row(database))
+
+    assert turn["answer"] == "Fixed the import."
