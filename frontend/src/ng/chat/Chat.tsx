@@ -177,7 +177,7 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
             }
             const r = s.record;
             return (
-              <RecordView key={`r${r.id}`} record={r} cap={chat.cap?.cap_usd ?? null} busy={busy}
+              <RecordView key={`r${r.id}`} record={r} busy={busy}
                 // Send again and Edit only where a message can go now: a closed door would refuse the one, and the
                 // other would drop the record with no composer to take its text.
                 onSendAgain={sendsNow(chat.state) ? () => run(act.send(r.text, r.new_thread)) : undefined}
@@ -294,10 +294,13 @@ function Part({ part }: { part: Entry }) {
 }
 
 /** A message that did not start: refused before it could, or returned unsent, with its reason and the ways on. */
-function RecordView({ record, cap, busy, onSendAgain, onEdit, onDismiss, onRaise }: { record: ChatRecord; cap: number | null; busy: boolean; onSendAgain?: () => void; onEdit?: () => void; onDismiss: () => void; onRaise?: (usd: number | null) => void }) {
+function RecordView({ record, busy, onSendAgain, onEdit, onDismiss, onRaise }: { record: ChatRecord; busy: boolean; onSendAgain?: () => void; onEdit?: () => void; onDismiss: () => void; onRaise?: (usd: number | null) => void }) {
   const [raising, setRaising] = useState(false);
-  const [amount, setAmount] = useState(cap != null ? String(cap) : "");
+  // Empty, not the current cap: that is what the message was refused at, and the server refuses a cap not above spend.
+  const [amount, setAmount] = useState("");
   const n = Number(amount);
+  const spent = record.breach?.spent_usd ?? null;
+  const raisable = n > 0 && (spent == null || n > spent);
   const refused = record.state === "refused";
   let way: ReactNode = null;
   const unknown = record.breach?.unknown_launches ?? 0;
@@ -312,8 +315,8 @@ function RecordView({ record, cap, busy, onSendAgain, onEdit, onDismiss, onRaise
   } else if (refused && onRaise) {
     way = raising ? (
       <span className="chat-raise">
-        <label className="chat-raise-label">New cap in USD <input className="chat-raise-input" type="number" min={0} step="any" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-        <Button variant="primary" disabled={busy || !(n > 0)} onClick={() => onRaise(n)}>Raise</Button>
+        <label className="chat-raise-label">New cap in USD <input className="chat-raise-input" type="number" min={0} step="any" placeholder={spent != null ? `above ${usd(spent)}` : undefined} value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+        <Button variant="primary" disabled={busy || !raisable} onClick={() => onRaise(n)}>Raise</Button>
         <Button onClick={() => setRaising(false)}>Cancel</Button>
       </span>
     ) : <Button onClick={() => setRaising(true)}>Raise cap</Button>;

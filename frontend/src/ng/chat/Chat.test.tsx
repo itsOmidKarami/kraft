@@ -170,6 +170,21 @@ describe("a message that did not start", () => {
     expect(a.raise).toHaveBeenCalledWith(7, 25);
   });
 
+  it.each([
+    ["is not offered the cap it was refused at: the field starts empty", "", false],
+    ["is refused an amount at what is spent", "10", false],
+    ["is refused an amount below what is spent", "9", false],
+    ["takes an amount above what is spent", "10.5", true],
+  ])("a raise %s", async (_n, typed, enabled) => {
+    show(chat({ state: "refused", cap: { scope: "item", cap_usd: 10, spent_usd: 10 }, records: [record({ breach: { scope: "work_item", raisable: true, where: null, spent_usd: 10, cap_usd: 10 } })] }));
+    const r = screen.getByRole("article", { name: "Your message, refused" });
+    await userEvent.click(within(r).getByRole("button", { name: "Raise cap" }));
+    const amount = within(r).getByLabelText("New cap in USD");
+    expect(amount).toHaveValue(null);
+    if (typed) await userEvent.type(amount, typed);
+    expect(within(r).getByRole("button", { name: "Raise" })).toHaveProperty("disabled", !enabled);
+  });
+
   it("offers only Remove the cap where earlier launches reported no cost, and sends no amount", async () => {
     const a = actions();
     show(chat({ state: "refused", records: [record({ breach: { scope: "usd", raisable: true, where: null, unknown_launches: 2 } })] }), a);
