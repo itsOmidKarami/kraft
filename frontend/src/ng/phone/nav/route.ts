@@ -79,8 +79,8 @@ export function tabOf(href: string): Tab | null {
 /** Whether the tab bar is out of the way: an item, its nodes, its review and the new-item page fill the screen. */
 export const tabsHidden = (href: string) => split(href).pathname.startsWith("/work-items");
 
-/** `pathname`, `sel` and a task's `scope` only: whether two addresses are the same screen. */
+/** `pathname`, `sel`, a task's `scope` and the agent chat (`chat=1`) only: whether two addresses are the same screen. */
 export const screenKey = (href: string) => {
   const { pathname, q } = split(href);
-  return `${pathname}${q.get("sel") ? `#${q.get("sel")}${q.get("scope") ? `#${q.get("scope")}` : ""}` : ""}`;
+  return `${pathname}${q.get("sel") ? `#${q.get("sel")}${q.get("scope") ? `#${q.get("scope")}` : ""}` : ""}${q.get("chat") === "1" ? "#chat" : ""}`;
 };

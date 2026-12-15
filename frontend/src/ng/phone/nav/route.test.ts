@@ -82,6 +82,10 @@ describe("tabOf", () => {
 });
 
 describe("screenKey", () => {
+  it("tells the agent chat from the item screen under it, so opening it moves the focus", () => {
+    expect(screenKey("/work-items/a?chat=1")).not.toBe(screenKey("/work-items/a"));
+  });
+
   it("tells a task from its node by sel, and ignores the rest of the query", () => {
     expect(screenKey("/work-items/a/nodes/n?tab=log")).toBe(screenKey("/work-items/a/nodes/n"));
     expect(screenKey("/work-items/a/nodes/n?sel=n.s.t")).not.toBe(screenKey("/work-items/a/nodes/n"));
