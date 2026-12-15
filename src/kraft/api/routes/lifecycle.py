@@ -3304,8 +3304,8 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
             held = await queued_answer(
                 request, wid, "escalate", carried, admitting(Verb.ESCALATE), held_by=holder
             )
-        except HTTPException:
-            await _drop_unsent(st, wid, mid, fresh=body.message_id is None)
+        except HTTPException as exc:
+            await _drop_unsent(st, wid, mid, fresh=not replay, why=str(exc.detail))
             raise
         return {**held, "message_id": mid}
 
@@ -3378,8 +3378,9 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
             deps.guard(st.db, wid, _run_escalation()),
         )
     except deps.AlreadyRunning:
-        await _drop_unsent(st, wid, mid, fresh=body.message_id is None)
-        raise HTTPException(409, "a walk is already running for this work item") from None
+        why = "a walk is already running for this work item"
+        await _drop_unsent(st, wid, mid, fresh=not replay, why=why)
+        raise HTTPException(409, why) from None
     return {"id": wid, "status": "escalating", "message_id": mid}
 
 
@@ -3425,9 +3426,10 @@ def _message_thread(st, wid: str, new_thread: bool) -> int:
     return latest + 1 if new_thread else (latest or 1)
 
 
-async def _drop_unsent(st, wid: str, mid: int, *, fresh: bool) -> None:
-    """A message the door took and then could not carry: one it wrote in this
-    request goes, since the 409 says why; a replayed one is returned."""
+async def _drop_unsent(st, wid: str, mid: int, *, fresh: bool, why: str) -> None:
+    """A message the door took and then could not carry: one a person posted
+    in this request goes, since the 409 says why; one the start queue replays
+    is returned with the 409's words (`why`), as `start_queue._dequeued` would."""
     if fresh:
         await st.db.write(
             lambda c: c.execute(
@@ -3436,7 +3438,7 @@ async def _drop_unsent(st, wid: str, mid: int, *, fresh: bool) -> None:
             )
         )
     else:
-        await st.db.write(lambda c: chat.return_message(c, wid, mid, chat.CANCELLED_START))
+        await st.db.write(lambda c: chat.return_message(c, wid, mid, f"Not sent: {why}"))
 
 
 async def _return_messages(st, wid: str, reason: str) -> None:

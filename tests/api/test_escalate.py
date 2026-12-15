@@ -653,14 +653,17 @@ def test_a_message_whose_task_ends_without_its_turn_is_returned(client, repo, mo
     )
 
 
-@pytest.mark.parametrize("replayed", [False], ids=["fresh"])
+@pytest.mark.parametrize(
+    "replayed", [None, "with-its-id", "queued-before-ids"], ids=["fresh", "replayed", "legacy"]
+)
 def test_a_message_whose_task_cannot_be_registered_is_not_left_waiting(
     client, repo, monkeypatch, replayed
 ):
     """The task registry refusing the turn's task (another walk got there
-    first): a message this request wrote goes with the 409, and none is left
-    waiting with no task to start it."""
-    from support.api import _in_state
+    first): a message a person posted goes with the 409, and one the start
+    queue replays is returned with the 409's words; none is left waiting with
+    no task to start it."""
+    from support.api import _in_state, _queue_tick
 
     from kraft.api import deps
 
@@ -668,6 +671,26 @@ def test_a_message_whose_task_cannot_be_registered_is_not_left_waiting(
         deps.discard(coro)
         raise deps.AlreadyRunning(w)
 
+    if replayed:
+        client.portal.call(client.app.state.queue_task.cancel)
+        wid, mid = _waiting(client, repo, queued=True)
+        if replayed == "queued-before-ids":
+            # A request queued before messages had records: its replay writes one.
+            _sql("DELETE FROM chat_messages WHERE id = ?", mid)
+            _sql(
+                "UPDATE work_items SET queued_request = "
+                "json_remove(queued_request, '$.body.message_id') WHERE id = ?",
+                wid,
+            )
+        monkeypatch.setattr(deps, "spawn", taken)
+        assert _queue_tick(client) == []
+        [record] = _records(client, wid)
+        assert (record["state"], record["reason"]) == (
+            "returned",
+            "Not sent: a walk is already running for this work item",
+        )
+        assert replayed == "queued-before-ids" or record["id"] == mid
+        return
     monkeypatch.setattr(deps, "spawn", taken)
     wid = _in_state(client, repo, _STUCK)
 

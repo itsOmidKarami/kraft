@@ -89,6 +89,20 @@ async def _pending_gate(it):
     await it.database.write(lambda c: store.request_gate(c, it.id, "implementation", "g"))
 
 
+async def _wrote_then_kraft_opened_a_thread(it):
+    """A person wrote in thread 1; the newest thread, 2, is Kraft's own."""
+    for sid, auto, thread in (("e1", False, 1), ("e2", True, 2)):
+        await it.database.write(
+            lambda c, sid=sid, auto=auto, thread=thread: events.append(
+                c,
+                it.id,
+                "escalation_message",
+                {"session_id": sid, "message": "hi", "auto": auto, "thread": thread},
+            )
+        )
+        await it.session(sid, "escalation", "done")
+
+
 def _escalation(status, *, retried=False, auto=True, self_retried=False):
     """An escalation turn this run dispatched (`escalation_message` names its
     session, as `escalate.dispatch` writes it), exited `status`. `retried`: a
@@ -155,6 +169,8 @@ async def _over_budget(it):
             0,
             ["person_writing"],
         ),
+        # A person's message in a thread since left is not the current thread's.
+        ("needs_human", _wrote_then_kraft_opened_a_thread, {}, 1, []),
         # Stopping Kraft's own turn is not a person writing.
         ("needs_human", _escalation("paused"), {}, 1, []),
         ("needs_human", _running_escalation, {}, 0, []),
@@ -185,6 +201,7 @@ async def _over_budget(it):
         "a-person-wrote",
         "a-person-wrote-before-a-retry",
         "a-person-wrote-then-the-agent-retried",
+        "a-person-wrote-in-an-older-thread",
         "kraft-turn-stopped",
         "escalation-already-running",
         "taken-over",
