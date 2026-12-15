@@ -433,10 +433,12 @@ def _caps_in_effect(budget, spend) -> str:
     return ", ".join(names)
 
 
-def breach_facts(breach, work_item_id: str) -> dict:
+def breach_facts(breach, work_item_id: str, *, scoped: bool = True) -> dict:
     """A spend cap's breach as a refused message keeps it: its scope, whether
     `/budget/raise` takes it from the message (`raisable`), and where a person
-    changes it otherwise (`where`)."""
+    changes it otherwise (`where`). `scoped`: a chain or policy scope's cap
+    (`caps.budget_breach`) hit it, not the item's own (`budget.work_item_usd`,
+    which refuses spend an ACP agent never reported under the same shape)."""
     facts = {
         k: v
         for k, v in breach.model_dump().items()
@@ -447,11 +449,15 @@ def breach_facts(breach, work_item_id: str) -> dict:
         raisable = True
     elif isinstance(breach, caps.UsdBreach) and not breach.path:
         raisable = True
-        where = (
-            "clear the item-wide budget_usd: spend a harness never reported passes no cap"
-            if breach.unknown_launches
-            else "raise the item-wide budget_usd of this item's policy"
-        )
+        if not breach.unknown_launches:
+            where = "raise the item-wide budget_usd of this item's policy"
+        elif scoped:
+            where = "clear the item-wide budget_usd: spend a harness never reported passes no cap"
+        else:
+            where = (
+                f"clear this item's own cap (`kraft item raise-budget {work_item_id} --usd none`): "
+                "spend a harness never reported passes no cap"
+            )
     elif isinstance(breach, caps.DailyBreach):
         raisable, where = False, _DAILY_WHERE
     else:
@@ -523,9 +529,12 @@ def turn_refusal(
             f"no node {node!r} in a materialized chain"
         )
     budget = store.effective_budget(row, launch.budget)
-    breach = stops.budget_breach(reader, wid, budget, row=row, path=node)
+    # As `stops.budget_breach` with the node's path: its scopes first, then the
+    # item's own cap and the daily one. Split, so the refusal names which.
+    scoped = reader.read(lambda c: caps.budget_breach(c, row, node))
+    breach = scoped or stops.budget_breach(reader, wid, budget)
     if breach is not None:
-        facts = breach_facts(breach, wid)
+        facts = breach_facts(breach, wid, scoped=scoped is not None)
         return Refusal(f"{stops.budget_reason(breach)} To send it, {facts['where']}.", facts)
     if not harness:
         return None

@@ -2612,22 +2612,9 @@ async def raise_budget(wid: str, body: RaiseBudget, request: Request):
 
     # The slices share the parent's cap (`store.share_cap`, in the same write), and
     # the retry wakes the ones it stopped.
-    write = (
-        _raise_policy_budget(wid, body.budget_usd)
-        if item_wide
-        else (lambda c: store.raise_budget(c, wid, body.budget_usd))
+    write = _raise_write(
+        wid, body.budget_usd, item_wide=item_wide, unknown=bool(stop.get("unknown_launches"))
     )
-    if item_wide and stop.get("unknown_launches"):
-        # An item-wide stop on unknown spend comes from the policy's `budget_usd` or, for an
-        # ACP session's, from the item's own cap (`budget.work_item_usd`), and only no cap on
-        # both passes that. A `kind: cli` session's counts as $0 under the own cap: kept.
-        policy_write = write
-
-        def write(c):
-            policy_write(c)
-            if store.unknown_acp_launches(c, wid)[0]:
-                store.raise_budget(c, wid, None)
-
     _refuse_a_retry_that_cannot_start(request, wid, row)
     await st.db.write(write)
     try:
@@ -2670,13 +2657,31 @@ async def _raise_for_message(st, wid: str, body: RaiseBudget) -> dict:
             f"the item has already spent {_usd(spent)}; a cap of {_usd(body.budget_usd)} "
             "would refuse the message again: raise it above that, or to none",
         )
-    write = (
-        _raise_policy_budget(wid, body.budget_usd)
-        if item_wide
-        else (lambda c: store.raise_budget(c, wid, body.budget_usd))
+    write = _raise_write(
+        wid, body.budget_usd, item_wide=item_wide, unknown=bool(breach.get("unknown_launches"))
     )
     await st.db.write(write)
     return {"id": wid, "budget_usd": body.budget_usd, "message_id": body.message_id}
+
+
+def _raise_write(wid: str, budget_usd: float | None, *, item_wide: bool, unknown: bool):
+    """The one write both raises make: the item's own cap, or the item-wide
+    `budget_usd` of its policy. An item-wide breach on unknown spend comes
+    from the policy's `budget_usd` or, for an ACP session's, from the item's
+    own cap (`budget.work_item_usd`), and only no cap on both passes that. A
+    `kind: cli` session's counts as $0 under the own cap: kept."""
+    if not item_wide:
+        return lambda c: store.raise_budget(c, wid, budget_usd)
+    policy_write = _raise_policy_budget(wid, budget_usd)
+    if not unknown:
+        return policy_write
+
+    def write(c):
+        policy_write(c)
+        if store.unknown_acp_launches(c, wid)[0]:
+            store.raise_budget(c, wid, None)
+
+    return write
 
 
 def _raise_policy_budget(wid: str, budget_usd: float | None):

@@ -708,35 +708,80 @@ def test_dismiss_deletes_a_message_that_will_not_start(client, repo, state, code
     assert client.delete(f"/api/work-items/{wid}/chat/messages/999").status_code == 404
 
 
+#: The breach the door itself writes on a message refused for spend an ACP
+#: agent never reported, under the item's own cap.
+_UNKNOWN = "unknown"
+
+
 @pytest.mark.parametrize(
     ("breach", "usd", "code"),
     [
         ({"scope": "work_item", "spent_usd": 1.0, "cap_usd": 1.0, "raisable": True}, 5, 200),
         ({"scope": "work_item", "spent_usd": 1.0, "cap_usd": 1.0, "raisable": True}, 0.5, 422),
         ({"scope": "daily", "spent_usd": 50, "cap_usd": 50, "raisable": False}, 60, 409),
+        (_UNKNOWN, None, 200),
     ],
-    ids=["raises-the-items-cap", "not-above-what-is-spent", "a-cap-it-cannot-raise"],
+    ids=[
+        "raises-the-items-cap",
+        "not-above-what-is-spent",
+        "a-cap-it-cannot-raise",
+        "unknown-spend-under-its-own-cap",
+    ],
 )
 def test_raise_from_a_refused_message_raises_its_cap_and_retries_nothing(
-    client, repo, breach, usd, code
+    client, repo, monkeypatch, breach, usd, code
 ):
     """The message's Raise cap: the cap its record names, whatever the item's
-    stop, and no retry -- the message offers Send again after."""
+    stop, and no retry -- the message offers Send again after, which the
+    pre-turn check then passes."""
     from support.api import _in_state
 
+    from kraft import store
+    from kraft.api import deps
     from kraft.store import chat
 
     wid = _in_state(client, repo, _STUCK)
     db = Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db"
     with sqlite3.connect(db) as c:
-        mid = chat.refuse(c, wid, reason="cap", breach=breach, text="hi", sender="human")
+        c.row_factory = sqlite3.Row
+        if breach == _UNKNOWN:
+            # An ACP turn cut off before it reported its cost, under the item's own cap.
+            store.set_budget(c, wid, 10.0)
+            store.create_session(
+                c,
+                id=f"acp-{wid}",
+                work_item_id=wid,
+                node_id="implementation",
+                hook_point="escalation",
+                log_path="/tmp/kraft-test.log",
+                result_path="/tmp/kraft-test.json",
+            )
+            c.execute(
+                "UPDATE worker_sessions SET acp = 1, tokens_in = 0, status = 'done' WHERE id = ?",
+                (f"acp-{wid}",),
+            )
+        else:
+            mid = chat.refuse(c, wid, reason="cap", breach=breach, text="hi", sender="human")
     c.close()
+    try:
+        if breach == _UNKNOWN:
+            assert _escalate(client, wid, "hi").status_code == 409
+            [record] = _records(client, wid)
+            mid = record["id"]
+            assert "own cap" in record["breach"]["where"], record["breach"]
 
-    r = client.post(
-        f"/api/work-items/{wid}/budget/raise", json={"budget_usd": usd, "message_id": mid}
-    )
+        r = client.post(
+            f"/api/work-items/{wid}/budget/raise", json={"budget_usd": usd, "message_id": mid}
+        )
 
-    assert r.status_code == code, r.text
-    item = client.get(f"/api/work-items/{wid}").json()
-    assert item["status"] == "needs_human"
-    assert (item["budget_cap"]["cap_usd"] == usd) is (code == 200)
+        assert r.status_code == code, r.text
+        item = client.get(f"/api/work-items/{wid}").json()
+        assert item["status"] == "needs_human"
+        if breach == _UNKNOWN:
+            monkeypatch.setattr(deps, "spawn", lambda app, w, coro: deps.discard(coro))
+            assert _escalate(client, wid, "hi").status_code == 200
+            return
+        assert (item["budget_cap"]["cap_usd"] == usd) is (code == 200)
+    finally:
+        # Unknown spend is the whole instance's today: not left for other items.
+        _sql("UPDATE worker_sessions SET cost_usd = 0 WHERE id = ?", f"acp-{wid}")
