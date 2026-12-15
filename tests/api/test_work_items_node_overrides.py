@@ -208,7 +208,7 @@ def test_a_node_extra_prompt_is_a_persons_to_set(client, repo, door, caller, ext
         )
     else:
         wid = _paused(client, repo)
-        if caller == "own-escalation":  # may act on its own item, but not set this
+        if caller == "own-escalation":  # may not revise its own item at all
             _run(
                 lambda c: c.execute(
                     "INSERT INTO worker_sessions (id, work_item_id, node_id, hook_point, "
@@ -225,7 +225,13 @@ def test_a_node_extra_prompt_is_a_persons_to_set(client, repo, door, caller, ext
 
     assert r.status_code == status, r.text
     if status == 403:
-        assert "an extra_prompt is a person's to set" in r.json()["detail"]
+        # An escalation turn is refused any revision of its own item, before the field is read.
+        refusal = (
+            "cannot act on its own work item"
+            if caller == "own-escalation"
+            else "an extra_prompt is a person's to set"
+        )
+        assert refusal in r.json()["detail"]
         if caller == "shell-agent":
             assert_refusal_hides_the_override(r)
         if door == "patch":
