@@ -7,8 +7,9 @@ import { ScreenHeader } from "../nav/ScreenHeader";
 import { Doc } from "../doc/Doc";
 import { Composer, isComposeKind } from "./Composer";
 import { ItemScreen } from "./ItemScreen";
+import { ChatScreen } from "./ChatScreen";
 
-/** `/work-items/:id`: the item screen, or a composer over it (`?compose=`). */
+/** `/work-items/:id`: the item screen, or a composer (`?compose=`) or the agent chat (`?chat=1`) over it. */
 export function Item() {
   const { id = "" } = useParams();
   const [params] = useSearchParams();
@@ -28,6 +29,9 @@ export function Item() {
     );
   if (loaded.state === "missing") return <ItemMissing />;
   const compose = params.get("compose");
+  // The chat replaces the escalate composer; a server that sends no chat keeps the composer.
+  const chat = loaded.item.chat;
+  if (chat && (params.get("chat") === "1" || compose === "escalate")) return <ChatScreen item={{ ...loaded.item, chat }} reload={loaded.reload} />;
   if (isComposeKind(compose)) return <Composer item={loaded.item} kind={compose} reload={loaded.reload} />;
   return <ItemScreen item={loaded.item} events={events} reload={loaded.reload} now={now} />;
 }

@@ -22,6 +22,7 @@ import { Block, Facts, TabStrip } from "../ui/Rows";
 import type { PlaceProps } from "./NodeScreen";
 import "./node.css";
 import { Chip } from "../ui/Chip";
+import { Button } from "../../ui/Button";
 
 type TaskTab = "overview" | "log" | "config" | "thread";
 const SOURCES = ["all", "agent", "tool", "sys", "stdout"] as const;
@@ -191,7 +192,10 @@ export function TaskScreen({ item, version, events, docs, place, node: nodeId, n
             ...(at?.head_sha ? ([["head", <span key="h" className="ph-mono">{at.head_sha.slice(0, 10)}</span>]] as [string, React.ReactNode][]) : []),
           ]} />
         )}
-        {tab === "thread" && <Thread item={item} version={version} node={nodeId} upTo={at === sessions.at(-1) && !item.earlier_pass ? undefined : at} />}
+        {/* The thread is the agent chat, a screen of its own; a server with no chat keeps the thread here. */}
+        {tab === "thread" && (item.chat
+          ? <><p className="ph-note">The escalation's thread is the chat with the agent.</p><Button className="ph-btn" onClick={() => navigate(`/work-items/${encodeURIComponent(item.id)}?chat=1`)}>Open the chat</Button></>
+          : <Thread item={item} version={version} node={nodeId} upTo={at === sessions.at(-1) && !item.earlier_pass ? undefined : at} />)}
       </div>
     </>
   );

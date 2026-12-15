@@ -21,6 +21,7 @@ describe("parentOf", () => {
     expect(parentOf("/work-items/a/nodes/n?sel=n.s.t&doc=spec")).toBe("/work-items/a/nodes/n?sel=n.s.t");
     // R10b-10: an attachment read before start sits over its item, as a document does.
     expect(parentOf("/work-items/a?attached=spec")).toBe("/work-items/a");
+    expect(parentOf("/work-items/a?chat=1")).toBe("/work-items/a");
     expect(parentOf("/settings/access?yaml=1")).toBe("/settings/access");
   });
 

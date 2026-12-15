@@ -16,8 +16,8 @@ const join = (pathname: string, q: URLSearchParams) => (q.size ? `${pathname}?${
 /** The address Back goes to, or null on a root (a tab's own page). */
 export function parentOf(href: string): string | null {
   const { pathname, q } = split(href);
-  // A document, an attachment (a spec or plan read before start), a composer or the YAML view sits over its screen (R10b-10).
-  for (const over of ["compose", "doc", "attached", "yaml"]) {
+  // A document, an attachment (a spec or plan read before start), a composer, the agent chat or the YAML view sits over its screen (R10b-10).
+  for (const over of ["compose", "chat", "doc", "attached", "yaml"]) {
     if (q.has(over)) {
       q.delete(over);
       return join(pathname, q);

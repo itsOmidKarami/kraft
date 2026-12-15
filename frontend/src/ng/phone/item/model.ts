@@ -11,7 +11,7 @@ import type { ItemDetail } from "../../item/useItem";
 import type { ChainNode } from "../../graph/layout";
 import { steerDoor } from "./steer";
 import { CHECKOUT_FREES, gateName, IN_USE_BY, mrRefText, nameOf, slicesLine, WAITING_FOR_CHECKOUT } from "../../board/rowText";
-import { LIMIT_REACHED, CHECK_REPO_SETTINGS, MR_SYNC_STOPPED, MARK_COMPLETE, REBASE_NEEDS_YOU, REVIEW_THE_CONFLICTS, BUDGET_RAN_OUT, WAITING_ON_THE_PROVIDER, WAITING_FOR_SLICES, slicesWaitText, waitTitle, REMOVE_FROM_QUEUE, takenOverText, ABANDONED, ABANDONED_TEXT, NO_REASON_GIVEN } from "../../item/sharedWords";
+import { LIMIT_REACHED, TALK, CHECK_REPO_SETTINGS, MR_SYNC_STOPPED, MARK_COMPLETE, REBASE_NEEDS_YOU, REVIEW_THE_CONFLICTS, BUDGET_RAN_OUT, WAITING_ON_THE_PROVIDER, WAITING_FOR_SLICES, slicesWaitText, waitTitle, REMOVE_FROM_QUEUE, takenOverText, ABANDONED, ABANDONED_TEXT, NO_REASON_GIVEN } from "../../item/sharedWords";
 
 /** The item screen's decisions, pure (W17 brief C): what the state card says,
  *  which pair of buttons the bottom bar offers, what the ⋮ sheet lists, and the
@@ -233,7 +233,7 @@ function pairTable(item: ItemDetail): { secondary: Act | null; primary: Act | nu
     // Blocked behind another item: Kraft starts it; Pause takes it out, Unblock starts it without them.
     case "blocked": return { secondary: item.dependencies?.some((d) => !d.met) ? a("unblock", "Unblock") : null, primary: a("pause", "Pause") };
     // A `ci.pipeline` wait's red or broken pipeline: Re-run CI, which retries, as on a stuck stop.
-    case "failed": return admits(item, "rerun_ci", false) ? { secondary: a("retry", "Retry"), primary: a("rerun-ci", "Re-run CI") } : { secondary: a("escalate", "Escalate"), primary: a("retry", "Retry") };
+    case "failed": return admits(item, "rerun_ci", false) ? { secondary: a("retry", "Retry"), primary: a("rerun-ci", "Re-run CI") } : { secondary: a("escalate", TALK), primary: a("retry", "Retry") };
     case "needs_you":
       switch (stop?.kind) {
         case "gate": return { secondary: a("reject", `${REQUEST_CHANGES}…`), primary: a("review", "Review") };
@@ -242,12 +242,12 @@ function pairTable(item: ItemDetail): { secondary: Act | null; primary: Act | nu
         // Retry with no raise would only stop at the same cap again, so with the stop's limit the way on is the raise.
         // A fix loop at its cap on CI that may have failed outside the code: Re-run CI, which retries, in Steer's place.
         case "cap": return { secondary: admits(item, "rerun_ci", false) ? a("rerun-ci", "Re-run CI") : a("steer", "Steer"), primary: stopLimitOf(item) ? a("raise", "Raise cap") : a("retry", "Retry") };
-        case "question": return { secondary: a("escalate", "Escalate"), primary: a("answer", "Answer") };
+        case "question": return { secondary: a("escalate", TALK), primary: a("answer", "Answer") };
         case "conflict": return { secondary: a("cancel", "Cancel…", true), primary: a("conflicts", REVIEW_THE_CONFLICTS) };
         // No merge request on file to reopen: Retry, as the desktop header's `needsYouMain` falls back.
         case "mr_closed": return { secondary: a("cancel", "Cancel…", true), primary: admits(item, "reopen_mr", true) ? a("reopen-mr", "Reopen MR") : a("retry", "Retry") };
         // A fix loop stopped on CI that failed outside the code: Re-run CI, which retries; Escalate is in ⋮.
-        default: return admits(item, "rerun_ci", false) ? { secondary: a("retry", "Retry"), primary: a("rerun-ci", "Re-run CI") } : { secondary: a("escalate", "Escalate"), primary: a("retry", "Retry") };
+        default: return admits(item, "rerun_ci", false) ? { secondary: a("retry", "Retry"), primary: a("rerun-ci", "Re-run CI") } : { secondary: a("escalate", TALK), primary: a("retry", "Retry") };
       }
     case "done":
     case "cancelled": return { secondary: null, primary: a("board", "Back to board") };
@@ -263,7 +263,7 @@ export function kebabOf(item: ItemDetail): Act[] {
   const bar = pairOf(item);
   const inBar = new Set([bar.secondary?.id, bar.primary?.id]);
   const out: Act[] = [];
-  if (hs.panel.includes("escalate") && !inBar.has("escalate") && status !== "paused") out.push(a("escalate", "Escalate"));
+  if (hs.panel.includes("escalate") && !inBar.has("escalate") && status !== "paused") out.push(a("escalate", TALK));
   // The desktop's "Check the repo settings": a failed card whose cause the repo's settings can answer (`failedFix`).
   if (status === "failed" && failedFix(item) === "repo") out.push(a("repo", CHECK_REPO_SETTINGS));
   if (item.current_node_id) out.push(a("settings", "Item settings"));

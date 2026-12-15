@@ -20,6 +20,7 @@ const ALLOWED = [
   "http",
   "live",
   "shell/aliases", // the shipped addresses that moved, and the #hash fixer (W18 PR 1)
+  "chat/", // the agent chat: one component for the laptop's column and the phone's screen, and its item actions
   "item/useItem",
   "item/useEvents",
   "item/useDocuments",

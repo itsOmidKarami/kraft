@@ -59,3 +59,7 @@
 /* A slice's header: its parent first, a link back to it. */
 .ph-header-parent { display: inline-block; padding: 15px 4px; margin: -15px -4px; color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--text-muted); }
 .ph-header-parent:focus-visible { outline: 2px solid var(--focus); outline-offset: -8px; border-radius: 6px; }
+/* The chat screen: the conversation fills what the header leaves, the reply box pinned under it. */
+.ph-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ph-chat-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.ph-chat-card-line { margin: 0; font-size: var(--fs-meta); color: var(--text-sub); overflow-wrap: anywhere; }

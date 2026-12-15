@@ -6,6 +6,7 @@ import type { DisplayStatus, WorkItemStop } from "../../../types";
 import { acceptWrites, detail, SLICED, stubFetch, type Call } from "../../item/testkit";
 import { Toaster } from "../nav/Toaster";
 import { Item } from "./Item";
+import { chat, turn } from "../../chat/testkit";
 
 /** The writes these pages send; any other write is refused. */
 const WRITES = acceptWrites("POST /work-items/w1/draft/apply", "PATCH /work-items/w1", "POST /work-items/w1/budget/raise", "POST /work-items/w1/cancel", "POST /work-items/w1/gates/plan_approval/reject", "POST /work-items/w1/pause", "POST /work-items/w1/reopen-mr", "POST /work-items/w1/resume", "POST /work-items/w1/retry", "POST /work-items/w1/unblock");
@@ -440,6 +441,33 @@ describe("the other composers (C.7)", () => {
   it("Escalate offers a new thread only when there is an earlier one", async () => {
     mount(item("running", null, { escalation_threads: [{ thread: 1, session_id: "e", turns: 1, started_at: "x", ended_at: null, status: "done" }] }), "/work-items/w1?compose=escalate");
     expect(await screen.findByRole("switch", { name: "Start a new thread" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it.each([
+    ["its own address", "/work-items/w1?chat=1"],
+    ["the escalate composer's old address", "/work-items/w1?compose=escalate"],
+  ])("shows the agent chat at %s, its reply box pinned, in place of the composer", async (_n, path) => {
+    const calls = mount(item("failed", stop("failed"), { chat: chat({ turns: [turn({ message: "Why did lint fail?" })] }) }), path, { "POST /work-items/w1/escalate": [200, {}] });
+    const region = await screen.findByRole("region", { name: "Agent chat" });
+    expect(region).toHaveClass("is-pinned");
+    expect(within(region).getByRole("log", { name: "Conversation" })).toHaveTextContent("Why did lint fail?");
+    await userEvent.type(within(region).getByLabelText("Message to the agent"), "Try again.");
+    await userEvent.click(within(region).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(lastPost(calls)).toMatchObject({ path: "/work-items/w1/escalate", body: { message: "Try again.", new_thread: false } }));
+  });
+
+  it("says the chat's state on the item screen and opens it, once the item has a thread", async () => {
+    mount(item("failed", stop("failed"), { chat: chat({ state: "failed", why: "a job was left running", turns: [turn()] }) }));
+    const card = await screen.findByRole("region", { name: "The agent chat" });
+    expect(card).toHaveTextContent("Agent · failed: a job was left running");
+    await userEvent.click(within(card).getByRole("button", { name: "Open the chat" }));
+    expect(where()).toBe("/work-items/w1?chat=1");
+  });
+
+  it("goes to the chat from Talk to the agent where the server has one", async () => {
+    mount(item("failed", stop("failed"), { actions: ["retry", "escalate"], chat: chat() }));
+    await userEvent.click(await screen.findByRole("button", { name: "Talk to the agent" }));
+    expect(where()).toBe("/work-items/w1?chat=1");
   });
 
   it("Cancel needs a reason, shows what is kept, and can close the MR", async () => {
