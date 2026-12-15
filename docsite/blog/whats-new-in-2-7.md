@@ -37,7 +37,7 @@ Kraft's own ACP client starts the agent, and the agent says what it offers when 
 ---
 name: acp
 still: /blog/whats-new-in-2-7/acp.png
-alt: "An illustration of an ACP session: Kraft's client sends OpenCode a task, OpenCode asks before each tool call, and Kraft's permission gate answers each one. It allows reading a file and running the tests, and rejects a web fetch the task's deny_tools forbids. The tokens and cost OpenCode reports count against the item's 10 dollar cap."
+alt: "An illustration of an ACP session: Kraft's client opens a session with OpenCode and sends it a task. OpenCode asks before each tool call, and Kraft's permission gate answers each one: it allows reading a file and running the tests, and rejects a web fetch the task's deny_tools forbids. OpenCode ends its turn, Kraft prompts it again, and the cost it reports counts against the item's 10 dollar cap."
 ---
 ::
 
@@ -63,7 +63,7 @@ You work as in any session, and permission prompts come to you: you are the poli
 ---
 name: takeover
 still: /blog/whats-new-in-2-7/takeover.png
-alt: "An illustration of a takeover: an item is paused at implementation. kraft item takeover forks the worker's session into your terminal, and the item reads taken over since 14:02. You fix the failing test and commit, then exit, and Kraft prints the resume command. The item resumes and implementation, verification and the final review run on your commit."
+alt: "An illustration of a takeover: an item is paused at implementation. kraft item takeover forks the worker's session into your terminal, and the item reads taken over since 14:02. You fix the failing test and commit, then exit; Kraft frees the item and prints the resume command. The item resumes, and implementation, verification and the rest of the chain run on your commit, up to the final review."
 ---
 ::
 

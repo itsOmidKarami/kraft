@@ -36,6 +36,10 @@ const PROMPT = { cmd: '$ ', you: '> ', agent: '● ', kraft: '', hint: '' }
       />
     </svg>
     <span
+      class="a-more"
+      title="the default chain's other nodes"
+    >⋯</span>
+    <span
       class="a-start"
       style="left: 160px; top: 106px"
     ><svg
@@ -56,9 +60,19 @@ const PROMPT = { cmd: '$ ', you: '> ', agent: '● ', kraft: '', hint: '' }
         <span
           v-if="s.impl === 'paused'"
           class="a-paused"
-        >Ⅱ</span>
+        ><svg
+          viewBox="0 0 24 24"
+          width="8"
+          height="8"
+        ><path d="M9 6v12 M15 6v12" /></svg></span>
       </span>
-      <span :class="`a-label is-${s.impl}`">implementation</span>
+      <span class="a-side-words">
+        <span :class="`a-label is-${s.impl}`">implementation</span>
+        <span
+          v-if="s.held"
+          class="a-meta is-amber"
+        >taken over</span>
+      </span>
     </div>
     <div
       class="a-node is-side"
@@ -146,7 +160,7 @@ const PROMPT = { cmd: '$ ', you: '> ', agent: '● ', kraft: '', hint: '' }
 }
 
 .a-status.is-taken {
-  --a-tone: var(--s-text);
+  --a-tone: var(--a-warn);
 }
 
 .a-status.is-run {
@@ -168,6 +182,26 @@ const PROMPT = { cmd: '$ ', you: '> ', agent: '● ', kraft: '', hint: '' }
   position: relative;
 }
 
+.a-side-words {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.a-side-words .a-meta {
+  margin-top: 0;
+}
+
+/* The default chain's nodes between verification and the final review, left out. */
+.a-more {
+  position: absolute;
+  left: 182px;
+  top: 300px;
+  font: 700 12px/1 var(--a-mono);
+  color: var(--s-text-muted);
+}
+
 .a-paused {
   position: absolute;
   right: -6px;
@@ -178,8 +212,9 @@ const PROMPT = { cmd: '$ ', you: '> ', agent: '● ', kraft: '', hint: '' }
   border-radius: 50%;
   border: 1px solid var(--s-text-muted);
   background: var(--s-ground);
-  font: 700 9px/14px var(--a-mono);
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   color: var(--s-text);
 }
 

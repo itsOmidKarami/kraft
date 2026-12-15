@@ -17,7 +17,7 @@ const NOTES: Record<string, string> = {
   acp: 'Illustration: an ACP session between Kraft and OpenCode, drawn with a made-up run.',
   takeover: 'Illustration: Kraft\'s board row, the item\'s chain and your terminal, drawn with a made-up run.',
 }
-export const noteFor = (name: string) => NOTES[name] ?? ILLUSTRATION
+export const noteFor = (name: string) => (Object.hasOwn(NOTES, name) ? NOTES[name]! : ILLUSTRATION)
 
 export type Seg<T extends unknown[]> = [number, ...T]
 // The last segment that has started by t; before the first, the first.

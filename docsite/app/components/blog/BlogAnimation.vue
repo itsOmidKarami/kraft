@@ -1,4 +1,4 @@
-<!-- An animation of Kraft's item page in a blog post: `::blog-animation` with
+<!-- An animation of Kraft in a blog post, mostly of its item page: `::blog-animation` with
      `name`, `alt` and `still`, the image the feed shows in its place
      (server/utils/feedHtml.ts). This wrapper fits the stage to the post's
      width, runs the clock while it is on screen, holds the still frame with

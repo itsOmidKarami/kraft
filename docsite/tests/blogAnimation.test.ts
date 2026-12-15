@@ -3,7 +3,7 @@
 // Run with: node --experimental-strip-types --test "docsite/tests/*.test.ts"
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { acpAt, meta as acp, ROWS } from '../app/utils/blogAnimation/acp.ts'
+import { acpAt, ANSWER, DENY, meta as acp, ROWS } from '../app/utils/blogAnimation/acp.ts'
 import { gateAt, meta as gate } from '../app/utils/blogAnimation/gate.ts'
 import { noteFor, seconds, thousands } from '../app/utils/blogAnimation/shared.ts'
 import { meta as slices, slicesAt } from '../app/utils/blogAnimation/slices.ts'
@@ -40,6 +40,7 @@ test('an animation that draws more than the item page says what it draws', () =>
   assert.equal(noteFor('gate'), 'Illustration: Kraft\'s item page, drawn with a made-up run.')
   for (const name of ['acp', 'takeover']) assert.match(noteFor(name), /^Illustration: .*made-up run\.$/, name)
   assert.notEqual(noteFor('acp'), noteFor('gate'))
+  assert.equal(noteFor('constructor'), noteFor('gate'), 'a name that is no animation gets the default line')
 })
 
 test('times and token counts read as the app writes them', () => {
@@ -85,25 +86,36 @@ test('sub-agents run before they finish, and the marks follow them', () => {
   }
 })
 
-test('over ACP every ask waits for the gate, which only ever answers once', () => {
+test('over ACP the gate answers each ask once, rejects what the policy denies, and OpenCode is prompted again', () => {
+  // The tool the Kraft card says the policy denies is the one, and only one, the gate rejects.
+  assert.deepEqual(ROWS.filter(r => r.ask?.verdict === 'reject_once').map(r => r.ask!.tool), [DENY])
+  assert.ok(ROWS.filter(r => r.ask?.verdict === 'allow_once').every(r => r.ask!.tool !== DENY))
+  // Asks come one at a time: the next arrives only after the gate answered the last.
+  const asks = ROWS.filter(r => r.ask)
+  for (let i = 1; i < asks.length; i++) assert.ok(asks[i]!.at >= asks[i - 1]!.at + ANSWER, `ask ${i} waits for an answer`)
+  // OpenCode ends its turn on a rejection, and Kraft prompts the same session again (harness-files.md).
+  const after = ROWS.slice(ROWS.findIndex(r => r.ask?.verdict === 'reject_once') + 1)
+  assert.deepEqual(after.slice(0, 2).map(r => [r.dir, r.method]), [['in', 'session/prompt result'], ['out', 'session/prompt']])
+  // Every message is one acp/client.py speaks, or a result of one.
+  for (const r of ROWS) assert.match(r.method, /^(initialize|session\/(new|prompt|update|request_permission))( result)?$/, r.method)
   for (const t of moments(LOOPS.acp.loop)) {
     const c = acpAt(t)
-    for (const r of c.rows.filter(x => x.ask)) assert.ok(['asking', 'allow_once', 'reject_once'].includes(r.answer), `t=${t}`)
-    assert.equal(c.asking, c.rows.some(r => r.answer === 'asking'), `the gate works while an ask waits (t=${t})`)
+    assert.ok(c.rows.filter(r => r.answer === 'asking').length <= 1, `one ask waits at a time (t=${t})`)
+    if (c.agent === 'done') assert.ok(!c.asking, `nothing waits once the turn is over (t=${t})`)
   }
-  // The deny_tools the Kraft card shows is what the gate rejects.
-  assert.deepEqual(ROWS.filter(r => r.ask?.verdict === 'reject_once').map(r => r.ask!.tool), ['WebFetch'])
-  assert.equal(acpAt(3.5).rows.at(-1)!.answer, 'asking')
 })
 
-test('a taken-over item has no other actor, and resume runs the step again on your commit', () => {
+test('a taken-over item has no other actor, is freed before you hand it back, and resume runs the step again', () => {
   for (const t of moments(LOOPS.takeover.loop)) {
     const k = takeoverAt(t)
-    // board/rowText.ts: taken over, the row says since when.
-    if (k.held) assert.equal(k.tail, 'taken over since 14:02', `t=${t}`)
-    // Nothing runs on the item while you hold it, and the step only runs again once you resume.
-    if (k.held || k.impl === 'paused') assert.equal(k.verif, 'todo', `t=${t}`)
-    if (k.impl === 'run') assert.ok(k.lines.some(l => l.text === 'kraft item resume a91c' && l.shown === l.text), `resumed before it runs (t=${t})`)
+    const typed = (text: string) => k.lines.some(l => l.text === text && l.shown === text)
+    // Kraft frees the item before it prints the hand-back (cli/item.py), so a resume isn't refused.
+    if (k.lines.some(l => l.kind === 'hint')) assert.ok(!k.held, `freed before the hints (t=${t})`)
+    if (k.lines.some(l => l.kind === 'hint')) assert.ok(typed('/exit'), `the hints follow the exit (t=${t})`)
+    // Nothing runs on the item while you hold it, and the step runs again only once resume is typed.
+    if (k.held) assert.deepEqual([k.impl, k.verif], ['paused', 'todo'], `t=${t}`)
+    if (k.impl !== 'paused') assert.ok(typed('kraft item resume a91c'), `resumed before it runs (t=${t})`)
   }
-  assert.deepEqual([0, 3, 10, 12.5, 15].map(t => takeoverAt(t).status), ['paused', 'taken over', 'running', 'running', 'needs you'])
+  assert.deepEqual([0, 3, 8.6, 11, 15].map(t => takeoverAt(t).status), ['paused', 'taken over', 'paused', 'running', 'needs you'])
+  assert.equal(takeoverAt(15).tail, 'approve final review')
 })

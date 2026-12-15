@@ -1,6 +1,6 @@
 <!-- One turn of an ACP session (utils/blogAnimation/acp.ts): Kraft's client and its permission gate, the messages, the agent. -->
 <script setup lang="ts">
-import { acpAt } from '~/utils/blogAnimation/acp'
+import { acpAt, DENY } from '~/utils/blogAnimation/acp'
 
 const props = defineProps<{ t: number }>()
 const s = computed(() => acpAt(props.t))
@@ -21,7 +21,7 @@ const CAP = 10
         <span class="a-gate-words">permission gate<em>{{ s.asking ? 'answering…' : 'by the task\'s policy' }}</em></span>
       </div>
       <span class="a-section">Task policy</span>
-      <code class="a-policy">deny_tools: [WebFetch]</code>
+      <code class="a-policy">deny_tools: [{{ DENY }}]</code>
       <span class="a-section">Item cap</span>
       <div class="a-meter">
         <span :style="{ width: `${Math.max(1.5, (s.cost / CAP) * 100)}%` }" />
@@ -156,17 +156,23 @@ const CAP = 10
 }
 
 /* The messages between them, newest last. */
+/* The newest message at the bottom; the oldest scroll off the top. */
 .a-log {
   position: absolute;
   left: 232px;
   top: 18px;
   width: 400px;
+  height: 326px;
   display: flex;
   flex-direction: column;
+  justify-content: flex-end;
   gap: 5px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, transparent, #000 28px);
 }
 
 .a-msg {
+  flex: none;
   height: 28px;
   line-height: 1.4;
   box-sizing: border-box;
