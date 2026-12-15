@@ -26,7 +26,7 @@ export const STATES: DisplayState[] = [
 
 import { buildNgBoard } from "./ngBoard";
 import type { EventType } from "../../../src/types/vocab.generated";
-import type { GateRound } from "../../../src/types";
+import type { ChatRecord, GateRound } from "../../../src/types";
 import { buildNgItem, NG_NOW, NG_SCENARIOS } from "./ngItems";
 import { ago, agoPy } from "./clock";
 import { agentRun, isAgentSession, runningS, runOutput, scopeRunsOf, type Run } from "./taskKinds";
@@ -190,6 +190,10 @@ export interface ItemBundle {
   reviews?: any[];
   /** What the item is about (ngContent.ts): its brief, files and merge request. Only the default sample's board items carry it. */
   content?: Content;
+  /** The person's chat messages that are not turns (`chat_messages`): waiting to start, refused or returned, oldest first. */
+  chat?: ChatRecord[];
+  /** A finished escalation turn's final answer, by session: what its log's reader concludes (`chat_view._answer`). */
+  answers?: Record<string, string>;
 }
 
 /** The tasks whose agent hands work to sub-agents (Claude Code's Agent tool, `subagents.py`): the implementer, which the

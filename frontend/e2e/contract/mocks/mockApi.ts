@@ -8,6 +8,7 @@ import { harnessesServer, PROVIDER_STATUS } from "./ngHarnesses";
 import { forgesServer } from "./ngForges";
 import { motion, type Motion, type MotionOptions } from "./motion";
 import { listRow, transitions, type Ev } from "./transitions";
+import { chatOf } from "./chat";
 import { ago, NG_NOW } from "./clock";
 import { analyticsOf } from "./ngAnalytics";
 import draftViews from "./draftViews.json" with { type: "json" };
@@ -387,7 +388,7 @@ export function mockServer(S: Scenario, opts: MockOptions = {}): MockServer & { 
     if (p === "/work-items" && method === "GET") {
       const arch = q.get("archived") === "true";
       const ids = opts.ngBoard === "empty" ? [] : arch ? S.ngArchived : S.ngBoard;
-      const list = opts.ngBoard ? ids.map((id) => listRow(S.bundles[id].item)) : arch ? S.archived : S.items;
+      const list = opts.ngBoard ? ids.map((id) => listRow(S.bundles[id])) : arch ? S.archived : S.items;
       return json({ items: list, cursor: T.cursor() });
     }
     if (p === "/work-items" && method === "POST" && q.get("dry_run") && opts.ngBoard) {
@@ -425,7 +426,7 @@ export function mockServer(S: Scenario, opts: MockOptions = {}): MockServer & { 
       const b = S.bundles[m[1]];
       if (!b) return json({ detail: "unknown work item" }, 404);
       if (method === "PATCH") return send(T.patch(m[1], req.json() ?? {}));
-      return json({ ...b.item, worker_sessions: b.sessions });
+      return json({ ...b.item, worker_sessions: b.sessions, chat: chatOf(b) });
     }
     if ((m = p.match(/^\/work-items\/([^/]+)\/events$/))) {
       const b = S.bundles[m[1]];
@@ -681,7 +682,7 @@ export function mockServer(S: Scenario, opts: MockOptions = {}): MockServer & { 
         case "archive": return send(T.archive(wid));
         case "restore": return send(T.restore(wid));
         case "escalate": return send(T.escalate(wid, b.message, !!b.new_thread));
-        default: return send(T.raiseBudget(wid, b.budget_usd ?? null));
+        default: return send(T.raiseBudget(wid, b.budget_usd ?? null, b.message_id ?? null));
       }
     }
     // Reopen MR: its event, and the answer it always had (the item stays where its stop left it).
@@ -690,6 +691,7 @@ export function mockServer(S: Scenario, opts: MockOptions = {}): MockServer & { 
       T.append(m[1], "mr_reopened", { ref: mr?.number ?? null, url: mr?.url ?? null });
     }
     if (method === "POST" && (m = p.match(/^\/work-items\/([^/]+)\/escalate\/stop$/))) return send(T.stopEscalation(m[1]));
+    if (method === "DELETE" && (m = p.match(/^\/work-items\/([^/]+)\/chat\/messages\/(\d+)$/))) return send(T.dismissMessage(m[1], Number(m[2])));
     if ((m = p.match(/^\/work-items\/([^/]+)\/(reopen-mr|open-worktree)$/))) {
       return json({ id: m[1], status: "active", node_id: "implement", loop: "verify_fix_loop", steer: null, path: "/tmp", editor: "code" });
     }

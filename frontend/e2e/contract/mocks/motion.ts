@@ -335,8 +335,10 @@ export function motion(S: Scenario, T: Transitions, o: MotionOptions = {}): Moti
         const key = `${id}/${s.id}`;
         const n = (turns.get(key) ?? 0) + 1;
         if (n < TURN_TICKS) { seen.set(key, n); continue; }
-        T.sessionExited(id, s.id, agentUsage(s.hook_point, b.sessions.indexOf(s), sizeOf(b.content)), threadSummary(id, s.thread ?? 1));
-        T.indexSummary(id, s.id, reply(b, s));
+        // Its reply is both its final answer, which the chat shows under the turn, and its summary, which is indexed.
+        const said = reply(b, s);
+        T.sessionExited(id, s.id, agentUsage(s.hook_point, b.sessions.indexOf(s), sizeOf(b.content)), threadSummary(id, s.thread ?? 1), { answer: said });
+        T.indexSummary(id, s.id, said);
       }
     }
     turns = seen;
