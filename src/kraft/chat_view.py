@@ -109,8 +109,9 @@ def turns(db, run_dirs, row) -> list[dict]:
     return out
 
 
-#: Events that close the conversation for good, and those that take the item
-#: out of the `escalate` door, after which the chat reads as it stood.
+#: Events that close the conversation for good (a person's retry: the agent's
+#: own, `escalated`, keeps it), and those that take the item out of the
+#: `escalate` door, after which the chat reads as it stood.
 _CLOSES = {WorkItemEvent.RETRIED: "Closed: you retried the item"}
 _LEAVES = (
     GateEvent.APPROVED,
@@ -139,7 +140,7 @@ def dividers(db, row) -> list[dict]:
             if thread is not None and now != thread:
                 out.append({"at": e["created_at"], "text": f"Thread {now}: a new conversation"})
             thread, turned = now, True
-        elif turned and e["type"] in _CLOSES:
+        elif turned and e["type"] in _CLOSES and not e["payload"].get("escalated"):
             out.append({"at": e["created_at"], "text": _CLOSES[e["type"]]})
             turned = False
         elif turned and e["type"] in _LEAVES:

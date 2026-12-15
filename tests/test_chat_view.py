@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import pytest
 from support.store_fixtures import mk_item
 
-from kraft import chat_view, events, store
+from kraft import chat_view, escalate, events, store
 
 
 def _row(database):
@@ -39,6 +40,7 @@ def _message(database, thread: int = 1, sid: str = "e1"):
             id="read-only-once",
         ),
         pytest.param(["work_item_retried", "message"], [], id="no-turn-before"),
+        pytest.param(["message", "self_retried"], [], id="the-agent-retried-itself"),
         pytest.param(["message", "thread2"], ["Thread 2: a new conversation"], id="new-thread"),
     ],
 )
@@ -47,6 +49,8 @@ async def test_dividers_mark_each_change_to_the_conversation(database, timeline,
     for kind in timeline:
         if kind == "message":
             await _message(database)
+        elif kind == "self_retried":
+            await _event(database, "work_item_retried", {"escalated": True})
         elif kind == "thread2":
             await _message(database, thread=2, sid="e2")
         else:
@@ -84,3 +88,64 @@ async def test_a_turn_a_person_stopped_says_so(database, run_dirs, tmp_path, by_
 
     assert turn["stopped_by_you"] is by_person
     assert (turn["status"], turn["answer"], turn["node"]) == ("paused", "Done.", "verify")
+
+
+async def test_the_chat_names_an_agent_it_cannot_resolve(database, run_dirs, monkeypatch):
+    """A policy naming no profile: the detail still reads its chat, which names
+    the agent asked for rather than the default, and nothing raises."""
+    from support.escalate import _seed_needs_human
+
+    from kraft import executor
+    from kraft.policy import Budget
+
+    await _seed_needs_human(database, run_dirs, "w1")
+    named = escalate._node_policy
+    monkeypatch.setattr(
+        escalate,
+        "_node_policy",
+        lambda row: dataclasses.replace(named(row), escalation_harness="nope"),
+    )
+    launch = executor.LaunchContext(repo_entry=None, skills_dir=None, budget=Budget())
+
+    chat = chat_view.payload(database, run_dirs, _row(database), launch, state="closed", why=None)
+
+    assert (chat["agent"]["harness"], chat["spend_warning"]) == ("nope", None)
+
+
+@pytest.mark.parametrize(
+    ("own_cap", "policy_cap", "want"),
+    [
+        (2.0, None, {"scope": "item", "cap_usd": 2.0, "spent_usd": 0.5}),
+        (None, 3.0, {"scope": "item", "cap_usd": 3.0, "spent_usd": 0.5}),
+        (None, None, None),
+    ],
+    ids=["its-own-cap", "the-policys-cap", "no-cap"],
+)
+async def test_the_chat_shows_the_cap_a_turn_spends_against(
+    database, run_dirs, own_cap, policy_cap, want
+):
+    from support.escalate import _seed_needs_human
+
+    from kraft.policy import Budget
+
+    await _seed_needs_human(database, run_dirs, "w1")
+    await database.write(
+        lambda c: store.create_session(
+            c,
+            id="s1",
+            work_item_id="w1",
+            node_id="implementation",
+            hook_point="implementation.main.run",
+            log_path="/l",
+            result_path="/r",
+        )
+    )
+    await database.write(
+        lambda c: c.execute("UPDATE worker_sessions SET status = 'done', cost_usd = 0.5")
+    )
+    if own_cap is not None:
+        await database.write(lambda c: store.set_budget(c, "w1", own_cap))
+
+    got = chat_view.binding_cap(database, _row(database), Budget(work_item_usd=policy_cap))
+
+    assert got == want

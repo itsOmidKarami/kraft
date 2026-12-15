@@ -534,18 +534,36 @@ def test_stop_withdraws_a_waiting_message_and_hands_its_text_back(client, repo, 
     assert client.post(f"/api/work-items/{wid}/escalate/stop").status_code == 409
 
 
-def test_pausing_a_queued_message_returns_it_with_why(client, repo):
-    """Pause takes a queued escalation out of the queue: its message is not
-    lost silently, it shows as not sent, and why."""
-    wid, mid = _waiting(client, repo, queued=True)
+@pytest.mark.parametrize(
+    ("door", "body", "queued", "why"),
+    [
+        ("pause", None, True, "you paused the item"),
+        ("retry", {}, False, "you retried the item"),
+        ("skip", {}, False, "you skipped the step"),
+        ("complete", {"reason": "r"}, False, "you completed the item"),
+        ("cancel", {"reason": "r"}, False, "you cancelled the item"),
+        ("abandon", {"reason": "r"}, False, "you abandoned the item"),
+    ],
+    ids=["pause-a-queued-one", "retry", "skip", "complete", "cancel", "abandon"],
+)
+def test_a_door_that_takes_the_item_elsewhere_returns_its_message(
+    client, repo, monkeypatch, door, body, queued, why
+):
+    """A message still waiting to start is not lost silently when a door takes
+    the item elsewhere: it shows as not sent, and why."""
+    from kraft.api import deps
 
-    assert client.post(f"/api/work-items/{wid}/pause").status_code == 200
+    wid, mid = _waiting(client, repo, queued=queued)
+    monkeypatch.setattr(deps, "spawn", lambda app, w, coro: deps.discard(coro))
 
+    r = client.post(f"/api/work-items/{wid}/{door}", json=body)
+
+    assert r.status_code == 200, r.text
     [record] = _records(client, wid)
     assert (record["id"], record["state"], record["reason"]) == (
         mid,
         "returned",
-        "Not sent: you paused the item",
+        f"Not sent: {why}",
     )
 
 

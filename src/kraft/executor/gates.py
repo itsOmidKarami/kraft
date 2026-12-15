@@ -1190,11 +1190,12 @@ def _auto_escalate_already_handled(evts: list) -> bool:
 
 
 def _person_wrote(evts: list) -> bool:
-    """True once a person has sent the item's agent a message since its last
-    retry: auto-escalation stays off from then until a retry (or the item
-    ending). Kraft's own turns don't count, nor does stopping one."""
+    """True once a person has sent the item's agent a message since a person
+    last retried it: auto-escalation stays off from then until such a retry (or
+    the item ending). Kraft's own turns don't count, nor does stopping one, and
+    the agent retrying the item itself (`escalated`) is no person's retry."""
     for e in reversed(evts):
-        if e["type"] == WorkItemEvent.RETRIED:
+        if e["type"] == WorkItemEvent.RETRIED and not e["payload"].get("escalated"):
             return False
         if e["type"] == EscalationEvent.ESCALATION_MESSAGE and not e["payload"].get("auto"):
             return True

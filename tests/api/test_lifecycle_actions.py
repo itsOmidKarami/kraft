@@ -64,6 +64,8 @@ def test_actions_are_the_doors_this_table_lists(client, repo, state):
 
     assert detail["actions"] == want
     assert listed["actions"] == want
+    # The chat's state, read per item on the detail and from grouped facts on the list.
+    assert listed["chat_state"] == detail["chat"]["state"]
     if row.get("walk"):
         client.portal.call(lambda: _cancel_task(client.app, wid))
 
