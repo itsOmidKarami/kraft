@@ -31,6 +31,7 @@
 .chat-line { margin: 0; font-size: var(--fs-label); color: var(--text-muted); overflow-wrap: anywhere; }
 .chat-line.is-reason { color: var(--text-sub); }
 .chat-answer { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.chat-answer > button { align-self: flex-start; }
 .chat-actions { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 1px; }
 .chat-action { font: var(--fs-label) ui-monospace, Menlo, monospace; color: var(--text-muted); overflow-wrap: anywhere; }
 .chat-working { display: flex; align-items: center; gap: 10px; margin: 0; font-size: var(--fs-label); color: var(--warn); }
