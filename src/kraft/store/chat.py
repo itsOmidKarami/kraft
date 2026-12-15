@@ -28,6 +28,7 @@ DECIDED = "Not sent: the gate was decided"
 TAKEN_OVER = "Not sent: you took over the item"
 RESTARTED = "Not sent: Kraft restarted"
 CANCELLED_START = "Not sent: its start was cancelled"
+FAILED_START = "Not sent: the turn failed to start"
 
 
 def ended(action: str) -> str:

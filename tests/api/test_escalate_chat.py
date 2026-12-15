@@ -169,8 +169,16 @@ def test_a_door_that_takes_the_item_elsewhere_returns_its_message(
     )
 
 
-@pytest.mark.parametrize("ends", ["cancelled", "crashed"], ids=["cancelled-in-its-wait", "crashed"])
-def test_a_message_whose_task_ends_without_its_turn_is_returned(client, repo, monkeypatch, ends):
+@pytest.mark.parametrize(
+    ("ends", "reason"),
+    [
+        pytest.param("cancelled", "Not sent: its start was cancelled", id="cancelled-in-its-wait"),
+        pytest.param("crashed", "Not sent: the turn failed to start", id="crashed"),
+    ],
+)
+def test_a_message_whose_task_ends_without_its_turn_is_returned(
+    client, repo, monkeypatch, ends, reason
+):
     """No door said why, and no turn row consumed it: the task itself returns it."""
     import threading
 
@@ -201,7 +209,7 @@ def test_a_message_whose_task_ends_without_its_turn_is_returned(client, repo, mo
         time.sleep(0.05)
     assert (records[0]["id"], records[0]["reason"]) == (
         r.json()["message_id"],
-        "Not sent: its start was cancelled",
+        reason,
     )
 
 

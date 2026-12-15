@@ -3320,6 +3320,7 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
         # checkout queues it again, or the server is stopping, when startup's
         # sweep returns what its queue no longer holds.
         kept = False
+        reason = chat.CANCELLED_START
         try:
             cursor_evts = st.db.read(lambda c: events.read_after(c, 0, wid))
             cursor = cursor_evts[-1]["seq"] if cursor_evts else 0
@@ -3351,6 +3352,10 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
             except inplace.CheckoutRefused as exc:
                 await inplace.stop_refused(st.db, wid, row["current_node_id"], exc)
                 return
+            except Exception:
+                # A crash, not a cancellation (that is a BaseException).
+                reason = chat.FAILED_START
+                raise
             # The agent may have called `kraft item retry` on itself mid-turn
             # (the `work_item_self_retry_requested` deferral in `_retry`) --
             # consume it the same way `gates.auto_escalate_stuck` does, or a
@@ -3368,7 +3373,7 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
             )
         finally:
             if not kept and not _subprocess.server_is_stopping():
-                await st.db.write(lambda c: chat.return_message(c, wid, mid, chat.CANCELLED_START))
+                await st.db.write(lambda c: chat.return_message(c, wid, mid, reason))
 
     try:
         # Registered under `wid`, not a separate key: sharing the walk's own

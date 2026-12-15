@@ -85,13 +85,15 @@ async def test_the_pre_turn_check_names_the_cap_a_turn_would_hit(
     assert on_conn == refusal
 
 
-@pytest.mark.parametrize("ends", ["refused", "withdrawn"])
+@pytest.mark.parametrize("ends", ["refused", "withdrawn", "automatic"])
 async def test_a_persons_message_that_cannot_start_keeps_its_record_and_starts_no_turn(
     monkeypatch, database, run_dirs, ends
 ):
     """Refused at the turn's start, the message keeps the refusal and the cap;
     withdrawn before its row, nothing starts. Neither is a turn: no session,
-    no `escalation_message`."""
+    no `escalation_message`. Kraft's own turn (no message id) is no person's
+    record: it is a config-error row that counts toward the auto-escalation
+    bound."""
     from kraft.store import chat
 
     async def fake_run_agent_task(db, run_dirs, *, session_id, **kw):
@@ -112,7 +114,7 @@ async def test_a_persons_message_that_cannot_start_keeps_its_record_and_starts_n
     monkeypatch.setattr("kraft.escalate._agent.run_agent_task", fake_run_agent_task)
     await _seed_needs_human(database, run_dirs, "w1")
     mid = await database.write(lambda c: chat.create(c, "w1", thread=1, text="hi", sender="you"))
-    if ends == "refused":
+    if ends in ("refused", "automatic"):
         await database.write(lambda c: store.set_budget(c, "w1", 0.05))
         await _cost(database, "s1", 0.07)
     else:
@@ -120,13 +122,24 @@ async def test_a_persons_message_that_cannot_start_keeps_its_record_and_starts_n
     launch = executor.LaunchContext(repo_entry=None, skills_dir=None)
 
     status = await escalate.dispatch(
-        database, run_dirs, work_item_id="w1", message="hi", launch=launch, chat_message_id=mid
+        database,
+        run_dirs,
+        work_item_id="w1",
+        message="hi",
+        launch=launch,
+        auto=ends == "automatic",
+        chat_message_id=None if ends == "automatic" else mid,
     )
 
-    assert status == ends
     evs = database.read(lambda c: events_mod.read_after(c, 0, "w1"))
-    assert [e for e in evs if e["type"] == "escalation_message"] == []
     record = database.read(lambda c: chat.get(c, "w1", mid))
+    if ends == "automatic":
+        assert status == "config_error"
+        assert [e["payload"]["auto"] for e in evs if e["type"] == "escalation_message"] == [True]
+        assert record["state"] == "waiting"  # untouched: it was no person's turn
+        return
+    assert status == ends
+    assert [e for e in evs if e["type"] == "escalation_message"] == []
     if ends == "refused":
         assert record["state"] == "refused"
         assert record["breach"]["scope"] == "work_item"
