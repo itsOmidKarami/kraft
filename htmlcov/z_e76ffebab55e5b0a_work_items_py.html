@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_e76ffebab55e5b0a_workers_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-15 19:58 +0000
+            created at 2026-12-15 23:53 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -1423,14 +1423,14 @@
     <p class="pln"><span class="n"><a id="t1341" href="#t1341">1341</a></span><span class="t">    <span class="com"># The fields `kraft` guards with `_forbid_self_action`, plus the budget: a</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t1342" href="#t1342">1342</a></span><span class="t">    <span class="com"># worker raising its own dollar cap is the same self-action. Title and</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t1343" href="#t1343">1343</a></span><span class="t">    <span class="com"># description stay open; a chain is fixed once the item starts.</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t1344" href="#t1344">1344</a></span><span class="t">    <span class="com"># The budget and the policy (which can raise `budget_usd` and the time</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t1345" href="#t1345">1345</a></span><span class="t">    <span class="com"># caps item-wide) are a person&#x27;s call, so an escalation turn is refused</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t1346" href="#t1346">1346</a></span><span class="t">    <span class="com"># them too, like a gate (Kraft-9efnk.29).</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t1344" href="#t1344">1344</a></span><span class="t">    <span class="com"># Every one of them is a person&#x27;s call, so an escalation turn is refused</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t1345" href="#t1345">1345</a></span><span class="t">    <span class="com"># them too, like a gate: the budget and the policy (which can raise</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t1346" href="#t1346">1346</a></span><span class="t">    <span class="com"># `budget_usd` and the time caps item-wide), and the overrides.</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1347" href="#t1347">1347</a></span><span class="t">    <span class="nam">spending</span> <span class="op">=</span> <span class="str">&quot;budget_usd&quot;</span> <span class="key">in</span> <span class="nam">body</span><span class="op">.</span><span class="nam">model_fields_set</span> <span class="key">or</span> <span class="nam">body</span><span class="op">.</span><span class="nam">policy</span> <span class="key">is</span> <span class="key">not</span> <span class="key">None</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1348" href="#t1348">1348</a></span><span class="t">    <span class="key">if</span> <span class="nam">spending</span> <span class="key">or</span> <span class="nam">any</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t1349" href="#t1349">1349</a></span><span class="t">        <span class="nam">f</span> <span class="key">is</span> <span class="key">not</span> <span class="key">None</span> <span class="key">for</span> <span class="nam">f</span> <span class="key">in</span> <span class="op">(</span><span class="nam">body</span><span class="op">.</span><span class="nam">attachments</span><span class="op">,</span> <span class="nam">body</span><span class="op">.</span><span class="nam">agent_overrides</span><span class="op">,</span> <span class="nam">body</span><span class="op">.</span><span class="nam">node_overrides</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t1350" href="#t1350">1350</a></span><span class="t">    <span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t1351" href="#t1351">1351</a></span><span class="t">        <span class="nam">deps</span><span class="op">.</span><span class="nam">forbid_self_action</span><span class="op">(</span><span class="nam">st</span><span class="op">,</span> <span class="nam">request</span><span class="op">,</span> <span class="nam">wid</span><span class="op">,</span> <span class="nam">escalation_may</span><span class="op">=</span><span class="key">not</span> <span class="nam">spending</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t1351" href="#t1351">1351</a></span><span class="t">        <span class="nam">deps</span><span class="op">.</span><span class="nam">forbid_self_action</span><span class="op">(</span><span class="nam">st</span><span class="op">,</span> <span class="nam">request</span><span class="op">,</span> <span class="nam">wid</span><span class="op">,</span> <span class="nam">escalation_may</span><span class="op">=</span><span class="key">False</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t1352" href="#t1352">1352</a></span><span class="t">    <span class="com"># 404s on an unknown item and 409s on an ended one (Kraft-6vni1), before any 422</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1353" href="#t1353">1353</a></span><span class="t">    <span class="nam">row</span> <span class="op">=</span> <span class="nam">deps</span><span class="op">.</span><span class="nam">_live_work_item_row</span><span class="op">(</span><span class="nam">st</span><span class="op">,</span> <span class="nam">wid</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1354" href="#t1354">1354</a></span><span class="t">    <span class="key">if</span> <span class="op">(</span>&nbsp;</span><span class="r"></span></p>
@@ -1663,7 +1663,7 @@
             <a class="nav" href="z_e76ffebab55e5b0a_workers_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-15 19:58 +0000
+            created at 2026-12-15 23:53 +0000
         </p>
     </div>
 </footer>
