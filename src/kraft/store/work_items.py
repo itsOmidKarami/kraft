@@ -188,7 +188,7 @@ def create_work_item(
             1 if pending else 0,
         ),
     )
-    payload = {"title": title, "repo": repo, "chain_template": chain_template}
+    payload = {"title": title, "repo": repo, "chain_template": chain_template, "status": status}
     if chain_template == ONE_OFF_TEMPLATE:
         payload["one_off"] = True
     if source:

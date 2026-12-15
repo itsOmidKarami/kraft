@@ -99,6 +99,8 @@ async def test_last_rejection_reads_the_note_and_the_target_back(database):
         # verdict -- the key is always present so a reader never has to
         # tell "no verdict" from "event predates the field".
         "verdict": None,
+        "to": "active",
+        "cursor": None,
     }
 
 

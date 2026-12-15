@@ -301,7 +301,7 @@ def test_a_persons_retry_can_take_the_sandbox_repos_yaml_sets_now(
     chain, records both, and records nothing when the two are the same."""
     from kraft.executor import dispatch
 
-    _row(stopped, run_chain_from_intake=forked)
+    held = _row(stopped, run_chain_from_intake=forked)
     before = _snapshot(client, stopped)
     _connect(client.app.state.templates_dir, repo, sandbox=edit)
     shown = client.get(f"/api/work-items/{stopped}/sandbox-from-config").json()
@@ -315,7 +315,8 @@ def test_a_persons_retry_can_take_the_sandbox_repos_yaml_sets_now(
     assert (row["run_chain"] is not None) is forked
     assert dispatch._item_policy(row, None).model_dump() == runs_in
     assert _without_sandbox(_snapshot(client, stopped)) == _without_sandbox(before)
-    assert _rereads(client, stopped) == recorded
+    replaced = {"materialized_chain": held["materialized_chain"], "run_chain": held["run_chain"]}
+    assert _rereads(client, stopped) == [{**e, "replaced": replaced} for e in recorded]
     if body:
         assert r.json()["sandbox"]["changed"] is bool(recorded)
 
@@ -369,6 +370,7 @@ def test_a_workspace_retry_rereads_each_members_sandbox(client, tmp_path, no_wal
     wid = _file(client, root, workspace="ws", members=["a"]).json()["id"]
     _force_node(wid, "verification", "needs_human")
     member_sandbox(_EDITED)
+    held = _row(wid)
 
     r = client.post(f"/api/work-items/{wid}/retry", json=_FLAG)
 
@@ -376,7 +378,12 @@ def test_a_workspace_retry_rereads_each_members_sandbox(client, tmp_path, no_wal
     snapshot = _snapshot(client, wid)
     assert snapshot["repository_policies"]["a"]["sandbox"] == _EDITED
     assert snapshot["policy"]["sandbox"] == _EDITED
-    assert _rereads(client, wid) == [{"old": _SANDBOX, "new": _EDITED}]
+    [reread] = _rereads(client, wid)
+    assert (reread["old"], reread["new"]) == (_SANDBOX, _EDITED)
+    assert reread["replaced"] == {
+        "materialized_chain": held["materialized_chain"],
+        "run_chain": held["run_chain"],
+    }
 
 
 @pytest.mark.parametrize("door", ["retry-sandbox-from-config", "chain-switch"])

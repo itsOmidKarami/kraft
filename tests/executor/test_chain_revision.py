@@ -110,6 +110,7 @@ async def test_a_proposed_change_stops_at_the_gate(item_on, tmp_path):
 async def test_an_approved_revision_is_the_chain_every_later_reader_sees(item_on, tmp_path):
     it = await item_on(_chain(tmp_path, PROPOSAL))
     await _walk(it)
+    stored = it.row()["materialized_chain"]
 
     nodes = await _approve(it)
 
@@ -120,6 +121,7 @@ async def test_an_approved_revision_is_the_chain_every_later_reader_sees(item_on
     assert [n["id"] for n in store.chain_view(it.row())["nodes"]] == revised
     [event] = it.events("chain_revised")
     assert event["payload"]["gate"] == GATE
+    assert event["payload"]["replaced"] == stored  # as stored, not re-serialised
     assert event["payload"]["changes"]["skip"] == [{"node": "brief", "evidence": "plan: docs only"}]
     assert "- brief" in event["payload"]["diff"] and "+ checked" in event["payload"]["diff"]
     # The walk the approval starts runs the revised chain.
@@ -143,12 +145,15 @@ async def test_a_revision_after_a_retry_revises_the_forks_chain(item_on, tmp_pat
     it = await item_on(_chain(tmp_path, PROPOSAL))
     await it.database.write(lambda c: store.fork_run(c, it.id, None, by_person=True))
     intake = it.row()["materialized_chain"]
+    forked = it.row()["run_chain"]
     await _walk(it)
 
     await _approve(it)
 
     assert _ids(it.row()) == ["revise", GATE, "build", "checked"]
     assert it.row()["materialized_chain"] == intake
+    [event] = it.events("chain_revised")
+    assert event["payload"]["replaced"] == forked
 
 
 async def test_an_invalid_revision_never_reaches_the_chain(item_on, tmp_path):

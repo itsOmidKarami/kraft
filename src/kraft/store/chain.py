@@ -377,11 +377,26 @@ def replace_sandbox(
     """Write a stopped item's snapshots with the sandbox `repos.yaml` gives
     now, the intake one and its run fork's, and record `sandbox_reread` with
     both sandboxes (Kraft-ajzx7). Everything else in them is as it was."""
+    before = conn.execute(
+        "SELECT materialized_chain, run_chain FROM work_items WHERE id = ?", (work_item_id,)
+    ).fetchone()
     conn.execute(
         "UPDATE work_items SET materialized_chain = ?, run_chain = ?, updated_at = ? WHERE id = ?",
         (materialized_chain, run_chain, _now(), work_item_id),
     )
-    events.append(conn, work_item_id, SandboxEvent.REREAD, {"old": old, "new": new})
+    events.append(
+        conn,
+        work_item_id,
+        SandboxEvent.REREAD,
+        {
+            "old": old,
+            "new": new,
+            "replaced": {
+                "materialized_chain": before["materialized_chain"],
+                "run_chain": before["run_chain"],
+            },
+        },
+    )
 
 
 def set_attachments(
@@ -465,7 +480,7 @@ def revise_chain(
         f"UPDATE work_items SET {column} = ?, updated_at = ? WHERE id = ?",
         (revised, _now(), work_item_id),
     )
-    events.append(conn, work_item_id, GateEvent.CHAIN_REVISED, payload)
+    events.append(conn, work_item_id, GateEvent.CHAIN_REVISED, {**payload, "replaced": row[column]})
 
 
 def skip_node(

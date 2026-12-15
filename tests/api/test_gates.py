@@ -316,6 +316,8 @@ def test_gate_reject_requires_note_and_re_runs_the_producer(client, repo):
         # A person only ever rejects; `fixed` is a gate-reviewer verdict and
         # has no door through this endpoint (Kraft-s7c04.16).
         "verdict": "reject",
+        "to": "active",
+        "cursor": None,
     }
 
     # the spec node runs again and asks for its gate a second time

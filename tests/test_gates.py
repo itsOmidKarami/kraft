@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 
-from support.harness import isolated_bd, v1_named_chain
+from support.harness import IN_PLACE, isolated_bd, v1_named_chain
 
 from kraft import events, executor, store
 
@@ -99,24 +99,44 @@ async def test_reject_records_the_note_and_reopen_flips_the_row(tmp_path, databa
     )
     assert status() == "active"
     rej = _payloads(database, wid, "gate_rejected")
-    assert (
-        rej
-        == [
-            {
-                "gate": "spec_approval",
-                "note": "not specific enough",
-                "node": None,
-                "by": "human",
-                # Kraft-s7c04.16. None, not "reject": this test drives
-                # `store.reject_gate` directly and names no verdict. The
-                # key is always present so a reader never has to tell
-                # "no verdict given" from "event predates the field".
-                "verdict": None,
-            }
-        ]
-        * 2
-    )
+    assert [{**p, "to": None} for p in rej] == [
+        {
+            "gate": "spec_approval",
+            "note": "not specific enough",
+            "node": None,
+            "by": "human",
+            # Kraft-s7c04.16. None, not "reject": this test drives
+            # `store.reject_gate` directly and names no verdict. The
+            # key is always present so a reader never has to tell
+            # "no verdict given" from "event predates the field".
+            "verdict": None,
+            "cursor": None,
+            "to": None,
+        }
+    ] * 2
+    assert [e["to"] for e in rej] == ["needs_human", "active"]
     assert "gate_approved" not in _events(database, wid)
+
+
+async def test_a_reject_that_waits_for_the_checkout_records_the_pause_and_the_cursor(
+    item_on, run_dirs, database
+):
+    """`a` works in the folder `b` shares: `b`'s reopen pauses it and moves its
+    cursor to the re-run node, and the event says both."""
+    chain = v1_named_chain(run_dirs.base / "t")
+    await item_on(chain, "implementation", wid="a", target=IN_PLACE)
+    await item_on(chain, wid="b", target=IN_PLACE)
+    await database.write(lambda c: store.pause_work_item(c, "b", []))
+
+    holder = await database.write(
+        lambda c: store.reject_gate(
+            c, "b", "spec_approval", "again", reopen=True, node="implementation"
+        )
+    )
+
+    assert holder == "a"
+    [event] = _payloads(database, "b", "gate_rejected")
+    assert (event["to"], event["cursor"]) == ("paused", "implementation")
 
 
 async def test_a_spec_worker_that_wrote_no_artifact_opens_no_gate(
