@@ -149,6 +149,9 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
   // The turn Stop ends: the state says a turn runs, whether or not its row reads as live yet.
   const runningTurn = chat.state === "working" ? ([...chat.turns].reverse().find(live) ?? chat.turns.at(-1) ?? null) : null;
   const empty = !chat.turns.length && !chat.records.length;
+  // The newest turn that has ended reads its log for its actions; an older one shows its answer and reads its log only
+  // when opened, so a long conversation does not fetch every turn's log on each opening.
+  const newestDone = [...chat.turns].reverse().find((t) => !live(t)) ?? null;
 
   return (
     <section className={`chat${pinned ? " is-pinned" : ""}`} aria-label="Agent chat">
@@ -169,7 +172,7 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
             if (s.kind === "divider") return <p key={`d${i}`} className="chat-divider" role="separator">{s.text}</p>;
             if (s.kind === "turn") {
               const t = s.turn;
-              return <TurnView key={t.session_id} turn={t} logUrl={logUrl} running={t === runningTurn || (chat.state !== "working" && live(t))} since={t === runningTurn ? since : null} onStop={stop} busy={busy} />;
+              return <TurnView key={t.session_id} turn={t} logUrl={logUrl} running={t === runningTurn || (chat.state !== "working" && live(t))} newest={t === newestDone} since={t === runningTurn ? since : null} onStop={stop} busy={busy} />;
             }
             const r = s.record;
             return (
@@ -235,7 +238,11 @@ function Facts({ chat }: { chat: ItemChat }) {
 const statusWord = (s: ChatTurn["status"]) => (s == null ? "didn't start" : s === "done" ? null : s.replace(/_/g, " "));
 
 /** One message and the agent's answer under it. */
-function TurnView({ turn, logUrl, running, since, onStop, busy }: { turn: ChatTurn; logUrl: (s: string) => string; running: boolean; since: string | null; onStop: () => void; busy: boolean }) {
+function TurnView({ turn, logUrl, running, newest, since, onStop, busy }: { turn: ChatTurn; logUrl: (s: string) => string; running: boolean; newest: boolean; since: string | null; onStop: () => void; busy: boolean }) {
+  // Once its log is read (while it ran, as the newest, or opened), a turn keeps it shown when a newer turn starts.
+  const [read, setRead] = useState(false);
+  if ((running || newest) && !read) setRead(true);
+  const reads = running || newest || read;
   return (
     <article className="chat-turn" aria-label={`Turn ${turn.turn}`}>
       <div className={`chat-msg ${turn.auto ? "is-auto" : "is-yours"}`}>
@@ -243,7 +250,8 @@ function TurnView({ turn, logUrl, running, since, onStop, busy }: { turn: ChatTu
         <p className="chat-text">{turn.message}</p>
       </div>
       <div className="chat-answer">
-        {turn.streams ? <Streamed url={logUrl(turn.session_id)} running={running} answer={turn.answer} /> : !running && turn.answer && <p className="chat-text">{turn.answer}</p>}
+        {turn.streams && reads ? <Streamed url={logUrl(turn.session_id)} running={running} answer={turn.answer} /> : !running && turn.answer && <p className="chat-text">{turn.answer}</p>}
+        {turn.streams && !reads && <LinkButton mono aria-expanded={false} onClick={() => setRead(true)}>▸ Show what it did</LinkButton>}
         {running && (
           <p className="chat-working" role="status">
             working{since ? ` · ${since}` : "…"}

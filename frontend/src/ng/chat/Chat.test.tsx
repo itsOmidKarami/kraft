@@ -254,6 +254,24 @@ describe("the conversation", () => {
     expect(screen.queryByText("The sweep runs every 60 s")).toBeNull();
   });
 
+  it("reads the log of only the newest finished turn; an older one shows its answer, and its log once opened", async () => {
+    const logs = ["s21", "s22", "s23"].map((id) => `/work-items/w1/sessions/${id}/log`);
+    const calls = stubFetch(Object.fromEntries(logs.map((l) => [`GET ${l}`, [200, { lines: [ran("Bash", { command: "ls" }, "Bash(ls)")], subagents: [] }]])));
+    const three = ["s21", "s22", "s23"].map((id, i) => turn({ session_id: id, turn: i + 1, streams: true, answer: `Answer ${i + 1}.` }));
+    const { rerender, a } = show(chat({ turns: three }));
+    const reads = () => calls.filter((c) => logs.includes(c.path)).map((c) => c.path);
+    await within(screen.getByRole("article", { name: "Turn 3" })).findByText("▸ Bash ls");
+    expect(reads()).toEqual([logs[2]]);
+    const first = screen.getByRole("article", { name: "Turn 1" });
+    expect(first).toHaveTextContent("Answer 1.");
+    await userEvent.click(within(first).getByRole("button", { name: "▸ Show what it did" }));
+    expect(await within(first).findByText("▸ Bash ls")).toBeInTheDocument();
+    expect(reads()).toEqual([logs[2], logs[0]]);
+    // A newer turn starting leaves the one read as the newest with its actions shown.
+    rerender(<Chat chat={chat({ state: "working", turns: [...three, turn({ session_id: "s24", turn: 4, status: "running" })] })} act={a} logUrl={logUrl} />);
+    expect(within(screen.getByRole("article", { name: "Turn 3" })).getByText("▸ Bash ls")).toBeInTheDocument();
+  });
+
   it("shows working, then the final answer, for an agent that does not stream", () => {
     const { rerender, a } = show(chat({ state: "working", turns: [turn({ status: "running", answer: null })] }));
     expect(screen.getByRole("status")).toHaveTextContent("working");
