@@ -274,7 +274,8 @@ export interface ChatTurn {
   message: string;
   at: string;
   node: string | null;
-  status: SessionStatus;
+  /** Null for a turn with no session row: refused before it launched. */
+  status: SessionStatus | null;
   cost_usd: number | null;
   /** The agent's final answer (the session summary where no reader exists); null while the turn runs. */
   answer: string | null;

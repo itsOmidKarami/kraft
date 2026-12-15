@@ -188,6 +188,7 @@ describe("the conversation", () => {
   it.each([
     ["stopped by the person: Stop's own words, not the status", turn({ status: "failed", stopped_by_you: true }), "Stopped by you", "failed"],
     ["failed on its own: the status word", turn({ status: "failed" }), "failed", "Stopped by you"],
+    ["refused before it launched, with no session row: didn't start", turn({ status: null }), "didn't start", "null"],
   ])("labels a turn %s", (_n, t, shown, absent) => {
     show(chat({ turns: [t] }));
     const el = screen.getByRole("article", { name: "Turn 1" });

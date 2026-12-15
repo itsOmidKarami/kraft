@@ -225,6 +225,9 @@ function Facts({ chat }: { chat: ItemChat }) {
   );
 }
 
+/** How a turn ended, in words; none for one that ended well. A turn with no session row (null) never launched. */
+const statusWord = (s: ChatTurn["status"]) => (s == null ? "didn't start" : s === "done" ? null : s.replace(/_/g, " "));
+
 /** One message and the agent's answer under it. */
 function TurnView({ turn, logUrl, running, since, onStop, busy }: { turn: ChatTurn; logUrl: (s: string) => string; running: boolean; since: string | null; onStop: () => void; busy: boolean }) {
   return (
@@ -242,7 +245,7 @@ function TurnView({ turn, logUrl, running, since, onStop, busy }: { turn: ChatTu
           </p>
         )}
         {!running && (turn.status !== "done" || turn.cost_usd != null) && (
-          <p className="chat-line">{[turn.stopped_by_you ? "Stopped by you" : turn.status !== "done" ? turn.status.replace(/_/g, " ") : null, turn.cost_usd != null ? usd(turn.cost_usd) : null].filter(Boolean).join(" · ")}</p>
+          <p className="chat-line">{[turn.stopped_by_you ? "Stopped by you" : statusWord(turn.status), turn.cost_usd != null ? usd(turn.cost_usd) : null].filter(Boolean).join(" · ")}</p>
         )}
       </div>
     </article>
