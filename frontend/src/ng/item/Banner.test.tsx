@@ -19,7 +19,7 @@ const stop = (kind: string, over = {}) => ({ kind, node: "verification", task: n
 
 describe("Banner", () => {
   it("shows a gate stop with Review, which opens that gate's review with its brief (GR-5)", async () => {
-    render(<><Banner item={detail({ display_status: "needs_you", stop: stop("gate", { node: "final_review" }), pending_gate: "final_review" })} onRaise={() => {}} reload={() => {}} /><Where /></>);
+    render(<><Banner item={detail({ display_status: "needs_you", stop: stop("gate", { node: "final_review" }), pending_gate: "final_review" })} onRaise={() => {}} reload={() => {}} onTalk={() => {}} /><Where /></>);
     expect(screen.getByRole("status")).toHaveTextContent("Waiting for you to approve final review.");
     await userEvent.click(screen.getByRole("button", { name: "Review" }));
     expect(screen.getByTestId("where")).toHaveTextContent("/work-items/w1/review?gate=final_review&doc=1");
@@ -27,24 +27,23 @@ describe("Banner", () => {
 
   it("shows a budget stop with Raise cap, which opens the budget editor in Config", async () => {
     const onRaise = vi.fn();
-    render(<Banner item={detail({ display_status: "needs_you", stop: stop("budget", { reason: "Running time hit its 8h cap", scope: "work_item" }) })} onRaise={onRaise} reload={() => {}} />);
+    render(<Banner item={detail({ display_status: "needs_you", stop: stop("budget", { reason: "Running time hit its 8h cap", scope: "work_item" }) })} onRaise={onRaise} reload={() => {}} onTalk={() => {}} />);
     expect(screen.getByRole("status")).toHaveTextContent("Stopped at verification. Running time hit its 8h cap.");
     await userEvent.click(screen.getByRole("button", { name: "Raise cap" }));
     expect(onRaise).toHaveBeenCalled();
   });
 
   it("says where it stopped before a two-sentence reason, not tacked on after it", () => {
-    render(<Banner item={detail({ display_status: "needs_you", stop: stop("budget", { node: "plan", reason: "budget cap reached: $0.035 spent on this work item, cap $0.030. Nothing new was started; a running agent was not interrupted.", scope: "work_item" }) })} onRaise={() => {}} reload={() => {}} />);
+    render(<Banner item={detail({ display_status: "needs_you", stop: stop("budget", { node: "plan", reason: "budget cap reached: $0.035 spent on this work item, cap $0.030. Nothing new was started; a running agent was not interrupted.", scope: "work_item" }) })} onRaise={() => {}} reload={() => {}} onTalk={() => {}} />);
     expect(screen.getByRole("status")).toHaveTextContent(/^✦Stopped at plan\. Budget cap reached: \$0\.035 spent on this work item, cap \$0\.030\. Nothing new was started; a running agent was not interrupted\.Raise cap$/);
   });
 
   it.each([
-    ["where the server takes a message and the page has a chat", ["escalate", "raise_budget"], true, true],
-    ["not where the server refuses one", ["raise_budget"], true, false],
-    ["not where the page has no chat", ["escalate", "raise_budget"], false, false],
-  ])("offers Talk to the agent beside a cap stop's raise %s", async (_n, actions, chat, shown) => {
+    ["where the server takes a message", ["escalate", "raise_budget"], true],
+    ["not where the server refuses one", ["raise_budget"], false],
+  ])("offers Talk to the agent beside a cap stop's raise %s", async (_n, actions, shown) => {
     const onTalk = vi.fn();
-    render(<Banner item={detail({ display_status: "needs_you", stop: stop("budget", { scope: "work_item" }), actions: actions as ItemAction[] })} onRaise={() => {}} reload={() => {}} onTalk={chat ? onTalk : undefined} />);
+    render(<Banner item={detail({ display_status: "needs_you", stop: stop("budget", { scope: "work_item" }), actions: actions as ItemAction[] })} onRaise={() => {}} reload={() => {}} onTalk={onTalk} />);
     expect(!!screen.queryByRole("button", { name: "Talk to the agent" })).toBe(shown);
     if (!shown) return;
     await userEvent.click(screen.getByRole("button", { name: "Talk to the agent" }));
@@ -53,7 +52,7 @@ describe("Banner", () => {
 
   it("offers no raise for a budget stop the item cannot raise, and says where it is raised", () => {
     // The daily cap, though the item is at its own $5 too: /budget/raise would answer 409.
-    render(<Banner item={detail({ display_status: "needs_you", stop: stop("budget", { reason: "budget cap reached: $50.00 spent on today, across every work item, cap $50.00.", scope: "daily" }), budget_cap: { cap_usd: 5, source: "item", spent_usd: 5 } })} onRaise={() => {}} reload={() => {}} />);
+    render(<Banner item={detail({ display_status: "needs_you", stop: stop("budget", { reason: "budget cap reached: $50.00 spent on today, across every work item, cap $50.00.", scope: "daily" }), budget_cap: { cap_usd: 5, source: "item", spent_usd: 5 } })} onRaise={() => {}} reload={() => {}} onTalk={() => {}} />);
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("The item can't raise this cap: the policy or the chain sets it.");
   });
@@ -65,7 +64,7 @@ describe("Banner", () => {
     // A policy limit's editor PATCHes, then retries: /budget/raise is not its door.
     ["a policy budget_usd stop, retry not listed", stop("budget", { scope: "usd", limit: { path: "", key: "budget_usd", value: 0.01, maximum: null } }), ["raise_budget", "cancel"]],
   ] as const)("offers no raise for %s", (_name, s, actions) => {
-    render(<Banner item={detail({ display_status: "needs_you", stop: s, actions: [...actions] })} onRaise={() => {}} reload={() => {}} />);
+    render(<Banner item={detail({ display_status: "needs_you", stop: s, actions: [...actions] })} onRaise={() => {}} reload={() => {}} onTalk={() => {}} />);
     expect(screen.queryByRole("button", { name: "Raise cap" })).toBeNull();
     // A budget the item could raise says why there is no Raise, not that the policy or the chain sets it.
     if ((s as { kind: string }).kind === "budget") expect(screen.getByRole("status")).toHaveTextContent(/Kraft takes no raise for it right now\.$/);
@@ -73,7 +72,7 @@ describe("Banner", () => {
 
   it("opens Config, labelled so, for a cap stop that names no limit to raise", async () => {
     const onRaise = vi.fn();
-    render(<Banner item={detail({ display_status: "needs_you", stop: stop("cap", { reason: "gate review waited past its timeout" }) })} onRaise={onRaise} reload={() => {}} />);
+    render(<Banner item={detail({ display_status: "needs_you", stop: stop("cap", { reason: "gate review waited past its timeout" }) })} onRaise={onRaise} reload={() => {}} onTalk={() => {}} />);
     expect(screen.queryByRole("button", { name: "Raise cap" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Open config" }));
     expect(onRaise).toHaveBeenCalled();
@@ -89,7 +88,7 @@ describe("Banner", () => {
       ["naming its limit, beside Raise cap", { limit: LIMIT }, "Raise cap"],
       ["naming no limit, beside Open config", {}, "Open config"],
     ])("offers Re-run CI on a cap stop %s", (_name, over, other) => {
-      render(<Banner item={capped(over, RERUN)} onRaise={() => {}} reload={() => {}} />);
+      render(<Banner item={capped(over, RERUN)} onRaise={() => {}} reload={() => {}} onTalk={() => {}} />);
       expect(screen.getByRole("button", { name: "Re-run CI" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: other })).toBeInTheDocument();
     });
@@ -99,14 +98,14 @@ describe("Banner", () => {
       ["an older server sending no actions", capped({ limit: LIMIT })],
       ["a budget stop, rerun_ci listed", detail({ display_status: "needs_you", stop: stop("budget", { scope: "work_item" }), actions: [...RERUN, "raise_budget"] })],
     ])("offers no Re-run CI for %s", (_name, item) => {
-      render(<Banner item={item} onRaise={() => {}} reload={() => {}} />);
+      render(<Banner item={item} onRaise={() => {}} reload={() => {}} onTalk={() => {}} />);
       expect(screen.queryByRole("button", { name: "Re-run CI" })).toBeNull();
     });
 
     it("posts the re-run, then reloads", async () => {
       const calls = stubFetch(WRITES);
       const reload = vi.fn();
-      render(<Banner item={capped({ limit: LIMIT }, RERUN)} onRaise={() => {}} reload={reload} />);
+      render(<Banner item={capped({ limit: LIMIT }, RERUN)} onRaise={() => {}} reload={reload} onTalk={() => {}} />);
       await userEvent.click(screen.getByRole("button", { name: "Re-run CI" }));
       await waitFor(() => expect(reload).toHaveBeenCalled());
       expect(calls.filter((c) => c.method !== "GET")).toEqual([{ method: "POST", path: "/work-items/w1/ci-rerun", body: { reason: "re-run by a person: CI failed outside the code" } }]);
@@ -114,7 +113,7 @@ describe("Banner", () => {
 
     it("takes one click while the re-run is on its way", async () => {
       vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
-      render(<Banner item={capped({ limit: LIMIT }, RERUN)} onRaise={() => {}} reload={() => {}} />);
+      render(<Banner item={capped({ limit: LIMIT }, RERUN)} onRaise={() => {}} reload={() => {}} onTalk={() => {}} />);
       await userEvent.click(screen.getByRole("button", { name: "Re-run CI" }));
       expect(screen.getByRole("button", { name: "Re-run CI" })).toBeDisabled();
     });
@@ -122,7 +121,7 @@ describe("Banner", () => {
     it("shows why the server refused it, and does not reload", async () => {
       stubFetch({ "POST /work-items/w1/ci-rerun": [409, { detail: "CI is success: nothing failed to re-run" }] });
       const reload = vi.fn();
-      render(<Banner item={capped({ limit: LIMIT }, RERUN)} onRaise={() => {}} reload={reload} />);
+      render(<Banner item={capped({ limit: LIMIT }, RERUN)} onRaise={() => {}} reload={reload} onTalk={() => {}} />);
       await userEvent.click(screen.getByRole("button", { name: "Re-run CI" }));
       expect(await screen.findByRole("alert")).toHaveTextContent("CI is success: nothing failed to re-run");
       expect(reload).not.toHaveBeenCalled();
@@ -135,7 +134,7 @@ describe("Banner", () => {
       const calls = stubFetch({ ...WRITES, ...answers });
       const reload = vi.fn();
       const onRaise = vi.fn();
-      render(<Banner item={capped(limit)} onRaise={onRaise} reload={reload} />);
+      render(<Banner item={capped(limit)} onRaise={onRaise} reload={reload} onTalk={() => {}} />);
       return { calls, reload, onRaise };
     };
     const writes = (calls: { method: string }[]) => calls.filter((c) => c.method !== "GET");
@@ -161,7 +160,7 @@ describe("Banner", () => {
     it("keeps the item's other policy overrides: a PATCH policy replaces the whole override", async () => {
       const calls = stubFetch(WRITES);
       const policy_override = { budget_usd: 5, max_attempts: 4, paths: { verification: { timeout_minutes: 30 }, review: { max_attempts: 2 } } };
-      render(<Banner item={{ ...capped({ path: "verification", key: "max_attempts", value: 3, maximum: 5 }), policy_override }} onRaise={() => {}} reload={() => {}} />);
+      render(<Banner item={{ ...capped({ path: "verification", key: "max_attempts", value: 3, maximum: 5 }), policy_override }} onRaise={() => {}} reload={() => {}} onTalk={() => {}} />);
       await userEvent.click(screen.getByRole("button", { name: "Raise cap" }));
       await userEvent.clear(screen.getByRole("spinbutton"));
       await userEvent.type(screen.getByRole("spinbutton"), "5");
@@ -212,7 +211,7 @@ describe("Banner", () => {
       const calls = stubFetch({ ...WRITES, ...answers });
       const reload = vi.fn();
       const onRaise = vi.fn();
-      render(<Banner item={budgeted(limit)} onRaise={onRaise} reload={reload} />);
+      render(<Banner item={budgeted(limit)} onRaise={onRaise} reload={reload} onTalk={() => {}} />);
       return { calls, reload, onRaise };
     };
 
@@ -288,13 +287,13 @@ describe("Banner", () => {
 
   it("says a person holds a taken-over item's session, and how it comes back, with no button", () => {
     const since = new Date(2026, 10, 27, 14, 2).toISOString();
-    render(<Banner item={detail({ display_status: "taken_over", status: "needs_human", stop: stop("stuck", { reason: "changed nothing" }), takeover: { since }, actions: [] })} onRaise={() => {}} reload={() => {}} />);
+    render(<Banner item={detail({ display_status: "taken_over", status: "needs_human", stop: stop("stuck", { reason: "changed nothing" }), takeover: { since }, actions: [] })} onRaise={() => {}} reload={() => {}} onTalk={() => {}} />);
     expect(screen.getByRole("status")).toHaveTextContent(`A person has this item's session open since ${sinceTime(since)}. Exiting it hands the item back; if that terminal is gone, run \`kraft item takeover w1 --release\`.`);
     expect(screen.queryByRole("button")).toBeNull();
   });
 
   it.each([["no time", undefined], ["an invalid time", { since: "not-a-time" }]])("drops the since part of a taken-over banner with %s", (_, takeover) => {
-    render(<Banner item={detail({ display_status: "taken_over", status: "paused", takeover, actions: [] })} onRaise={() => {}} reload={() => {}} />);
+    render(<Banner item={detail({ display_status: "taken_over", status: "paused", takeover, actions: [] })} onRaise={() => {}} reload={() => {}} onTalk={() => {}} />);
     expect(screen.getByRole("status")).toHaveTextContent("A person has this item's session open. Exiting it hands the item back; if that terminal is gone, run `kraft item takeover w1 --release`.");
   });
 
@@ -302,7 +301,7 @@ describe("Banner", () => {
     ["with a stop reason, shows it under the banner", stop("stuck", { reason: "changed nothing" }), "Changed nothing."],
     ["without one (a paused item), shows none", null, null],
   ])("a taken-over item %s", (_, s, reason) => {
-    const { container } = render(<Banner item={detail({ display_status: "taken_over", stop: s, takeover: { since: "2026-11-27T14:02:00+00:00" }, actions: [] })} onRaise={() => {}} reload={() => {}} />);
+    const { container } = render(<Banner item={detail({ display_status: "taken_over", stop: s, takeover: { since: "2026-11-27T14:02:00+00:00" }, actions: [] })} onRaise={() => {}} reload={() => {}} onTalk={() => {}} />);
     expect(container.querySelector(".item-banner-note")?.textContent ?? null).toBe(reason);
   });
 
@@ -315,7 +314,7 @@ describe("Banner", () => {
     ["failed", "failed"],
     ["waiting", "rate_limit"],
   ])("shows nothing for %s (%s)", (display_status, kind) => {
-    const { container } = render(<Banner item={detail({ display_status: display_status as never, stop: kind ? stop(kind) : null })} onRaise={() => {}} reload={() => {}} />);
+    const { container } = render(<Banner item={detail({ display_status: display_status as never, stop: kind ? stop(kind) : null })} onRaise={() => {}} reload={() => {}} onTalk={() => {}} />);
     expect(container).toBeEmptyDOMElement();
   });
 });

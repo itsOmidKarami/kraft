@@ -10,7 +10,7 @@ import { act, askStart, draftWaits, type Done } from "../item/actions";
 import { Banner, QuestionCard } from "../item/Banner";
 import { age, cancelsOwn, eventLine } from "../item/events";
 import { CancelCard } from "../item/header/CancelCard";
-import { EscalateCard, PauseConfirm } from "../item/header/Dialogs";
+import { PauseConfirm } from "../item/header/Dialogs";
 import { useDuplicate } from "../item/header/ItemHeader";
 import { totals, useDiffFiles, useOpenThreads } from "../item/Top";
 import { ChainConfig, ChainOverview } from "../item/panes/ChainPane";
@@ -106,19 +106,18 @@ function Overview({ item, version, reload, onRaise, onMore }: { item: ItemDetail
   const navigate = useNavigate();
   const anchor = useRef<HTMLDivElement>(null);
   const [cancelling, setCancelling] = useState(false);
-  const [escalating, setEscalating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const duplicate = useDuplicate(item.id, setError);
   const events = useEvents(item.id, version);
   const subagents = useRunningSubagents(item);
   const openNode = (node: string) => navigate(placeUrl(item.id, stopPlace(item.stop, node, item.chain_definition.nodes)));
-  // Talking to the agent is the item page's chat column; a server with no chat keeps the one-message card.
+  // Talking to the agent is the item page's chat column.
   const talk = () => navigate(placeUrl(item.id, { sel: { kind: "chain" }, chat: true }));
   return (
     <div className="peek-overview">
       <div ref={anchor} className="peek-cards">
-        <Banner item={item} onRaise={onRaise} reload={reload} note={<GateNote item={item} version={version} />} onTalk={item.chat ? talk : undefined} />
-        <StateCard item={item} reload={reload} onCancel={() => setCancelling(true)} onEscalate={item.chat ? talk : () => setEscalating(true)} onDuplicate={duplicate} onOpenNode={openNode} />
+        <Banner item={item} onRaise={onRaise} reload={reload} note={<GateNote item={item} version={version} />} onTalk={talk} />
+        <StateCard item={item} reload={reload} onCancel={() => setCancelling(true)} onEscalate={talk} onDuplicate={duplicate} onOpenNode={openNode} />
         <ComesAfterCard item={item} reload={reload} />
         <PausedCard item={item} reload={reload} />
         <QuestionCard item={item} compact={false} reload={reload} onOpenThread={() => item.stop?.node && navigate(placeUrl(item.id, { node: item.stop.node, sel: { kind: "node", node: item.stop.node }, tab: "thread" }))} />
@@ -126,7 +125,6 @@ function Overview({ item, version, reload, onRaise, onMore }: { item: ItemDetail
       </div>
       <ChainOverview item={item} events={events} now={Date.now()} onSelect={openNode} onMore={onMore} where subagents={subagents} onTask={(sel) => navigate(placeUrl(item.id, { node: sel.kind === "chain" ? undefined : sel.node, sel, tab: "overview" }))} />
       {cancelling && <CancelCard id={item.id} neverStarted={neverStarted(item)} anchor={anchor} onClose={() => setCancelling(false)} onDone={() => { setCancelling(false); reload(); }} />}
-      {escalating && <EscalateCard id={item.id} anchor={anchor} threads={item.escalation_threads} onClose={() => setEscalating(false)} onDone={() => { setEscalating(false); reload(); }} />}
     </div>
   );
 }

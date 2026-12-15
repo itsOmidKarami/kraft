@@ -5,7 +5,7 @@ import type { ItemDetail } from "../../item/useItem";
 import { ScreenHeader } from "../nav/ScreenHeader";
 
 /** `/work-items/:id?chat=1`: the chat with the escalation agent, full screen, its reply box pinned at the bottom. */
-export function ChatScreen({ item, reload }: { item: ItemDetail & { chat: NonNullable<ItemDetail["chat"]> }; reload: () => void }) {
+export function ChatScreen({ item, reload }: { item: ItemDetail; reload: () => void }) {
   return (
     <>
       <ScreenHeader id={item.bead_id || shortId(item.id)} />

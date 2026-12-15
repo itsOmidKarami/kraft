@@ -183,8 +183,8 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     return Object.keys(reviewMarks).length ? { ...marked, nodes: marked.nodes.map((n) => (reviewMarks[n.id] ? { ...n, mark: reviewMarks[n.id] } : n)) } : marked;
   }, [item, now, draft, marks, reviewMarks]);
   const selectedNode = place.sel.kind === "chain" ? undefined : place.sel.node;
-  // The chat is the item's conversation with its escalation agent: shown when the URL opens it and the server sends one.
-  const chatOn = !!place.chat && !!raw.chat;
+  // The chat is the item's conversation with its escalation agent: shown when the URL opens it.
+  const chatOn = !!place.chat;
   const cols = columns({ canvas: canvasW, overlay: size.overlay, chat: chatOn ? chatSize.width : null, pane: size.width, paneOpen: pane_.open });
   const { reserve, cover } = cols;
   // Opening the chat where it and the node pane don't both fit gives it the room: the pane folds to its rail. An
@@ -375,14 +375,14 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
         >
           {pane.body}
         </Inspector>
-        {chatOn && raw.chat && (
+        {chatOn && (
           <div className="chat-column" style={{ width: chatSize.width }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
             {chatSize.handle && <div className="chat-handle" {...chatSize.handle} />}
             <Chat chat={raw.chat} {...itemChatProps(raw, reload)} onClose={closeChat} />
           </div>
         )}
         {/* The way back to a conversation the item has had, while its column is shut: turns, or only messages refused. */}
-        {!chatOn && !!(raw.chat?.turns.length || raw.chat?.records.length) && (
+        {!chatOn && !!(raw.chat.turns.length || raw.chat.records.length) && (
           <button type="button" className="chat-open" style={{ right: reserve + cover + 12 }} onClick={openChat}><MessageSquare size={13} aria-hidden /> Agent</button>
         )}
       </div>

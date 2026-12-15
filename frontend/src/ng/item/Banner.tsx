@@ -16,7 +16,7 @@ import { sendOnModEnter } from "../keys";
 
 /** The reason banner (Decisions §4): only when the item needs you at a gate
  *  or a cap, or a person holds its session; the action is the filled button. A gate's is Review, its review (GR-5). */
-export function Banner({ item, onRaise, reload, note, onTalk }: { item: ItemDetail; onRaise: () => void; reload: () => void; note?: ReactNode; onTalk?: () => void }) {
+export function Banner({ item, onRaise, reload, note, onTalk }: { item: ItemDetail; onRaise: () => void; reload: () => void; note?: ReactNode; onTalk: () => void }) {
   const navigate = useNavigate();
   const [raising, setRaising] = useState(false);
   const [rerunning, setRerunning] = useState(false);
@@ -67,7 +67,7 @@ export function Banner({ item, onRaise, reload, note, onTalk }: { item: ItemDeta
         </span>
         {rerun && <Button disabled={rerunning} onClick={rerunCi}>Re-run CI</Button>}
         {/* The chat, where the server takes a message: a cap the agent's turn would break refuses it there, with the way on. */}
-        {onTalk && admits(item, "escalate", false) && <Button onClick={onTalk}>{TALK}</Button>}
+        {admits(item, "escalate", false) && <Button onClick={onTalk}>{TALK}</Button>}
         {/* A cap that names its limit opens that limit's editor; any other cap stop opens the Config it can only point at,
             and a budget stop on the item's own cap that Config's budget editor. A budget the item cannot raise says so, and the header's Retry is the way on. */}
         {/* Each Raise only where the server admits its door: a budget's `raise_budget` (`offersRaise`), a cap's limit editor `retry`. */}

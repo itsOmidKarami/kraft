@@ -2,12 +2,11 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { createRef } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { EscalationThread } from "../../../types";
 import { acceptWrites, stubFetch } from "../testkit";
-import { CompleteCard, EscalateCard } from "./Dialogs";
+import { CompleteCard } from "./Dialogs";
 
 /** The writes these pages send; any other write is refused. */
-const WRITES = acceptWrites("POST /work-items/w1/complete", "POST /work-items/w1/escalate");
+const WRITES = acceptWrites("POST /work-items/w1/complete");
 const preview = (running: object | null, beads: string[] = []) => ({ running, beads, kept: { branch: "kraft/cb59", worktree: "/wt", findings: 0, threads: 0 }, mr: null, spend: { spent_usd: 0, cap_usd: null } });
 const ANSWERS = { ...WRITES, "GET /work-items/w1/cancel-preview": [200, preview(null)] as [number, unknown] };
 
@@ -19,38 +18,6 @@ const anchor = () => {
 };
 
 describe("item cards", () => {
-  it("sends an escalation on ⌘↵ from its message, a plain ↵ staying a newline", async () => {
-    const calls = stubFetch(ANSWERS);
-    const onDone = vi.fn();
-    render(<EscalateCard id="w1" anchor={anchor()} onClose={() => {}} onDone={onDone} />);
-    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Look at{Enter}the lint step");
-    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
-    await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
-    expect(calls.find((c) => c.path === "/work-items/w1/escalate")).toMatchObject({ method: "POST", body: { message: "Look at\nthe lint step", new_thread: false } });
-    expect(onDone).toHaveBeenCalled();
-  });
-
-  // WI-15
-  it.each([
-    ["continues the last thread", false, 'continues thread 2 (turn 4), so it remembers the earlier turns'],
-    ["starts the next one when asked", true, "starts thread 3, a fresh session that does not see thread 2"],
-  ])("gives the message an example, and says what the thread box does: %s", async (_, fresh, hint) => {
-    const threads = [{ thread: 1, turns: 2 }, { thread: 2, turns: 3 }] as EscalationThread[];
-    render(<EscalateCard id="w1" anchor={anchor()} threads={threads} onClose={() => {}} onDone={() => {}} />);
-    expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", expect.stringMatching(/^What should it look at\? \(required\) e\.g\. "/));
-    if (fresh) await userEvent.click(screen.getByRole("checkbox", { name: "Start a new thread" }));
-    expect(screen.getByText(hint)).toBeInTheDocument();
-  });
-
-  it.each([
-    ["it does not know them", undefined],
-    ["the item has none yet", []],
-  ])("offers no new thread and says nothing about threads when %s", (_, threads) => {
-    render(<EscalateCard id="w1" anchor={anchor()} threads={threads} onClose={() => {}} onDone={() => {}} />);
-    expect(screen.queryByRole("checkbox", { name: "Start a new thread" })).toBeNull();
-    expect(screen.queryByText(/thread \d/)).toBeNull();
-  });
-
   // WI-14: the card says what ending does, as Cancel does, then the beads box, then the reason.
   it("says what Mark complete stops and keeps, then asks for the beads and the reason", async () => {
     const started = new Date(Date.now() - 41_000).toISOString();
@@ -100,7 +67,6 @@ describe("item cards", () => {
   });
 
   it.each([
-    ["Escalate", EscalateCard, "Escalate this item", "Message"],
     ["Mark complete", CompleteCard, "Mark this item complete?", "Reason"],
   ])("opens %s as a card, not a modal, that a stray press closes only while nothing is typed", async (_, Card, name, field) => {
     stubFetch(ANSWERS);
@@ -118,7 +84,6 @@ describe("item cards", () => {
   });
 
   it.each([
-    ["Escalate", EscalateCard, "Message", "POST /work-items/w1/escalate"],
     ["Mark complete", CompleteCard, "Reason", "POST /work-items/w1/complete"],
   ])("%s says a server failure under its box without marking what was typed invalid", async (_, Card, field, route) => {
     stubFetch({ ...ANSWERS, [route]: [500, { detail: "the server broke" }] });
@@ -133,7 +98,6 @@ describe("item cards", () => {
 
   // R12b-05: Escape closed the card and dropped what was typed; empty, it still closes.
   it.each([
-    ["Escalate", EscalateCard, "Message"],
     ["Mark complete", CompleteCard, "Reason"],
   ])("%s keeps its typed text on Escape, and closes on one while empty", async (_, Card, field) => {
     stubFetch(ANSWERS);

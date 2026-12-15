@@ -86,7 +86,7 @@ export const detail = (over: Partial<ItemDetail> = {}): ItemDetail =>
     id: "w1", title: "Design the cache", description: "Cache embeddings by content hash.", repo: "/code/kraft-plugins", status: "active",
     chain_template: "default", chain_definition: { template_id: "default", nodes: V1 }, current_node_id: "verification",
     bead_id: "kraft-cb59", created_at: "2026-09-13T08:00:00Z", updated_at: "2026-09-13T09:00:00Z",
-    display_status: "running", stop: null, worker_sessions: [] as WorkerSession[],
+    display_status: "running", stop: null, worker_sessions: [] as WorkerSession[], chat: chat(),
     ...over,
   }) as ItemDetail;
 

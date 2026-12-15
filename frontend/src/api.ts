@@ -14,6 +14,7 @@ import type {
   SearchResponse,
   ChainFile,
   Harnesses,
+  ItemChat,
   HarnessProviders,
   Library,
   TemplateSummary,
@@ -93,7 +94,7 @@ export const listWorkItems = () =>
   );
 
 export const getWorkItem = (id: string) =>
-  req<WorkItem & { worker_sessions: WorkerSession[] }>(`/work-items/${id}`);
+  req<WorkItem & { worker_sessions: WorkerSession[]; chat: ItemChat }>(`/work-items/${id}`);
 
 export const getEvents = (id: string, afterSeq = 0) =>
   req<KraftEvent[]>(`/work-items/${id}/events?after_seq=${afterSeq}`);

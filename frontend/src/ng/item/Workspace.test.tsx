@@ -340,12 +340,6 @@ describe("the chat column", () => {
     expect(chatShown()).toBeInTheDocument();
   });
 
-  it("has no column for a server that sends no chat", () => {
-    mount("/work-items/w1?chat=1");
-    expect(chatShown()).toBeNull();
-    expect(screen.queryByRole("button", { name: "Agent" })).toBeNull();
-  });
-
   it("offers an Agent entry once the item has a thread, and closing the chat brings it back", async () => {
     const { container } = mount("/work-items/w1", talked);
     // Room for the conversation only while it is open (item.css: a 560 px floor, the page scrolling instead).

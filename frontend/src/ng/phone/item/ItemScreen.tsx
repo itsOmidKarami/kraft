@@ -84,8 +84,8 @@ export function ItemScreen({ item, events, reload, now }: { item: ItemDetail; ev
     switch (id) {
       case "pause": return sheet.open("pause");
       case "raise": return sheet.open(item.stop?.kind === "cap" ? "raise-cap" : "raise");
-      // The agent chat, where the server sends one; else the one-message composer.
-      case "escalate": return navigate(itemUrl(item.id, item.chat ? "?chat=1" : "?compose=escalate"));
+      // The agent chat.
+      case "escalate": return navigate(itemUrl(item.id, "?chat=1"));
       case "steer": case "reject": case "answer": case "cancel": case "complete": return navigate(itemUrl(item.id, `?compose=${id}`));
       case "review": return navigate(reviewUrl(item.id, gate ? `?gate=${encodeURIComponent(gate)}` : ""));
       case "conflicts": return navigate(reviewUrl(item.id, item.stop?.node ? `?nodes=${encodeURIComponent(item.stop.node)}` : ""));
@@ -180,7 +180,7 @@ export function ItemScreen({ item, events, reload, now }: { item: ItemDetail; ev
             )}
           </section>
         )}
-        {item.chat && (item.chat.turns.length > 0 || item.chat.records.length > 0) && (
+        {(item.chat.turns.length > 0 || item.chat.records.length > 0) && (
           <section className="ph-chat-card" aria-label="The agent chat">
             <p className="ph-chat-card-line">Agent · {STATE_WORD[item.chat.state]}{item.chat.why ? `: ${item.chat.why}` : ""}</p>
             <Button className="ph-btn" onClick={() => navigate(itemUrl(item.id, "?chat=1"))}>Open the chat</Button>

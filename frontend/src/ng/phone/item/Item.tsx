@@ -1,5 +1,5 @@
 import { useNow } from "../../useNow";
-import { useParams, useSearchParams } from "react-router-dom";
+import { Navigate, useParams, useSearchParams } from "react-router-dom";
 import { useEvents } from "../../item/useEvents";
 import { useItem } from "../../item/useItem";
 import { ItemMissing } from "../nav/NotFound";
@@ -29,9 +29,9 @@ export function Item() {
     );
   if (loaded.state === "missing") return <ItemMissing />;
   const compose = params.get("compose");
-  // The chat replaces the escalate composer; a server that sends no chat keeps the composer.
-  const chat = loaded.item.chat;
-  if (chat && (params.get("chat") === "1" || compose === "escalate")) return <ChatScreen item={{ ...loaded.item, chat }} reload={loaded.reload} />;
+  // The chat replaced the escalate composer: its old address goes there.
+  if (compose === "escalate") return <Navigate to={`/work-items/${encodeURIComponent(id)}?chat=1`} replace />;
+  if (params.get("chat") === "1") return <ChatScreen item={loaded.item} reload={loaded.reload} />;
   if (isComposeKind(compose)) return <Composer item={loaded.item} kind={compose} reload={loaded.reload} />;
   return <ItemScreen item={loaded.item} events={events} reload={loaded.reload} now={now} />;
 }

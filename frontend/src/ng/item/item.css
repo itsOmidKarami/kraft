@@ -224,14 +224,6 @@ button.ip-recent-line:focus-visible { outline: 2px solid var(--focus); outline-o
 .ip-log:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .ip-log-t { display: inline-block; min-width: 44px; margin-right: 8px; color: var(--text-muted); }
 .ip-log-line.src-agent { color: var(--text); }
-.ip-thread { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-.ip-thread-head { margin: 0; font-size: var(--fs-meta); color: var(--text-muted); }
-.ip-turn { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); }
-.ip-turn.is-here { border-color: color-mix(in oklab, var(--warn) 50%, transparent); }
-.ip-turn-head { display: flex; align-items: center; gap: 10px; font-size: var(--fs-meta); color: var(--text); }
-.ip-turn-head .link-btn { margin-left: auto; font-size: var(--fs-meta); }
-.ip-turn-who { margin: 0; font-size: var(--fs-meta); color: var(--warn); }
-.ip-turn-text { margin: 0; font-size: var(--fs-meta); color: var(--text); line-height: 1.45; }
 .ip-findings { margin: 4px 0 0; padding-left: 16px; font-size: var(--fs-label); color: var(--text-sub); }
 
 /* Gate pane (Decisions §5 Gate pane). */

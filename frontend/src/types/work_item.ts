@@ -429,9 +429,7 @@ export interface WorkItem {
   /** One entry per escalation thread this item has had, oldest first
    *  (Kraft-dkb6g). Only on the detail endpoint. */
   escalation_threads?: EscalationThread[];
-  /** The conversation with the escalation agent. Only on the detail endpoint; absent from an older server. */
-  chat?: ItemChat | null;
-  /** The chat's state, on the list rows; absent from an older server. */
+  /** The chat's state, on the list rows (the detail sends the whole chat: `ItemDetail.chat`). */
   chat_state?: ChatState;
   worktree_path?: string;
   /** Whether `worktree_path` is on disk: false once it was reclaimed or

@@ -22,7 +22,7 @@ import { GateBody, GateFooter } from "./GatePane";
 import { Log } from "./Log";
 import { PathFooter } from "./PathFooter";
 import { AttemptMenu, TaskConfig, TaskInput, TaskOutput, TaskOverview } from "./TaskPane";
-import { ChatPointer, Thread } from "./Thread";
+import { ChatPointer } from "./Thread";
 import { subagentPane } from "./SubagentPane";
 import { chainName } from "../chainName";
 import { loopStepPaths, materialized, notStarted, planTaskPath, taskAt, taskKindAt } from "../chainValues";
@@ -352,8 +352,8 @@ function taskPane(a: PaneArgs, node: import("../../../types").ChainNode, stepId:
   // only, once it is done. A node's own tasks only, the ones GET /artifacts/{kind} reads for (`ResolvedNode.produces`).
   const produces = (!esc && !rev && !loop && at === sessions.at(-1) && at.status === "done" && frozen && taskAt(frozen, path)?.produces) || undefined;
   const bodies: Record<string, ReactNode> = {
-    // Where the server sends a chat the thread is its column; an older server's thread stays here.
-    thread: item.chat ? <ChatPointer onOpen={a.openChat} /> : <Thread item={item} version={a.version} node={node.id} upTo={at === sessions.at(-1) && !item.earlier_pass ? undefined : at} reload={a.reload} onNode={(n) => a.pick({ kind: "node", node: n })} />,
+    // The thread is the chat, in its own column.
+    thread: <ChatPointer onOpen={a.openChat} />,
     overview: (
       <>
         {/* The changed-test-scope task says how its round went, and what its canvas frame means, above the usual facts. */}

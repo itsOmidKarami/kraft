@@ -12,11 +12,12 @@ import { useDraft } from "../draft/context";
 import { DraftState, ReviewButton } from "../draft/DraftBar";
 import { standingNode } from "../cursor";
 import { retryBody } from "../paths";
+import { placeUrl } from "../url";
 import { archivable, bodyOffers, headerState, menuDoors, neverStarted, type PanelItem } from "../status";
 import type { ItemDetail } from "../useItem";
 import { OneOffReview } from "../OneOffReview";
 import { CancelCard } from "./CancelCard";
-import { CompleteCard, EscalateCard, PauseConfirm } from "./Dialogs";
+import { CompleteCard, PauseConfirm } from "./Dialogs";
 import { MainButton, PANEL_LABEL } from "./MainButton";
 import { IN_YOUR_CHECKOUT, PAUSE_THIS_ITEM } from "../../board/sharedWords";
 import { REMOVE_FROM_QUEUE_TITLE } from "../sharedWords";
@@ -51,30 +52,27 @@ type Props = {
   /** Outside triggers for the cancel card (the MR-closed state card's Cancel item…). */
   cancelOpen?: boolean;
   onCancelOpen?: (open: boolean) => void;
-  escalateOpen?: boolean;
-  onEscalateOpen?: (open: boolean) => void;
+  /** Talk to the agent: the item page's chat column. The item page, its chat open, when absent. */
+  onTalk?: () => void;
   /** The item page, whose banner or state card carries the primary action: the header then shows state and the ⋮ only. */
   bodyActs?: boolean;
 };
 
 /** The right side of the item page's header row (Decisions §1, §14): others
  *  need you, elapsed, the badge, the main button with its panel, and ⋮. */
-export function ItemHeader({ item, reload, onSettings, onRaise, onGate, onAnswer, cancelOpen, onCancelOpen, escalateOpen, onEscalateOpen, bodyActs }: Props) {
+export function ItemHeader({ item, reload, onSettings, onRaise, onGate, onAnswer, cancelOpen, onCancelOpen, onTalk, bodyActs }: Props) {
   const group = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   // The board's Needs you count, this item left out.
   const others = useGroupCount("needs", item.id);
   const state = headerState(item);
-  // Its main button gone, the panel's doors (Escalate…, Mark complete…, Cancel…) move to the ⋮.
+  // Its main button gone, the panel's doors (Talk to the agent, Mark complete…, Cancel…) move to the ⋮.
   const hs = bodyActs && bodyOffers(item, state.main) ? { ...state, main: null } : state;
   const [pausing, setPausing] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [localCancel, setLocalCancel] = useState(false);
-  const [localEscalate, setLocalEscalate] = useState(false);
   const cancelling = cancelOpen ?? localCancel;
   const setCancelling = onCancelOpen ?? setLocalCancel;
-  const escalating = escalateOpen ?? localEscalate;
-  const setEscalating = onEscalateOpen ?? setLocalEscalate;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ended = ENDED.has(item.display_status ?? "");
@@ -169,7 +167,7 @@ export function ItemHeader({ item, reload, onSettings, onRaise, onGate, onAnswer
     return void run(act.restore(item.id));
   };
   const onItem = (it: PanelItem) => {
-    if (it === "escalate") setEscalating(true);
+    if (it === "escalate") (onTalk ?? (() => navigate(placeUrl(item.id, { sel: { kind: "chain" }, chat: true }))))();
     else if (it === "complete") setCompleting(true);
     else if (it === "cancel") setCancelling(true);
     else void run(act.archive(item.id));
@@ -206,7 +204,7 @@ export function ItemHeader({ item, reload, onSettings, onRaise, onGate, onAnswer
       {/* Focusable, so the checkout's path in its tip reaches a keyboard as well as a pointer. */}
       {item.in_place && <Badge className="item-inplace" role="note" tabIndex={0} {...hint(item.worktree_path ?? item.repo)}>{IN_YOUR_CHECKOUT}</Badge>}
       <Badge tone={hs.tone} mono>{item.display_status === "running" && <span className="run-dot" aria-hidden />}{hs.badge}</Badge>
-      {/* Without a main button the group anchors the cards (pause, cancel, escalate) itself. */}
+      {/* Without a main button the group anchors the cards (pause, cancel) itself. */}
       <div className="item-main-group" ref={hs.main ? undefined : group}>
         {hs.main && <MainButton main={hs.main} panel={hs.panel} archivable={archivable(item)} queued={queued} busy={busy || reading} onMain={onMain} onItem={onItem} groupRef={group} />}
         <Menu label="Item menu" trigger={<EllipsisVertical size={16} aria-hidden />} items={menu} />
@@ -217,7 +215,6 @@ export function ItemHeader({ item, reload, onSettings, onRaise, onGate, onAnswer
       </Popover>
       {reviewing && <OneOffReview itemId={item.id} fromLink={reviewing === "link"} onReading={setReading} onClose={() => { setReviewing(false); setReading(false); }} onApproved={() => { setReviewing(false); startRun(); }} />}
       {cancelling && <CancelCard id={item.id} neverStarted={neverStarted(item)} anchor={group} onClose={() => setCancelling(false)} onDone={() => { setCancelling(false); reload(); toMain(); }} />}
-      {escalating && <EscalateCard id={item.id} anchor={group} threads={item.escalation_threads} onClose={() => setEscalating(false)} onDone={() => { setEscalating(false); reload(); toMain(); }} />}
       {completing && <CompleteCard id={item.id} anchor={group} onClose={() => setCompleting(false)} onDone={() => { setCompleting(false); reload(); toMain(); }} />}
     </HeaderActions>
     </>

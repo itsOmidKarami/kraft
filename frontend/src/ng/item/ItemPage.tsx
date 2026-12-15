@@ -12,7 +12,6 @@ import { ItemHeader, useDuplicate } from "./header/ItemHeader";
 import { ENDED } from "./chainValues";
 import { ComesAfterCard, PausedCard, StateCard } from "./StateCard";
 import { Brief, DiffLine, Title, useDiffFiles } from "./Top";
-import { ESCALATION } from "./nodeGraph";
 import { reviewedBelow } from "./status";
 import { placeUrl, stopPlace, withChat } from "./url";
 import { askChat, openBudgetEditor, Workspace } from "./Workspace";
@@ -46,7 +45,6 @@ function Item({ item, version, reload }: { item: ItemDetail; version: string; re
   const navigate = useNavigate();
   const { node: nodeView } = useParams();
   const [cancelling, setCancelling] = useState(false);
-  const [escalating, setEscalating] = useState(false);
   const [cardError, setCardError] = useState<string | null>(null);
   const duplicate = useDuplicate(item.id, setCardError);
   // Read once for the diff line and the failed card's "work kept".
@@ -63,31 +61,29 @@ function Item({ item, version, reload }: { item: ItemDetail; version: string; re
     settings();
   };
   const [search, setSearch] = useSearchParams();
-  // The chat column, where the server sends one; an older server keeps the escalation's own pane and its one-message card.
-  // The ask counts each opening: a click while the URL already has `?chat=1` still gives the chat its room.
-  const chatOpen = () => { askChat(); setSearch(withChat(search)); };
-  const talk = () => (item.chat ? chatOpen() : setEscalating(true));
-  const threadOf = () => (item.chat ? chatOpen() : item.stop?.node && navigate(placeUrl(item.id, { node: item.stop.node, sel: { kind: "task", node: item.stop.node, step: ESCALATION, task: ESCALATION } })));
+  // Talking to the agent, and the escalation's thread, are the chat column. The ask counts each opening: a click while
+  // the URL already has `?chat=1` still gives the chat its room.
+  const talk = () => { askChat(); setSearch(withChat(search)); };
   // The header's Answer: the question card's box when it is on the page, else the thread the question is in.
   const answer = () => {
     const box = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your answer"]');
     if (box) return box.focus();
-    threadOf();
+    talk();
   };
   return (
     <div className="item-page">
-      <ItemHeader item={item} reload={reload} onSettings={settings} onRaise={raise} onGate={openGate} onAnswer={answer} cancelOpen={cancelling} onCancelOpen={setCancelling} escalateOpen={escalating} onEscalateOpen={(open) => (open ? talk() : setEscalating(false))} bodyActs />
+      <ItemHeader item={item} reload={reload} onSettings={settings} onRaise={raise} onGate={openGate} onAnswer={answer} cancelOpen={cancelling} onCancelOpen={setCancelling} onTalk={talk} bodyActs />
       <div className="item-top">
         <Title id={item.id} title={item.title} onSaved={reload} />
         {!nodeView && <Brief id={item.id} brief={item.description ?? ""} ended={ENDED.has(item.display_status ?? "")} onSaved={reload} />}
         <DiffLine id={item.id} version={runVersion(item)} files={files} review={!reviewedBelow(item)} />
       </div>
-      <Banner item={item} onRaise={raise} reload={reload} onTalk={item.chat ? talk : undefined} />
+      <Banner item={item} onRaise={raise} reload={reload} onTalk={talk} />
       <StateCard item={item} files={files} reload={reload} onCancel={() => setCancelling(true)} onEscalate={talk} onDuplicate={duplicate} onOpenNode={openNode} />
       {cardError && <p className="item-error" role="alert">{cardError}</p>}
       <ComesAfterCard item={item} reload={reload} />
       <PausedCard item={item} reload={reload} />
-      <QuestionCard item={item} compact={!!nodeView} reload={reload} onOpenThread={threadOf} />
+      <QuestionCard item={item} compact={!!nodeView} reload={reload} onOpenThread={talk} />
       <Workspace item={item} version={version} reload={reload} />
     </div>
   );
