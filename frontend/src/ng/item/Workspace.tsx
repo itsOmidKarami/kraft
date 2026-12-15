@@ -381,8 +381,8 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
             <Chat chat={raw.chat} {...itemChatProps(raw, reload)} onClose={closeChat} />
           </div>
         )}
-        {/* The way back to a conversation the item has had, while its column is shut. */}
-        {!chatOn && !!raw.chat?.turns.length && (
+        {/* The way back to a conversation the item has had, while its column is shut: turns, or only messages refused. */}
+        {!chatOn && !!(raw.chat?.turns.length || raw.chat?.records.length) && (
           <button type="button" className="chat-open" style={{ right: reserve + cover + 12 }} onClick={openChat}><MessageSquare size={13} aria-hidden /> Agent</button>
         )}
       </div>

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkerSession } from "../../types";
 import { layout } from "../graph/layout";
 import { canvasWidth, chatting, detail, fresh, SLICED, stubFetch } from "./testkit";
-import { turn } from "../chat/testkit";
+import { record, turn } from "../chat/testkit";
 import { askChat, openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
 
 beforeEach(() => {
@@ -360,9 +360,12 @@ describe("the chat column", () => {
     expect(roomy()).toBe(false);
   });
 
-  it("has no Agent entry before the first message", () => {
-    mount("/work-items/w1", chatting());
-    expect(screen.queryByRole("button", { name: "Agent" })).toBeNull();
+  it.each([
+    ["before the first message: none", chatting(), false],
+    ["after a first message that was refused, with no turn: one", chatting({ state: "refused", records: [record()] }), true],
+  ])("Agent entry %s", (_n, over, shown) => {
+    mount("/work-items/w1", over);
+    expect(screen.queryByRole("button", { name: "Agent" }) !== null).toBe(shown);
   });
 
   it("opens from the escalation task's Thread tab", async () => {
