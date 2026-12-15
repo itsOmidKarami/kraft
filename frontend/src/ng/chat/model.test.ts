@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { actionLine, capLine, columns, entries, GRAPH_MIN, RAIL, settled } from "./model";
-import { ran, row, said } from "./testkit";
+import { actionLine, capLine, columns, entries, GRAPH_MIN, RAIL, settled, timeline } from "./model";
+import { chat, ran, record, row, said, turn } from "./testkit";
 
 describe("a turn's log as its answer", () => {
   it.each([
@@ -40,6 +40,18 @@ describe("a finished turn's answer", () => {
     ["its actions, then the final answer read whole", "The first line only\nand the rest of it.", [{ kind: "actions", lines: ["Bash ls", "Read a.py"] }, { kind: "text", text: "The first line only\nand the rest of it." }]],
     ["the log as read, with no final answer", null, read],
   ])("is %s", (_n, answer, want) => expect(settled(read, answer)).toEqual(want));
+});
+
+describe("the conversation in time order", () => {
+  const t1 = turn({ session_id: "t1", at: "2026-12-15T09:00:00Z" });
+  const t2 = turn({ session_id: "t2", thread: 2, at: "2026-12-15T11:00:00Z" });
+  const refused = record({ id: 3, created_at: "2026-12-15T10:00:00Z" });
+  const shape = (c: Parameters<typeof timeline>[0]) => timeline(c).map((x) => (x.kind === "divider" ? x.text : x.kind === "turn" ? x.turn.session_id : `r${x.record.id}`));
+  it.each([
+    ["turns, records and the server's dividers by their times", chat({ turns: [t1, t2], records: [refused], dividers: [{ at: "2026-12-15T09:30:00Z", text: "Read-only from here" }, { at: "2026-12-15T11:00:00Z", text: "Thread 2: a new conversation" }] }), ["thread 1", "t1", "Read-only from here", "r3", "Thread 2: a new conversation", "t2"]],
+    ["a thread's start of our own, where the server sends none", chat({ turns: [t1, t2] }), ["thread 1", "t1", "thread 2", "t2"]],
+    ["no doubled line where the server says the thread started", chat({ turns: [t1, t2], dividers: [{ at: "2026-12-15T11:00:00Z", text: "Thread 2: a new conversation" }] }), ["thread 1", "t1", "Thread 2: a new conversation", "t2"]],
+  ])("puts %s", (_n, c, want) => expect(shape(c)).toEqual(want));
 });
 
 describe("the binding cap", () => {

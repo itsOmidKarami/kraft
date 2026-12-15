@@ -241,8 +241,15 @@ export interface ChatAgent {
 
 /** What a cap refusal names: the cap's scope, whether it has a raise door, and else where to change it. */
 export interface ChatBreach {
-  scope: string;
+  /** The stop's own scopes, and an ACP refusal's `uncountable` (cost not countable under a dollar cap) and
+   *  `unknown_today` (today's cost unknown under a daily cap): those two are never raisable. */
+  scope: BudgetStop["scope"] | "uncountable" | "unknown_today";
+  path?: string | null;
+  spent_usd?: number | null;
+  cap_usd?: number | null;
+  unknown_launches?: number | null;
   raisable: boolean;
+  /** Where to change the cap, for a refusal with no raise door. */
   where?: string | null;
 }
 
@@ -269,9 +276,17 @@ export interface ChatTurn {
   node: string | null;
   status: SessionStatus;
   cost_usd: number | null;
-  /** The agent's final answer, for an agent whose log does not stream; null when none could be read. */
+  /** The agent's final answer (the session summary where no reader exists); null while the turn runs. */
   answer: string | null;
   streams: boolean;
+  /** A person ended it with Stop; an automatic turn stays `auto`. */
+  stopped_by_you?: boolean;
+}
+
+/** A line the server draws between turns and records: a thread's start, or where the chat closed or went read-only. */
+export interface ChatDivider {
+  at: string;
+  text: string;
 }
 
 /** `GET /work-items/{id}`'s `chat`: the item's conversation with its escalation agent. */
@@ -286,6 +301,8 @@ export interface ItemChat {
   spend_warning?: string | null;
   records: ChatRecord[];
   turns: ChatTurn[];
+  /** In timeline order. */
+  dividers?: ChatDivider[];
   /** The cap that binds the chat's spend. */
   cap?: { scope: "item" | "node"; cap_usd: number; spent_usd: number } | null;
 }

@@ -140,10 +140,14 @@ describe("a message that did not start", () => {
     expect(a.raise).toHaveBeenCalledWith(7, 25);
   });
 
-  it("says where to change a cap with no raise door, and offers no Raise cap", () => {
-    show(chat({ state: "refused", records: [record({ breach: { scope: "daily", raisable: false, where: "Change budget.daily_usd in Settings › Policy, or wait for local midnight." } })] }));
+  it.each([
+    ["a daily cap", "daily", "Change budget.daily_usd in Settings › Policy, or wait for local midnight."],
+    ["an agent whose cost is not countable under a dollar cap", "uncountable", "Remove the dollar cap in Settings › Policy to talk to this agent."],
+    ["today's cost, unknown under a daily cap", "unknown_today", "Wait for local midnight, or lift budget.daily_usd."],
+  ] as const)("says where to change %s, which has no raise door, and offers no Raise cap", (_n, scope, where) => {
+    show(chat({ state: "refused", records: [record({ breach: { scope, raisable: false, where } })] }));
     const r = screen.getByRole("article", { name: "Your message, refused" });
-    expect(r).toHaveTextContent("Settings › Policy");
+    expect(r).toHaveTextContent(where);
     expect(within(r).queryByRole("button", { name: "Raise cap" })).toBeNull();
   });
 });
@@ -168,6 +172,24 @@ describe("the conversation", () => {
     expect(screen.getAllByRole("article", { name: "Turn 1" })[0]).toHaveTextContent("$0.410");
     expect(screen.getAllByRole("article", { name: "Turn 1" })[1]).toHaveTextContent("capped out · $1.09");
     expect(screen.getByText("$1.50 of the node's $2.00 cap · $0.500 left")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["stopped by the person: Stop's own words, not the status", turn({ status: "failed", stopped_by_you: true }), "Stopped by you", "failed"],
+    ["failed on its own: the status word", turn({ status: "failed" }), "failed", "Stopped by you"],
+  ])("labels a turn %s", (_n, t, shown, absent) => {
+    show(chat({ turns: [t] }));
+    const el = screen.getByRole("article", { name: "Turn 1" });
+    expect(el).toHaveTextContent(shown);
+    expect(el).not.toHaveTextContent(absent);
+  });
+
+  it("draws the server's dividers where they happened, with no second line for a thread it names", () => {
+    show(chat({ thread: 2, turns: [turn({ at: "2026-12-15T09:00:00Z" }), turn({ thread: 2, at: "2026-12-15T11:00:00Z" })], records: [record({ state: "returned", created_at: "2026-12-15T10:00:00Z" })],
+      dividers: [{ at: "2026-12-15T09:30:00Z", text: "Closed: you retried the item" }, { at: "2026-12-15T11:00:00Z", text: "Thread 2: a new conversation" }] }));
+    expect(screen.getAllByRole("separator").map((s) => s.textContent)).toEqual(["thread 1", "Closed: you retried the item", "Thread 2: a new conversation"]);
+    const order = [...conversation().querySelectorAll("[role=separator], article")].map((e) => e.getAttribute("aria-label") ?? e.textContent);
+    expect(order).toEqual(["thread 1", "Turn 1", "Closed: you retried the item", "Your message, not sent", "Thread 2: a new conversation", "Turn 1"]);
   });
 
   it("streams a turn's text and one-line actions from its log, a long run of actions collapsed", async () => {

@@ -1,5 +1,5 @@
 import { usd } from "../../format";
-import type { ChatState, ItemChat, ChatTurn, LogLine } from "../../types";
+import type { ChatRecord, ChatState, ItemChat, ChatTurn, LogLine } from "../../types";
 
 /** What an agent's answer shows, read from its turn's log: its text and its actions, in order. */
 export type Entry = { kind: "text"; text: string } | { kind: "actions"; lines: string[] };
@@ -100,15 +100,28 @@ export function capLine(cap: NonNullable<ItemChat["cap"]>): string {
   return `${usd(cap.spent_usd)} of ${whose} ${usd(cap.cap_usd)} cap · ${left >= 0 ? `${usd(left)} left` : `${usd(-left)} over`}`;
 }
 
-/** The turns by thread, oldest first, for the dividers between threads. */
-export function byThread(turns: ChatTurn[]): { thread: number; turns: ChatTurn[] }[] {
-  const out: { thread: number; turns: ChatTurn[] }[] = [];
-  for (const t of turns) {
-    const last = out.at(-1);
-    if (last?.thread === t.thread) last.turns.push(t);
-    else out.push({ thread: t.thread, turns: [t] });
+/** One place in the conversation: a divider line, a turn, or a message that did not start. */
+export type Slot = { kind: "divider"; text: string } | { kind: "turn"; turn: ChatTurn } | { kind: "record"; record: ChatRecord };
+
+/** The turns, the messages that did not start and the server's dividers in the order they happened. A divider comes
+ *  before whatever shares its time. A thread's start gets a "thread N" line of our own, unless the server's dividers
+ *  already say "Thread N: ..." (then that one stands, not a doubled line). */
+export function timeline(chat: Pick<ItemChat, "turns" | "records" | "dividers">, records: ChatRecord[] = chat.records): Slot[] {
+  const said = (chat.dividers ?? []).map((d) => d.text);
+  const at = (s: string) => Date.parse(s);
+  const items: { t: number; rank: number; slot: Slot }[] = [];
+  (chat.dividers ?? []).forEach((d) => items.push({ t: at(d.at), rank: 0, slot: { kind: "divider", text: d.text } }));
+  let thread: number | null = null;
+  for (const turn of chat.turns) {
+    if (turn.thread !== thread && !said.some((x) => new RegExp(`^thread ${turn.thread}\\b`, "i").test(x))) {
+      items.push({ t: at(turn.at), rank: 0, slot: { kind: "divider", text: `thread ${turn.thread}` } });
+    }
+    thread = turn.thread;
+    items.push({ t: at(turn.at), rank: 1, slot: { kind: "turn", turn } });
   }
-  return out;
+  for (const record of records) items.push({ t: at(record.created_at), rank: 2, slot: { kind: "record", record } });
+  // Array.sort is stable, so equal times keep the order pushed.
+  return items.sort((x, y) => x.t - y.t || x.rank - y.rank).map((i) => i.slot);
 }
 
 /** The graph's floor beside the chat and the node pane, and the collapsed pane's rail. */

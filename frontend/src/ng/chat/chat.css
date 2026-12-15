@@ -15,7 +15,6 @@
 .chat-facts { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 8px; font-size: var(--fs-meta); color: var(--text-sub); line-height: 1.45; }
 .chat-facts p { margin: 0; }
 .chat-warn { margin: 0; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--warn) 8%, var(--surface)); font-size: var(--fs-label); color: var(--text); }
-.chat-thread { display: flex; flex-direction: column; gap: 12px; }
 .chat-divider { display: flex; align-items: center; gap: 8px; margin: 0; font: var(--fs-label) ui-monospace, Menlo, monospace; color: var(--text-muted); }
 .chat-divider::before, .chat-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .chat-turn { display: flex; flex-direction: column; gap: 6px; }

@@ -7,7 +7,7 @@ import { mod, sendOnModEnter } from "../keys";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { LinkButton } from "../ui/LinkButton";
-import { byThread, capLine, COLLAPSE_AT, entries, settled, hasComposer, live, sendsNow, SHOWN_OF_RUN, STATE_WORD, type Entry } from "./model";
+import { capLine, timeline, COLLAPSE_AT, entries, settled, hasComposer, live, sendsNow, SHOWN_OF_RUN, STATE_WORD, type Entry } from "./model";
 import "./chat.css";
 
 /** An action's outcome, as the caller's API gives it: ok with its body, or the server's words for why not. */
@@ -162,14 +162,21 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
         <Grew.Provider value={follow.grew}>
           {empty && <Facts chat={chat} />}
           {!empty && chat.spend_warning && <p className="chat-warn" role="note">{chat.spend_warning}</p>}
-          {byThread(chat.turns).map((th, i) => (
-            <div key={`${th.thread}-${i}`} className="chat-thread">
-              <p className="chat-divider" role="separator">thread {th.thread}</p>
-              {th.turns.map((t) => (
-                <TurnView key={t.session_id} turn={t} logUrl={logUrl} running={t === runningTurn || (chat.state !== "working" && live(t))} since={t === runningTurn ? since : null} onStop={stop} busy={busy} />
-              ))}
-            </div>
-          ))}
+          {timeline(chat, ended).map((s, i) => {
+            if (s.kind === "divider") return <p key={`d${i}`} className="chat-divider" role="separator">{s.text}</p>;
+            if (s.kind === "turn") {
+              const t = s.turn;
+              return <TurnView key={t.session_id} turn={t} logUrl={logUrl} running={t === runningTurn || (chat.state !== "working" && live(t))} since={t === runningTurn ? since : null} onStop={stop} busy={busy} />;
+            }
+            const r = s.record;
+            return (
+              <RecordView key={`r${r.id}`} record={r} cap={chat.cap?.cap_usd ?? null} busy={busy}
+                onSendAgain={() => run(act.send(r.text, r.new_thread))}
+                onEdit={() => run(act.dismiss(r.id), () => setDraft((d) => (d.trim() ? `${r.text}\n\n${d}` : r.text)))}
+                onDismiss={() => run(act.dismiss(r.id))}
+                onRaise={act.raise && r.breach?.raisable ? (n) => run(act.raise!(r.id, n)) : undefined} />
+            );
+          })}
           {chat.state === "working" && !runningTurn && (
             <p className="chat-working" role="status">working{since ? ` · ${since}` : "…"}<Button disabled={busy} onClick={stop}>Stop</Button></p>
           )}
@@ -181,13 +188,6 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
               <div className="chat-acts"><Button disabled={busy} onClick={stop}>Stop</Button></div>
             </article>
           )}
-          {ended.map((r) => (
-            <RecordView key={r.id} record={r} cap={chat.cap?.cap_usd ?? null} busy={busy}
-              onSendAgain={() => run(act.send(r.text, r.new_thread))}
-              onEdit={() => run(act.dismiss(r.id), () => setDraft((d) => (d.trim() ? `${r.text}\n\n${d}` : r.text)))}
-              onDismiss={() => run(act.dismiss(r.id))}
-              onRaise={act.raise && r.breach?.raisable ? (n) => run(act.raise!(r.id, n)) : undefined} />
-          ))}
           {chat.state === "failed" && <p className="chat-end is-bad" role="status">Failed{chat.why ? `: ${chat.why}` : "."}</p>}
           {chat.state === "read_only" && <p className="chat-end" role="status">Read-only{chat.why ? `: ${chat.why}` : "."}</p>}
           {chat.state === "taken_over" && <p className="chat-end" role="status">{heldBy ?? "A person has taken this item over."} The chat takes no message until it is handed back.</p>}
@@ -242,7 +242,7 @@ function TurnView({ turn, logUrl, running, since, onStop, busy }: { turn: ChatTu
           </p>
         )}
         {!running && (turn.status !== "done" || turn.cost_usd != null) && (
-          <p className="chat-line">{[turn.status !== "done" ? turn.status.replace(/_/g, " ") : null, turn.cost_usd != null ? usd(turn.cost_usd) : null].filter(Boolean).join(" · ")}</p>
+          <p className="chat-line">{[turn.stopped_by_you ? "Stopped by you" : turn.status !== "done" ? turn.status.replace(/_/g, " ") : null, turn.cost_usd != null ? usd(turn.cost_usd) : null].filter(Boolean).join(" · ")}</p>
         )}
       </div>
     </article>
