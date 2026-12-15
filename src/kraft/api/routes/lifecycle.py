@@ -2830,8 +2830,6 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
 
         if refused := head_refusal(st, row, node_id, body.head, verb="skipping"):
             raise HTTPException(409, refused)
-        # After every refusal, as `_retry` returns them only once its claim holds.
-        await _return_messages(st, wid, chat.SKIPPED)
         sessions = st.db.read(lambda c: store.running_sessions_for_node(c, wid))
         # A person passing the final gate passes the head as it stands
         # (`kraft.reviewed_head`; None for any other node). An agent still at
@@ -2889,6 +2887,9 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
                 raise
             if not claimed:
                 raise checkout_refusal(st, wid) or HTTPException(409, TAKEN_FIRST)
+            # Only once nothing can refuse the skip, as `_retry` returns them
+            # only once its claim holds.
+            await _return_messages(st, wid, chat.SKIPPED)
             note = (body.note or "").strip() or None
             session_ids = [s["id"] for s in sessions]
             # mark first, then signal: same race pause_work_item guards against —
