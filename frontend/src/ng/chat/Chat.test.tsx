@@ -99,16 +99,31 @@ describe("the chat's states", () => {
     await waitFor(() => expect(box()).toHaveValue("Look at the cache.\n\nAnd the docs."));
   });
 
-  it("lets go of a refused draft once its record shows, and keeps it until then", async () => {
+  it.each([
+    ["no earlier record", []],
+    ["an earlier record with the same words", [record({ id: 3, created_at: "2026-12-15T08:00:00Z" })]],
+  ])("lets go of a refused draft once its record shows, and keeps it until then, with %s", async (_n, earlier) => {
     const a = actions({ send: vi.fn(async () => ({ ok: false as const, error: "The item's $10.00 cap is spent." })) });
-    const { rerender } = show(chat(), a);
+    const { rerender } = show(chat({ records: earlier }), a);
     await userEvent.type(box()!, "Look at the cache.");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("cap is spent");
+    rerender(<Chat chat={chat({ state: "refused", records: earlier })} act={a} logUrl={logUrl} />);
     expect(box()).toHaveValue("Look at the cache.");
-    rerender(<Chat chat={chat({ state: "refused", records: [record()] })} act={a} logUrl={logUrl} />);
+    rerender(<Chat chat={chat({ state: "refused", records: [...earlier, record()] })} act={a} logUrl={logUrl} />);
     await waitFor(() => expect(box()).toHaveValue(""));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps what was typed while a send was on its way", async () => {
+    let answer: (v: { ok: true; body: unknown }) => void = () => {};
+    const a = actions({ send: vi.fn(() => new Promise<{ ok: true; body: unknown }>((r) => (answer = r))) });
+    show(chat(), a);
+    await userEvent.type(box()!, "Look at the cache.");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.type(box()!, " And the docs.");
+    await act(async () => answer({ ok: true, body: {} }));
+    expect(box()).toHaveValue("Look at the cache. And the docs.");
   });
 });
 

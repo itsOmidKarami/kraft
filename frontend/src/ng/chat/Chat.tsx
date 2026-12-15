@@ -86,8 +86,9 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The text of a send the server refused: once its record shows it, the record holds it and the composer lets go.
-  const [refusedText, setRefusedText] = useState<string | null>(null);
+  // The text of a send the server refused, and the records shown when it went: once a new record shows that text, the
+  // record holds it and the composer lets go. An older record with the same words is not it.
+  const [refused, setRefused] = useState<{ text: string; seen: Set<number> } | null>(null);
   const follow = useFollow();
   const waiting = chat.records.find((r) => r.state === "waiting") ?? null;
   const ended = chat.records.filter((r) => r.state !== "waiting");
@@ -111,24 +112,26 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
   const send = async (text: string, fresh: boolean, fromDraft: boolean) => {
     const t = text.trim();
     if (!t) return;
+    const seen = new Set(chat.records.map((r) => r.id));
     setBusy(true);
     setError(null);
     const r = await act.send(t, fresh);
     setBusy(false);
-    if (r.ok) { if (fromDraft) setDraft(""); }
+    // What was typed while the send was on its way stays: the box clears only if it still holds what went.
+    if (r.ok) { if (fromDraft) setDraft((d) => (d === text ? "" : d)); }
     else {
       setError(r.error);
       // A refusal is written as a record with its reason: until that record shows, the draft stays, so nothing is lost.
-      if (fromDraft) setRefusedText(t);
+      if (fromDraft) setRefused({ text: t, seen });
     }
     act.reload();
   };
   useEffect(() => {
-    if (refusedText == null || !chat.records.some((r) => r.state !== "waiting" && r.text === refusedText)) return;
-    setRefusedText(null);
+    if (!refused || !chat.records.some((r) => r.state !== "waiting" && r.text === refused.text && !refused.seen.has(r.id))) return;
+    setRefused(null);
     setError(null);
-    setDraft((d) => (d.trim() === refusedText ? "" : d));
-  }, [chat.records, refusedText]);
+    setDraft((d) => (d.trim() === refused.text ? "" : d));
+  }, [chat.records, refused]);
   const stop = async () => {
     setBusy(true);
     setError(null);
