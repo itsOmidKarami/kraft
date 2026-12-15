@@ -2797,7 +2797,6 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
         pending = board._pending_gate(st, wid)
         if refused := head_refusal(st, row, pending, body.head, verb="skipping"):
             raise HTTPException(409, refused)
-        await _return_messages(st, wid, chat.SKIPPED)
         if row["status"] in RUNNING:
             # Cancel the old walk *first*, before the claim and before
             # skip_node. Cancelling afterwards left a window -- every await
@@ -2832,6 +2831,8 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
 
         if refused := head_refusal(st, row, node_id, body.head, verb="skipping"):
             raise HTTPException(409, refused)
+        # After every refusal, as `_retry` returns them only once its claim holds.
+        await _return_messages(st, wid, chat.SKIPPED)
         sessions = st.db.read(lambda c: store.running_sessions_for_node(c, wid))
         # A person passing the final gate passes the head as it stands
         # (`kraft.reviewed_head`; None for any other node). An agent still at

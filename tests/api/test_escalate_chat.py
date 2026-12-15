@@ -213,6 +213,27 @@ def test_a_message_whose_task_ends_without_its_turn_is_returned(
     )
 
 
+def _unskippable_implementation(templates_dir):
+    chain = templates_dir / "chains" / "default.yaml"
+    old = "  - id: implementation\n    extends: implementation\n"
+    text = chain.read_text()
+    assert old in text
+    chain.write_text(text.replace(old, old + "    skippable: false\n"))
+
+
+@pytest.mark.api_client(edit_templates=_unskippable_implementation)
+def test_a_skip_refused_after_its_early_checks_leaves_the_message_waiting(client, repo):
+    """The skip door returns waiting messages only once nothing else can
+    refuse it: a node that disallows skipping 409s, and the message still waits."""
+    wid, mid = _waiting(client, repo, queued=False)
+
+    r = client.post(f"/api/work-items/{wid}/skip", json={})
+
+    assert r.status_code == 409, r.text
+    assert "does not allow skipping" in r.json()["detail"]
+    assert [(x["id"], x["state"]) for x in _records(client, wid)] == [(mid, "waiting")]
+
+
 @pytest.mark.parametrize(
     "replayed", [None, "with-its-id", "queued-before-ids"], ids=["fresh", "replayed", "legacy"]
 )
