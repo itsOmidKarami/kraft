@@ -1103,6 +1103,8 @@ async def end_takeover(wid: str, request: Request):
         "warnings": released.warnings,
         "in_place": released.in_place,
         "session_id": released.session_id,
+        "outcome": released.outcome,
+        "handback": released.handback,
     }
 
 

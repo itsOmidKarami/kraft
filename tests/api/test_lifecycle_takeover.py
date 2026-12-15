@@ -101,6 +101,8 @@ def test_post_then_delete_round_trips_the_lock(client, repo):
         "warnings": [],
         "in_place": False,
         "session_id": None,
+        "outcome": None,
+        "handback": None,
     }
     assert _lock(client, wid) is None
 

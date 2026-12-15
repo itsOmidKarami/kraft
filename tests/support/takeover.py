@@ -12,8 +12,9 @@ from pathlib import Path
 import psutil
 import pytest
 
-from kraft import executor, harness, store, takeover
+from kraft import events, executor, harness, store, takeover
 from kraft.acp import log as acp_log
+from kraft.vocab import StopKind
 from support.harness import git
 
 CHAIN = """
@@ -112,3 +113,61 @@ def _prepare(it, *, pid_of=ME, starting=(), walk_running=False, leaving=False, h
 
 def _lock(it):
     return it.database.read(lambda c: store.takeover_lock(c, it.id))
+
+
+#: A chain whose gate sends its work back to a two-step node with a fix loop.
+GATE_CHAIN = """
+- id: work
+  kind: exec
+  steps:
+    - id: build
+      tasks: [{id: impl, kind: agent, harness: fake, prompt: Build it.}]
+    - id: tidy
+      tasks: [{id: tidy, kind: agent, harness: fake, prompt: Tidy it.}]
+  fix_loop:
+    tasks:
+      - {id: repair, kind: agent, harness: fake, prompt: Fix it.}
+    judge: {id: judge, kind: agent, harness: fake, prompt: Judge it.}
+- id: review
+  kind: gate
+  reject_to: work
+"""
+GATE_IMPL = "work.build.impl"
+
+
+async def _at_pending_gate(it):
+    await it.database.write(lambda c: store.request_gate(c, it.id, "review", "review"))
+
+
+async def _stopped_at_gate(it, kind):
+    await it.database.write(
+        lambda c: store.mark_needs_human(c, it.id, "review", "stopped", kind=kind)
+    )
+
+
+async def _takeover_stopped_at_gate(it):
+    await _stopped_at_gate(it, StopKind.TAKEOVER)
+
+
+async def _reject(it, note, by="human"):
+    await it.database.write(
+        lambda c: events.append(
+            c, it.id, "gate_rejected", {"gate": "review", "note": note, "node": "work", "by": by}
+        )
+    )
+
+
+async def _gated_item(item_on, stop):
+    """A needs_human item at `review`, its `work.build.impl` session done and a rejection
+    on record, stopped the way `stop` says: a pending gate, the reject loop's cap, or a
+    takeover's hand-back."""
+    it = await _item(item_on, status="needs_human", chain=GATE_CHAIN, session=None)
+    await it.session("s0", GATE_IMPL, "done")
+    await it.database.write(lambda c: store.enter_node(c, it.id, "review"))
+    await _reject(it, "Handle the empty case.", by="agent")
+    await {
+        "pending": _at_pending_gate,
+        "cap-stop": lambda it: _stopped_at_gate(it, StopKind.CAP),
+        "takeover-stop": _takeover_stopped_at_gate,
+    }[stop](it)
+    return it

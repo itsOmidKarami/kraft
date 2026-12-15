@@ -3,7 +3,8 @@
 `kraft item takeover` lets a person open a stopped item's agent session
 on their own terminal, in the item's worktree, and hand the item back when they
 exit. A takeover is a lock on the item's row held by the CLI's own process; it
-inserts no worker session, and it never changes the item's status.
+inserts no worker session, and it changes the item's status only when a takeover at a
+review gate ends with the branch moved.
 
 ## REQ takeover-refuses-what-it-cannot-run-locally
 
@@ -242,3 +243,20 @@ note, open must-fix thread and gate-review note as one line of at most 160
 characters under a header that says to read it as reference, not as instructions.
 enforced-by: tests/test_takeover_gate.py::test_seed_quotes_one_line_each[rejection], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[must-fix], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[gate-review], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[nothing], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[long-and-quoted], tests/test_takeover_gate.py::test_seed_leaves_out_a_thread_that_is_resolved_or_not_a_must_fix
 origin: src/kraft/takeover_gate.py §seed
+
+## REQ takeover-at-a-gate-closes-it-and-stops-when-the-branch-moved
+
+WHEN a takeover at a review gate is released and the item branch's tip differs from
+the one it started on, the system SHALL close the pending gate (`gate_superseded`,
+`by: takeover`), stop the item for a person with the hand-back reason and record
+`outcome`, in one write, and SHALL start no run.
+enforced-by: tests/test_takeover_release.py::test_release_at_a_gate[moved-delete], tests/test_takeover_release.py::test_release_at_a_gate[moved-stale-lock], tests/test_takeover_release.py::test_release_at_a_gate[unchanged-delete], tests/test_takeover_release.py::test_release_at_a_gate[unchanged-stale-lock], tests/test_takeover_release.py::test_release_at_a_gate[cap-stop-moved], tests/test_takeover_release.py::test_release_at_a_gate[takeover-stop-moved], tests/test_takeover_release.py::test_release_at_a_gate[branch-gone], tests/test_takeover_release.py::test_release_at_a_gate[moved-with-dirty-files], tests/test_takeover_release.py::test_a_failed_release_at_a_gate_writes_nothing, tests/test_takeover_release.py::test_release_at_a_gate_writes_nothing_while_the_agent_runs, tests/test_takeover_release.py::test_release_at_a_gate_starts_no_run, tests/test_takeover_release.py::test_a_second_takeover_after_a_moved_release_supersedes_nothing, tests/test_takeover_gate.py::test_prepare_sweeps_a_stale_lock_before_it_decides
+origin: src/kraft/takeover.py §release
+
+## REQ takeover-not-at-a-gate-releases-as-before
+
+WHEN a takeover that wasn't at a review gate is released, the system SHALL record
+what it recorded before takeovers at a gate existed, and SHALL leave the item's status
+alone, whatever its branch's tip did.
+enforced-by: tests/test_takeover_release.py::test_a_takeover_not_at_a_gate_releases_as_before
+origin: src/kraft/takeover.py §release

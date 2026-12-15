@@ -1367,6 +1367,18 @@ def takeover_lock(conn: sqlite3.Connection, work_item_id: str) -> sqlite3.Row | 
     return row if row is not None and row["takeover_pid"] is not None else None
 
 
+def takeover_started(conn: sqlite3.Connection, work_item_id: str, token: str) -> dict | None:
+    """The payload of the `takeover_started` event of the takeover whose lock token is
+    `token`, or None. A takeover at a review gate keeps there what `release` needs and
+    the lock has no column for: its gate, hand-back path and target."""
+    row = conn.execute(
+        "SELECT payload FROM events WHERE work_item_id = ? AND type = ? "
+        "AND json_extract(payload, '$.session_id') = ? ORDER BY seq DESC LIMIT 1",
+        (work_item_id, WorkItemEvent.TAKEOVER_STARTED, token),
+    ).fetchone()
+    return json.loads(row["payload"]) if row is not None else None
+
+
 def takeover_locked_ids(conn: sqlite3.Connection) -> list[str]:
     """The items a takeover lock is on, live or not."""
     return [r[0] for r in conn.execute("SELECT id FROM work_items WHERE takeover_pid IS NOT NULL")]

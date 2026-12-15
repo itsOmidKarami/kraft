@@ -9,7 +9,9 @@ finds its pid gone (`live`). No `worker_sessions` row is written: a row would
 be adopted by `reattach`, counted by the local worker, stopped by every stop
 loop and shown by the board, none of which is a person's terminal.
 
-The item's status never changes while a person has it.
+The item's status never changes while a person has it. A takeover at a review gate
+(`kraft.takeover_gate`) is the one release that changes it: when the branch moved, the
+release closes the gate and stops the item for the person's retry, in its one write.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from kraft.executor import dispatch
 from kraft.remote import placement
 from kraft.takeover_lookup import LOOKUPS, LookupRequest
 from kraft.templates.models import AgentTask
-from kraft.vocab import LIVE, WorkItemEvent
+from kraft.vocab import LIVE, GateEvent, StopKind, WorkItemEvent
 from kraft.vocab.sql import in_list, marks
 
 #: A session row that names no harness was written before the column existed,
@@ -75,6 +77,11 @@ class Released:
     in_place: bool
     #: The provider session id recorded on the worker's row, or None.
     session_id: str | None
+    #: A takeover at a review gate only: `"moved"` when the branch's tip changed, so
+    #: the item stopped for the hand-back, else `"unchanged"`. None for any other.
+    outcome: str | None = None
+    #: The retry path that verifies the person's commits (a takeover at a gate only).
+    handback: str | None = None
 
 
 #: What a person reads for each agent; an unlisted harness shows its id. Parts 3-4 add
@@ -180,7 +187,22 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
+def _dirty_files(cwd: Path, limit: int = 50) -> list[str]:
+    """The paths `git status` lists as changed or untracked, at most `limit`."""
+    if not cwd.is_dir():
+        return []
+    out = _git(cwd, "status", "--porcelain", "--untracked-files=all").stdout
+    return [line[3:] for line in out.splitlines() if len(line) > 3][:limit]
+
+
+_HANDBACK_REASON = (
+    "takeover ended; your commits aren't verified yet: `kraft item retry {wid} --path {path}`"
+)
+
+
 def _tip_of(cwd: Path, branch: str) -> str:
+    if not cwd.is_dir():
+        return ""
     done = _git(cwd, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
     return done.stdout.strip() if done.returncode == 0 else ""
 
@@ -385,7 +407,12 @@ async def prepare(
         )
         started = {"session_id": minted, "resumed_from": resumed_from}
         if gt is not None:
-            started |= {"gate": gt.gate, "handback": gt.handback, "handback_node": gt.handback_node}
+            started |= {
+                "gate": gt.gate,
+                "handback": gt.handback,
+                "handback_node": gt.handback_node,
+                "target": gt.target.id,
+            }
         events.append(conn, wid, WorkItemEvent.TAKEOVER_STARTED, started)
 
     await db.write(take)
@@ -555,6 +582,14 @@ async def release(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSe
     # own, so there is nothing to tell. A fork needs no pid: a spawn that failed has no
     # session file under its fresh token, so the lookup itself says whether it ran.
     ran = legacy or not in_place or lock["takeover_agent_pid"] is not None
+    # A takeover at a review gate is told apart by what `prepare` kept on its start event.
+    gate_start = db.read(lambda c: store.takeover_started(c, work_item_id, token)) or {}
+    gate = gate_start.get("gate")
+    moved, tip_now, dirty = False, None, []
+    if gate:
+        tip_now = await asyncio.to_thread(_tip_of, cwd, lock["takeover_branch"])
+        moved = tip_now != lock["takeover_tip"]
+        dirty = await asyncio.to_thread(_dirty_files, cwd)
     session_id = None
     if forked is not None and ran:
         source = db.read(
@@ -580,17 +615,44 @@ async def release(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSe
         store.clear_takeover_lock(conn, work_item_id)
         if session_id is not None and forked is not None:
             store.set_cli_session_id(conn, work_item_id, forked, session_id)
-        events.append(
-            conn,
-            work_item_id,
-            WorkItemEvent.TAKEOVER_ENDED,
-            {
-                "recorded": session_id is not None,
-                "warnings": warnings,
-                "in_place": in_place,
-                "session_id": session_id,
-            },
-        )
+        ended = {
+            "recorded": session_id is not None,
+            "warnings": warnings,
+            "in_place": in_place,
+            "session_id": session_id,
+        }
+        if gate:
+            if moved:
+                # The commits are the person's and nothing has measured them: close the
+                # gate they were made under, and stop for a person to say when to verify.
+                # Never a run: the callers of `release` are not the person's.
+                if store.gate_waiting(conn, work_item_id) == gate:
+                    events.append(
+                        conn,
+                        work_item_id,
+                        GateEvent.SUPERSEDED,
+                        {"gate": gate, "by": "takeover"},
+                    )
+                store.mark_needs_human(
+                    conn,
+                    work_item_id,
+                    gate,
+                    _HANDBACK_REASON.format(wid=work_item_id, path=gate_start.get("handback")),
+                    kind=StopKind.TAKEOVER,
+                )
+                # A rewind to the node the person stood in for would send a later plain
+                # retry back to redo their work, when the hand-back starts past it.
+                rewind = store.pending_rewind(conn, work_item_id)
+                if rewind is not None and rewind.get("target") == gate_start.get("target"):
+                    store.cancel_rewind(conn, work_item_id, rewind["review_id"])
+            ended |= {
+                "outcome": "moved" if moved else "unchanged",
+                "tip": tip_now,
+                "handback": gate_start.get("handback"),
+                "handback_node": gate_start.get("handback_node"),
+                "dirty": dirty,
+            }
+        events.append(conn, work_item_id, WorkItemEvent.TAKEOVER_ENDED, ended)
         return True
 
     await db.write(end)
@@ -605,4 +667,6 @@ async def release(db, run_dirs, work_item_id: str, harnesses: _harness.HarnessSe
         warnings=warnings,
         in_place=in_place,
         session_id=session_id,
+        outcome=("moved" if moved else "unchanged") if gate else None,
+        handback=gate_start.get("handback") if gate else None,
     )

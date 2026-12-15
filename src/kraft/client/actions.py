@@ -393,8 +393,9 @@ async def takeover_agent(
 
 async def takeover_end(work_item_id: str | None = None) -> dict:
     """End the item's takeover, whoever holds it:
-    `{status, recorded, warnings, in_place, session_id}`. Also the way out of a lock a
-    crashed CLI left."""
+    `{status, recorded, warnings, in_place, session_id, outcome, handback}` (`outcome` and
+    `handback` are None unless the takeover was at a review gate). Also the way out of a
+    lock a crashed CLI left."""
     target = await context._forbid_self_action(work_item_id)
     answer = await transport._delete(f"/work-items/{transport.segment(target)}/takeover")
     return answer if isinstance(answer, dict) else {}
