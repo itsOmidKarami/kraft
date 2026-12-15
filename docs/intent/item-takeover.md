@@ -260,3 +260,11 @@ what it recorded before takeovers at a gate existed, and SHALL leave the item's 
 alone, whatever its branch's tip did.
 enforced-by: tests/test_takeover_release.py::test_a_takeover_not_at_a_gate_releases_as_before
 origin: src/kraft/takeover.py §release
+
+## REQ takeover-hand-back-path-is-a-plain-retrys-default
+
+WHILE a takeover at a review gate's hand-back path is unspent, the system SHALL start
+a retry with no path there, with the hand-back steer unless the caller gave one, and
+SHALL stop doing so once its node has started.
+enforced-by: tests/api/test_retry_paths.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[handback-only], tests/api/test_retry_paths.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[explicit-steer-kept], tests/api/test_retry_paths.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[newer-than-a-rewind], tests/api/test_retry_paths.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[rewind-newer], tests/api/test_retry_paths.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[spent], tests/api/test_retry_paths.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[an-explicit-path-wins], tests/api/test_retry_paths.py::test_a_plain_retry_after_a_takeover_does_not_go_back_to_a_spent_rewind, tests/store/test_review.py::test_pending_handback[unspent], tests/store/test_review.py::test_pending_handback[spent-by-its-node-starting], tests/store/test_review.py::test_pending_handback[another-nodes-start-doesnt-spend-it], tests/store/test_review.py::test_pending_handback[unchanged-outcome], tests/store/test_review.py::test_pending_handback[newer-takeover-wins], tests/test_takeover_release.py::test_a_moved_release_cancels_a_rewind_to_the_node_the_person_stood_in_for[moved], tests/test_takeover_release.py::test_a_moved_release_cancels_a_rewind_to_the_node_the_person_stood_in_for[unchanged], tests/executor/test_retry_scopes.py::test_a_step_retry_enters_its_node_and_spends_a_rewind_to_it
+origin: src/kraft/api/routes/lifecycle.py §_retry

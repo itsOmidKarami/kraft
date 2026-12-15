@@ -722,3 +722,24 @@ async def test_a_second_takeover_after_a_moved_release_supersedes_nothing(item_o
     assert (it.row()["status"], it.row()["stop_kind"]) == ("needs_human", "takeover")
     assert it.events("work_item_needs_human")[-1]["payload"]["reason"] == _reason(it.id)
     assert released.outcome == "moved"
+
+
+@pytest.mark.parametrize(
+    ("act", "pending"),
+    [pytest.param("commit", False, id="moved"), pytest.param("none", True, id="unchanged")],
+)
+async def test_a_moved_release_cancels_a_rewind_to_the_node_the_person_stood_in_for(
+    item_on, act, pending
+):
+    """A review's rewind to the target would send a later plain retry back to redo the
+    person's work whenever the hand-back starts past that node."""
+    it = await _gated_item(item_on, "pending")
+    await it.database.write(
+        lambda c: store.request_rewind(c, it.id, review_id="r1", target="work", note="n")
+    )
+    await _prepare(it)
+    _do(it, act)
+
+    await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
+
+    assert (it.database.read(lambda c: store.pending_rewind(c, it.id)) is not None) == pending

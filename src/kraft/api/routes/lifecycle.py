@@ -14,8 +14,8 @@ import psutil
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
-from kraft import builtins as builtins_mod
 from kraft import (
+    answers,
     caps,
     ci_reruns,
     escalate,
@@ -33,6 +33,7 @@ from kraft import (
     takeover,
     when_free,
 )
+from kraft import builtins as builtins_mod
 from kraft import harness as harness_mod
 from kraft import progress as progress_mod
 from kraft.adapters import forge as forge_mod
@@ -2092,9 +2093,19 @@ async def _retry(wid: str, body: Retry, request: Request):
         # those meant an item that was never stopped got told its steer text
         # was unreachable instead of that it is not stopped.
         raise HTTPException(409, _not_stopped(row))
+    handback_steer = None
     if body.path is None and not body.restart:
-        rewind = st.db.read(lambda c: store.pending_rewind(c, wid))
-        if rewind is not None:
+        rewind, handback = st.db.read(
+            lambda c: (store.pending_rewind(c, wid), store.pending_handback(c, wid))
+        )
+        if handback is not None and (rewind is None or handback["seq"] > rewind["seq"]):
+            # A takeover at a review gate left commits nothing has verified: start after
+            # the step the person stood in for, not at the gate, and not to redo their fix.
+            # Its steer stands in for the default seed (findings, else the rejection note),
+            # which would have the next agent redo the person's fix; one the caller gave wins.
+            body = body.model_copy(update={"path": handback["path"]})
+            handback_steer = answers.TAKEOVER_HANDBACK_STEER
+        elif rewind is not None:
             body = body.model_copy(
                 update={
                     "path": rewind["target"],
@@ -2220,6 +2231,8 @@ async def _retry(wid: str, body: Retry, request: Request):
                 "this text would be dropped",
             )
         seeded = False
+        if steer is None and handback_steer is not None:
+            steer, seeded = handback_steer, True
         if steer is None:
             steer = executor.unresolved_findings_steer(st.db, wid, node_id, st.policy)
             if steer is not None:
@@ -2260,6 +2273,8 @@ async def _retry(wid: str, body: Retry, request: Request):
             f"node {node_id!r} has no agent task downstream to steer; this text would be dropped",
         )
     seeded = False
+    if steer is None and handback_steer is not None:
+        steer, seeded = handback_steer, True
     if steer is None:
         # The last review's unresolved findings (Kraft-7sec, second half) --
         # ahead of last_rejection, which is a human's own note and covers a

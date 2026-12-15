@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from support.store_fixtures import mk_item
 
 from kraft import events, store
@@ -70,6 +71,50 @@ async def test_a_cancelled_rewind_is_not_pending(database):
     )
     await database.write(lambda c: store.cancel_rewind(c, "w1", "r1"))
     assert database.read(lambda c: store.pending_rewind(c, "w1")) is None
+
+
+async def _replay(database, steps):
+    """Write what happened: a takeover ending `("moved", handback, node)` or `("unchanged",)`,
+    or the walk entering `("start", node)`."""
+    for kind, *args in steps:
+        if kind == "start":
+            await database.write(lambda c, node=args[0]: store.enter_node(c, "w1", node))
+        else:
+            payload = (
+                {"outcome": "moved", "handback": args[0], "handback_node": args[1], "tip": "t"}
+                if kind == "moved"
+                else {"outcome": "unchanged"}
+            )
+            await database.write(lambda c, p=payload: events.append(c, "w1", "takeover_ended", p))
+
+
+@pytest.mark.parametrize(
+    ("steps", "expected"),
+    [
+        pytest.param([("moved", "a.second", "a")], "a.second", id="unspent"),
+        pytest.param(
+            [("moved", "a.second", "a"), ("start", "a")], None, id="spent-by-its-node-starting"
+        ),
+        pytest.param(
+            [("moved", "a.second", "a"), ("start", "b")],
+            "a.second",
+            id="another-nodes-start-doesnt-spend-it",
+        ),
+        pytest.param([("unchanged",)], None, id="unchanged-outcome"),
+        pytest.param(
+            [("moved", "a.first", "a"), ("moved", "b.main", "b")],
+            "b.main",
+            id="newer-takeover-wins",
+        ),
+    ],
+)
+async def test_pending_handback(database, steps, expected):
+    await mk_item(database)
+
+    await _replay(database, steps)
+
+    got = database.read(lambda c: store.pending_handback(c, "w1"))
+    assert (got and got["path"]) == expected
 
 
 async def _thread(database, **kw):

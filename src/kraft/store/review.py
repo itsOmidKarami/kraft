@@ -13,7 +13,7 @@ import uuid
 
 from kraft import events, render
 from kraft.store import _now as _now  # test seam for wall-clock checks
-from kraft.vocab import ChainEvent, GateEvent, ThreadLabel, ThreadState
+from kraft.vocab import ChainEvent, GateEvent, ThreadLabel, ThreadState, WorkItemEvent
 
 __all__ = [
     "YOU",
@@ -33,6 +33,7 @@ __all__ = [
     "mark_viewed",
     "node_run_rows",
     "open_must_fix",
+    "pending_handback",
     "pending_rewind",
     "pin_gate",
     "render_note",
@@ -488,6 +489,33 @@ def pending_rewind(conn, wid) -> dict | None:
         ):
             return None
     return {"seq": evs[last]["seq"], **p}
+
+
+def pending_handback(conn, wid) -> dict | None:
+    """Where a retry with no path goes after a takeover at a review gate that moved the
+    branch: `{seq, path, node}` from the newest such `takeover_ended`, unspent until a
+    `node_started` of its node, as a rewind is. A sibling of `pending_rewind`: a takeover
+    has no review to name, and its steer is not a note to prepend."""
+    evs = events.read_after(conn, 0, wid)
+    last = next(
+        (
+            i
+            for i in range(len(evs) - 1, -1, -1)
+            if evs[i]["type"] == WorkItemEvent.TAKEOVER_ENDED
+            and evs[i]["payload"].get("outcome") == "moved"
+        ),
+        None,
+    )
+    if last is None:
+        return None
+    p = evs[last]["payload"]
+    node = p.get("handback_node")
+    if any(
+        e["type"] == ChainEvent.NODE_STARTED and e["payload"].get("node_id") == node
+        for e in evs[last + 1 :]
+    ):
+        return None
+    return {"seq": evs[last]["seq"], "path": p["handback"], "node": node}
 
 
 def render_note(threads: list[dict], summary: str | None) -> str:
