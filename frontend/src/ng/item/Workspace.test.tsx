@@ -323,6 +323,7 @@ describe("the chat column", () => {
   });
 
   it("stays open while the person picks nodes, folds and unfolds the pane and presses Esc", async () => {
+    const undo = canvasWidth(1000);
     mount("/work-items/w1", talked);
     await userEvent.click(screen.getByRole("button", { name: "Agent" }));
     await userEvent.click(screen.getByRole("button", { name: /^plan, node/ }));
@@ -334,6 +335,7 @@ describe("the chat column", () => {
     await userEvent.keyboard("{Escape}");
     expect(where()).toContain("chat=1");
     expect(chatShown()).toBeInTheDocument();
+    undo();
   });
 
   it("has no column for a server that sends no chat", () => {
