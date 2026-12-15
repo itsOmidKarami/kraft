@@ -19,9 +19,9 @@ from support.api import (
     _poll_events,
     _post_default,
     _set_status,
-    _spend_to,
     _wait_for_status,
 )
+from support.api_spend import _spend_to
 
 
 def _post(client, repo, title="fine so far", **body):

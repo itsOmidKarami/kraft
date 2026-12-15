@@ -12,12 +12,6 @@ from kraft import store
 from kraft.store import chat
 
 
-@pytest.fixture
-async def database(database):
-    await mk_item(database)
-    return database
-
-
 def _new(database, text="help"):
     return database.write(
         lambda c: chat.create(c, "w1", thread=1, text=text, sender="you", new_thread=False)
@@ -41,6 +35,7 @@ def _sessions(database):
 async def test_a_turns_row_consumes_its_message_only_while_it_waits(database, before):
     """The row and the delete are one write: a message withdrawn or returned
     first leaves no row, and the turn's start raises `MessageWithdrawn`."""
+    await mk_item(database)
     mid = await _new(database)
     if before == "withdraw":
         assert (await database.write(lambda c: chat.withdraw(c, "w1")))["id"] == mid
@@ -59,6 +54,7 @@ async def test_a_turns_row_consumes_its_message_only_while_it_waits(database, be
 async def test_return_waiting_keeps_the_message_its_queue_still_holds(database):
     """A queued `escalate` replays its message by id: returning it would strand
     the replay, so only the startup sweep of an emptied queue may."""
+    await mk_item(database)
     mid = await _new(database)
     request = {"verb": "escalate", "body": {"message": "help", "message_id": mid}}
     await database.write(
@@ -76,6 +72,7 @@ async def test_return_waiting_keeps_the_message_its_queue_still_holds(database):
 
 
 async def test_a_new_message_replaces_a_refused_or_returned_one(database):
+    await mk_item(database)
     old = await database.write(
         lambda c: chat.refuse(c, "w1", reason="cap", breach={"scope": "daily"}, text="a")
     )

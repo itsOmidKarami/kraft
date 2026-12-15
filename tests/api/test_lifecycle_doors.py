@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 
 import pytest
-from support.api import _cancel_task, _in_state, _spawn_never_returning, undo_spend
+from support.api import _cancel_task, _in_state, _spawn_never_returning
+from support.api_spend import undo_spend
 from support.sessions import _adopted
 
 DOORS = json.loads((Path(__file__).parent / "lifecycle_doors.json").read_text())

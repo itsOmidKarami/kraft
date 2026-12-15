@@ -373,9 +373,8 @@ def templates_dir(tmp_path, monkeypatch):
 def test_a_worker_session_cannot_act_on_its_own_item(client, method, path, body, caller, refused):
     """`deps.forbid_self_action`, the server's twin of the CLI's guard (design
     §6 rule 2): a consistency check, not a boundary, as a caller can omit the
-    header. An escalation turn is not a worker, so it may retry, pause and
-    resume, but nothing that acts as the person it works for: a gate, a cap,
-    a message of its own, a skip, ending the item, or its overrides and policy."""
+    header. An escalation turn may retry, pause and resume, but nothing that is
+    the person's: a gate, a cap, a message, a skip, an ending, a PATCH."""
     permissions.seed_session(sid="s-escalation", wid="w1", hook_point="escalation")
     permissions.seed_session(sid="s-other", wid="w2")
     db = Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db"
@@ -390,8 +389,6 @@ def test_a_worker_session_cannot_act_on_its_own_item(client, method, path, body,
             result_path="/tmp/kraft-test.json",
         )
     headers = {"X-Kraft-Session-Id": caller} if caller else {}
-    # A gate, a spending cap, the person's own message, a skip, an ending, the
-    # overrides and a chain draft are a person's.
     persons_own = ("/approve", "/reject", "/budget/raise", "/escalate", "/skip", "/abandon")
     persons_own += ("/complete", "/cancel")
     if caller == "w1/s-escalation" and (path.endswith(persons_own) or method == "PATCH"):

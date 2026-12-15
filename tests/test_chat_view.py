@@ -10,12 +10,6 @@ from support.store_fixtures import mk_item
 from kraft import chat_view, events, store
 
 
-@pytest.fixture
-async def database(database):
-    await mk_item(database)
-    return database
-
-
 def _row(database):
     return database.read(lambda c: c.execute("SELECT * FROM work_items WHERE id = 'w1'").fetchone())
 
@@ -49,6 +43,7 @@ def _message(database, thread: int = 1, sid: str = "e1"):
     ],
 )
 async def test_dividers_mark_each_change_to_the_conversation(database, timeline, want):
+    await mk_item(database)
     for kind in timeline:
         if kind == "message":
             await _message(database)
@@ -65,6 +60,7 @@ async def test_dividers_mark_each_change_to_the_conversation(database, timeline,
 async def test_a_turn_a_person_stopped_says_so(database, run_dirs, tmp_path, by_person):
     """Stop by the person reads as theirs; a door that stops the turn on its
     way (a retry, an abandon) does not. Its answer is what the log concluded."""
+    await mk_item(database)
     log = tmp_path / "e1.log"
     log.write_text(json.dumps({"type": "result", "result": "Done."}) + "\n")
     await database.write(
