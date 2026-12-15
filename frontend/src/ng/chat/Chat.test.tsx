@@ -136,7 +136,7 @@ describe("the chat's states", () => {
   ])("a draft left when the chat closed %s", async (_n, again, want) => {
     const a = actions();
     const first = render(<Chat chat={chat()} act={a} logUrl={logUrl} itemId="w1" />);
-    await userEvent.type(box()!, "Then check the cache.");
+    fireEvent.change(box()!, { target: { value: "Then check the cache." } });
     first.unmount();
     render(<Chat chat={chat()} act={a} logUrl={logUrl} itemId={again} />);
     expect(box()).toHaveValue(want);
@@ -146,7 +146,7 @@ describe("the chat's states", () => {
     let answer: (v: { ok: true; body: unknown }) => void = () => {};
     const a = actions({ send: vi.fn(() => new Promise<{ ok: true; body: unknown }>((r) => (answer = r))) });
     const first = render(<Chat chat={chat()} act={a} logUrl={logUrl} itemId="w1" />);
-    await userEvent.type(box()!, "Look at the cache.");
+    fireEvent.change(box()!, { target: { value: "Look at the cache." } });
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     first.unmount();
     await act(async () => answer({ ok: true, body: {} }));

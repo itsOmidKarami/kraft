@@ -378,7 +378,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
         {chatOn && (
           <div className="chat-column" style={{ width: chatSize.width }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
             {chatSize.handle && <div className="chat-handle" {...chatSize.handle} />}
-            <Chat chat={raw.chat} {...itemChatProps(raw, reload)} onClose={closeChat} />
+            <Chat key={raw.id} chat={raw.chat} {...itemChatProps(raw, reload)} onClose={closeChat} />
           </div>
         )}
         {/* The way back to a conversation the item has had, while its column is shut: turns, or only messages refused. */}

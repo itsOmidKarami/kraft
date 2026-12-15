@@ -10,7 +10,7 @@ export function ChatScreen({ item, reload }: { item: ItemDetail; reload: () => v
     <>
       <ScreenHeader id={item.bead_id || shortId(item.id)} />
       <div className="ph-chat">
-        <Chat chat={item.chat} {...itemChatProps(item, reload)} pinned />
+        <Chat key={item.id} chat={item.chat} {...itemChatProps(item, reload)} pinned />
       </div>
     </>
   );
