@@ -272,6 +272,19 @@ describe("the conversation", () => {
     expect(within(screen.getByRole("article", { name: "Turn 3" })).getByText("▸ Bash ls")).toBeInTheDocument();
   });
 
+  const done = turn({ session_id: "s32", streams: true, answer: "Done." });
+  it.each([
+    ["an older turn stopped before its final answer reads its log too: its words are only there",
+      [turn({ session_id: "s31", streams: true, status: "failed", stopped_by_you: true, answer: null }), { ...done, turn: 2 }], ["s31", "s32"]],
+    ["a later turn refused before it launched has no log, and leaves the read to the turn before it",
+      [done, turn({ session_id: null, turn: 2, streams: true, status: null, answer: null })], ["s32"]],
+  ])("of finished streamed turns, %s", async (_n, turns, want) => {
+    const calls = stubFetch({ "GET /work-items/w1/sessions/s31/log": [200, { lines: [said("It was the cache.")], subagents: [] }] });
+    show(chat({ turns }));
+    await waitFor(() => expect(calls.filter((c) => c.path.includes("/sessions/")).map((c) => c.path.split("/")[4]).sort()).toEqual(want));
+    if (want.includes("s31")) expect(await screen.findByText("It was the cache.")).toBeInTheDocument();
+  });
+
   it("shows working, then the final answer, for an agent that does not stream", () => {
     const { rerender, a } = show(chat({ state: "working", turns: [turn({ status: "running", answer: null })] }));
     expect(screen.getByRole("status")).toHaveTextContent("working");

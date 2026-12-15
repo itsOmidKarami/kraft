@@ -267,7 +267,8 @@ export interface ChatRecord {
 
 /** One turn: the message that started it (a person's, or Kraft's own when `auto`) and how it went. */
 export interface ChatTurn {
-  session_id: string;
+  /** Null, with `status`, for a turn refused before it launched: no session, so no log. */
+  session_id: string | null;
   thread: number;
   turn: number;
   auto: boolean;
