@@ -27,7 +27,7 @@ export const act = {
   /** Drops a refused or returned message from the chat. */
   dismissMessage: (id: string, message: number) => post(`${at(id)}/chat/messages/${message}`, undefined, "DELETE"),
   /** Raises the cap a refused message names, without retrying the item. */
-  raiseForMessage: (id: string, message: number, budgetUsd: number) => post<{ id: string; budget_usd: number; message_id: number }>(`${at(id)}/budget/raise`, { message_id: message, budget_usd: budgetUsd }),
+  raiseForMessage: (id: string, message: number, budgetUsd: number | null) => post<{ id: string; budget_usd: number; message_id: number }>(`${at(id)}/budget/raise`, { message_id: message, budget_usd: budgetUsd }),
   archive: (id: string) => post(`${at(id)}/archive`),
   restore: (id: string) => post(`${at(id)}/restore`),
   duplicate: (id: string) => post<{ id: string; duplicate_warning?: string }>(`${at(id)}/duplicate`),

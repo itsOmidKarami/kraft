@@ -20,7 +20,7 @@ export interface ChatActions {
   stop: () => Promise<Outcome<{ withdrawn?: { id: number; text: string } } | null | undefined>>;
   dismiss: (record: number) => Promise<Outcome>;
   /** Raises the cap a refused message names; absent where the host has no such door. */
-  raise?: (record: number, usd: number) => Promise<Outcome>;
+  raise?: (record: number, usd: number | null) => Promise<Outcome>;
   /** Read the chat again after an action of its own. */
   reload: () => void;
 }
@@ -274,13 +274,22 @@ function Part({ part }: { part: Entry }) {
 }
 
 /** A message that did not start: refused before it could, or returned unsent, with its reason and the ways on. */
-function RecordView({ record, cap, busy, onSendAgain, onEdit, onDismiss, onRaise }: { record: ChatRecord; cap: number | null; busy: boolean; onSendAgain: () => void; onEdit: () => void; onDismiss: () => void; onRaise?: (usd: number) => void }) {
+function RecordView({ record, cap, busy, onSendAgain, onEdit, onDismiss, onRaise }: { record: ChatRecord; cap: number | null; busy: boolean; onSendAgain: () => void; onEdit: () => void; onDismiss: () => void; onRaise?: (usd: number | null) => void }) {
   const [raising, setRaising] = useState(false);
   const [amount, setAmount] = useState(cap != null ? String(cap) : "");
   const n = Number(amount);
   const refused = record.state === "refused";
   let way: ReactNode = null;
-  if (refused && onRaise) {
+  const unknown = record.breach?.unknown_launches ?? 0;
+  if (refused && onRaise && unknown > 0) {
+    // No dollar cap can pass spend that was never reported: only no cap does.
+    way = (
+      <span className="chat-raise">
+        <p className="chat-line">{unknown} earlier launch{unknown === 1 ? "" : "es"} reported no cost, so only removing the cap lets the message through.</p>
+        <Button variant="primary" disabled={busy} onClick={() => onRaise(null)}>Remove the cap</Button>
+      </span>
+    );
+  } else if (refused && onRaise) {
     way = raising ? (
       <span className="chat-raise">
         <label className="chat-raise-label">New cap in USD <input className="chat-raise-input" type="number" min={0} step="any" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>

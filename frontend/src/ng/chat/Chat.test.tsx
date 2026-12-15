@@ -140,6 +140,17 @@ describe("a message that did not start", () => {
     expect(a.raise).toHaveBeenCalledWith(7, 25);
   });
 
+  it("offers only Remove the cap where earlier launches reported no cost, and sends no amount", async () => {
+    const a = actions();
+    show(chat({ state: "refused", records: [record({ breach: { scope: "usd", raisable: true, where: null, unknown_launches: 2 } })] }), a);
+    const r = screen.getByRole("article", { name: "Your message, refused" });
+    expect(r).toHaveTextContent("2 earlier launches reported no cost, so only removing the cap lets the message through.");
+    expect(within(r).queryByRole("button", { name: "Raise cap" })).toBeNull();
+    expect(within(r).queryByLabelText("New cap in USD")).toBeNull();
+    await userEvent.click(within(r).getByRole("button", { name: "Remove the cap" }));
+    expect(a.raise).toHaveBeenCalledWith(7, null);
+  });
+
   it.each([
     ["a daily cap", "daily", "Change budget.daily_usd in Settings › Policy, or wait for local midnight."],
     ["an agent whose cost is not countable under a dollar cap", "uncountable", "Remove the dollar cap in Settings › Policy to talk to this agent."],
