@@ -1,4 +1,4 @@
-<!-- An animation of Kraft's item page in a blog post: `::blog-animation` with
+<!-- An animation of Kraft in a blog post, mostly of its item page: `::blog-animation` with
      `name`, `alt` and `still`, the image the feed shows in its place
      (server/utils/feedHtml.ts). This wrapper fits the stage to the post's
      width, runs the clock while it is on screen, holds the still frame with
@@ -7,17 +7,24 @@
      utils/blogAnimation/<name>.ts and a view in animation/<Name>.vue: add one
      there and list it in ANIMATIONS. -->
 <script setup lang="ts">
+import Acp from './animation/Acp.vue'
 import Gate from './animation/Gate.vue'
 import Slices from './animation/Slices.vue'
 import Subagents from './animation/Subagents.vue'
+import Takeover from './animation/Takeover.vue'
+import { meta as acp } from '~/utils/blogAnimation/acp'
 import { meta as gate } from '~/utils/blogAnimation/gate'
 import { meta as slices } from '~/utils/blogAnimation/slices'
+import { noteFor } from '~/utils/blogAnimation/shared'
 import { meta as subagents } from '~/utils/blogAnimation/subagents'
+import { meta as takeover } from '~/utils/blogAnimation/takeover'
 
 const ANIMATIONS = {
   slices: { view: Slices, meta: slices },
   gate: { view: Gate, meta: gate },
   subagents: { view: Subagents, meta: subagents },
+  acp: { view: Acp, meta: acp },
+  takeover: { view: Takeover, meta: takeover },
 }
 
 const props = defineProps<{ name: keyof typeof ANIMATIONS, alt: string, still?: string }>()
@@ -108,7 +115,7 @@ function toggle() {
         class="s-anim-note"
         aria-hidden="true"
       >
-        Illustration: Kraft's item page, drawn with a made-up run.
+        {{ noteFor(name) }}
       </p>
       <button
         v-if="ready"
@@ -316,6 +323,12 @@ function toggle() {
 .s-anim .a-box.is-todo {
   border-style: dashed;
   color: var(--s-glyph-todo);
+}
+
+.s-anim .a-box.is-paused {
+  border: 1.5px solid var(--s-text-muted);
+  background: var(--s-raised);
+  color: var(--s-text-sub);
 }
 
 .s-anim .a-box.is-amber {

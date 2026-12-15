@@ -15,6 +15,7 @@ const rows: [string, FeedNode, string][] = [
   ['the highlighter style is dropped', ['style', {}, 'html{}'], ''],
   ['the video is a link', ['site-video', { id: 'abc', title: 'T' }], '<p><a href="https://www.youtube.com/watch?v=abc">T</a></p>'],
   ['an animation is its still frame', ['blog-animation', { name: 'gate', still: '/blog/p/gate.png', alt: 'A "gate"' }], '<p><img src="https://kraft-sdlc.dev/blog/p/gate.png" alt="A &quot;gate&quot;"><br><em>Illustration: Kraft\'s item page, drawn with a made-up run.</em></p>'],
+  ['an animation of more than the item page says what it draws', ['blog-animation', { name: 'acp', still: '/blog/p/acp.png', alt: 'A' }], '<p><img src="https://kraft-sdlc.dev/blog/p/acp.png" alt="A"><br><em>Illustration: an ACP session between Kraft and OpenCode, drawn with a made-up run.</em></p>'],
   ['an animation with no still is left out', ['blog-animation', { name: 'gate', alt: 'A' }], ''],
   ['a callout is unwrapped', ['note', {}, ['p', {}, 'x']], '<p>x</p>'],
 ]
