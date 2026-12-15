@@ -313,15 +313,13 @@ def test_gate_reject_requires_note_and_re_runs_the_producer(client, repo):
         "note": "too vague",
         "node": "spec",
         "by": "human",
-        # A person only ever rejects; `fixed` is a gate-reviewer verdict and
-        # has no door through this endpoint (Kraft-s7c04.16).
+        # A person only ever rejects; `fixed` has no door here (Kraft-s7c04.16).
         "verdict": "reject",
         "to": "active",
         "cursor": None,
     }
 
-    # the spec node runs again and asks for its gate a second time
-    _poll_events(client, wid, "gate_requested", count=2)
+    _poll_events(client, wid, "gate_requested", count=2)  # the spec node runs again
     item = client.get(f"/api/work-items/{wid}").json()
     assert item["pending_gate"] == "spec_approval"
     assert client.post(f"/api/work-items/{wid}/gates/spec_approval/approve").status_code == 200

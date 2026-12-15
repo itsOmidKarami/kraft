@@ -99,22 +99,19 @@ async def test_reject_records_the_note_and_reopen_flips_the_row(tmp_path, databa
     )
     assert status() == "active"
     rej = _payloads(database, wid, "gate_rejected")
-    assert [{**p, "to": None} for p in rej] == [
-        {
-            "gate": "spec_approval",
-            "note": "not specific enough",
-            "node": None,
-            "by": "human",
-            # Kraft-s7c04.16. None, not "reject": this test drives
-            # `store.reject_gate` directly and names no verdict. The
-            # key is always present so a reader never has to tell
-            # "no verdict given" from "event predates the field".
-            "verdict": None,
-            "cursor": None,
-            "to": None,
-        }
-    ] * 2
-    assert [e["to"] for e in rej] == ["needs_human", "active"]
+    expected = {
+        "gate": "spec_approval",
+        "note": "not specific enough",
+        "node": None,
+        "by": "human",
+        # Kraft-s7c04.16. None, not "reject": this test drives
+        # `store.reject_gate` directly and names no verdict. The
+        # key is always present so a reader never has to tell
+        # "no verdict given" from "event predates the field".
+        "verdict": None,
+        "cursor": None,
+    }
+    assert rej == [{**expected, "to": "needs_human"}, {**expected, "to": "active"}]
     assert "gate_approved" not in _events(database, wid)
 
 
