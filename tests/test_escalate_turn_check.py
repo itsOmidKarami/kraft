@@ -133,3 +133,38 @@ async def test_a_persons_message_that_cannot_start_keeps_its_record_and_starts_n
         assert escalate.escalation_running(database, "w1") is None
     else:
         assert record is None
+
+
+async def test_a_turn_on_a_repos_yaml_it_cannot_read_is_a_config_error_turn(database, run_dirs):
+    """The pre-turn check passes an unreadable `repos.yaml` (the detail must
+    still answer), so the turn itself names it: a config-error row that consumes
+    the person's message, like any agent it cannot resolve, and the item keeps
+    the stop it had."""
+    from kraft import config
+    from kraft.api.deps import _PoisonedRepoEntry
+    from kraft.store import chat
+
+    await _seed_needs_human(database, run_dirs, "w1")
+    before = database.read(
+        lambda c: c.execute("SELECT status, stop_kind FROM work_items WHERE id = 'w1'").fetchone()
+    )
+    mid = await database.write(lambda c: chat.create(c, "w1", thread=1, text="hi", sender="you"))
+    poisoned = _PoisonedRepoEntry(config.ConfigError("repos.yaml: not a mapping"))
+    launch = executor.LaunchContext(repo_entry=poisoned, skills_dir=None)
+
+    status = await escalate.dispatch(
+        database, run_dirs, work_item_id="w1", message="hi", launch=launch, chat_message_id=mid
+    )
+
+    assert status == "config_error"
+    log = database.read(
+        lambda c: c.execute(
+            "SELECT log_path FROM worker_sessions WHERE work_item_id = 'w1'"
+        ).fetchone()
+    )[0]
+    assert "repos.yaml: not a mapping" in open(log).read()
+    assert database.read(lambda c: chat.get(c, "w1", mid)) is None
+    after = database.read(
+        lambda c: c.execute("SELECT status, stop_kind FROM work_items WHERE id = 'w1'").fetchone()
+    )
+    assert tuple(after) == tuple(before)
