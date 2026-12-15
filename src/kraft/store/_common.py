@@ -163,3 +163,29 @@ def wait_timed_out_sessions(conn, work_item_ids) -> set[tuple[str, str]]:
         (*ids, ForgeEvent.EXTERNAL_WAIT_ENDED),
     ).fetchall()
     return {(r["work_item_id"], r["sid"]) for r in rows if r["sid"]}
+
+
+def record_state(conn, work_item_id: str, *, by: str) -> None:
+    """Append `work_item_state_recorded`: the row's `status`, `stop_kind`,
+    `current_node_id` and `retry_at` as they stand, and `by`, the write that
+    set them.
+
+    Time Machine replays an item's status from its events. Some writes move
+    the status or cursor without any event naming the new value (a claim's
+    reset, a retry); they call this after the write so the log does too."""
+    row = conn.execute(
+        "SELECT status, stop_kind, current_node_id, retry_at FROM work_items WHERE id = ?",
+        (work_item_id,),
+    ).fetchone()
+    events.append(
+        conn,
+        work_item_id,
+        WorkItemEvent.STATE_RECORDED,
+        {
+            "status": row["status"],
+            "stop_kind": row["stop_kind"],
+            "node_id": row["current_node_id"],
+            "retry_at": row["retry_at"],
+            "by": by,
+        },
+    )

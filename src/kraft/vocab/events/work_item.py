@@ -47,6 +47,7 @@ class WorkItemEvent(StrEnum):
     SLICE_PAUSED = "slice_paused"
     TAKEOVER_STARTED = "takeover_started"
     TAKEOVER_ENDED = "takeover_ended"
+    STATE_RECORDED = "work_item_state_recorded"
 
 
 _PLAIN = EventTraits()
@@ -90,6 +91,7 @@ WORK_ITEM_EVENT_TRAITS = total(
         WorkItemEvent.SLICE_PAUSED: _PLAIN,
         WorkItemEvent.TAKEOVER_STARTED: _PLAIN,
         WorkItemEvent.TAKEOVER_ENDED: _PLAIN,
+        WorkItemEvent.STATE_RECORDED: _PLAIN,
     },
     name="WORK_ITEM_EVENT_TRAITS",
 )
