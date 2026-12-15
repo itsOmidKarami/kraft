@@ -332,6 +332,8 @@ describe("the conversation", () => {
       [turn({ session_id: "s31", streams: true, status: "failed", stopped_by_you: true, answer: null }), { ...done, turn: 2 }], ["s31", "s32"]],
     ["a later turn refused before it launched has no log, and leaves the read to the turn before it",
       [done, turn({ session_id: null, turn: 2, streams: true, status: null, answer: null })], ["s32"]],
+    ["a later turn with a status but no session is no newest turn either: it has no log to read",
+      [done, turn({ session_id: null, turn: 2, streams: true, status: "failed", answer: null })], ["s32"]],
   ])("of finished streamed turns, %s", async (_n, turns, want) => {
     const calls = stubFetch({ "GET /work-items/w1/sessions/s31/log": [200, { lines: [said("It was the cache.")], subagents: [] }] });
     show(chat({ turns }));
