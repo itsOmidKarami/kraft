@@ -7,7 +7,15 @@ import re
 
 import pytest
 from support.api import CUSTOM_ONE_OFF as CUSTOM
-from support.api import LIBRARY_ONLY_ONE_OFF, MCP_HEADERS, _item_row, _one_off, _paused
+from support.api import (
+    LIBRARY_ONLY_ONE_OFF,
+    MCP_HEADERS,
+    _approve,
+    _item_row,
+    _one_off,
+    _orchestrator_db,
+    _paused,
+)
 
 
 def _nested(depth):
@@ -227,3 +235,27 @@ def test_a_library_reload_between_review_and_create_is_refused(client, repo, tem
     r = _create(client, repo, text, approve_one_off=reviewed["digest"])
     assert r.status_code == 409, r.text
     assert client.get("/api/work-items").json()["items"] == []
+
+
+@pytest.mark.parametrize("stopped", [True, False], ids=["config-stop", "never-stopped"])
+def test_approval_records_the_state_it_changed(client, repo, stopped):
+    """Approving out of a config stop moves the item to paused, which no event
+    says; approving a paused item moves nothing."""
+    wid = _one_off(client, repo, CUSTOM)
+    if stopped:
+        with _orchestrator_db() as c, c:
+            c.execute(
+                "UPDATE work_items SET status = 'needs_human', stop_kind = 'config' WHERE id = ?",
+                (wid,),
+            )
+    assert _approve(client, wid).status_code == 200
+    recorded = [
+        e["payload"]
+        for e in client.get(f"/api/work-items/{wid}/events").json()
+        if e["type"] == "work_item_state_recorded"
+    ]
+    if stopped:
+        assert recorded[-1]["status"] == "paused"
+        assert recorded[-1]["by"] == "approve_one_off"
+    else:
+        assert recorded == []

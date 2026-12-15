@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from kraft import events
 from kraft.store import _now as _now  # test seam for wall-clock checks
 from kraft.store import chat
-from kraft.store._common import joined, write_status
+from kraft.store._common import joined, record_state, write_status
 from kraft.store.chain import materialized_chain_of
 from kraft.templates.one_off import ONE_OFF_TEMPLATE
 from kraft.vocab import (
@@ -596,7 +596,8 @@ _PUT_BACK = {
 def take_queued(conn: sqlite3.Connection, work_item_id: str) -> dict | None:
     """Put a queued or blocked item back where it came from and hand back its
     request, for the scheduler to start it through the door that queued it. No
-    event: the door writes its own. None when the item is neither."""
+    event of its own but the state it put back (`work_item_state_recorded`):
+    the door writes the rest. None when the item is neither."""
     row = conn.execute(
         "SELECT status, queued_request FROM work_items WHERE id = ?", (work_item_id,)
     ).fetchone()
@@ -610,6 +611,7 @@ def take_queued(conn: sqlite3.Connection, work_item_id: str) -> dict | None:
         (request["stop_kind"], _now(), work_item_id),
     ):
         return None
+    record_state(conn, work_item_id, by="take_queued")
     return request
 
 
@@ -881,9 +883,10 @@ def mark_reentered(conn: sqlite3.Connection, work_item_id: str) -> bool:
     """Flip a `waiting` (or `rate_limited`) item back to `active` the instant
     its own poller decides to re-enter it, before the spawned run has done
     anything -- so the *next* tick's `WHERE status = 'waiting'` no longer
-    matches this row (Kraft-ppk9). No event: `node_started` already narrates
-    the re-entry once the walk actually begins; this is bookkeeping to make
-    the row stop looking due, not something a human reads.
+    matches this row (Kraft-ppk9). No event but the state record
+    (`work_item_state_recorded`): `node_started` already narrates the
+    re-entry once the walk actually begins; this is bookkeeping to make the
+    row stop looking due, not something a human reads.
 
     False, and nothing written, for an item an operator ended after the
     poller selected it (Kraft-dncfg), or whose checkout another in-place item
@@ -891,11 +894,14 @@ def mark_reentered(conn: sqlite3.Connection, work_item_id: str) -> bool:
     """
     if checkout_holder(conn, work_item_id) is not None:
         return False
-    return write_status(
+    if not write_status(
         conn,
         "UPDATE work_items SET status = 'active', retry_at = NULL, updated_at = ? WHERE id = ?",
         (_now(), work_item_id),
-    )
+    ):
+        return False
+    record_state(conn, work_item_id, by="mark_reentered")
+    return True
 
 
 def mark_completed(conn: sqlite3.Connection, work_item_id) -> None:
@@ -1464,9 +1470,10 @@ def claim_for_run(
     `rate_limited` must not leave a stale due-timestamp behind it.
 
     The caller still owns its own event for the transition (`work_item_resumed`,
-    `work_item_retried`, `node_skipped`, ...); this owns only the status
-    column, so a caller that loses the race can 409 before writing anything
-    else.
+    `work_item_retried`, `node_skipped`, ...), which says who and why; this
+    owns the status column and the `work_item_state_recorded` that says what
+    it became, so a caller that loses the race can 409 before writing
+    anything else.
 
     False too while another in-place item works in this item's checkout
     (`checkout_holder`); a caller tells that apart by reading it again.
@@ -1488,12 +1495,15 @@ def claim_for_run(
             f" AND (SELECT COUNT(*) FROM work_items WHERE status IN ({in_list(HOLDS_SLOT)})) < ?"
         )
         params = (*params, limit)
-    return write_status(
+    if not write_status(
         conn,
         f"UPDATE work_items SET status = ?, retry_at = NULL, updated_at = ? "
         f"WHERE id = ? AND status IN ({placeholders}) AND one_off_pending = 0{capacity_clause}",
         params,
-    )
+    ):
+        return False
+    record_state(conn, work_item_id, by="claim_for_run")
+    return True
 
 
 def resume_work_item(conn: sqlite3.Connection, work_item_id: str, steer: str | None) -> None:

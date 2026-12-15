@@ -20,6 +20,7 @@ async def test_node_lifecycle_events_and_current_node(database):
     assert types == [
         "work_item_created",
         "chain_loaded",
+        "work_item_state_recorded",
         "node_started",
         "node_completed",
         "node_started",

@@ -8,7 +8,7 @@ import sqlite3
 from kraft import events
 from kraft.policy import RETIRED_WAIT_TIMEOUT, deprecated
 from kraft.store import _now as _now  # test seam for wall-clock checks
-from kraft.store._common import write_status
+from kraft.store._common import record_state, write_status
 from kraft.templates.one_off import ONE_OFF_TEMPLATE
 from kraft.vocab import (
     ENDED,
@@ -66,6 +66,7 @@ def load_chain(conn: sqlite3.Connection, work_item_id, first_node_id) -> bool:
     stored = (row[1] or row[0]) if row else None
     pins = json.loads(stored).get("addons") if stored else None
     events.append(conn, work_item_id, ChainEvent.CHAIN_LOADED, {"addons": pins} if pins else {})
+    record_state(conn, work_item_id, by="load_chain")
     return True
 
 
@@ -90,6 +91,7 @@ def stand_at(conn: sqlite3.Connection, work_item_id, node_id) -> None:
         "UPDATE work_items SET current_node_id = ?, current_step = 0, updated_at = ? WHERE id = ?",
         (node_id, _now(), work_item_id),
     )
+    record_state(conn, work_item_id, by="stand_at")
 
 
 def held_base_move(
@@ -353,12 +355,13 @@ def approve_one_off(conn: sqlite3.Connection, work_item_id, approval: dict, dige
     if row["status"] == WorkItemStatus.NEEDS_HUMAN and row["stop_kind"] == StopKind.CONFIG:
         # Stopped by the walk for a chain that changed after its claim, never
         # started: back to paused, and a person starts it.
-        write_status(
+        if write_status(
             conn,
             "UPDATE work_items SET status = 'paused', updated_at = ? "
             "WHERE id = ? AND status = 'needs_human'",
             (_now(), work_item_id),
-        )
+        ):
+            record_state(conn, work_item_id, by="approve_one_off")
     events.append(conn, work_item_id, SettingsEvent.ONE_OFF_CHAIN_APPROVED, approval)
 
 

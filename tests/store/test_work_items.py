@@ -601,7 +601,7 @@ async def test_a_queued_item_is_put_back_exactly_where_it_was(database, came_fro
         is None
     )
     types = [e["type"] for e in database.read(lambda c: events.read_after(c, 0, "w1"))]
-    assert types[-2:] == ["work_item_queued", "work_item_dequeued"]
+    assert [t for t in types if "state" not in t][-2:] == ["work_item_queued", "work_item_dequeued"]
 
 
 async def test_queueing_refuses_a_status_the_door_does_not_start_from(database):
@@ -699,7 +699,7 @@ async def test_a_held_item_moved_by_anything_but_the_queue_leaves_the_hold_and_s
     assert dequeued == ([{"why": "superseded", "detail": dropped, "to": to}] if hold else [])
     # Left the hold, then why: the mover's own event comes after.
     tail = ["work_item_dequeued", then] if hold else [then]
-    assert [e["type"] for e in log][-len(tail) :] == tail
+    assert [e["type"] for e in log if e["type"] != "work_item_state_recorded"][-len(tail) :] == tail
 
 
 async def test_the_queue_is_read_earliest_first_and_a_kept_place_survives(database):
