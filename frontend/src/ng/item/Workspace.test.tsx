@@ -345,14 +345,19 @@ describe("the chat column", () => {
   });
 
   it("offers an Agent entry once the item has a thread, and closing the chat brings it back", async () => {
-    mount("/work-items/w1", talked);
+    const { container } = mount("/work-items/w1", talked);
+    // Room for the conversation only while it is open (item.css: a 560 px floor, the page scrolling instead).
+    const roomy = () => container.querySelector(".item-canvas")!.classList.contains("is-chatting");
     expect(chatShown()).toBeNull();
+    expect(roomy()).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: "Agent" }));
     expect(where()).toBe("/work-items/w1?chat=1");
     expect(chatShown()).toBeInTheDocument();
+    expect(roomy()).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Close the chat" }));
     expect(where()).toBe("/work-items/w1");
     expect(screen.getByRole("button", { name: "Agent" })).toBeInTheDocument();
+    expect(roomy()).toBe(false);
   });
 
   it("has no Agent entry before the first message", () => {

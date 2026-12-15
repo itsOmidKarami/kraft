@@ -5,6 +5,10 @@
 .item-top { flex: none; min-width: 0; }
 .item-title { margin: 0; font-size: var(--fs-h1); font-weight: 600; line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
 .item-canvas { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 240px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); }
+/* The chat column lives in the canvas: while it is open the canvas keeps room for a conversation, and the page grows
+   and scrolls rather than squeezing it under the stop card. */
+.item-canvas.is-chatting { min-height: 560px; }
+.item-page:has(.item-canvas.is-chatting) { height: auto; min-height: calc(100vh - 44px); }
 .item-area { position: relative; flex: 1 1 0; min-height: 0; }
 
 /* Shared bits: facts, checks, inputs, errors, pop cards. */

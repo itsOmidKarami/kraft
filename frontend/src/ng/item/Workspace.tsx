@@ -282,7 +282,8 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const inGroup = viewing && selNode?.startsWith(`${viewing.id}.`) ? selNode.slice(viewing.id.length + 1) : undefined;
 
   return (
-    <div className="item-canvas" ref={frame}>
+    // While the chat is open the canvas keeps room for a conversation: the page scrolls instead (item.css).
+    <div className={`item-canvas${chatOn ? " is-chatting" : ""}`} ref={frame}>
       {viewing && <ChainStrip nodes={graph.nodes} viewing={viewing.id} names onOpen={(node) => dispatch({ type: "focus", node })} onBack={() => dispatch({ type: "back" })} />}
       <div className="item-area" ref={areaRef}>
         {viewing?.kind === "gate" ? (
