@@ -55,7 +55,7 @@ When an item is paused, or has stopped because it needs you, you used to steer i
 kraft item takeover ID
 ```
 
-Your own agent opens in the item's worktree, with the worker's conversation behind it. Claude Code and Codex fork that conversation and leave the worker's untouched. OpenCode, Amp, Antigravity and Cursor can't fork: you continue the worker's own, and Kraft says so before the agent starts. An item that stopped for you has no paused session to pick up, so there you start a fresh one.
+Your own agent opens in the item's worktree, with the worker's conversation behind it when there is one. Claude Code and Codex fork that conversation and leave the worker's untouched. OpenCode, Amp, Antigravity and Cursor can't fork: you continue the worker's own, and Kraft says so before the agent starts. An item that stopped for you has no paused session to pick up, so there you start a fresh one.
 
 You work as in any session, and permission prompts come to you: you are the policy now. While you hold it, the board, the console, VS Code and Herdr show the item as **taken over since 14:02**, with no buttons, and Kraft refuses every verb that would act on it.
 
