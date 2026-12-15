@@ -223,7 +223,7 @@ export function Chat({ chat, act, logUrl, heldBy, itemId, onClose, pinned, boxRe
           <div className="chat-acts">
             <Button variant="primary" disabled={!ready} onClick={() => send(draft, false, true)}>Send</Button>
             <Button disabled={!ready} onClick={() => send(draft, true, true)}>Send in a new thread</Button>
-            <span className="chat-hint">{sendsNow(chat.state) ? `${mod("↵")} sends` : chat.state === "working" ? "Kept until the agent's turn ends" : "Kept until your message starts or is withdrawn"}</span>
+            <span className="chat-hint">{sendsNow(chat.state) ? (pinned ? null : `${mod("↵")} sends`) : chat.state === "working" ? "Kept until the agent's turn ends" : "Kept until your message starts or is withdrawn"}</span>
           </div>
         </div>
       )}

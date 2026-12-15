@@ -48,6 +48,14 @@ describe("the chat's states", () => {
     expect(screen.getByRole("button", { name: "Send in a new thread" })).toHaveProperty("disabled", !sends);
   });
 
+  it.each([
+    ["the laptop's column shows the key that sends", false, true],
+    ["the phone's screen has no key to teach and shows none", true, false],
+  ])("%s", (_n, pinned, hint) => {
+    render(<Chat chat={chat()} act={actions()} logUrl={logUrl} pinned={pinned} />);
+    expect(!!screen.queryByText(/↵ sends/)).toBe(hint);
+  });
+
   it("keeps the draft while a turn runs, and sends it once the turn ends", async () => {
     const a = actions();
     const { rerender } = show(chat({ state: "working", turns: [turn({ status: "running" })] }), a);
