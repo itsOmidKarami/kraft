@@ -13,7 +13,6 @@ import threading
 import time
 import weakref
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -28,7 +27,6 @@ from kraft.paths import private
 from kraft.vocab import (
     AGENT_REPORTABLE,
     UNREADABLE_EXIT,
-    LimitEvent,
     RemoteEvent,
     SandboxEvent,
     SessionEvent,
@@ -1650,6 +1648,16 @@ async def _run_task(
         reader=reader,
         group_kill_grace=group_kill_grace,
         flush_grace=flush_grace,
+        run_dirs=run_dirs,
+        node_id=node_id,
+        hook_point=hook_point,
+        files=files,
+        cidfile=cidfile,
+        agent=agent,
+        runner=runner,
+        require_result_file=require_result_file,
+        rate_limit_key=rate_limit_key,
+        post_resolve=post_resolve,
         stop=stop,
         watcher=watcher,
     )
@@ -1744,120 +1752,4 @@ async def _run_task(
             await launch.teardown(cancelled=cancelled)
         else:
             await uncancellable(launch.teardown(cancelled=cancelled))
-    if run is not None and run.capped and not launch.capped:
-        # the machine's own cap fired first
-        launch.capped, launch.hit = True, caps.Hit(**run.capped)
-    capped, hit = launch.capped, launch.hit
-    if capped:
-        assert hit is not None
-
-        def _capped(c):
-            store.session_exited(
-                c,
-                session_id,
-                "capped_out",
-                None,
-                _usage.read(log_path, result_path, reader),
-                reader=reader,
-                work_item_id=work_item_id,
-            )
-            events.append(
-                c,
-                work_item_id,
-                LimitEvent.TIME_CAP_REACHED,
-                hit.payload(node_id=node_id, task=hook_point, session_id=session_id),
-            )
-
-        with open(log_path, "a") as fh:
-            fh.write(f"\nkraft: stopped: {hit.reason}\n")
-        await note_cut_off_subagents(log_path, reader)
-        await db.write(_capped)
-        return caps.TIME_CAPPED
-    returncode = proc.returncode
-    status = _resolve(result_path, returncode)
-    # `docker run` itself failing to launch (daemon down, image pull failed)
-    # is Kraft's own launcher not reaching the sandboxed command at all --
-    # the same "config problem, not a task failure" class as the
-    # FileNotFoundError branch above, one step later and inside the sandboxed
-    # path only (Kraft-nc9gm). Checked before every other status adjustment
-    # below so it can't be shadowed by require_result_file or post_resolve.
-    if (
-        backend is not None
-        and status == "failed"
-        # An ACP client that failed before it ran the sandbox command never started a sandbox
-        # either: its early exit is its own failure.
-        and (agent is None or agent.started_marker_exists())
-        and backend.launch_failed(cidfile, returncode)
-    ):
-        status = "config_error"
-    if runner is not None and returncode == 78 and status == "failed":
-        status = "config_error"  # the machine could not start the command (remote/standin.py)
-    if runner is not None and returncode == _remote_runs.REMOTE_GAVE_UP:
-        status = "unknown"  # the machine is out of reach, as a process that vanished is
-    # A session that exits clean with no result file at all never reached the
-    # end of its own contract -- `_resolve`'s exit-code fallback cannot tell
-    # "no contract" (a plain subprocess hook) from "broke the contract" (an
-    # agent hook), so the caller who knows which one this is says so
-    # explicitly (Kraft-avpe). Before the rate-limit check below: a rejected
-    # launch also has no result file "by construction", and that branch's own
-    # unconditional overwrite is what protects it, not an exclusion here.
-    if require_result_file and status == "done" and _resolve_result_file(result_path) is None:
-        status = "failed"
-    if require_result_file:
-        status = await fail_abandoned_jobs(
-            db, session_id, log_path, status, reader, work_item_id=work_item_id
-        )
-    rate_limit = _rate_limit_rejection(log_path, reader=reader)
-    if rate_limit is not None:
-        # A rejected launch produced no artifact by construction, so this
-        # skips `post_resolve` (agent.py's artifact-presence check) entirely
-        # rather than let it downgrade an already-correct status to "failed".
-        status = "rate_limited"
-        await db.write(
-            lambda c, rl=rate_limit: events.append(
-                c,
-                work_item_id,
-                LimitEvent.RATE_LIMIT_HIT,
-                {**asdict(rl), **(rate_limit_key or {}), "node_id": node_id},
-            )
-        )
-    elif post_resolve is not None:
-        status = post_resolve(status, log_path, returncode)
-    # A human pausing the item SIGTERMs this child, so a non-zero rc here may mean
-    # "stopped on purpose" rather than "failed". The row is the authority.
-    if (
-        await db.write(lambda c: store.session_status(c, session_id, work_item_id=work_item_id))
-        == SessionStatus.PAUSED
-    ):
-        return "paused"
-    if launch.oom is not None:
-        status = await record_oom_kill(db, work_item_id, session_id, log_path, launch.oom, status)
-    # Before the status is recorded, so a capture that fails fails the writer.
-    status = await capture_outputs(
-        db,
-        run_dirs,
-        work_item_id,
-        session_id,
-        files,
-        status,
-    )
-    if rate_limit is None and status != "unknown":
-        await note_cut_off_subagents(log_path, reader)
-    fields = read_result_fields(
-        result_path, summary=item_paths.recorded_summary(run_dirs, work_item_id, files)
-    )
-    seen = _usage.read(log_path, result_path, reader)
-    await db.write(
-        lambda c: store.session_exited(
-            c,
-            session_id,
-            status,
-            fields["summary_ref"],
-            seen,
-            concerns=fields["concerns"],
-            question=fields["question"],
-            reader=reader,
-            work_item_id=work_item_id,
-        )
-    )
-    return status
+    return await launch.finish_turn(session_id, log_path, returncode=proc.returncode)

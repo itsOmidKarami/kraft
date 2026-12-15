@@ -16,13 +16,14 @@ caller for this should consider sharing it.
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from kraft import caps, store
+from kraft import caps, events, item_paths, store
 from kraft import usage as _usage
 from kraft.adapters import subprocess as _sp
-from kraft.vocab import SessionStatus
+from kraft.vocab import LimitEvent, SessionStatus
 from kraft.worker import backends as _backends
 
 
@@ -43,6 +44,17 @@ class Launched:
     reader: str | None
     group_kill_grace: float
     flush_grace: float
+    run_dirs: object
+    node_id: str
+    hook_point: str
+    files: object
+    cidfile: Path
+    agent: object
+    #: The remote runner's name, None for a local step.
+    runner: str | None
+    require_result_file: bool
+    rate_limit_key: dict | None
+    post_resolve: Callable[[str, Path, int], str] | None
     stop: threading.Event
     watcher: threading.Thread
     #: Set along the way, read by `teardown` and the status resolution.
@@ -148,3 +160,138 @@ class Launched:
                     work_item_id=work_item_id,
                 )
             )
+
+    async def finish_turn(self, turn_sid: str, log: Path, *, returncode: int) -> str:
+        """The session's status once it has been torn down: a time cap's `capped_out`, or the
+        result file and exit code read through every adjustment below, written to the row
+        `turn_sid` names. `log` is the log this turn wrote; `returncode` how its process
+        exited."""
+        db, session_id, work_item_id = self.db, self.session_id, self.work_item_id
+        run, backend, run_dirs = self.run, self.backend, self.run_dirs
+        node_id, hook_point = self.node_id, self.hook_point
+        result_path, reader, files = self.result_path, self.reader, self.files
+        runner, agent = self.runner, self.agent
+        require_result_file, post_resolve = self.require_result_file, self.post_resolve
+        rate_limit_key, cidfile = self.rate_limit_key, self.cidfile
+        if runner is not None:
+            from kraft.remote import runs as _remote_runs
+        if run is not None and run.capped and not self.capped:
+            # the machine's own cap fired first
+            self.capped, self.hit = True, caps.Hit(**run.capped)
+        capped, hit = self.capped, self.hit
+        if capped:
+            assert hit is not None
+
+            def _capped(c):
+                store.session_exited(
+                    c,
+                    turn_sid,
+                    "capped_out",
+                    None,
+                    _usage.read(log, result_path, reader),
+                    reader=reader,
+                    work_item_id=work_item_id,
+                )
+                events.append(
+                    c,
+                    work_item_id,
+                    LimitEvent.TIME_CAP_REACHED,
+                    hit.payload(node_id=node_id, task=hook_point, session_id=session_id),
+                )
+
+            with open(log, "a") as fh:
+                fh.write(f"\nkraft: stopped: {hit.reason}\n")
+            await _sp.note_cut_off_subagents(log, reader)
+            await db.write(_capped)
+            return caps.TIME_CAPPED
+        status = _sp._resolve(result_path, returncode)
+        # `docker run` itself failing to launch (daemon down, image pull failed)
+        # is Kraft's own launcher not reaching the sandboxed command at all --
+        # the same "config problem, not a task failure" class as the
+        # FileNotFoundError branch above, one step later and inside the sandboxed
+        # path only (Kraft-nc9gm). Checked before every other status adjustment
+        # below so it can't be shadowed by require_result_file or post_resolve.
+        if (
+            backend is not None
+            and status == "failed"
+            # An ACP client that failed before it ran the sandbox command never started a sandbox
+            # either: its early exit is its own failure.
+            and (agent is None or agent.started_marker_exists())
+            and backend.launch_failed(cidfile, returncode)
+        ):
+            status = "config_error"
+        if runner is not None and returncode == 78 and status == "failed":
+            status = "config_error"  # the machine could not start the command (remote/standin.py)
+        if runner is not None and returncode == _remote_runs.REMOTE_GAVE_UP:
+            status = "unknown"  # the machine is out of reach, as a process that vanished is
+        # A session that exits clean with no result file at all never reached the
+        # end of its own contract -- `_resolve`'s exit-code fallback cannot tell
+        # "no contract" (a plain subprocess hook) from "broke the contract" (an
+        # agent hook), so the caller who knows which one this is says so
+        # explicitly (Kraft-avpe). Before the rate-limit check below: a rejected
+        # launch also has no result file "by construction", and that branch's own
+        # unconditional overwrite is what protects it, not an exclusion here.
+        if (
+            require_result_file
+            and status == "done"
+            and _sp._resolve_result_file(result_path) is None
+        ):
+            status = "failed"
+        if require_result_file:
+            status = await _sp.fail_abandoned_jobs(
+                db, session_id, log, status, reader, work_item_id=work_item_id
+            )
+        rate_limit = _sp._rate_limit_rejection(log, reader=reader)
+        if rate_limit is not None:
+            # A rejected launch produced no artifact by construction, so this
+            # skips `post_resolve` (agent.py's artifact-presence check) entirely
+            # rather than let it downgrade an already-correct status to "failed".
+            status = "rate_limited"
+            await db.write(
+                lambda c, rl=rate_limit: events.append(
+                    c,
+                    work_item_id,
+                    LimitEvent.RATE_LIMIT_HIT,
+                    {**asdict(rl), **(rate_limit_key or {}), "node_id": node_id},
+                )
+            )
+        elif post_resolve is not None:
+            status = post_resolve(status, log, returncode)
+        # A human pausing the item SIGTERMs this child, so a non-zero rc here may mean
+        # "stopped on purpose" rather than "failed". The row is the authority.
+        if (
+            await db.write(lambda c: store.session_status(c, session_id, work_item_id=work_item_id))
+            == SessionStatus.PAUSED
+        ):
+            return "paused"
+        if self.oom is not None:
+            status = await _sp.record_oom_kill(db, work_item_id, turn_sid, log, self.oom, status)
+        # Before the status is recorded, so a capture that fails fails the writer.
+        status = await _sp.capture_outputs(
+            db,
+            run_dirs,
+            work_item_id,
+            session_id,
+            files,
+            status,
+        )
+        if rate_limit is None and status != "unknown":
+            await _sp.note_cut_off_subagents(log, reader)
+        fields = _sp.read_result_fields(
+            result_path, summary=item_paths.recorded_summary(run_dirs, work_item_id, files)
+        )
+        seen = _usage.read(log, result_path, reader)
+        await db.write(
+            lambda c: store.session_exited(
+                c,
+                turn_sid,
+                status,
+                fields["summary_ref"],
+                seen,
+                concerns=fields["concerns"],
+                question=fields["question"],
+                reader=reader,
+                work_item_id=work_item_id,
+            )
+        )
+        return status
