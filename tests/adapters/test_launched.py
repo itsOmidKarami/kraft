@@ -3,9 +3,14 @@ it left and forgets nothing of the session."""
 
 from __future__ import annotations
 
+import contextlib
+import os
+import signal
+import subprocess
 import threading
 from types import SimpleNamespace
 
+import psutil
 import pytest
 from support.fake_backend import Remote
 from support.harness import git
@@ -14,19 +19,20 @@ from kraft import ids
 from kraft.adapters import subprocess as sp
 from kraft.adapters.launched import Launched
 from kraft.worker import refstore
-from kraft.worker.backends import bwrap, seatbelt
+from kraft.worker.backends import LaunchKey, bwrap, seatbelt
 
 BRANCH = "kraft/item-1"
 
 
-def _launched(tmp_path, backend, refs) -> Launched:
+def _launched(tmp_path, backend, refs, *, pgid=0, start=None, run=None) -> Launched:
     return Launched(
         db=None,
         session_id="s1",
         work_item_id="w1",
         proc=None,
-        pgid=0,
-        run=None,
+        pgid=pgid,
+        key=LaunchKey("w1-s1", pgid, start),
+        run=run,
         backend=backend,
         network=None,
         refs=refs,
@@ -117,3 +123,49 @@ async def test_a_live_seatbelt_marker_is_a_problem_only_for_the_final_sync(
         await launch.turn_end_sync()
 
     assert [("outlived it" in p) for p in recorded] == ([True] if final else [])
+
+
+@pytest.fixture
+def leader():
+    """A `sleep` in a session of its own, as a launch starts one; reaped on exit."""
+    proc = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    yield proc
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
+
+
+@pytest.mark.parametrize(
+    ("how", "alive"),
+    [
+        ("unsandboxed-running", True),
+        ("unsandboxed-killed", False),
+        ("sandboxed-asks-the-backend", True),
+        ("sandboxed-backend-says-gone", False),
+        ("remote", None),
+    ],
+)
+async def test_a_launch_is_alive_by_its_backend_or_else_its_process_group(
+    tmp_path, leader, how, alive
+):
+    start = psutil.Process(leader.pid).create_time()
+    fake = Remote(tmp_path)
+    fake.session_alive = alive
+    launch = _launched(
+        tmp_path,
+        fake if how.startswith("sandboxed") else None,
+        (),
+        pgid=leader.pid,
+        start=start,
+        run=object() if how == "remote" else None,
+    )
+    if how == "unsandboxed-killed":
+        os.killpg(leader.pid, signal.SIGKILL)
+        leader.wait()
+    if how == "remote":
+        with pytest.raises(AssertionError):
+            await launch.alive()
+        return
+
+    assert await launch.alive() is alive
+    assert fake.touched == (["alive"] if how.startswith("sandboxed") else [])

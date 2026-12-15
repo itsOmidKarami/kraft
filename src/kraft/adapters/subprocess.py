@@ -1642,12 +1642,17 @@ async def _run_task(
     watcher.start()
     from kraft.adapters.launched import Launched  # lazy: it imports this module
 
+    try:
+        pid_start_time = psutil.Process(proc.pid).create_time()
+    except psutil.Error:
+        pid_start_time = None
     launch = Launched(
         db=db,
         session_id=session_id,
         work_item_id=work_item_id,
         proc=proc,
         pgid=pgid,
+        key=_backends.LaunchKey(ids.qualified(work_item_id, session_id), pgid, pid_start_time),
         run=run,
         backend=backend,
         network=network,
@@ -1673,10 +1678,6 @@ async def _run_task(
     cancelled = False  # the poll loop was cancelled: a pause, a skip, a stop
 
     try:
-        try:
-            pid_start_time = psutil.Process(proc.pid).create_time()
-        except psutil.Error:
-            pid_start_time = None
         launch.started = await db.write(
             lambda c: store.session_running(
                 c, session_id, proc.pid, pid_start_time, work_item_id=work_item_id

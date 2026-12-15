@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from kraft import caps, events, item_paths, store
+from kraft import caps, events, item_paths, proc_identity, store
 from kraft import usage as _usage
 from kraft.adapters import subprocess as _sp
 from kraft.vocab import LimitEvent, SessionStatus
@@ -34,6 +34,8 @@ class Launched:
     work_item_id: str
     proc: object
     pgid: int
+    #: What finds the session again: its qualified id, process group and start time.
+    key: _backends.LaunchKey
     #: The remote run (`kraft.remote.runs`) when the step runs on another machine, else None.
     run: object
     backend: _backends.SandboxBackend | None
@@ -160,6 +162,14 @@ class Launched:
                     work_item_id=work_item_id,
                 )
             )
+
+    async def alive(self) -> bool:
+        """Whether the session still has a member: the backend's word for a sandboxed one,
+        else whether its process group has one. A remote launch has no local group to ask."""
+        assert self.run is None, "a remote launch has no local group to ask"
+        if self.backend is not None:
+            return await self.backend.alive(self.key)
+        return proc_identity.group_alive(self.key.pgid, self.key.pid_start_time)
 
     async def turn_end_sync(self) -> None:
         """What a turn leaves, brought and published while the session goes on: the result
