@@ -277,7 +277,8 @@ describe("the conversation", () => {
     fireEvent.scroll(el);
     rerender(<Chat chat={chat({ turns: [turn(), turn({ turn: 2 }), turn({ turn: 3 })] })} act={a} logUrl={logUrl} />);
     expect(el.scrollTop).toBe(100);
-    await userEvent.click(screen.getByRole("button", { name: "New output ↓" }));
+    // In the log's own box (sticky at its bottom), never over the composer.
+    await userEvent.click(within(el).getByRole("button", { name: "New output ↓" }));
     expect(el.scrollTop).toBe(1000);
     expect(screen.queryByRole("button", { name: "New output ↓" })).toBeNull();
     act(() => undefined);

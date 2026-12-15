@@ -197,8 +197,9 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
           {chat.state === "read_only" && <p className="chat-end" role="status">Read-only{chat.why ? `: ${chat.why}` : "."}</p>}
           {chat.state === "taken_over" && <p className="chat-end" role="status">{heldBy ?? "A person has taken this item over."} The chat takes no message until it is handed back.</p>}
         </Grew.Provider>
+        {/* Sticky at the bottom of the log's own box, so it never sits on the composer or the cap line. */}
+        {follow.pill && <button type="button" className="chat-pill" onClick={follow.toBottom}>New output ↓</button>}
       </div>
-      {follow.pill && <button type="button" className="chat-pill" onClick={follow.toBottom}>New output ↓</button>}
       {chat.cap && <p className="chat-cap">{capLine(chat.cap)}</p>}
       {hasComposer(chat.state) && (
         <div className="chat-composer">
