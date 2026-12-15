@@ -267,8 +267,8 @@ describe("the conversation", () => {
     await userEvent.click(within(first).getByRole("button", { name: "▸ Show what it did" }));
     expect(await within(first).findByText("▸ Bash ls")).toBeInTheDocument();
     expect(reads()).toEqual([logs[2], logs[0]]);
-    // A newer turn starting leaves the one read as the newest with its actions shown.
-    rerender(<Chat chat={chat({ state: "working", turns: [...three, turn({ session_id: "s24", turn: 4, status: "running" })] })} act={a} logUrl={logUrl} />);
+    // A newer turn that ends leaves the one read as the newest with its actions shown.
+    rerender(<Chat chat={chat({ turns: [...three, turn({ session_id: "s24", turn: 4 })] })} act={a} logUrl={logUrl} />);
     expect(within(screen.getByRole("article", { name: "Turn 3" })).getByText("▸ Bash ls")).toBeInTheDocument();
   });
 
