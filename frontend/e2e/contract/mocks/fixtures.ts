@@ -1242,9 +1242,3 @@ export const withCapLimit = (S: Scenario) => {
 
 /** The running item names beads, so Mark complete says they stay open. */
 export const withBeads = (...ids: string[]) => (S: Scenario) => { ngBundle("running", S).beads = ids; };
-
-/** The escalated item has an escalation thread with `turns` turns. */
-export const withEscalationThread = (turns: number) => (S: Scenario) => {
-  const b = ngBundle("failed", S);
-  b.item.escalation_threads = [{ thread: 1, session_id: "a".repeat(32), turns, started_at: t(0), ended_at: null, status: "done" }];
-};

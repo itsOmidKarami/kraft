@@ -1,11 +1,11 @@
 import { expect, type Page } from "@playwright/test";
 import type { Scenario } from "./mocks/fixtures";
-import { withBeads, withCapLimit, withEscalationThread, withFailedTests, withFixRoundOutcome, withOneOffPending, withScopes, withStop, withTestResult } from "./mocks/fixtures";
+import { withBeads, withCapLimit, withFailedTests, withFixRoundOutcome, withOneOffPending, withScopes, withStop, withTestResult } from "./mocks/fixtures";
 import { app, away, contract, dragPaneEdge, focusedName, item, pause, type Row } from "./kit";
 
 /** The item page: the side pane, the header's card menu, the log viewer, the chain graph, a gate's pane, and what a stop says. */
 
-/** A row of the header's ⋮: where a state whose banner or card carries its action keeps Escalate…, Mark complete… and Cancel…. */
+/** A row of the header's ⋮: where a state whose banner or card carries its action keeps Talk to the agent, Mark complete… and Cancel…. */
 const fromKebab = async (p: Page, row: RegExp) => {
   await p.getByRole("button", { name: "Item menu" }).click(); await pause(p, 300);
   await p.getByRole("menuitem", { name: row }).click();
@@ -71,16 +71,12 @@ const ROWS: Row[] = [
       await expect(box).toBeHidden(); expect(body?.title).toBe("Renamed by the sweep");
     },
   },
-  ...(["Pause", "Escalate", "Mark complete", "Cancel"] as const).map((act): Row => ({
+  ...(["Pause", "Mark complete", "Cancel"] as const).map((act): Row => ({
     name: `item header: ${act} opens as a card anchored under the main button, not a modal [decided]`,
     run: async (p) => {
-      // Escalate only where /escalate takes it (#504): not on a running item, so its card is shot on the failed one.
-      // A failed item's Retry is the card's, so its header has no main button: the card anchors under the ⋮ group, and Escalate… is in the ⋮.
-      const failed = act === "Escalate";
-      await app(p, item(failed ? "failed" : "running"));
-      const main = (await p.locator(failed ? ".item-main-group" : ".item-main").boundingBox())!;
-      if (failed) await fromKebab(p, /^Escalate/);
-      else { await p.locator(".item-main-action").hover(); await pause(p, 400); await p.getByRole("menuitem", { name: new RegExp(`^${act}`) }).click(); }
+      await app(p, item("running"));
+      const main = (await p.locator(".item-main").boundingBox())!;
+      await p.locator(".item-main-action").hover(); await pause(p, 400); await p.getByRole("menuitem", { name: new RegExp(`^${act}`) }).click();
       await pause(p, 400);
       const card = p.getByRole("dialog").last(); await expect(card).toBeVisible();
       expect(await card.getAttribute("aria-modal"), "a card, not a modal").not.toBe("true");
@@ -99,13 +95,26 @@ const ROWS: Row[] = [
     run: async (p) => { await app(p, item("running")); await p.getByRole("button", { name: "More actions" }).click({ force: true }); await pause(p, 300); await expect(p.getByRole("menu", { name: "Item actions" })).toBeVisible(); await expect(p.getByRole("menuitem", { name: /^Mark complete/ })).toBeVisible(); await app(p, item("running")); await p.locator(".item-main-action").click(); await pause(p, 400); await expect(p.getByRole("dialog", { name: "Pause this item?" })).toBeVisible(); },
   },
   {
-    name: "item header: a running item's menu has no Escalate (the server refuses it); a failed item's has it [decided]",
+    name: "item header: a running item's menu has no Talk to the agent (the server refuses it); a failed item's has it [decided]",
     run: async (p) => {
       await app(p, item("running")); await p.locator(".item-main-action").hover(); await pause(p, 400);
       await expect(p.getByRole("menuitem", { name: /^Mark complete/ })).toBeVisible();
-      await expect(p.getByRole("menuitem", { name: /^Escalate/ })).toHaveCount(0);
+      await expect(p.getByRole("menuitem", { name: "Talk to the agent" })).toHaveCount(0);
       await app(p, item("failed")); await p.getByRole("button", { name: "Item menu" }).click(); await pause(p, 400);
-      await expect(p.getByRole("menuitem", { name: /^Escalate/ })).toBeVisible();
+      await expect(p.getByRole("menuitem", { name: "Talk to the agent" })).toBeVisible();
+    },
+  },
+  {
+    name: "item header: Talk to the agent opens the chat column beside the chain, no card",
+    run: async (p) => {
+      // A failed item's Retry is the card's, so its header has no main button: Talk to the agent is in the ⋮.
+      await app(p, item("failed"));
+      await fromKebab(p, /^Talk to the agent$/); await pause(p, 400);
+      const chat = p.getByRole("region", { name: "Agent chat" });
+      await expect(chat).toBeVisible();
+      await expect(chat.getByRole("log", { name: "Conversation" })).toContainText("Auto-escalated");
+      await expect(p.getByRole("dialog")).toHaveCount(0);
+      expect(new URL(p.url()).searchParams.get("chat")).toBe("1");
     },
   },
   {
@@ -158,15 +167,17 @@ const ROWS: Row[] = [
 
   // V2.1
   {
-    name: "escalate: the card's Escalate stays off until the note says what to look at [V2.1]",
+    name: "chat: Send stays off until there is a message to send, and a message sent is the agent's next turn [V2.1]",
     run: async (p) => {
-      await app(p, item("failed"));
-      await fromKebab(p, /^Escalate/); await pause(p, 400);
-      const card = p.getByRole("dialog").last();
-      const go = card.getByRole("button", { name: /^Escalate$/ });
+      await app(p, item("failed", "?chat=1"));
+      const chat = p.getByRole("region", { name: "Agent chat" });
+      const go = chat.getByRole("button", { name: "Send", exact: true });
       await expect(go).toBeDisabled({ timeout: 2000 });
-      await card.getByRole("textbox").first().fill("look at the race"); await pause(p, 300);
+      await chat.getByLabel("Message to the agent").fill("look at the race"); await pause(p, 300);
       await expect(go).toBeEnabled();
+      await go.click();
+      await expect(chat.getByRole("log", { name: "Conversation" })).toContainText("look at the race");
+      await expect(chat.getByRole("button", { name: "Stop" }).first()).toBeVisible();
     },
   },
   {
@@ -256,17 +267,6 @@ const ROWS: Row[] = [
       await expect(card.locator("dt", { hasText: /^keeps$/ })).toBeVisible();
       await expect(card.locator("dt", { hasText: /^beads$/ })).toHaveCount(0);
       await expect((await open(withBeads("Kraft-1", "Kraft-2"))).locator("dd", { hasText: "2 stay open" })).toBeVisible();
-    },
-  },
-  {
-    name: "item header: the Escalate card says what \"Start a new thread\" changes, from the threads the item has [decided]",
-    run: async (p) => {
-      await app(p, item("failed"), { tweak: withEscalationThread(2) });
-      await fromKebab(p, /^Escalate/); await pause(p, 400);
-      const card = p.getByRole("dialog").last();
-      await expect(card.getByText("continues thread 1 (turn 3)", { exact: false })).toBeVisible();
-      await card.getByRole("checkbox", { name: /new thread/i }).check();
-      await expect(card.getByText("starts thread 2", { exact: false })).toBeVisible();
     },
   },
   {
