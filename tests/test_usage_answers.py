@@ -23,6 +23,14 @@ def _acp_turn(text: str, *, replay: bool = False) -> list[str]:
     ]
 
 
+def _opencode(kind: str, text: str | None = None) -> str:
+    """One `opencode run --format json` event, its part carrying `text` if given."""
+    part = {"id": f"prt_{kind}", "sessionID": "ses_1", "type": kind.replace("_", "-")}
+    if text is not None:
+        part["text"] = text
+    return json.dumps({"type": kind, "sessionID": "ses_1", "part": part})
+
+
 @pytest.mark.parametrize(
     ("reader", "lines", "answer"),
     [
@@ -52,7 +60,34 @@ def _acp_turn(text: str, *, replay: bool = False) -> list[str]:
             "acp", [*_acp_turn("earlier"), *_acp_turn("now")], "now", id="acp-last-prompt"
         ),
         pytest.param("acp", _acp_turn("old", replay=True), None, id="acp-replay-is-not-its"),
-        pytest.param("opencode-json", [json.dumps({"type": "text"})], None, id="no-answer-reader"),
+        pytest.param(
+            "opencode-json",
+            [
+                _opencode("text", "Reading it."),
+                _opencode("tool_use"),
+                _opencode("text", "  Fixed: the import.  "),
+                _opencode("reasoning", "not what it said"),
+            ],
+            "Fixed: the import.",
+            id="opencode-last-text-part",
+        ),
+        pytest.param("opencode-json", [_opencode("step_start")], None, id="opencode-nothing-said"),
+        pytest.param(
+            "antigravity-stream-json",
+            [
+                '{"event":"step_update","step_update":{"step_index":1,"state":"DONE",'
+                '"step_type":"agent_response","text_delta":"pong\\n"}}',
+                '{"event":"result","result":{"status":"SUCCESS","response":"pong\\n"}}',
+            ],
+            "pong",
+            id="antigravity-result",
+        ),
+        pytest.param(
+            "antigravity-stream-json",
+            ['{"event":"result","result":{"status":"ERROR","response":"","error":"bad model"}}'],
+            None,
+            id="antigravity-failed-launch",
+        ),
     ],
 )
 def test_a_finished_turns_answer_is_read_off_its_log(tmp_path, reader, lines, answer):

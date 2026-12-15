@@ -1329,6 +1329,28 @@ def _answer_codex(log_path: Path) -> str | None:
     return answer.strip() or None if answer is not None else None
 
 
+def _answer_opencode(log_path: Path) -> str | None:
+    """The last `text` part `opencode run --format json` printed: what the
+    agent said after its last tool call."""
+    answer = None
+    for obj in _json_lines(_tail_lines(log_path)):
+        part = obj.get("part") if obj.get("type") == "text" else None
+        text = part.get("text") if isinstance(part, dict) else None
+        answer = text if isinstance(text, str) else answer
+    return answer.strip() or None if answer is not None else None
+
+
+def _answer_antigravity(log_path: Path) -> str | None:
+    """The closing `result` event's `response`: `agy`'s answer to the turn. A
+    failed launch's is empty."""
+    answer = None
+    for obj in _json_lines(_tail_lines(log_path)):
+        result = obj.get("result") if obj.get("event") == "result" else None
+        text = result.get("response") if isinstance(result, dict) else None
+        answer = text if isinstance(text, str) else answer
+    return answer.strip() or None if answer is not None else None
+
+
 def _answer_acp(log_path: Path) -> str | None:
     """The agent's message chunks since the log's last prompt, joined: what it
     said in answer to that prompt. History a `session/load` replayed is not its."""
@@ -1451,6 +1473,7 @@ READERS: dict[str, Reader] = {
         envelope=_envelope_opencode,
         rate_limit=_rate_limit_opencode,
         session_id=_session_id_opencode,
+        answer=_answer_opencode,
     ),
     "antigravity-stream-json": Reader(
         name="antigravity-stream-json",
@@ -1460,6 +1483,7 @@ READERS: dict[str, Reader] = {
         session_id=_session_id_antigravity,
         reports_cost=False,
         running_totals=False,
+        answer=_answer_antigravity,
     ),
     "acp": Reader(
         name="acp",
