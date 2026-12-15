@@ -678,15 +678,21 @@ def test_a_message_whose_task_cannot_be_registered_is_not_left_waiting(
 
 
 def test_a_second_message_is_refused_while_one_waits(client, repo, monkeypatch):
-    """Only the waiting message's own replay passes the door while it waits."""
+    """Only the waiting message's own replay passes the door while it waits:
+    the start queue's, the one caller that names a message (`test_start_queue.py::
+    test_a_message_queued_behind_the_checkout_starts_its_turn_once_it_frees`).
+    Any other caller naming one is refused, whichever it names."""
     from kraft.api import deps
 
     wid, mid = _waiting(client, repo, queued=False)
     monkeypatch.setattr(deps, "spawn", lambda app, w, coro: deps.discard(coro))
 
     assert _escalate(client, wid, "another").status_code == 409
-    assert _escalate(client, wid, "look at the import", message_id=mid).status_code == 200
-    assert _escalate(client, wid, "x", message_id=mid + 1).status_code == 409
+    for named in (mid, mid + 1):
+        r = _escalate(client, wid, "look at the import", message_id=named)
+        assert r.status_code == 400, r.text
+    [record] = _records(client, wid)
+    assert (record["id"], record["state"]) == (mid, "waiting")
 
 
 @pytest.mark.parametrize(

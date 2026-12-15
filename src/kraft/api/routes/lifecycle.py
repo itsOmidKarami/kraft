@@ -3246,6 +3246,12 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
     message = body.message.strip()
     if not message:
         raise HTTPException(400, "message is required")
+    # `message_id` is the start queue's own, naming the message it held: set
+    # only while it replays a queued request (`store.REPLAY_CLAIMED`), never
+    # read from anyone else's body.
+    replay = store.REPLAY_CLAIMED.get() is not None
+    if body.message_id is not None and not replay:
+        raise HTTPException(400, "message_id is the start queue's own: send the message alone")
     running = escalate.escalation_running(st.db, wid)
     if running is not None:
         raise HTTPException(409, f"an escalation turn ({running}) is already running")
