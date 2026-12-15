@@ -1117,3 +1117,12 @@ def chat_agent(db, row, launch) -> dict:
         "stays_open": False,
         "why_not_open": why,
     }
+
+
+async def close_idle_agent(db, run_dirs, work_item_id: str) -> None:
+    """Close the item's chat agent if it is open and idle, before another
+    launch runs in the item's worktree. An idle open agent holds no task slot,
+    so `deps.spawn` alone doesn't keep a second process out; every launch into
+    the worktree outside the lifecycle doors calls this first. No agent stays
+    open between messages yet, so there is nothing to close."""
+    return None

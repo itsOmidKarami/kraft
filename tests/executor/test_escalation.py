@@ -89,7 +89,7 @@ async def _pending_gate(it):
     await it.database.write(lambda c: store.request_gate(c, it.id, "implementation", "g"))
 
 
-def _escalation(status, *, retried=False):
+def _escalation(status, *, retried=False, auto=True):
     """An escalation turn this run dispatched (`escalation_message` names its
     session, as `escalate.dispatch` writes it), exited `status`. `retried`: a
     human then retried instead of answering, and the item stopped again for
@@ -98,7 +98,7 @@ def _escalation(status, *, retried=False):
     async def seed(it):
         await it.database.write(
             lambda c: events.append(
-                c, it.id, "escalation_message", {"session_id": "e1", "message": "hi", "auto": True}
+                c, it.id, "escalation_message", {"session_id": "e1", "message": "hi", "auto": auto}
             )
         )
         await it.session("e1", "escalation", status)
@@ -139,6 +139,11 @@ async def _over_budget(it):
         # this one forever (the unscoped `last_escalation_status` regression).
         ("needs_human", _escalation("needs_context", retried=True), {}, 1, []),
         ("needs_human", _escalation("done"), {}, 1, []),
+        # A person has written to the agent: Kraft's own turn stays out until a retry.
+        ("needs_human", _escalation("done", auto=False), {}, 0, ["person_writing"]),
+        ("needs_human", _escalation("done", auto=False, retried=True), {}, 1, []),
+        # Stopping Kraft's own turn is not a person writing.
+        ("needs_human", _escalation("paused"), {}, 1, []),
         ("needs_human", _running_escalation, {}, 0, []),
         # A person has its session open: no agent goes into its worktree beside them.
         ("needs_human", _taken_over, {}, 0, []),
@@ -164,6 +169,9 @@ async def _over_budget(it):
         "escalation-asked-a-question",
         "question-from-a-prior-run",
         "escalation-finished-clean",
+        "a-person-wrote",
+        "a-person-wrote-before-a-retry",
+        "kraft-turn-stopped",
         "escalation-already-running",
         "taken-over",
         "disabled-by-policy",
