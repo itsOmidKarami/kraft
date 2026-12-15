@@ -15,7 +15,7 @@ import { Brief, DiffLine, Title, useDiffFiles } from "./Top";
 import { ESCALATION } from "./nodeGraph";
 import { reviewedBelow } from "./status";
 import { placeUrl, stopPlace, withChat } from "./url";
-import { openBudgetEditor, Workspace } from "./Workspace";
+import { askChat, openBudgetEditor, Workspace } from "./Workspace";
 import { openLimitEditor } from "./RaiseLimit";
 import { runVersion, useItem, type ItemDetail } from "./useItem";
 import "./item.css";
@@ -64,8 +64,10 @@ function Item({ item, version, reload }: { item: ItemDetail; version: string; re
   };
   const [search, setSearch] = useSearchParams();
   // The chat column, where the server sends one; an older server keeps the escalation's own pane and its one-message card.
-  const talk = () => (item.chat ? setSearch(withChat(search)) : setEscalating(true));
-  const threadOf = () => (item.chat ? setSearch(withChat(search)) : item.stop?.node && navigate(placeUrl(item.id, { node: item.stop.node, sel: { kind: "task", node: item.stop.node, step: ESCALATION, task: ESCALATION } })));
+  // The ask counts each opening: a click while the URL already has `?chat=1` still gives the chat its room.
+  const chatOpen = () => { askChat(); setSearch(withChat(search)); };
+  const talk = () => (item.chat ? chatOpen() : setEscalating(true));
+  const threadOf = () => (item.chat ? chatOpen() : item.stop?.node && navigate(placeUrl(item.id, { node: item.stop.node, sel: { kind: "task", node: item.stop.node, step: ESCALATION, task: ESCALATION } })));
   // The header's Answer: the question card's box when it is on the page, else the thread the question is in.
   const answer = () => {
     const box = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your answer"]');

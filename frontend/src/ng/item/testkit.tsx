@@ -120,6 +120,17 @@ function emptyAnswer(path: string): [number, unknown] {
 /** An item with a chat: the server's `chat` payload (`ng/chat/testkit`'s `chat`), the item's other fields as given. */
 export const chatting = (c: Parameters<typeof chat>[0] = {}, over: Partial<ItemDetail> = {}) => detail({ chat: chat(c), ...over });
 
+/** The item canvas measured at `w` px (jsdom lays nothing out, so every width reads 0), and the panes' remembered
+ *  widths forgotten, so the chat column and the node pane take their defaults. Call the returned function to undo it. */
+export function canvasWidth(w: number) {
+  localStorage.clear();
+  const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth") ?? Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!;
+  const spy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("item-canvas") ? w : (own.get!.call(this) as number);
+  });
+  return () => spy.mockRestore();
+}
+
 /** Stub fetch: `answers` maps "METHOD /path" (no /api, no query) to [status, body].
  *  An unrouted read answers its route's empty shape; an unrouted write is
  *  recorded and then refused, so no test passes on a write it never routed. */

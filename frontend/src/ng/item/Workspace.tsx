@@ -56,6 +56,11 @@ const useBudgetEditor = create<{ id: string | null; at: number }>(() => ({ id: n
 const BUDGET_ASK_MS = 5_000;
 export const openBudgetEditor = (id: string, at = Date.now()) => useBudgetEditor.setState({ id, at });
 
+/** A request, from an opener outside the workspace (a stop's Talk to the agent), to show the chat: counted, so a click
+ *  while the URL already has `?chat=1` still gives the chat its room. */
+const useChatAsk = create<{ n: number }>(() => ({ n: 0 }));
+export const askChat = () => useChatAsk.setState((s) => ({ n: s.n + 1 }));
+
 /** Opens the pane for what someone asked to see (Open gate, a problem, a new
  *  node): an earlier collapse does not keep it shut. */
 export const openPane = () => usePaneMemory.getState().setPane({ open: true, userCollapsed: false });
@@ -182,15 +187,28 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const chatOn = !!place.chat && !!raw.chat;
   const cols = columns({ canvas: canvasW, overlay: size.overlay, chat: chatOn ? chatSize.width : null, pane: size.width, paneOpen: pane_.open });
   const { reserve, cover } = cols;
-  // Opening the chat where it and the node pane don't both fit gives it the room: the pane folds to its rail.
-  const chatWas = useRef(chatOn);
+  // Opening the chat where it and the node pane don't both fit gives it the room: the pane folds to its rail. An
+  // opening is the URL's on load, a change to `?chat=1`, or any opener clicked while the chat is already open; the
+  // pane picked open after that overlays the chat. The decision waits for the canvas's measured width.
+  const chatAsks = useChatAsk((s) => s.n);
+  const [opened, setOpened] = useState(0);
+  const seen = useRef({ chatOn: false, chatAsks, opened });
+  const fold = useRef(false);
   useEffect(() => {
-    if (chatOn && !chatWas.current && pane_.open && columns({ canvas: canvasW, overlay: size.overlay, chat: chatSize.width, pane: size.width, paneOpen: true }).paneOverChat) setPane({ open: false, userCollapsed: false });
-    chatWas.current = chatOn;
+    const was = seen.current;
+    seen.current = { chatOn, chatAsks, opened };
+    if (!chatOn) return void (fold.current = false);
+    if (!was.chatOn || was.chatAsks !== chatAsks || was.opened !== opened) fold.current = true;
+    if (!fold.current || canvasW <= 0) return;
+    fold.current = false;
+    if (pane_.open && columns({ canvas: canvasW, overlay: size.overlay, chat: chatSize.width, pane: size.width, paneOpen: true }).paneOverChat) setPane({ open: false, userCollapsed: false });
     // Once per opening; the widths are read as they stand then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatOn]);
-  const openChat = () => go({ ...live.current.place, chat: true });
+  }, [chatOn, chatAsks, opened, canvasW]);
+  const openChat = () => {
+    setOpened((n) => n + 1);
+    go({ ...live.current.place, chat: true });
+  };
   const closeChat = () => { const p = live.current.place; go({ ...p, chat: false, tab: p.tab === "thread" ? undefined : p.tab }); };
 
   const sel = place.sel;
@@ -347,7 +365,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
           // The pane's first tab when the URL names none (Thread, on an escalation).
           tab={pane.tabs?.some((t) => t.value === tab) ? tab : pane.tabs?.[0]?.value}
           // The Thread tab is the chat's: picking it opens the column too.
-          onTab={(t) => go({ ...place, tab: t === pane.tabs?.[0]?.value ? undefined : t, ...(t === "thread" ? { chat: true } : {}) })}
+          onTab={(t) => { if (t === "thread") setOpened((n) => n + 1); go({ ...place, tab: t === pane.tabs?.[0]?.value ? undefined : t, ...(t === "thread" ? { chat: true } : {}) }); }}
           onCollapse={() => dispatch({ type: "collapse" })}
           onExpand={() => dispatch({ type: "expand" })}
           onFocus={state.level === "chain" && sel.kind === "node" ? () => dispatch({ type: "focus", node: sel.node }) : undefined}

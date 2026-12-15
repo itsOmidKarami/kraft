@@ -4,9 +4,9 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-rou
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkerSession } from "../../types";
 import { layout } from "../graph/layout";
-import { chatting, detail, fresh, SLICED, stubFetch } from "./testkit";
+import { canvasWidth, chatting, detail, fresh, SLICED, stubFetch } from "./testkit";
 import { turn } from "../chat/testkit";
-import { openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
+import { askChat, openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
 
 beforeEach(() => {
   stubFetch();
@@ -360,12 +360,45 @@ describe("the chat column", () => {
 
   it("opens from the escalation task's Thread tab", async () => {
     const esc = { id: "e1", node_id: "verification", hook_point: "verification.escalation", status: "done", attempt: 1, thread: 1, created_at: "2026-09-13T09:00:00Z", started_at: "2026-09-13T09:00:00Z" } as unknown as WorkerSession;
+    const undo = canvasWidth(1000);
     mount("/work-items/w1/nodes/verification?sel=verification.escalation.escalation&tab=log", { ...talked, worker_sessions: [esc] });
     expect(chatShown()).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: "Thread" }));
     expect(chatShown()).toBeInTheDocument();
-    // jsdom's canvas has no width, so the two don't fit: the pane folds to its rail and the chat has the room.
+    // At 1000 px the chat (380) and the pane (380) leave the graph under 360: the pane folds to its rail.
     expect(screen.getByRole("complementary", { name: /pane, collapsed$/ })).toBeInTheDocument();
+    undo();
+  });
+
+  // Both 380 px wide by default, the chat and the pane fit beside the graph's 360 from 1120 px.
+  describe("opening it gives it the room, measured", () => {
+    let undo = () => {};
+    afterEach(() => undo());
+    const folded = () => screen.queryByRole("complementary", { name: /pane, collapsed$/ }) !== null;
+    it.each([
+      ["folds the pane where the two don't fit", 1000, true],
+      ["keeps the pane open where both fit", 1400, false],
+    ])("from the URL on load: %s", (_n, w, folds) => {
+      undo = canvasWidth(w);
+      mount("/work-items/w1?sel=plan&chat=1", talked);
+      expect(chatShown()).toBeInTheDocument();
+      expect(folded()).toBe(folds);
+    });
+
+    const esc = { id: "e1", node_id: "verification", hook_point: "verification.escalation", status: "done", attempt: 1, thread: 1, created_at: "2026-09-13T09:00:00Z", started_at: "2026-09-13T09:00:00Z" } as unknown as WorkerSession;
+    it.each([
+      ["a stop's Talk to the agent", "/work-items/w1?sel=plan&chat=1", async () => act(() => askChat())],
+      ["the escalation's Thread tab", "/work-items/w1/nodes/verification?sel=verification.escalation.escalation&tab=log&chat=1", () => userEvent.click(screen.getByRole("tab", { name: "Thread" }))],
+    ])("folds the pane picked open over it again on %s, though the chat was already open", async (_n, path, reopen) => {
+      undo = canvasWidth(1000);
+      mount(path, { ...talked, worker_sessions: [esc] });
+      expect(folded()).toBe(true);
+      await userEvent.click(screen.getByRole("button", { name: "Expand pane" }));
+      expect(folded()).toBe(false);
+      await reopen();
+      expect(chatShown()).toBeInTheDocument();
+      expect(folded()).toBe(true);
+    });
   });
 });
 
