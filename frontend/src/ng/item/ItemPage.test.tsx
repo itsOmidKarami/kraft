@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useStore } from "../../store";
 import type { WorkerSession } from "../../types";
 import { Shell } from "../shell/Shell";
@@ -165,7 +165,7 @@ describe("ItemPage, live", () => {
   });
 
   it("gives the chat its room again from Talk to the agent, though the chat is already open", async () => {
-    const undo = canvasWidth(1000);
+    onTestFinished(canvasWidth(1000));
     const failed = { status: "needs_human", display_status: "failed", stop: { kind: "failed", node: "verification", task: null, attempt: 1, resume_at: null, reason: "Tests failed.", facts: {} }, actions: ["retry", "escalate"] };
     stubFetch({ "GET /work-items/w1": [200, chatting({}, failed as never)] });
     mount("/work-items/w1?chat=1");
@@ -173,7 +173,6 @@ describe("ItemPage, live", () => {
     expect(screen.queryByRole("complementary", { name: /pane, collapsed$/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Talk to the agent" }));
     expect(screen.getByRole("complementary", { name: /pane, collapsed$/ })).toBeInTheDocument();
-    undo();
   });
 
   it("shows a new attempt's documents on Overview while the pane follows the newest", async () => {

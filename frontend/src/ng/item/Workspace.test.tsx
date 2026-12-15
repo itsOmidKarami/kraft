@@ -312,6 +312,9 @@ describe("Workspace", () => {
 // item page never took does not open the editor on a later visit (#504 review).
 describe("the chat column", () => {
   const talked = chatting({ turns: [turn()] });
+  // `canvasWidth`'s stub, undone after every test, a failed one's too.
+  let undo = () => {};
+  afterEach(() => { undo(); undo = () => {}; });
   const chatShown = () => screen.queryByRole("region", { name: "Agent chat" });
   it.each([
     ["?chat=1", "/work-items/w1?chat=1"],
@@ -323,7 +326,7 @@ describe("the chat column", () => {
   });
 
   it("stays open while the person picks nodes, folds and unfolds the pane and presses Esc", async () => {
-    const undo = canvasWidth(1000);
+    undo = canvasWidth(1000);
     mount("/work-items/w1", talked);
     await userEvent.click(screen.getByRole("button", { name: "Agent" }));
     await userEvent.click(screen.getByRole("button", { name: /^plan, node/ }));
@@ -335,7 +338,6 @@ describe("the chat column", () => {
     await userEvent.keyboard("{Escape}");
     expect(where()).toContain("chat=1");
     expect(chatShown()).toBeInTheDocument();
-    undo();
   });
 
   it("has no column for a server that sends no chat", () => {
@@ -370,21 +372,24 @@ describe("the chat column", () => {
 
   it("opens from the escalation task's Thread tab", async () => {
     const esc = { id: "e1", node_id: "verification", hook_point: "verification.escalation", status: "done", attempt: 1, thread: 1, created_at: "2026-09-13T09:00:00Z", started_at: "2026-09-13T09:00:00Z" } as unknown as WorkerSession;
-    const undo = canvasWidth(1000);
+    undo = canvasWidth(1000);
     mount("/work-items/w1/nodes/verification?sel=verification.escalation.escalation&tab=log", { ...talked, worker_sessions: [esc] });
     expect(chatShown()).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: "Thread" }));
     expect(chatShown()).toBeInTheDocument();
     // At 1000 px the chat (380) and the pane (380) leave the graph under 360: the pane folds to its rail.
     expect(screen.getByRole("complementary", { name: /pane, collapsed$/ })).toBeInTheDocument();
-    undo();
   });
 
   // Both 380 px wide by default, the chat and the pane fit beside the graph's 360 from 1120 px.
   describe("opening it gives it the room, measured", () => {
-    let undo = () => {};
-    afterEach(() => undo());
     const folded = () => screen.queryByRole("complementary", { name: /pane, collapsed$/ }) !== null;
+    it("lets the chat widen until the graph keeps 360 px beside the pane's rail", () => {
+      undo = canvasWidth(1400);
+      mount("/work-items/w1?chat=1", talked);
+      expect(screen.getByRole("separator", { name: "Resize the chat" })).toHaveAttribute("aria-valuemax", String(1400 - 360 - 40));
+    });
+
     it.each([
       ["folds the pane where the two don't fit", 1000, true],
       ["keeps the pane open where both fit", 1400, false],
