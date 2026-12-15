@@ -15,6 +15,7 @@ import json
 import os
 import re
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 from kraft import render
@@ -78,9 +79,86 @@ def _blocks(obj: dict) -> list[dict]:
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
+def _acp_update(obj: dict) -> dict | None:
+    """The `session/update` an ACP log line carries from the agent, or None."""
+    msg = obj.get("msg") if obj.get("dir") == "from_agent" else None
+    if not isinstance(msg, dict) or msg.get("method") != "session/update":
+        return None
+    update = (msg.get("params") or {}).get("update")
+    return update if isinstance(update, dict) else None
+
+
+#: ACP updates that are the agent speaking, and those that are its actions.
+_ACP_AGENT = ("agent_message_chunk", "agent_thought_chunk")
+_ACP_TOOL = ("tool_call", "tool_call_update")
+
+
+def _classify_acp(obj: dict) -> tuple[str, str | None]:
+    """An ACP session log line (`kraft.acp.log`): the agent's text and thoughts
+    are `agent`, its tool calls `tool`, a line it printed that is not JSON-RPC
+    `stdout`, and everything else -- the client's events, the prompt, the
+    answer's stop -- `sys`. `t` is the line's own epoch time, as an ISO stamp."""
+    t = obj.get("t")
+    stamp = (
+        datetime.fromtimestamp(t, UTC).isoformat()
+        if isinstance(t, int | float) and not isinstance(t, bool)
+        else None
+    )
+    if obj.get("dir") == "stray":
+        return "stdout", stamp
+    kind = (_acp_update(obj) or {}).get("sessionUpdate")
+    if kind in _ACP_AGENT:
+        return "agent", stamp
+    if kind in _ACP_TOOL:
+        return "tool", stamp
+    return "sys", stamp
+
+
+def _acp_text(update: dict) -> str:
+    content = update.get("content")
+    text = content.get("text") if isinstance(content, dict) else None
+    return text if isinstance(text, str) else ""
+
+
+def _acp_summary(obj: dict, line: str) -> str:
+    """One readable line for an ACP log line. A message chunk is its own text,
+    whole up to `MAX_TEXT` and unstripped, so consecutive chunks join back into
+    what the agent said; a tool call is its title or kind and the argument
+    worth naming (`Run ls`, `execute(ls)`); an update to one, its status."""
+    if obj.get("dir") == "stray":
+        return _shorten(_text(obj.get("text")))
+    if obj.get("dir") == "client":
+        message = _text(obj.get("message"))
+        return _shorten(f"{obj.get('event')}: {message}" if message else str(obj.get("event")), 200)
+    update = _acp_update(obj)
+    kind = (update or {}).get("sessionUpdate")
+    if kind == "agent_message_chunk":
+        return _shorten(_acp_text(update))
+    if kind == "agent_thought_chunk":
+        return _shorten("thinking: " + _acp_text(update), 200)
+    if kind == "tool_call":
+        name = _text(update.get("title")) or _text(update.get("kind")) or "tool"
+        target = _tool_target(update.get("rawInput"))
+        return _shorten(f"{name}({target})" if target and target not in name else name, 200)
+    if kind == "tool_call_update":
+        return f"tool {update.get('status') or 'update'}"
+    if kind:
+        return str(kind)
+    msg = obj.get("msg")
+    if isinstance(msg, dict):
+        if isinstance(msg.get("method"), str):
+            return msg["method"]
+        result = msg.get("result")
+        if isinstance(result, dict) and result.get("stopReason"):
+            return f"stop: {result['stopReason']}"
+    return _shorten(line, 200)
+
+
 def _classify_obj(obj: dict | None) -> tuple[str, str | None]:
     if obj is None:
         return "stdout", None
+    if "kraft_acp" in obj:
+        return _classify_acp(obj)
     kind = obj.get("type")
     if kind in ("system", "result"):
         # the stream's own bookkeeping: the init line, the rate-limit lines and
@@ -259,6 +337,8 @@ def summary(obj: dict | None, line: str, agent: dict | None = None) -> str:
     """
     if obj is None:
         return _shorten(line)
+    if "kraft_acp" in obj:
+        return _acp_summary(obj, line)
     if agent:
         return f"↳ {agent['agent_label']}: {_agent_summary(obj, line)}"
     kind = obj.get("type")
