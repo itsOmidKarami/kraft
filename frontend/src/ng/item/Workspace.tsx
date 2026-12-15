@@ -35,7 +35,7 @@ import { isTextField } from "../keys";
 import { MessageSquare } from "../icons";
 import { Chat } from "../chat/Chat";
 import { itemChatProps } from "../chat/forItem";
-import { columns, GRAPH_MIN } from "../chat/model";
+import { CHAT_RESERVE, columns } from "../chat/model";
 import { PANE } from "../graph/useResizable";
 
 const PAGE = "item";
@@ -82,8 +82,8 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const { pane: pane_, setPane } = usePaneMemory();
   const [frame, canvasW] = useWidth();
   const size = useResizable(PAGE, canvasW);
-  // The chat column, resizable on its own; the graph keeps GRAPH_MIN beside it.
-  const chatSize = useResizable("chat", canvasW, PANE.DEFAULT, GRAPH_MIN, "Resize the chat");
+  // The chat column, resizable on its own; the graph keeps GRAPH_MIN beside it and the pane's rail.
+  const chatSize = useResizable("chat", canvasW, PANE.DEFAULT, CHAT_RESERVE, "Resize the chat");
   const events = useEvents(item.id, version);
   const docs = useDocuments(item.id, runVersion(raw));
   const [artifact, setArtifact] = useState(false);

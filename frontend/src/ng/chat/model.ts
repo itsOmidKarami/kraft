@@ -127,6 +127,8 @@ export function timeline(chat: Pick<ItemChat, "turns" | "records" | "dividers">,
 /** The graph's floor beside the chat and the node pane, and the collapsed pane's rail. */
 export const GRAPH_MIN = 360;
 export const RAIL = 40;
+/** What the chat column leaves the canvas at its widest: the graph's floor and the folded pane's rail beside it. */
+export const CHAT_RESERVE = GRAPH_MIN + RAIL;
 
 /** Where the chat column and the node pane sit over the item's canvas. Side by side while the graph keeps
  *  `GRAPH_MIN`; when they don't both fit, the node pane overlays the chat; under 1024 px (`overlay`) both overlay

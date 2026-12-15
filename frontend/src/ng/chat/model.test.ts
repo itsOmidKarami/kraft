@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionLine, capLine, columns, entries, GRAPH_MIN, RAIL, settled, timeline } from "./model";
+import { actionLine, capLine, CHAT_RESERVE, columns, entries, GRAPH_MIN, RAIL, settled, timeline } from "./model";
 import { chat, ran, record, row, said, turn } from "./testkit";
 
 describe("a turn's log as its answer", () => {
@@ -69,6 +69,7 @@ describe("the chat column and the node pane over the canvas", () => {
     ["the graph would drop under its floor: the pane overlays the chat", { ...wide, canvas: 380 + 380 + GRAPH_MIN - 1, chat: 380 }, { reserve: 380, cover: 0, paneRight: 0, paneOverChat: true }],
     ["exactly the floor still fits", { ...wide, canvas: 380 + 380 + GRAPH_MIN, chat: 380 }, { reserve: 760, cover: 0, paneRight: 380, paneOverChat: false }],
     ["a collapsed pane's rail sits beside the chat", { ...wide, canvas: 800, paneOpen: false, chat: 380 }, { reserve: 380 + RAIL, cover: 0, paneRight: 380, paneOverChat: false }],
+    ["the chat at its widest beside the rail: the graph keeps its floor", { ...wide, paneOpen: false, chat: 1400 - CHAT_RESERVE }, { reserve: 1400 - GRAPH_MIN, cover: 0, paneRight: 1400 - GRAPH_MIN - RAIL, paneOverChat: false }],
     ["under 1024 both overlay the graph, the pane on top", { canvas: 900, overlay: true, pane: 380, paneOpen: true, chat: 380 }, { reserve: 0, cover: 380, paneRight: 0, paneOverChat: true }],
   ])("%s", (_n, a, want) => expect(columns(a)).toEqual(want));
 });
