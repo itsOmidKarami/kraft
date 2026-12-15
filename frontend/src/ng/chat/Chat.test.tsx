@@ -6,7 +6,7 @@ import { stubFetch } from "../item/testkit";
 import { Chat } from "./Chat";
 import { actions, chat, ran, record, said, turn } from "./testkit";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
 const logUrl = (s: string) => `/work-items/w1/sessions/${s}/log`;
 const show = (c: ItemChat, a = actions(), heldBy?: string) => ({ a, ...render(<Chat chat={c} act={a} logUrl={logUrl} heldBy={heldBy} />) });
 const box = () => screen.queryByLabelText("Message to the agent") as HTMLTextAreaElement | null;
@@ -70,10 +70,17 @@ describe("the chat's states", () => {
     expect(a.send).toHaveBeenCalledWith("Look at\nthe lint step", false);
   });
 
-  it("stops a running turn from under it", async () => {
+  it.each([
+    ["a running turn", [turn({ status: "running" })]],
+    ["a turn whose row has not shown yet", []],
+  ])("stops %s from under it", async (_n, turns) => {
     const a = actions();
-    show(chat({ state: "working", since: new Date(Date.now() - 41_000).toISOString(), turns: [turn({ status: "running" })] }), a);
-    expect(screen.getByRole("status")).toHaveTextContent(/working · 4\ds/);
+    show(chat({ state: "working", since: new Date(Date.now() - 41_000).toISOString(), turns }), a);
+    const working = conversation().querySelector(".chat-working")!;
+    expect(working).toHaveTextContent(/working · 4\ds/);
+    // Read out as "working" alone: the clock is hidden, and the log is the one live region, none nested in it.
+    expect(working.querySelector("[aria-hidden=true]")).toHaveTextContent(/· 4\ds/);
+    expect(conversation().querySelectorAll("[role=status], [aria-live]")).toHaveLength(0);
     await userEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(a.stop).toHaveBeenCalled();
   });
@@ -113,6 +120,30 @@ describe("the chat's states", () => {
     rerender(<Chat chat={chat({ state: "refused", records: [...earlier, record()] })} act={a} logUrl={logUrl} />);
     await waitFor(() => expect(box()).toHaveValue(""));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["is back when the chat opens again on the same item", "w1", "Then check the cache."],
+    ["is not shown on another item", "w2", ""],
+  ])("a draft left when the chat closed %s", async (_n, again, want) => {
+    const a = actions();
+    const first = render(<Chat chat={chat()} act={a} logUrl={logUrl} itemId="w1" />);
+    await userEvent.type(box()!, "Then check the cache.");
+    first.unmount();
+    render(<Chat chat={chat()} act={a} logUrl={logUrl} itemId={again} />);
+    expect(box()).toHaveValue(want);
+  });
+
+  it("forgets a draft once it is sent, even when the chat closed while the send was on its way", async () => {
+    let answer: (v: { ok: true; body: unknown }) => void = () => {};
+    const a = actions({ send: vi.fn(() => new Promise<{ ok: true; body: unknown }>((r) => (answer = r))) });
+    const first = render(<Chat chat={chat()} act={a} logUrl={logUrl} itemId="w1" />);
+    await userEvent.type(box()!, "Look at the cache.");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    first.unmount();
+    await act(async () => answer({ ok: true, body: {} }));
+    render(<Chat chat={chat()} act={a} logUrl={logUrl} itemId="w1" />);
+    expect(box()).toHaveValue("");
   });
 
   it("keeps what was typed while a send was on its way", async () => {
@@ -302,7 +333,7 @@ describe("the conversation", () => {
 
   it("shows working, then the final answer, for an agent that does not stream", () => {
     const { rerender, a } = show(chat({ state: "working", turns: [turn({ status: "running", answer: null })] }));
-    expect(screen.getByRole("status")).toHaveTextContent("working");
+    expect(conversation()).toHaveTextContent("working");
     rerender(<Chat chat={chat({ turns: [turn({ answer: "The sweep runs every 60 s." })] })} act={a} logUrl={logUrl} />);
     expect(screen.getByText("The sweep runs every 60 s.")).toBeInTheDocument();
     expect(screen.queryByText(/working/)).toBeNull();

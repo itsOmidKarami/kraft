@@ -7,6 +7,7 @@ import { mod, sendOnModEnter } from "../keys";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { LinkButton } from "../ui/LinkButton";
+import { loadDraft, saveDraft } from "./drafts";
 import { capLine, timeline, COLLAPSE_AT, entries, settled, hasComposer, live, sendsNow, SHOWN_OF_RUN, STATE_WORD, type Entry } from "./model";
 import "./chat.css";
 
@@ -32,6 +33,8 @@ type Props = {
   logUrl: (sessionId: string) => string;
   /** Who holds a taken-over item, in words. */
   heldBy?: string | null;
+  /** The work item the chat is on: its unsent draft is kept under this id while the chat is closed. */
+  itemId?: string;
   /** The ✕ of a column that can close; a screen of its own has its Back instead. */
   onClose?: () => void;
   /** The composer pinned under the conversation, the way a phone keeps it above the keyboard. */
@@ -82,8 +85,9 @@ function useFollow() {
 /** The conversation with an agent: a header, what to know before the first message, each message with the agent's
  *  answer under it, the messages that did not start, and the composer. One component for the laptop's column and the
  *  phone's screen. Controls and marks come only from `chat`; the agent's text is shown as plain text. */
-export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Props) {
-  const [draft, setDraft] = useState("");
+export function Chat({ chat, act, logUrl, heldBy, itemId, onClose, pinned, boxRef }: Props) {
+  const [draft, setDraft] = useState(() => loadDraft(itemId));
+  useEffect(() => saveDraft(itemId, draft), [itemId, draft]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The text of a send the server refused, and the records shown when it went: once a new record shows that text, the
@@ -118,7 +122,13 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
     const r = await act.send(t, fresh);
     setBusy(false);
     // What was typed while the send was on its way stays: the box clears only if it still holds what went.
-    if (r.ok) { if (fromDraft) setDraft((d) => (d === text ? "" : d)); }
+    if (r.ok) {
+      if (fromDraft) {
+        setDraft((d) => (d === text ? "" : d));
+        // The chat may have closed meanwhile: its stored draft goes too, unless something newer was typed.
+        if (loadDraft(itemId) === text) saveDraft(itemId, "");
+      }
+    }
     else {
       setError(r.error);
       // A refusal is written as a record with its reason: until that record shows, the draft stays, so nothing is lost.
@@ -187,7 +197,7 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
             );
           })}
           {chat.state === "working" && !runningTurn && (
-            <p className="chat-working" role="status">working{since ? ` · ${since}` : "…"}<Button disabled={busy} onClick={stop}>Stop</Button></p>
+            <p className="chat-working">working<span aria-hidden="true">{since ? ` · ${since}` : "…"}</span><Button disabled={busy} onClick={stop}>Stop</Button></p>
           )}
           {waiting && (
             <article className="chat-msg is-yours is-waiting" aria-label="Your message, not started">
@@ -256,8 +266,9 @@ function TurnView({ turn, logUrl, running, newest, since, onStop, busy }: { turn
         {log && reads ? <Streamed url={logUrl(log)} running={running} answer={turn.answer} /> : !running && turn.answer && <p className="chat-text">{turn.answer}</p>}
         {log && !reads && <LinkButton mono aria-expanded={false} onClick={() => setRead(true)}>▸ Show what it did</LinkButton>}
         {running && (
-          <p className="chat-working" role="status">
-            working{since ? ` · ${since}` : "…"}
+          // The log around it is the live region, and the clock ticks every second: only "working" is read out.
+          <p className="chat-working">
+            working<span aria-hidden="true">{since ? ` · ${since}` : "…"}</span>
             <Button disabled={busy} onClick={onStop}>Stop</Button>
           </p>
         )}
