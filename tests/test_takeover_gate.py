@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import pytest
 from support.frozen import v1_frozen
+from support.takeover import _item, _on_harness, _prepare
 
-from kraft import events, store, takeover_gate
+from kraft import events, store, takeover, takeover_gate
 from kraft.vocab import StopKind, ThreadState
 
 GATED = """
@@ -81,11 +82,7 @@ async def _stopped_at_gate(it, kind):
 
 
 async def _takeover_stopped_at_gate(it):
-    """`StopKind.TAKEOVER` arrives with `prepare`: until then, the row as it will read."""
-    await _stopped_at_gate(it, StopKind.FAILED)
-    await it.database.write(
-        lambda c: c.execute("UPDATE work_items SET stop_kind = 'takeover' WHERE id = ?", (it.id,))
-    )
+    await _stopped_at_gate(it, StopKind.TAKEOVER)
 
 
 def _gate_of(it):
@@ -293,3 +290,87 @@ async def test_seed_leaves_out_a_thread_that_is_resolved_or_not_a_must_fix(item_
     await it.database.write(lambda c: store.set_thread_state(c, done, ThreadState.RESOLVED))
 
     assert it.database.read(lambda c: takeover_gate.seed(c, it.id, "review")) == ""
+
+
+async def _gated_item(item_on, stop):
+    """A needs_human item at `review`, its `work.build.impl` session done and a rejection
+    on record, stopped the way `stop` says: a pending gate, the reject loop's cap, or a
+    takeover's hand-back."""
+    it = await _item(item_on, status="needs_human", chain=GATED, session=None)
+    await it.session("s0", IMPL, "done")
+    await it.database.write(lambda c: store.enter_node(c, it.id, "review"))
+    await _reject(it, "Handle the empty case.", by="agent")
+    await {
+        "pending": _at_pending_gate,
+        "cap-stop": lambda it: _stopped_at_gate(it, StopKind.CAP),
+        "takeover-stop": _takeover_stopped_at_gate,
+    }[stop](it)
+    return it
+
+
+@pytest.mark.parametrize("stop", ["pending", "cap-stop", "takeover-stop"])
+@pytest.mark.parametrize("agent", ["claude", "codex", "opencode"])
+async def test_prepare_at_a_gate(item_on, stop, agent):
+    it = await _gated_item(item_on, stop)
+    await _on_harness(it, agent)
+
+    prepared = await _prepare(it)
+
+    assert prepared.resumed_from is None and prepared.in_place is False
+    assert (prepared.gate, prepared.handback) == ("review", "work.tidy")
+    seed = it.database.read(lambda c: takeover_gate.seed(c, it.id, "review"))
+    assert "Handle the empty case." in seed
+    if agent == "claude":
+        assert prepared.argv[prepared.argv.index("--append-system-prompt") + 1] == seed
+    elif agent == "codex":
+        assert prepared.argv == ["codex", "-c", f"developer_instructions={seed}"]
+    else:
+        assert seed not in " ".join(prepared.argv)
+        assert prepared.warnings == [
+            "opencode takes no system prompt, so the session starts without the gate's notes: "
+            f"`kraft view threads {it.id} --open` lists them"
+        ]
+    if agent != "opencode":
+        assert prepared.warnings == []
+    (started,) = it.events("takeover_started")
+    assert (
+        started["payload"]["gate"],
+        started["payload"]["handback"],
+        started["payload"]["handback_node"],
+    ) == ("review", "work.tidy", "work")
+    lock = it.database.read(lambda c: store.takeover_lock(c, it.id))
+    assert (lock["takeover_in_place"], lock["takeover_resumed_from"]) == (0, None)
+
+
+async def test_prepare_at_a_gate_starts_a_fresh_session_for_a_harness_that_binds_no_session_id(
+    item_on,
+):
+    it = await _gated_item(item_on, "pending")
+    await _on_harness(it, "codex")
+
+    await _prepare(it)
+
+    lock = it.database.read(lambda c: store.takeover_lock(c, it.id))
+    assert lock["takeover_provider_id"] is None
+
+
+async def test_prepare_refuses_a_gate_that_closed_between_the_decision_and_the_lock(
+    item_on, monkeypatch
+):
+    """`take` decides again on the row it locks: a retry that closed the gate in between
+    leaves no takeover on a gate that no longer stands."""
+    it = await _gated_item(item_on, "pending")
+    real, calls = takeover_gate.gate_of, []
+
+    def closed_after_the_first_read(conn, row, nodes=None):
+        calls.append(1)
+        return real(conn, row, nodes) if len(calls) == 1 else None
+
+    monkeypatch.setattr(takeover_gate, "gate_of", closed_after_the_first_read)
+
+    with pytest.raises(takeover.TakeoverRefused, match="last session is still stopping"):
+        await _prepare(it)
+
+    assert len(calls) == 2
+    assert it.database.read(lambda c: store.takeover_lock(c, it.id)) is None
+    assert not it.events("takeover_started")

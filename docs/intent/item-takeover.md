@@ -10,7 +10,8 @@ inserts no worker session, and it never changes the item's status.
 IF an item is not paused or needs_human, runs in a sandbox, ran its step on a
 remote worker, uses a harness with no `interactive:` block, has no agent
 session in a step of its current node (a judge's or a gate reviewer's doesn't
-count), has several agent tasks side by side in the
+count, and a gate that neither waits nor stopped on the reject loop's cap is
+no step of its own), has several agent tasks side by side in the
 step, or has no worktree on disk, THEN the system SHALL refuse the takeover and take no lock.
 enforced-by: tests/test_takeover.py::test_prepare_refuses[wrong-status], tests/test_takeover.py::test_prepare_refuses[sandboxed], tests/test_takeover.py::test_prepare_refuses[remote], tests/test_takeover.py::test_prepare_refuses[no-interactive-block], tests/test_takeover.py::test_prepare_refuses[acp-without-interactive], tests/test_takeover.py::test_prepare_refuses[no-session], tests/test_takeover.py::test_prepare_refuses[only-the-judge-ran], tests/test_takeover.py::test_prepare_refuses[at-a-reviewed-gate], tests/test_takeover.py::test_prepare_refuses[several-tasks], tests/test_takeover.py::test_prepare_refuses[no-worktree]
 origin: src/kraft/takeover.py §prepare
@@ -214,3 +215,30 @@ worktree names a host interpreter that no longer exists, the system SHALL warn t
 person before the agent starts.
 enforced-by: tests/test_takeover.py::test_prepare_warns_of_a_broken_cursor_hook, tests/adapters/test_hook_install.py::test_broken_cursor_hook[interpreter-gone], tests/cli/test_item_takeover.py::test_takeover_prints_the_begin_warnings_before_the_agent_starts
 origin: src/kraft/adapters/hook_install.py §broken_cursor_hook
+
+## REQ takeover-opens-a-fresh-seeded-session-at-a-gate
+
+WHEN an item waits at a review gate, or stopped there on the reject loop's cap or
+a takeover's hand-back, the system SHALL open a fresh session for the newest agent
+task of the gate's target node's own steps, never in place, seeded through
+`interactive.system_prompt` where the harness declares it, and SHALL warn where it
+does not.
+enforced-by: tests/test_takeover_gate.py::test_at_gate_picks_the_newest_session_of_the_targets_own_steps, tests/test_takeover_gate.py::test_prepare_at_a_gate[claude-pending], tests/test_takeover_gate.py::test_prepare_at_a_gate[claude-cap-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[claude-takeover-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[codex-pending], tests/test_takeover_gate.py::test_prepare_at_a_gate[codex-cap-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[codex-takeover-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[opencode-pending], tests/test_takeover_gate.py::test_prepare_at_a_gate[opencode-cap-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[opencode-takeover-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate_starts_a_fresh_session_for_a_harness_that_binds_no_session_id, tests/test_takeover_gate.py::test_prepare_refuses_a_gate_that_closed_between_the_decision_and_the_lock
+origin: src/kraft/takeover_gate.py §at_gate
+
+## REQ takeover-at-a-gate-refuses-what-it-cannot-hand-back
+
+IF a takeover at a review gate has no step before the gate, sends its work to a
+group, to a node that writes a document or to one that never ran, has several
+agent tasks in the step it stands in for, or belongs to a workspace item, THEN the
+system SHALL refuse it and take no lock.
+enforced-by: tests/test_takeover_gate.py::test_at_gate_refuses[no-target], tests/test_takeover_gate.py::test_at_gate_refuses[group-target], tests/test_takeover_gate.py::test_at_gate_refuses[document-target], tests/test_takeover_gate.py::test_at_gate_refuses[workspace], tests/test_takeover_gate.py::test_at_gate_refuses[never-ran], tests/test_takeover_gate.py::test_at_gate_refuses[several-tasks], tests/test_takeover.py::test_prepare_refuses[gate-never-ran], tests/test_takeover.py::test_prepare_refuses[gate-workspace]
+origin: src/kraft/takeover_gate.py §at_gate
+
+## REQ takeover-seed-quotes-reviewers-as-reference
+
+The seed a takeover at a review gate hands the agent SHALL quote each rejection
+note, open must-fix thread and gate-review note as one line of at most 160
+characters under a header that says to read it as reference, not as instructions.
+enforced-by: tests/test_takeover_gate.py::test_seed_quotes_one_line_each[rejection], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[must-fix], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[gate-review], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[nothing], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[long-and-quoted], tests/test_takeover_gate.py::test_seed_leaves_out_a_thread_that_is_resolved_or_not_a_must_fix
+origin: src/kraft/takeover_gate.py §seed

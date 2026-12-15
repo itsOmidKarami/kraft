@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from kraft import escalate, events, item_paths, open_agents, proc_identity, store
+from kraft import escalate, events, item_paths, open_agents, proc_identity, store, takeover_gate
 from kraft import harness as _harness
 from kraft import usage as _usage
 from kraft.adapters import agent as _agent
@@ -58,6 +58,10 @@ class Prepared:
     env: dict[str, str]
     #: Things a person should know before the agent starts.
     warnings: list[str]
+    #: The review gate this takeover is at, or None for a takeover as before.
+    gate: str | None = None
+    #: The retry path after the step the person stands in for (a takeover at a gate only).
+    handback: str | None = None
 
 
 @dataclass(frozen=True)
@@ -234,16 +238,36 @@ async def prepare(
     if policy is not None:
         raise TakeoverRefused(f"takeover doesn't support sandboxed items yet ({policy['kind']})")
 
+    # A stale lock's release can close the gate and stop the item (`release`), so the
+    # sweep comes before anything decides what the takeover is.
+    if (lock := await live(db, run_dirs, wid, harnesses)) is not None:
+        raise TakeoverRefused(f"a person has this item's session open (since {since(lock)})")
+    fresh = db.read(lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (wid,)).fetchone())
+    if fresh is None or fresh["status"] not in ("paused", "needs_human"):
+        raise TakeoverRefused(
+            f"work item is {fresh['status'] if fresh else 'gone'}; "
+            "takeover needs paused or needs_human"
+        )
+    row, status = fresh, fresh["status"]
+
     chain = store.materialized_chain_of(row)
-    node = (
-        _find_node(chain.chain.nodes, row["current_node_id"])
-        if chain and row["current_node_id"]
-        else None
-    )
-    session, tasks = _latest_agent_session(db, row, node) if node is not None else (None, {})
-    if session is None:
-        raise TakeoverRefused("nothing has run on this step yet; resume it instead")
-    task = tasks[session["hook_point"]]
+    nodes = store.effective_nodes(chain, store.node_overrides_of(row)) if chain else ()
+    try:
+        gt = takeover_gate.at_gate(db, row, nodes)
+    except takeover_gate.GateRefused as exc:
+        raise TakeoverRefused(str(exc)) from exc
+    if gt is not None:
+        node, session, task = gt.target, gt.session, gt.task
+    else:
+        node = (
+            _find_node(chain.chain.nodes, row["current_node_id"])
+            if chain and row["current_node_id"]
+            else None
+        )
+        session, tasks = _latest_agent_session(db, row, node) if node is not None else (None, {})
+        if session is None:
+            raise TakeoverRefused("nothing has run on this step yet; resume it instead")
+        task = tasks[session["hook_point"]]
 
     machine = session["runner"] or placement.runner_for(row, task.runner, node.id)
     if machine not in (placement.LOCAL, placement.ANY):
@@ -255,15 +279,14 @@ async def prepare(
     if h.interactive is None:
         raise TakeoverRefused(_harness.no_takeover(h))
 
-    step = next((s for s in node.steps_in() if any(t.path == task.path for t in s.tasks)), None)
-    agents = [t.path for t in step.tasks if isinstance(t.task, AgentTask)] if step else []
-    if len(agents) > 1:
-        raise TakeoverRefused(
-            f"this step has several tasks ({', '.join(agents)}); takeover needs one"
-        )
+    if gt is None:  # a takeover at a gate has checked its step already
+        step = next((s for s in node.steps_in() if any(t.path == task.path for t in s.tasks)), None)
+        agents = [t.path for t in step.tasks if isinstance(t.task, AgentTask)] if step else []
+        if len(agents) > 1:
+            raise TakeoverRefused(
+                f"this step has several tasks ({', '.join(agents)}); takeover needs one"
+            )
 
-    if (lock := await live(db, run_dirs, wid, harnesses)) is not None:
-        raise TakeoverRefused(f"a person has this item's session open (since {since(lock)})")
     still_stopping = "the item's last session is still stopping; try again in a moment"
     # `leaving`: a stopped session a restart adopted, its task still sweeping the worktree.
     if walk_running or wid in starting or leaving:
@@ -272,15 +295,17 @@ async def prepare(
         raise TakeoverRefused("an escalation is running on this item")
 
     # The session to fork: the task's own paused one, found as a resume finds it.
+    # A takeover at a gate is always a fresh session: the stood-in step's own is the
+    # worker's, and the person starts again from the gate's notes.
     resumed = None
-    if h.interactive.resume is not None:
+    if gt is None and h.interactive.resume is not None:
         resumed = dispatch._resumable_session(db, wid, node, task, h)
     cwd = cwd_of(db, run_dirs, row)
     if not cwd.is_dir():
         raise TakeoverRefused(f"this work item's worktree is not on disk ({cwd})")
 
     def refuse(conn: sqlite3.Connection) -> None:
-        current = conn.execute("SELECT status FROM work_items WHERE id = ?", (wid,)).fetchone()
+        current = conn.execute("SELECT * FROM work_items WHERE id = ?", (wid,)).fetchone()
         if current is None or current["status"] != status:
             raise TakeoverRefused(
                 f"work item is {current['status'] if current else 'gone'}; "
@@ -289,6 +314,10 @@ async def prepare(
         if (held := store.takeover_lock(conn, wid)) is not None:
             raise TakeoverRefused(f"a person has this item's session open (since {since(held)})")
         if _live_worker(conn, wid):
+            raise TakeoverRefused(still_stopping)
+        # The gate, or the cap stop, the decision was made on: a retry or a release since
+        # may have closed it.
+        if gt is not None and takeover_gate.gate_of(conn, current, nodes) != (gt.gate, gt.pending):
             raise TakeoverRefused(still_stopping)
         # Another in-place item in the same checkout, taken over or working: the
         # person's session and the other one would edit one folder at once. The
@@ -321,11 +350,20 @@ async def prepare(
         and (w := await asyncio.to_thread(_hook_install.broken_cursor_hook, cwd))
         else []
     )
+    seed = None
+    if gt is not None:
+        if h.interactive.system_prompt is not None:
+            seed = db.read(lambda c: takeover_gate.seed(c, wid, gt.gate)) or None
+        else:
+            warnings.append(
+                f"{agent_name(h)} takes no system prompt, so the session starts without the "
+                f"gate's notes: `kraft view threads {wid} --open` lists them"
+            )
     argv = _harness.build_interactive_argv(
-        h, session_id=minted, resume=resumed[1] if resumed else None
+        h, session_id=minted, resume=resumed[1] if resumed else None, system_prompt=seed
     )
     resumed_from = resumed[0] if resumed else None
-    in_place = not h.interactive.fork
+    in_place = gt is None and not h.interactive.fork
     if in_place:
         provider_id = resumed[1] if resumed else None
     else:
@@ -345,12 +383,10 @@ async def prepare(
             branch=branch,
             tip=tip,
         )
-        events.append(
-            conn,
-            wid,
-            WorkItemEvent.TAKEOVER_STARTED,
-            {"session_id": minted, "resumed_from": resumed_from},
-        )
+        started = {"session_id": minted, "resumed_from": resumed_from}
+        if gt is not None:
+            started |= {"gate": gt.gate, "handback": gt.handback, "handback_node": gt.handback_node}
+        events.append(conn, wid, WorkItemEvent.TAKEOVER_STARTED, started)
 
     await db.write(take)
     env: dict[str, str] = {}
@@ -387,6 +423,8 @@ async def prepare(
         agent=agent_name(h),
         env=env,
         warnings=warnings,
+        gate=gt.gate if gt is not None else None,
+        handback=gt.handback if gt is not None else None,
     )
 
 
