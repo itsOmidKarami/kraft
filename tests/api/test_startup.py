@@ -16,6 +16,7 @@ from kraft import db, inplace, store
 from kraft.adapters import hook_install
 from kraft.forges import ForgesFile
 from kraft.paths import RunDirs
+from kraft.store import chat
 from kraft.worker import reattach
 
 _OLD = [sys.executable, "-m", "kraft", "admin", "permission-hook", "cursor"]
@@ -169,6 +170,36 @@ def left_running(tmp_path, repo):
 def test_start_up_stops_an_in_place_agent_a_stopped_server_left(left_running, client):
     """Nothing else ends it, and it writes in the checkout with the lease free."""
     assert left_running.wait(timeout=5) is not None
+
+
+@pytest.fixture
+def unsent_message(tmp_path, repo):
+    """A person's chat message a stopped server left waiting to start, held by
+    no queue: its task went with the server. Its record's id."""
+
+    async def seed():
+        run_dirs = RunDirs(tmp_path / "run").ensure()
+        database = await db.Database.open(run_dirs.db)
+        try:
+            chain = v1_named_chain(run_dirs.base / "t")
+            it = await make_item(database, run_dirs, chain, "implementation", repo=repo)
+            return await database.write(
+                lambda c: chat.create(c, it.id, thread=1, text="look again", sender="human")
+            )
+        finally:
+            await database.close()
+
+    return asyncio.run(seed())
+
+
+def test_start_up_returns_a_chat_message_nothing_will_start(unsent_message, client):
+    """Left waiting, it would hold the escalate door shut for good."""
+    [record] = client.get("/api/work-items/w1").json()["chat"]["records"]
+    assert (record["id"], record["state"], record["reason"]) == (
+        unsent_message,
+        "returned",
+        "Not sent: Kraft restarted",
+    )
 
 
 @pytest.fixture
