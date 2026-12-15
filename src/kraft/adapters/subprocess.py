@@ -1364,7 +1364,7 @@ async def _run_task(
     # From here until the process is launched, whatever ends this call --
     # an early return, an exception, a cancel -- closes a route it opened;
     # once launched, the poll loop's `finally` below owns that.
-    launched = False
+    spawned = False
     try:
         if backend is not None:
             for store_ in refs or ():
@@ -1572,7 +1572,7 @@ async def _run_task(
                 # `start_new_session=True` makes this the group's pgid for life,
                 # captured now rather than re-derived after the leader exits.
                 pgid = proc.pid
-                launched = True
+                spawned = True
             except OSError as exc:
                 # Popen raises FileNotFoundError for a missing cwd as well as a missing
                 # executable, and the two are fixed in different places. Say which:
@@ -1617,7 +1617,7 @@ async def _run_task(
         )
         return "config_error"
     finally:
-        if network and not launched:
+        if network and not spawned:
             await close_egress(backend, session_id, work_item_id=work_item_id)
     # The child owns the log fd, so it keeps writing across a Kraft restart — which
     # is the whole premise of reattach. A watcher thread therefore *tails the file*
@@ -1633,109 +1633,39 @@ async def _run_task(
         daemon=True,
     )
     watcher.start()
-    oom: _backends.OomKill | None = None
-    started = False
-    capped = False
-    cancelled = False  # the poll loop was cancelled: a pause, a skip, a stop
+    from kraft.adapters.launched import Launched  # lazy: it imports this module
 
-    async def wind_down() -> None:
-        """The `finally` below, past stopping the watcher: every way out of the
-        poll loop ends with it."""
-        nonlocal oom
-        # A paused row means a human interrupted this session and `_terminate`
-        # SIGINT'd it rather than SIGTERM'ing it, so the agent CLI would flush
-        # the result envelope that carries its cost (Kraft-s7c04.18). The wait
-        # has to be here and not in the pause route: `_kill_group` below
-        # SIGTERMs the whole group the moment this loop leaves, which on a
-        # cancel is milliseconds after the SIGINT, and a sleep in the route
-        # would run concurrently and protect nothing. The group leader is the
-        # `/bin/sh` wrapper, not the agent, so `proc.poll()` reaping the
-        # wrapper says nothing about whether the agent has finished writing.
-        # `db.write` for a SELECT is deliberate, not a slip: the pause is
-        # written by the API route concurrently with this coroutine, and
-        # `db.write` queues onto the serialized writer so it observes that
-        # write. `db.read` goes to the separate `_reader` connection, whose
-        # snapshot may predate the pause -- which would skip the flush wait
-        # and lose exactly the cost this fix exists to keep.
-        paused = (
-            await db.write(lambda c: store.session_status(c, session_id, work_item_id=work_item_id))
-            == SessionStatus.PAUSED
-        )
-        # A clean stop leaves a running local session of a worktree item running, as a crash
-        # does, for the next start to adopt through the local worker. Nothing of it is torn
-        # down: not its group, its sandbox, its egress route, nor its refs.
-        if (
-            cancelled
-            and run is None
-            and await kept_through_stop(db, work_item_id, session_id, alive=proc.poll() is None)
-        ):
-            return
-        # Only a session that started was ever sent the SIGINT this waits on.
-        if paused and started and flush_grace:
-            await _flush_sleep(flush_grace)
-        # Same cancellation as above: without this inside `finally`, a pause
-        # or skip propagates CancelledError past the kill calls entirely, and
-        # a sandboxed session's container -- parented by the docker daemon,
-        # not `pgid`'s process group -- keeps running against the bind-mounted
-        # worktree with nothing left to stop it (Kraft-rki). The container
-        # kill gets its own nested `finally` so a `_kill_group` failure (a
-        # dead pgid can still raise -- PermissionError, not just
-        # ProcessLookupError, once its last member is gone) can't shadow it.
-        try:
-            await _kill_group(pgid, group_kill_grace, reap=proc.poll)
-        finally:
-            if run is not None:
-                # The machine's commits, result and documents are home before this reads them.
-                await _remote_runs.current().wait_delivered(run, 60)
-                if run.oom is not None:  # the machine's sandbox was killed under its memory limit
-                    oom = _backends.OomKill(run.oom["memory"], bool(run.oom["confirmed"]))
-            # Nested so neither a collect nor a close that raises skips what
-            # follows it: the session's commits are published whatever became
-            # of its result file.
-            try:
-                if backend is not None:
-                    # Everything below reads the result file: bring it home
-                    # before the sandbox holding it goes -- and whether its
-                    # memory limit killed the session, which goes with it.
-                    try:
-                        await backend.collect(session_id, result_path, work_item_id=work_item_id)
-                        oom = await backend.oom_killed(session_id, work_item_id=work_item_id)
-                    finally:
-                        # The worker, then its route out (spec §4).
-                        try:
-                            await backend.close(session_id, work_item_id=work_item_id)
-                        finally:
-                            if network:
-                                await close_egress(backend, session_id, work_item_id=work_item_id)
-            finally:
-                if refs:
-                    await _sync_refs(db, backend, refs, work_item_id, session_id)
-        if paused:
-            # The cancelled path never reaches `session_exited`, so Task 6's
-            # hook inside it never fires. Idempotent with that hook for the
-            # pause that was not cancelled: both write the same numbers and
-            # both are guarded on the row still being paused.
-            await db.write(
-                lambda c: store.record_pause_usage(
-                    c,
-                    session_id,
-                    _usage.read(log_path, result_path, reader),
-                    reader,
-                    work_item_id=work_item_id,
-                )
-            )
+    launch = Launched(
+        db=db,
+        session_id=session_id,
+        work_item_id=work_item_id,
+        proc=proc,
+        pgid=pgid,
+        run=run,
+        backend=backend,
+        network=network,
+        refs=refs,
+        log_path=log_path,
+        result_path=result_path,
+        reader=reader,
+        group_kill_grace=group_kill_grace,
+        flush_grace=flush_grace,
+        stop=stop,
+        watcher=watcher,
+    )
+    cancelled = False  # the poll loop was cancelled: a pause, a skip, a stop
 
     try:
         try:
             pid_start_time = psutil.Process(proc.pid).create_time()
         except psutil.Error:
             pid_start_time = None
-        started = await db.write(
+        launch.started = await db.write(
             lambda c: store.session_running(
                 c, session_id, proc.pid, pid_start_time, work_item_id=work_item_id
             )
         )
-        if not started:
+        if not launch.started:
             # The pre-launch check above, one step later: a pause landed
             # between it and here, while the row still had no pid for the
             # pause to signal. The `finally` below stops the child just
@@ -1755,7 +1685,6 @@ async def _run_task(
         seen_usage: dict[str, _usage.Usage] = {}
         log_offset = 0
         next_progress = time.monotonic() + progress_s
-        hit: caps.Hit | None = None
         # The idle watchdog: the log's size, read on the usage tick below.
         last_size = 0
         active_at = caps.monotonic()
@@ -1764,8 +1693,8 @@ async def _run_task(
             if time_cap is not None and caps.monotonic() >= time_cap.at:
                 # Left through the `finally` below, which kills the group and
                 # tears down a sandbox's container.
-                capped = True
-                hit = time_cap.hit
+                launch.capped = True
+                launch.hit = time_cap.hit
                 break
             if time.monotonic() < next_progress:
                 continue
@@ -1778,8 +1707,8 @@ async def _run_task(
                 if size > last_size:
                     last_size, active_at = size, caps.monotonic()
                 elif caps.monotonic() - active_at >= idle_s:
-                    capped = True
-                    hit = caps.Hit(hook_point, "idle_minutes", IDLE_MINUTES, 0.0)
+                    launch.capped = True
+                    launch.hit = caps.Hit(hook_point, "idle_minutes", IDLE_MINUTES, 0.0)
                     break
             # A bad line or a write hiccup here must not kill this task: the child
             # keeps running and writing its own log fd regardless, so losing this
@@ -1805,19 +1734,20 @@ async def _run_task(
         # watcher thread, and its two open fds, for the rest of the server's
         # life. `finally` runs on that path too, so the watcher stops however
         # this function leaves the loop.
-        stop.set()
-        watcher.join(timeout=2)
+        launch.stop_watcher()
         # A launch whose session never read running leaves the `try` above
         # with no await, so the cancel that stops it lands in here instead:
         # retry's `_stop_live_sessions` writes each live session, then cancels
         # the walk. Cut short at the first await below, nothing would kill the
         # child or tear its sandbox down; it runs to its end, then the cancel.
-        if started:
-            await wind_down()
+        if launch.started:
+            await launch.teardown(cancelled=cancelled)
         else:
-            await uncancellable(wind_down())
-    if run is not None and run.capped and not capped:
-        capped, hit = True, caps.Hit(**run.capped)  # the machine's own cap fired first
+            await uncancellable(launch.teardown(cancelled=cancelled))
+    if run is not None and run.capped and not launch.capped:
+        # the machine's own cap fired first
+        launch.capped, launch.hit = True, caps.Hit(**run.capped)
+    capped, hit = launch.capped, launch.hit
     if capped:
         assert hit is not None
 
@@ -1900,8 +1830,8 @@ async def _run_task(
         == SessionStatus.PAUSED
     ):
         return "paused"
-    if oom is not None:
-        status = await record_oom_kill(db, work_item_id, session_id, log_path, oom, status)
+    if launch.oom is not None:
+        status = await record_oom_kill(db, work_item_id, session_id, log_path, launch.oom, status)
     # Before the status is recorded, so a capture that fails fails the writer.
     status = await capture_outputs(
         db,
