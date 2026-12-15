@@ -42,14 +42,16 @@ export function useWidth() {
 
 /** The side pane's width for one page: dragged or keyed by its inner edge,
  *  remembered under kraft.ng.pane.<page>, re-clamped to the canvas. Under 1024
- *  the pane overlays at min(380, canvas − 40) with no handle. */
-export function useResizable(page: string, canvas: number, fallback: number = PANE.DEFAULT) {
+ *  the pane overlays at min(380, canvas − 40) with no handle. `reserve` is what
+ *  the canvas keeps beside it (460 unless a page says otherwise). */
+export function useResizable(page: string, canvas: number, fallback: number = PANE.DEFAULT, reserve: number = PANE.RESERVE, label = "Resize pane") {
   const overlay = useOverlay();
   const [raw, setRaw] = useState(() => load(page, fallback));
-  const max = Math.max(PANE.MIN, canvas - PANE.RESERVE);
-  const width = overlay ? Math.min(PANE.DEFAULT, canvas - 40) : clampPane(raw, canvas);
+  const max = Math.max(PANE.MIN, canvas - reserve);
+  const clamp = (w: number) => Math.max(PANE.MIN, Math.min(canvas - reserve, w));
+  const width = overlay ? Math.min(PANE.DEFAULT, canvas - 40) : clamp(raw);
   const set = (w: number) => {
-    const c = clampPane(w, canvas);
+    const c = clamp(w);
     setRaw(c);
     return c;
   };
@@ -77,6 +79,6 @@ export function useResizable(page: string, canvas: number, fallback: number = PA
   };
   const handle = overlay
     ? undefined
-    : { role: "separator", "aria-orientation": "vertical", "aria-label": "Resize pane", "aria-valuenow": width, "aria-valuemin": PANE.MIN, "aria-valuemax": max, tabIndex: 0, onPointerDown, onKeyDown } as const;
+    : { role: "separator", "aria-orientation": "vertical", "aria-label": label, "aria-valuenow": width, "aria-valuemin": PANE.MIN, "aria-valuemax": max, tabIndex: 0, onPointerDown, onKeyDown } as const;
   return { width, overlay, handle };
 }

@@ -1,0 +1,201 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ItemChat } from "../../types";
+import { stubFetch } from "../item/testkit";
+import { Chat } from "./Chat";
+import { actions, chat, ran, record, said, turn } from "./testkit";
+
+afterEach(() => vi.unstubAllGlobals());
+const logUrl = (s: string) => `/work-items/w1/sessions/${s}/log`;
+const show = (c: ItemChat, a = actions(), heldBy?: string) => ({ a, ...render(<Chat chat={c} act={a} logUrl={logUrl} heldBy={heldBy} />) });
+const box = () => screen.queryByLabelText("Message to the agent") as HTMLTextAreaElement | null;
+const conversation = () => screen.getByRole("log", { name: "Conversation" });
+
+describe("before the first message", () => {
+  it.each([
+    ["which agent, that each message starts it again and why, and that it reads the whole item", chat(), ["Claude Code answers here.", "Each message starts the agent again: Kraft keeps no agent open yet.", "It reads the whole item"], []],
+    ["an agent kept open", chat({ agent: { ...chat().agent, stays_open: true, why_not_open: null } }), ["It stays open between messages."], ["Each message starts"]],
+    ["the spend warning, up front", chat({ spend_warning: "Pi reports no spend: the $10 item cap refuses every message." }), ["Pi reports no spend"], []],
+  ])("says %s", (_n, c, has, hasNot) => {
+    show(c);
+    for (const t of has) expect(conversation()).toHaveTextContent(t);
+    for (const t of hasNot) expect(conversation()).not.toHaveTextContent(t);
+  });
+
+  it("says, in the header, when the agent doesn't remember", () => {
+    show(chat({ agent: { ...chat().agent, label: "Gemini", remembers: false } }));
+    expect(screen.getByText("Doesn't remember earlier messages: each must stand alone.")).toBeInTheDocument();
+  });
+});
+
+describe("the chat's states", () => {
+  it.each([
+    ["taken_over", chat({ state: "taken_over" }), "Omid holds its session.", false, false],
+    ["read_only", chat({ state: "read_only", why: "the item was retried" }), "Read-only: the item was retried", false, false],
+    ["working", chat({ state: "working", since: new Date().toISOString(), turns: [turn({ status: "running" })] }), "working", true, false],
+    ["not_started", chat({ state: "not_started", why: "waiting for a free slot", records: [record({ state: "waiting", reason: null })] }), "waiting for a free slot", true, false],
+    ["refused", chat({ state: "refused", records: [record()] }), "The item's $10.00 cap is spent.", true, true],
+    ["failed", chat({ state: "failed", why: "a job was left running", turns: [turn({ status: "failed" })] }), "Failed: a job was left running", true, true],
+    ["closed", chat({ turns: [turn()] }), "Why did lint fail?", true, true],
+  ] as const)("%s: shows its line, and the composer only where a message can go, Send only when it can go now", async (_s, c, line, composer, sends) => {
+    show(c, actions(), "Omid holds its session.");
+    expect(screen.getByRole("region", { name: "Agent chat" })).toHaveTextContent(line);
+    expect(!!box()).toBe(composer);
+    if (!composer) return;
+    await userEvent.type(box()!, "Next step?");
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", !sends);
+    expect(screen.getByRole("button", { name: "Send in a new thread" })).toHaveProperty("disabled", !sends);
+  });
+
+  it("keeps the draft while a turn runs, and sends it once the turn ends", async () => {
+    const a = actions();
+    const { rerender } = show(chat({ state: "working", turns: [turn({ status: "running" })] }), a);
+    await userEvent.type(box()!, "Then check the cache.");
+    await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(a.send).not.toHaveBeenCalled();
+    rerender(<Chat chat={chat({ turns: [turn()] })} act={a} logUrl={logUrl} />);
+    expect(box()).toHaveValue("Then check the cache.");
+    await userEvent.click(screen.getByRole("button", { name: "Send in a new thread" }));
+    expect(a.send).toHaveBeenCalledWith("Then check the cache.", true);
+    await waitFor(() => expect(box()).toHaveValue(""));
+  });
+
+  it("sends on ⌘↵, a plain ↵ keeping its newline", async () => {
+    const a = actions();
+    show(chat(), a);
+    await userEvent.type(box()!, "Look at{Enter}the lint step");
+    expect(a.send).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(a.send).toHaveBeenCalledWith("Look at\nthe lint step", false);
+  });
+
+  it("stops a running turn from under it", async () => {
+    const a = actions();
+    show(chat({ state: "working", since: new Date(Date.now() - 41_000).toISOString(), turns: [turn({ status: "running" })] }), a);
+    expect(screen.getByRole("status")).toHaveTextContent(/working · 4\ds/);
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(a.stop).toHaveBeenCalled();
+  });
+
+  it("withdraws a message that has not started: its text comes back ahead of what was typed since", async () => {
+    const a = actions({ stop: vi.fn(async () => ({ ok: true as const, body: { withdrawn: { id: 7, text: "Look at the cache." } } })) });
+    show(chat({ state: "not_started", why: "waiting for the checkout", records: [record({ state: "waiting", reason: null })] }), a);
+    const waiting = screen.getByRole("article", { name: "Your message, not started" });
+    await userEvent.type(box()!, "And the docs.");
+    await userEvent.click(within(waiting).getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(box()).toHaveValue("Look at the cache.\n\nAnd the docs."));
+  });
+
+  it("lets go of a refused draft once its record shows, and keeps it until then", async () => {
+    const a = actions({ send: vi.fn(async () => ({ ok: false as const, error: "The item's $10.00 cap is spent." })) });
+    const { rerender } = show(chat(), a);
+    await userEvent.type(box()!, "Look at the cache.");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("cap is spent");
+    expect(box()).toHaveValue("Look at the cache.");
+    rerender(<Chat chat={chat({ state: "refused", records: [record()] })} act={a} logUrl={logUrl} />);
+    await waitFor(() => expect(box()).toHaveValue(""));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("a message that did not start", () => {
+  it.each([
+    ["Send again sends its text again, in its own thread choice", "Send again", (a: ReturnType<typeof actions>) => expect(a.send).toHaveBeenCalledWith("Look at the cache.", true), ""],
+    ["Edit drops it and puts its text in the composer", "Edit", (a: ReturnType<typeof actions>) => expect(a.dismiss).toHaveBeenCalledWith(7), "Look at the cache."],
+    ["Dismiss drops it", "Dismiss", (a: ReturnType<typeof actions>) => expect(a.dismiss).toHaveBeenCalledWith(7), ""],
+  ])("%s", async (_n, button, called, draft) => {
+    const a = actions();
+    show(chat({ state: "refused", records: [record({ state: "returned", reason: "Not sent: you retried the item", new_thread: true })] }), a);
+    const r = screen.getByRole("article", { name: "Your message, not sent" });
+    expect(r).toHaveTextContent("Not sent: you retried the item");
+    await userEvent.click(within(r).getByRole("button", { name: button }));
+    called(a);
+    await waitFor(() => expect(a.reload).toHaveBeenCalled());
+    expect(box()).toHaveValue(draft);
+  });
+
+  it("raises the cap a refusal names, where it has a raise door", async () => {
+    const a = actions();
+    show(chat({ state: "refused", cap: { scope: "item", cap_usd: 10, spent_usd: 10.2 }, records: [record({ breach: { scope: "work_item", raisable: true, where: null } })] }), a);
+    const r = screen.getByRole("article", { name: "Your message, refused" });
+    await userEvent.click(within(r).getByRole("button", { name: "Raise cap" }));
+    const amount = within(r).getByLabelText("New cap in USD");
+    await userEvent.clear(amount);
+    await userEvent.type(amount, "25");
+    await userEvent.click(within(r).getByRole("button", { name: "Raise" }));
+    expect(a.raise).toHaveBeenCalledWith(7, 25);
+  });
+
+  it("says where to change a cap with no raise door, and offers no Raise cap", () => {
+    show(chat({ state: "refused", records: [record({ breach: { scope: "daily", raisable: false, where: "Change budget.daily_usd in Settings › Policy, or wait for local midnight." } })] }));
+    const r = screen.getByRole("article", { name: "Your message, refused" });
+    expect(r).toHaveTextContent("Settings › Policy");
+    expect(within(r).queryByRole("button", { name: "Raise cap" })).toBeNull();
+  });
+});
+
+describe("the conversation", () => {
+  it("marks Kraft's automatic turns as Kraft's, and the person's as theirs", () => {
+    show(chat({ turns: [turn({ auto: true, message: "Stopped at verify. Find out why." }), turn({ turn: 2, message: "Make it a setting." })] }));
+    expect(screen.getByRole("article", { name: "Turn 1" })).toHaveTextContent("Kraft · automatic");
+    expect(screen.getByRole("article", { name: "Turn 2" })).toHaveTextContent(/^You/);
+    expect(screen.getByRole("article", { name: "Turn 2" })).not.toHaveTextContent("Kraft · automatic");
+  });
+
+  it("shows the agent's text as plain text, never as markup", () => {
+    const { container } = show(chat({ turns: [turn({ answer: "<b>bold</b> and **not bold** <img src=x>" })] }));
+    expect(screen.getByText("<b>bold</b> and **not bold** <img src=x>")).toBeInTheDocument();
+    expect(container.querySelector("b, img, strong")).toBeNull();
+  });
+
+  it("puts a divider between threads, the cost under each turn and the binding cap once", () => {
+    show(chat({ thread: 2, cap: { scope: "node", cap_usd: 2, spent_usd: 1.5 }, turns: [turn({ cost_usd: 0.41 }), turn({ thread: 2, status: "capped_out", cost_usd: 1.09 })] }));
+    expect(screen.getAllByRole("separator").map((s) => s.textContent)).toEqual(["thread 1", "thread 2"]);
+    expect(screen.getAllByRole("article", { name: "Turn 1" })[0]).toHaveTextContent("$0.410");
+    expect(screen.getAllByRole("article", { name: "Turn 1" })[1]).toHaveTextContent("capped out · $1.09");
+    expect(screen.getByText("$1.50 of the node's $2.00 cap · $0.500 left")).toBeInTheDocument();
+  });
+
+  it("streams a turn's text and one-line actions from its log, a long run of actions collapsed", async () => {
+    const cmds = ["a", "b", "c", "d", "e"].map((x) => ran("Bash", { command: `ls ${x}` }, `Bash(ls ${x})`));
+    const calls = stubFetch({ "GET /work-items/w1/sessions/s9/log": [200, { lines: [ran("Skill", { skill: "systematic-debugging" }, "Skill()"), said("Found it."), ...cmds], subagents: [] }] });
+    show(chat({ state: "working", turns: [turn({ session_id: "s9", streams: true, status: "running" })] }));
+    expect(await screen.findByText("▸ Skill systematic-debugging")).toBeInTheDocument();
+    expect(screen.getByText("Found it.")).toBeInTheDocument();
+    expect(screen.getAllByText(/^▸ Bash/).map((l) => l.textContent)).toEqual(["▸ Bash ls d", "▸ Bash ls e"]);
+    await userEvent.click(screen.getByRole("button", { name: "▸ 3 more actions" }));
+    expect(screen.getAllByText(/^▸ Bash/)).toHaveLength(5);
+    expect(calls.find((c) => c.path === "/work-items/w1/sessions/s9/log")?.query.get("format")).toBe("jsonl");
+  });
+
+  it("shows working, then the final answer, for an agent that does not stream", () => {
+    const { rerender, a } = show(chat({ state: "working", turns: [turn({ status: "running", answer: null })] }));
+    expect(screen.getByRole("status")).toHaveTextContent("working");
+    rerender(<Chat chat={chat({ turns: [turn({ answer: "The sweep runs every 60 s." })] })} act={a} logUrl={logUrl} />);
+    expect(screen.getByText("The sweep runs every 60 s.")).toBeInTheDocument();
+    expect(screen.queryByText(/working/)).toBeNull();
+  });
+
+  it("follows new output only at the bottom; scrolled up, it offers a pill that goes there", async () => {
+    const a = actions();
+    const { rerender } = show(chat({ turns: [turn()] }), a);
+    const el = conversation();
+    Object.defineProperty(el, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: 300 });
+    el.scrollTop = 700;
+    fireEvent.scroll(el);
+    rerender(<Chat chat={chat({ turns: [turn(), turn({ turn: 2 })] })} act={a} logUrl={logUrl} />);
+    expect(screen.queryByRole("button", { name: "New output ↓" })).toBeNull();
+    expect(el.scrollTop).toBe(1000);
+    el.scrollTop = 100;
+    fireEvent.scroll(el);
+    rerender(<Chat chat={chat({ turns: [turn(), turn({ turn: 2 }), turn({ turn: 3 })] })} act={a} logUrl={logUrl} />);
+    expect(el.scrollTop).toBe(100);
+    await userEvent.click(screen.getByRole("button", { name: "New output ↓" }));
+    expect(el.scrollTop).toBe(1000);
+    expect(screen.queryByRole("button", { name: "New output ↓" })).toBeNull();
+    act(() => undefined);
+  });
+});

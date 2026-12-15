@@ -1,0 +1,300 @@
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { elapsed, usd } from "../../format";
+import type { ChatRecord, ChatTurn, ItemChat } from "../../types";
+import { useLogLinesAt } from "../item/useLogLines";
+import { mod, sendOnModEnter } from "../keys";
+import { Button } from "../ui/Button";
+import { IconButton } from "../ui/IconButton";
+import { LinkButton } from "../ui/LinkButton";
+import { byThread, capLine, COLLAPSE_AT, entries, hasComposer, live, sendsNow, SHOWN_OF_RUN, STATE_WORD, type Entry } from "./model";
+import "./chat.css";
+
+/** An action's outcome, as the caller's API gives it: ok with its body, or the server's words for why not. */
+export type Outcome<T = unknown> = { ok: true; body: T } | { ok: false; error: string };
+
+/** What the chat does, given by whoever hosts it: nothing in here knows which item, or which page, it is on. */
+export interface ChatActions {
+  send: (text: string, newThread: boolean) => Promise<Outcome>;
+  /** Stops the running turn, or withdraws the message that waits: then the server hands its text back. */
+  stop: () => Promise<Outcome<{ withdrawn?: { id: number; text: string } } | null | undefined>>;
+  dismiss: (record: number) => Promise<Outcome>;
+  /** Raises the cap a refused message names; absent where the host has no such door. */
+  raise?: (record: number, usd: number) => Promise<Outcome>;
+  /** Read the chat again after an action of its own. */
+  reload: () => void;
+}
+
+type Props = {
+  chat: ItemChat;
+  act: ChatActions;
+  /** The log of one turn's session, by its id (`logUrl`), for the agents that stream. */
+  logUrl: (sessionId: string) => string;
+  /** Who holds a taken-over item, in words. */
+  heldBy?: string | null;
+  /** The ✕ of a column that can close; a screen of its own has its Back instead. */
+  onClose?: () => void;
+  /** The composer pinned under the conversation, the way a phone keeps it above the keyboard. */
+  pinned?: boolean;
+  /** A ref to the composer's box, for a host that hands it the focus. */
+  boxRef?: React.Ref<HTMLTextAreaElement>;
+};
+
+/** Called by a part of the conversation that grew on its own (a streamed answer), so the view can follow it. */
+const Grew = createContext<() => void>(() => {});
+
+/** A clock that ticks every second while `on`, so "working 41s" counts. */
+function useTick(on: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    if (!on) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+  return now;
+}
+
+/** The view follows new output only while the person is at the bottom; otherwise it offers a pill to go there. */
+function useFollow() {
+  const ref = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const [pill, setPill] = useState(false);
+  const toBottom = useCallback(() => {
+    const el = ref.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    atBottom.current = true;
+    setPill(false);
+  }, []);
+  const grew = useCallback(() => {
+    if (atBottom.current) toBottom();
+    else setPill(true);
+  }, [toBottom]);
+  const onScroll = () => {
+    const el = ref.current;
+    if (!el) return;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+    if (atBottom.current) setPill(false);
+  };
+  return { ref, pill, grew, toBottom, onScroll };
+}
+
+/** The conversation with an agent: a header, what to know before the first message, each message with the agent's
+ *  answer under it, the messages that did not start, and the composer. One component for the laptop's column and the
+ *  phone's screen. Controls and marks come only from `chat`; the agent's text is shown as plain text. */
+export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Props) {
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The text of a send the server refused: once its record shows it, the record holds it and the composer lets go.
+  const [refusedText, setRefusedText] = useState<string | null>(null);
+  const follow = useFollow();
+  const waiting = chat.records.find((r) => r.state === "waiting") ?? null;
+  const ended = chat.records.filter((r) => r.state !== "waiting");
+  const now = useTick(chat.state === "working" || chat.state === "not_started");
+  const since = chat.since ? elapsed(now - Date.parse(chat.since)) : null;
+
+  // New turns, records or a new state move the view as streamed text does.
+  const shape = `${chat.turns.length}|${chat.records.map((r) => `${r.id}:${r.state}`).join(",")}|${chat.state}|${chat.turns.at(-1)?.status ?? ""}`;
+  useLayoutEffect(() => follow.grew(), [shape, follow.grew]);
+
+  const run = async (p: Promise<Outcome>, after?: () => void) => {
+    setBusy(true);
+    setError(null);
+    const r = await p;
+    setBusy(false);
+    if (!r.ok) setError(r.error);
+    else after?.();
+    act.reload();
+    return r;
+  };
+  const send = async (text: string, fresh: boolean, fromDraft: boolean) => {
+    const t = text.trim();
+    if (!t) return;
+    setBusy(true);
+    setError(null);
+    const r = await act.send(t, fresh);
+    setBusy(false);
+    if (r.ok) { if (fromDraft) setDraft(""); }
+    else {
+      setError(r.error);
+      // A refusal is written as a record with its reason: until that record shows, the draft stays, so nothing is lost.
+      if (fromDraft) setRefusedText(t);
+    }
+    act.reload();
+  };
+  useEffect(() => {
+    if (refusedText == null || !chat.records.some((r) => r.state !== "waiting" && r.text === refusedText)) return;
+    setRefusedText(null);
+    setError(null);
+    setDraft((d) => (d.trim() === refusedText ? "" : d));
+  }, [chat.records, refusedText]);
+  const stop = async () => {
+    setBusy(true);
+    setError(null);
+    const r = await act.stop();
+    setBusy(false);
+    if (!r.ok) setError(r.error);
+    else {
+      const back = r.body?.withdrawn?.text;
+      // The withdrawn message comes back to the composer, ahead of anything typed meanwhile.
+      if (back) setDraft((d) => (d.trim() ? `${back}\n\n${d}` : back));
+    }
+    act.reload();
+  };
+  const ready = sendsNow(chat.state) && !busy && !!draft.trim();
+  const empty = !chat.turns.length && !chat.records.length;
+
+  return (
+    <section className={`chat${pinned ? " is-pinned" : ""}`} aria-label="Agent chat">
+      <header className="chat-head">
+        <div className="chat-head-row">
+          <h2 className="chat-title">Agent</h2>
+          <span className="chat-who">{chat.agent.label}{chat.turns.length ? ` · thread ${chat.thread}` : ""}</span>
+          <span className={`chat-state is-${chat.state}`}>{STATE_WORD[chat.state]}{chat.state === "working" && since ? ` ${since}` : ""}</span>
+          {onClose && <IconButton label="Close the chat" className="chat-close" onClick={onClose}><X size={14} aria-hidden /></IconButton>}
+        </div>
+        {!chat.agent.remembers && <p className="chat-note">Doesn't remember earlier messages: each must stand alone.</p>}
+      </header>
+      <div className="chat-scroll" ref={follow.ref} onScroll={follow.onScroll} role="log" aria-live="polite" aria-label="Conversation" tabIndex={0}>
+        <Grew.Provider value={follow.grew}>
+          {empty && <Facts chat={chat} />}
+          {!empty && chat.spend_warning && <p className="chat-warn" role="note">{chat.spend_warning}</p>}
+          {byThread(chat.turns).map((th, i) => (
+            <div key={`${th.thread}-${i}`} className="chat-thread">
+              <p className="chat-divider" role="separator">thread {th.thread}</p>
+              {th.turns.map((t) => (
+                <TurnView key={t.session_id} turn={t} logUrl={logUrl} working={chat.state === "working" && live(t) ? since : null} onStop={stop} busy={busy} />
+              ))}
+            </div>
+          ))}
+          {waiting && (
+            <article className="chat-msg is-yours is-waiting" aria-label="Your message, not started">
+              <p className="chat-who-line">You · not started</p>
+              <p className="chat-text">{waiting.text}</p>
+              <p className="chat-line">{chat.why ?? "Waiting to start."}{since ? ` · ${since}` : ""}</p>
+              <div className="chat-acts"><Button disabled={busy} onClick={stop}>Stop</Button></div>
+            </article>
+          )}
+          {ended.map((r) => (
+            <RecordView key={r.id} record={r} cap={chat.cap?.cap_usd ?? null} busy={busy}
+              onSendAgain={() => run(act.send(r.text, r.new_thread))}
+              onEdit={() => run(act.dismiss(r.id), () => setDraft((d) => (d.trim() ? `${r.text}\n\n${d}` : r.text)))}
+              onDismiss={() => run(act.dismiss(r.id))}
+              onRaise={act.raise && r.breach?.raisable ? (n) => run(act.raise!(r.id, n)) : undefined} />
+          ))}
+          {chat.state === "failed" && <p className="chat-end is-bad" role="status">Failed{chat.why ? `: ${chat.why}` : "."}</p>}
+          {chat.state === "read_only" && <p className="chat-end" role="status">Read-only{chat.why ? `: ${chat.why}` : "."}</p>}
+          {chat.state === "taken_over" && <p className="chat-end" role="status">{heldBy ?? "A person has taken this item over."} The chat takes no message until it is handed back.</p>}
+        </Grew.Provider>
+      </div>
+      {follow.pill && <button type="button" className="chat-pill" onClick={follow.toBottom}>New output ↓</button>}
+      {chat.cap && <p className="chat-cap">{capLine(chat.cap)}</p>}
+      {hasComposer(chat.state) && (
+        <div className="chat-composer">
+          <textarea ref={boxRef} aria-label="Message to the agent" className="chat-box" rows={pinned ? 2 : 3} placeholder="Write to the agent…" value={draft}
+            onChange={(e) => setDraft(e.target.value)} onKeyDown={sendOnModEnter(() => send(draft, false, true), ready)} />
+          {error && <p className="chat-error" role="alert">{error}</p>}
+          <div className="chat-acts">
+            <Button variant="primary" disabled={!ready} onClick={() => send(draft, false, true)}>Send</Button>
+            <Button disabled={!ready} onClick={() => send(draft, true, true)}>Send in a new thread</Button>
+            <span className="chat-hint">{sendsNow(chat.state) ? `${mod("↵")} sends` : chat.state === "working" ? "Kept until the agent's turn ends" : "Kept until your message starts or is withdrawn"}</span>
+          </div>
+        </div>
+      )}
+      {!hasComposer(chat.state) && error && <p className="chat-error" role="alert">{error}</p>}
+    </section>
+  );
+}
+
+/** What to know before the first message. */
+function Facts({ chat }: { chat: ItemChat }) {
+  const a = chat.agent;
+  return (
+    <div className="chat-facts">
+      <p>{a.label} answers here. It may not be the agent that ran the node.</p>
+      <p>{a.stays_open ? "It stays open between messages." : `Each message starts the agent again${a.why_not_open ? `: ${a.why_not_open.replace(/\.$/, "")}` : ""}.`}</p>
+      <p>It reads the whole item: every node, round, finding and earlier turn.</p>
+      {chat.spend_warning && <p className="chat-warn" role="note">{chat.spend_warning}</p>}
+    </div>
+  );
+}
+
+/** One message and the agent's answer under it. */
+function TurnView({ turn, logUrl, working, onStop, busy }: { turn: ChatTurn; logUrl: (s: string) => string; working: string | null; onStop: () => void; busy: boolean }) {
+  const running = live(turn);
+  return (
+    <article className="chat-turn" aria-label={`Turn ${turn.turn}`}>
+      <div className={`chat-msg ${turn.auto ? "is-auto" : "is-yours"}`}>
+        <p className="chat-who-line">{turn.auto ? "Kraft · automatic" : "You"}{turn.node ? ` · ${turn.node}` : ""}</p>
+        <p className="chat-text">{turn.message}</p>
+      </div>
+      <div className="chat-answer">
+        {turn.streams ? <Streamed url={logUrl(turn.session_id)} running={running} answer={turn.answer} /> : !running && turn.answer && <p className="chat-text">{turn.answer}</p>}
+        {running && (
+          <p className="chat-working" role="status">
+            working{working ? ` · ${working}` : "…"}
+            <Button disabled={busy} onClick={onStop}>Stop</Button>
+          </p>
+        )}
+        {!running && (turn.status !== "done" || turn.cost_usd != null) && (
+          <p className="chat-line">{[turn.status !== "done" ? turn.status.replace(/_/g, " ") : null, turn.cost_usd != null ? usd(turn.cost_usd) : null].filter(Boolean).join(" · ")}</p>
+        )}
+      </div>
+    </article>
+  );
+}
+
+/** An answer read from the turn's log while it runs, and once after: text, and runs of one-line actions. */
+function Streamed({ url, running, answer }: { url: string; running: boolean; answer: string | null }) {
+  const { lines } = useLogLinesAt(url, running);
+  const parts = entries(lines ?? []);
+  const grew = useContext(Grew);
+  const size = parts.reduce((n, p) => n + (p.kind === "text" ? p.text.length : p.lines.length), 0);
+  useLayoutEffect(() => grew(), [size, grew]);
+  if (!parts.length) return !running && answer ? <p className="chat-text">{answer}</p> : null;
+  return <>{parts.map((p, i) => <Part key={i} part={p} />)}</>;
+}
+
+function Part({ part }: { part: Entry }) {
+  const [open, setOpen] = useState(false);
+  if (part.kind === "text") return <p className="chat-text">{part.text}</p>;
+  const hidden = part.lines.length > COLLAPSE_AT && !open ? part.lines.length - SHOWN_OF_RUN : 0;
+  return (
+    <ul className="chat-actions" aria-label="Actions">
+      {hidden > 0 && <li><LinkButton mono aria-expanded={false} onClick={() => setOpen(true)}>▸ {hidden} more actions</LinkButton></li>}
+      {part.lines.slice(hidden).map((l, i) => <li key={i} className="chat-action">▸ {l}</li>)}
+    </ul>
+  );
+}
+
+/** A message that did not start: refused before it could, or returned unsent, with its reason and the ways on. */
+function RecordView({ record, cap, busy, onSendAgain, onEdit, onDismiss, onRaise }: { record: ChatRecord; cap: number | null; busy: boolean; onSendAgain: () => void; onEdit: () => void; onDismiss: () => void; onRaise?: (usd: number) => void }) {
+  const [raising, setRaising] = useState(false);
+  const [amount, setAmount] = useState(cap != null ? String(cap) : "");
+  const n = Number(amount);
+  const refused = record.state === "refused";
+  let way: ReactNode = null;
+  if (refused && onRaise) {
+    way = raising ? (
+      <span className="chat-raise">
+        <label className="chat-raise-label">New cap in USD <input className="chat-raise-input" type="number" min={0} step="any" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+        <Button variant="primary" disabled={busy || !(n > 0)} onClick={() => onRaise(n)}>Raise</Button>
+        <Button onClick={() => setRaising(false)}>Cancel</Button>
+      </span>
+    ) : <Button onClick={() => setRaising(true)}>Raise cap</Button>;
+  } else if (refused && record.breach?.where) way = <p className="chat-line">{record.breach.where}</p>;
+  return (
+    <article className={`chat-msg is-yours is-${record.state}`} aria-label={refused ? "Your message, refused" : "Your message, not sent"}>
+      <p className="chat-who-line">You · {refused ? "refused" : "not sent"}</p>
+      <p className="chat-text">{record.text}</p>
+      {record.reason && <p className="chat-line is-reason">{record.reason}</p>}
+      {way}
+      <div className="chat-acts">
+        <Button disabled={busy} onClick={onSendAgain}>Send again</Button>
+        <Button disabled={busy} onClick={onEdit}>Edit</Button>
+        <LinkButton disabled={busy} onClick={onDismiss}>Dismiss</LinkButton>
+      </div>
+    </article>
+  );
+}

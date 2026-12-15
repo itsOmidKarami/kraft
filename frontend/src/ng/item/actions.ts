@@ -21,8 +21,13 @@ export const act = {
   skip: (id: string, path: string, note?: string, head?: string | null) => post(`${at(id)}/skip`, { path, ...(note ? { note } : {}), ...(head ? { head } : {}) }),
   cancel: (id: string, reason: string, closeMr: boolean) => post<{ close_mr?: { ok: boolean; error?: string } }>(`${at(id)}/cancel`, { reason, close_mr: closeMr }),
   complete: (id: string, reason: string, closeBeads: boolean) => post(`${at(id)}/complete`, { reason, close_beads: closeBeads }),
-  escalate: (id: string, message: string, newThread: boolean) => post(`${at(id)}/escalate`, { message, new_thread: newThread }),
-  stopEscalation: (id: string) => post(`${at(id)}/escalate/stop`),
+  escalate: (id: string, message: string, newThread: boolean) => post<{ message_id?: number }>(`${at(id)}/escalate`, { message, new_thread: newThread }),
+  /** Stops the running turn, or withdraws a message that has not started: then its text comes back. */
+  stopEscalation: (id: string) => post<{ withdrawn?: { id: number; text: string } }>(`${at(id)}/escalate/stop`),
+  /** Drops a refused or returned message from the chat. */
+  dismissMessage: (id: string, message: number) => post(`${at(id)}/chat/messages/${message}`, undefined, "DELETE"),
+  /** Raises the cap a refused message names, without retrying the item. */
+  raiseForMessage: (id: string, message: number, budgetUsd: number) => post(`${at(id)}/budget/raise`, { message_id: message, budget_usd: budgetUsd }),
   archive: (id: string) => post(`${at(id)}/archive`),
   restore: (id: string) => post(`${at(id)}/restore`),
   duplicate: (id: string) => post<{ id: string; duplicate_warning?: string }>(`${at(id)}/duplicate`),
