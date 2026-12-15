@@ -128,6 +128,21 @@ describe("a message that did not start", () => {
     expect(box()).toHaveValue(draft);
   });
 
+  it.each([
+    ["refused", true],
+    ["closed", true],
+    ["working", false],
+    ["not_started", false],
+    ["read_only", false],
+    ["taken_over", false],
+  ] as const)("in a %s chat: Send again and Edit only where a message can go now, Dismiss always", (state, sends) => {
+    show(chat({ state, turns: state === "working" ? [turn({ status: "running" })] : [], records: [record({ state: "returned", created_at: "2026-12-15T08:00:00Z" })] }));
+    const r = screen.getByRole("article", { name: "Your message, not sent" });
+    expect(within(r).queryByRole("button", { name: "Send again" }) !== null).toBe(sends);
+    expect(within(r).queryByRole("button", { name: "Edit" }) !== null).toBe(sends);
+    expect(within(r).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+
   it("raises the cap a refusal names, where it has a raise door", async () => {
     const a = actions();
     show(chat({ state: "refused", cap: { scope: "item", cap_usd: 10, spent_usd: 10.2 }, records: [record({ breach: { scope: "work_item", raisable: true, where: null } })] }), a);

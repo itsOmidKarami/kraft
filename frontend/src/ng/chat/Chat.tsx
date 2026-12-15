@@ -171,8 +171,10 @@ export function Chat({ chat, act, logUrl, heldBy, onClose, pinned, boxRef }: Pro
             const r = s.record;
             return (
               <RecordView key={`r${r.id}`} record={r} cap={chat.cap?.cap_usd ?? null} busy={busy}
-                onSendAgain={() => run(act.send(r.text, r.new_thread))}
-                onEdit={() => run(act.dismiss(r.id), () => setDraft((d) => (d.trim() ? `${r.text}\n\n${d}` : r.text)))}
+                // Send again and Edit only where a message can go now: a closed door would refuse the one, and the
+                // other would drop the record with no composer to take its text.
+                onSendAgain={sendsNow(chat.state) ? () => run(act.send(r.text, r.new_thread)) : undefined}
+                onEdit={sendsNow(chat.state) ? () => run(act.dismiss(r.id), () => setDraft((d) => (d.trim() ? `${r.text}\n\n${d}` : r.text))) : undefined}
                 onDismiss={() => run(act.dismiss(r.id))}
                 onRaise={act.raise && r.breach?.raisable ? (n) => run(act.raise!(r.id, n)) : undefined} />
             );
@@ -277,7 +279,7 @@ function Part({ part }: { part: Entry }) {
 }
 
 /** A message that did not start: refused before it could, or returned unsent, with its reason and the ways on. */
-function RecordView({ record, cap, busy, onSendAgain, onEdit, onDismiss, onRaise }: { record: ChatRecord; cap: number | null; busy: boolean; onSendAgain: () => void; onEdit: () => void; onDismiss: () => void; onRaise?: (usd: number | null) => void }) {
+function RecordView({ record, cap, busy, onSendAgain, onEdit, onDismiss, onRaise }: { record: ChatRecord; cap: number | null; busy: boolean; onSendAgain?: () => void; onEdit?: () => void; onDismiss: () => void; onRaise?: (usd: number | null) => void }) {
   const [raising, setRaising] = useState(false);
   const [amount, setAmount] = useState(cap != null ? String(cap) : "");
   const n = Number(amount);
@@ -308,8 +310,8 @@ function RecordView({ record, cap, busy, onSendAgain, onEdit, onDismiss, onRaise
       {record.reason && <p className="chat-line is-reason">{record.reason}</p>}
       {way}
       <div className="chat-acts">
-        <Button disabled={busy} onClick={onSendAgain}>Send again</Button>
-        <Button disabled={busy} onClick={onEdit}>Edit</Button>
+        {onSendAgain && <Button disabled={busy} onClick={onSendAgain}>Send again</Button>}
+        {onEdit && <Button disabled={busy} onClick={onEdit}>Edit</Button>}
         <LinkButton disabled={busy} onClick={onDismiss}>Dismiss</LinkButton>
       </div>
     </article>
