@@ -100,7 +100,7 @@ def test_migrate_is_idempotent(tmp_path):
     # + config_drafts (v47)
     # + item_drafts (v48)
     # + intake_checks (v49)
-    # + chat_messages (v64)
+    # + chat_messages (v65)
 
 
 def test_migrate_rejects_newer_db(tmp_path):

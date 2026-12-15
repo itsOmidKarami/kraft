@@ -18,6 +18,7 @@ from pathlib import Path
 
 from kraft import caps, events, executor, inplace, item_paths, reviewed_head, store
 from kraft import config as _config
+from kraft import harness as _harness
 from kraft import policy as _policy
 from kraft import usage as _usage
 from kraft.acp import launch as _acp
@@ -1119,6 +1120,10 @@ def chat_agent(db, row, launch) -> dict:
     else:
         inv, harnesses = resolved
         harness_id, h = inv.harness, harnesses.valid.get(inv.harness)
+    if h is None:
+        # Unresolved (no node yet, a repos.yaml that won't read): the profile
+        # shipped under that name still says what the agent is.
+        h = _harness.load(None, addons=False).valid.get(harness_id)
     reader = reader_of(h)
     acp = h is not None and h.kind == "acp"
     label = AGENT_NAMES.get(harness_id, harness_id)
@@ -1141,7 +1146,7 @@ def chat_agent(db, row, launch) -> dict:
         "acp": acp,
         "streams": reader in STREAMING_READERS,
         # Gemini's `--resume` takes no session id: each message stands alone.
-        "remembers": acp or (h is not None and "resume" in h.capabilities),
+        "remembers": acp or h is None or "resume" in h.capabilities,
         "stays_open": False,
         "why_not_open": why,
     }

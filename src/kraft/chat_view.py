@@ -11,8 +11,9 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from kraft import escalate, events, executor, item_paths, store, usage
+from kraft import config, escalate, events, executor, item_paths, store, usage
 from kraft.adapters import agent as _agent
+from kraft.addons import fetch, inherit, manifest
 from kraft.index import ingest
 from kraft.store import chat
 from kraft.vocab import (
@@ -42,8 +43,36 @@ _ENDED = {
 def _harnesses(row):
     try:
         return _agent.item_harnesses(executor.frozen_steering(row)["addons"], None)
-    except Exception:  # noqa: BLE001 -- a broken add-on store shows no answers, never a 500
+    except (
+        OSError,
+        ValueError,
+        config.ConfigError,
+        fetch.FetchError,
+        manifest.ManifestError,
+        inherit.InheritanceError,
+    ):
+        # A broken add-on store shows no answers, never a 500.
         return None
+
+
+#: Answers read from a log, by (reader, path, size, mtime_ns): a finished
+#: turn's log no longer changes, and each read takes up to 1 MiB of its tail,
+#: which every detail GET would otherwise repeat for every turn.
+_ANSWERS: dict[tuple, str | None] = {}
+_ANSWERS_MAX = 256
+
+
+def _log_answer(reader: str, path: Path) -> str | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return usage.READERS[reader].answer(path)
+    key = (reader, str(path), st.st_size, st.st_mtime_ns)
+    if key not in _ANSWERS:
+        if len(_ANSWERS) >= _ANSWERS_MAX:
+            _ANSWERS.pop(next(iter(_ANSWERS)))
+        _ANSWERS[key] = usage.READERS[reader].answer(path)
+    return _ANSWERS[key]
 
 
 def _answer(run_dirs, row, session, harnesses) -> str | None:
@@ -52,7 +81,7 @@ def _answer(run_dirs, row, session, harnesses) -> str | None:
     h = harnesses.valid.get(session["harness"]) if harnesses and session["harness"] else None
     reader = escalate.reader_of(h)
     if reader is not None and session["log_path"]:
-        text = usage.READERS[reader].answer(Path(session["log_path"]))
+        text = _log_answer(reader, Path(session["log_path"]))
         if text:
             return text
     ref = session["session_summary_ref"]
@@ -263,7 +292,9 @@ def payload(
         refusal = escalate.turn_refusal(db, row, launch)
         scope = (refusal.breach or {}).get("scope") if refusal is not None else None
         if scope in ("uncountable", "unknown_today"):
-            warning = f"{refusal.reason}. To talk to this agent, {refusal.breach['where']}."
+            warning = (
+                f"{refusal.reason.rstrip('.')}. To talk to this agent, {refusal.breach['where']}."
+            )
     latest = db.read(lambda c: store.latest_escalation_thread(c, wid))
     return {
         "state": state,

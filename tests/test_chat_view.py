@@ -214,6 +214,44 @@ async def test_the_chat_warns_up_front_of_spend_it_cannot_count(
         assert warning is None
 
 
+@pytest.mark.parametrize("reason", ["no cost", "no cost."], ids=["bare", "full-stop"])
+async def test_the_spend_warning_ends_the_reason_with_one_full_stop(
+    database, run_dirs, monkeypatch, reason
+):
+    from support.escalate import _seed_needs_human
+
+    await _seed_needs_human(database, run_dirs, "w1")
+    refusal = escalate.Refusal(reason, {"scope": "uncountable", "where": "pick another"})
+    monkeypatch.setattr(escalate, "turn_refusal", lambda *a, **k: refusal)
+
+    warning = _chat(database, run_dirs)["spend_warning"]
+
+    assert warning == "no cost. To talk to this agent, pick another."
+
+
+@pytest.mark.parametrize(
+    ("harness", "remembers"), [("claude", True), ("gemini", False)], ids=["claude", "gemini"]
+)
+async def test_an_agent_that_does_not_resolve_is_still_the_profile_shipped_under_its_name(
+    database, run_dirs, monkeypatch, harness, remembers
+):
+    """No resolvable runtime (a `repos.yaml` that won't read, a task with no
+    node yet): the default claude agent must not read as one that forgets."""
+    from types import SimpleNamespace
+
+    from support.escalate import _seed_needs_human
+
+    await _seed_needs_human(database, run_dirs, "w1")
+    monkeypatch.setattr(escalate, "_turn_runtime", lambda *a, **k: None)
+    monkeypatch.setattr(
+        escalate, "_node_policy", lambda row: SimpleNamespace(escalation_harness=harness)
+    )
+
+    agent = _chat(database, run_dirs)["agent"]
+
+    assert (agent["harness"], agent["remembers"]) == (harness, remembers)
+
+
 @pytest.mark.parametrize(
     ("harness", "where", "want"),
     [
@@ -312,3 +350,102 @@ async def test_a_turns_answer_falls_back_to_its_summary_without_front_matter(dat
     [turn] = chat_view.turns(database, run_dirs, _row(database))
 
     assert turn["answer"] == "Fixed the import."
+
+
+@pytest.mark.parametrize(
+    ("row", "kw", "want"),
+    [
+        pytest.param({"archived_at": "x"}, {}, "The item is archived.", id="archived"),
+        pytest.param({"status": "completed"}, {}, "The item is done.", id="completed"),
+        pytest.param({"status": "abandoned"}, {}, "The item is cancelled.", id="abandoned"),
+        pytest.param({"current_node_id": None}, {}, "The item hasn't started.", id="not-started"),
+        pytest.param(
+            {"stop_kind": "budget"},
+            {"cap": "raise it in the item's settings"},
+            "A spend cap stopped the item, and it still binds: raise it first.",
+            id="a-cap-stopped-it",
+        ),
+        pytest.param(
+            {},
+            {"cap": "raise it in the item's settings"},
+            "A spend cap is reached: to talk to the agent, raise it in the item's settings.",
+            id="a-cap-is-reached",
+        ),
+        pytest.param(
+            {"status": "active"},
+            {},
+            "The item is running: talk to the agent when it stops or you pause it.",
+            id="running",
+        ),
+        pytest.param({}, {"walk_live": True}, "Kraft is working on the item.", id="walk-live"),
+        pytest.param({}, {}, "The item takes no message now.", id="no-other-reason"),
+    ],
+)
+def test_the_read_only_line_says_why_the_item_takes_no_message(row, kw, want):
+    base = {
+        "archived_at": None,
+        "status": "needs_human",
+        "current_node_id": "n",
+        "stop_kind": "stuck",
+    }
+
+    got = chat_view.read_only_why({**base, **row}, **{"cap": None, "walk_live": False, **kw})
+
+    assert got == want
+
+
+@pytest.mark.parametrize(
+    ("status", "said", "want"),
+    [
+        pytest.param("queued", None, "waiting for the checkout", id="queued-on-the-checkout"),
+        pytest.param("blocked", None, "waiting for the checkout", id="blocked-on-the-checkout"),
+        pytest.param(
+            "needs_human", {"reason": "gpu is busy"}, "gpu is busy", id="the-machine-says-why"
+        ),
+        pytest.param("needs_human", {}, "waiting for a free slot", id="a-free-slot"),
+        pytest.param("needs_human", None, "starting", id="nothing-said-yet"),
+        pytest.param(
+            "needs_human", {"task": "other"}, "starting", id="another-tasks-wait-is-not-its"
+        ),
+    ],
+)
+async def test_a_waiting_message_says_what_it_waits_for(database, status, said, want):
+    await mk_item(database)
+    if said is not None:
+        await _event(database, "remote_step_waiting", {"task": "escalation", **said})
+    row = {"id": "w1", "status": status}
+
+    assert chat_view._waiting_why(database, row, {"created_at": ""}) == want
+
+
+async def test_a_wait_said_before_the_message_is_not_its_wait(database):
+    await mk_item(database)
+    await _event(database, "remote_step_waiting", {"task": "escalation", "reason": "old"})
+    row = {"id": "w1", "status": "needs_human"}
+
+    assert chat_view._waiting_why(database, row, {"created_at": "9999"}) == "starting"
+
+
+async def test_a_finished_turns_log_is_read_once_while_it_is_unchanged(
+    database, run_dirs, tmp_path, monkeypatch
+):
+    """Every detail GET asks for every turn's answer: an unchanged log is not
+    read again, a changed one is."""
+    from kraft import usage
+
+    await mk_item(database)
+    log = tmp_path / "e1.log"
+    log.write_text(json.dumps({"type": "result", "result": "Done."}) + "\n")
+    reads = []
+    reader = usage.READERS["claude-stream-json"]
+    counting = dataclasses.replace(reader, answer=lambda p: reads.append(p) or reader.answer(p))
+    monkeypatch.setitem(usage.READERS, "claude-stream-json", counting)
+    chat_view._ANSWERS.clear()
+
+    first = chat_view._log_answer("claude-stream-json", log)
+    again = chat_view._log_answer("claude-stream-json", log)
+    log.write_text(json.dumps({"type": "result", "result": "Done, twice."}) + "\n")
+    changed = chat_view._log_answer("claude-stream-json", log)
+
+    assert (first, again, changed) == ("Done.", "Done.", "Done, twice.")
+    assert len(reads) == 2
