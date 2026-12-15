@@ -5,7 +5,6 @@ date: 2026-12-15
 author: Omid Karami
 image: /blog/whats-new-in-2-7/acp.png
 tags: [release]
-draft: true
 ---
 
 Kraft 2.7 is out. It runs any agent that speaks the Agent Client Protocol from one short harness file, under the same caps and tool limits as the rest. And when a work item stops, you can now open its session and work in it yourself.
