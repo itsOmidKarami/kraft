@@ -26,7 +26,7 @@ T = TypeVar("T")
 
 _STOP = object()
 
-SCHEMA_VERSION = 64
+SCHEMA_VERSION = 65
 
 _SCHEMA_TEMPLATE = """
 CREATE TABLE work_items (
@@ -459,6 +459,25 @@ CREATE TABLE intake_checks (
   -- [{bead, reason}]
   skipped TEXT NOT NULL DEFAULT '[]'
 )
+;
+
+CREATE TABLE chat_messages (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  work_item_id TEXT NOT NULL REFERENCES work_items(id),
+  thread       INTEGER NOT NULL,
+  text         TEXT NOT NULL,
+  -- who sent it: the caller as `deps.caller_label` names them
+  sender       TEXT NOT NULL,
+  new_thread   INTEGER NOT NULL DEFAULT 0,
+  state        TEXT NOT NULL CHECK (state IN ('waiting', 'refused', 'returned')),
+  -- why it was refused or returned, in a person's words
+  reason       TEXT,
+  -- JSON {scope, raisable, where, ...}: the cap a refused message hit
+  breach       TEXT,
+  created_at   TEXT NOT NULL
+);
+
+CREATE INDEX idx_chat_messages_item ON chat_messages(work_item_id, id)
 """
 
 #: The DDL with the vocabulary filled in. A placeholder, not an f-string: the
@@ -1528,6 +1547,26 @@ SELECT rowid, id, work_item_id, node_id, hook_point, pid, pid_start_time, log_pa
         "ALTER TABLE work_items ADD COLUMN takeover_agent_starting INTEGER",
         "ALTER TABLE work_items ADD COLUMN takeover_agent_pid INTEGER",
         "ALTER TABLE work_items ADD COLUMN takeover_agent_pid_start REAL",
+    ],
+    # A person's chat message to an item's escalation agent, until its turn's row
+    # consumes it, or while it shows why it never started.
+    64: [
+        """CREATE TABLE chat_messages (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  work_item_id TEXT NOT NULL REFERENCES work_items(id),
+  thread       INTEGER NOT NULL,
+  text         TEXT NOT NULL,
+  -- who sent it: the caller as `deps.caller_label` names them
+  sender       TEXT NOT NULL,
+  new_thread   INTEGER NOT NULL DEFAULT 0,
+  state        TEXT NOT NULL CHECK (state IN ('waiting', 'refused', 'returned')),
+  -- why it was refused or returned, in a person's words
+  reason       TEXT,
+  -- JSON {scope, raisable, where, ...}: the cap a refused message hit
+  breach       TEXT,
+  created_at   TEXT NOT NULL
+)""",
+        "CREATE INDEX idx_chat_messages_item ON chat_messages(work_item_id, id)",
     ],
 }
 

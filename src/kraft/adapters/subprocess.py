@@ -1025,6 +1025,8 @@ async def _run_task(
     #: `store.create_session(tips=...)`: the branch tips an agent at the final
     #: gate starts over.
     tips: dict | None = None,
+    #: `store.create_session(chat_message_id=...)`: the chat message this turn answers.
+    chat_message_id: int | None = None,
     #: Awaited once the session is written, before anything launches: what
     #: needs the session's lease (an in-place item's take). Raising ends the
     #: session `config_error`, its message the log, and is raised on.
@@ -1144,6 +1146,7 @@ async def _run_task(
             repository=repository,
             takes_checkout=takes_checkout,
             tips=tips,
+            chat_message_id=chat_message_id,
             runner=claim.machine if claim is not None else None,
             acp=reader == "acp",
         )
