@@ -518,11 +518,36 @@ def _records(client, wid):
 
 
 @pytest.mark.parametrize("queued", [True, False], ids=["in-its-queue", "in-its-task"])
-def test_stop_withdraws_a_waiting_message_and_hands_its_text_back(client, repo, queued):
+def test_stop_withdraws_a_waiting_message_and_hands_its_text_back(
+    client, repo, monkeypatch, queued
+):
     """Stop on a message that has not started withdraws it: its record goes,
-    its text comes back for the composer, and the queued start carrying it
-    ends with it, so the item is back where it stopped."""
-    wid, mid = _waiting(client, repo, queued=queued)
+    its text comes back for the composer, and the queued start or the task's
+    slot wait carrying it ends with it, so the item is back where it stopped
+    and no turn starts."""
+    import threading
+
+    from support.api import _in_state
+
+    import kraft.escalate as escalate_mod
+    from kraft.api import deps
+
+    if queued:
+        wid, mid = _waiting(client, repo, queued=True)
+    else:
+        in_wait, went_on = threading.Event(), []
+
+        async def a_slot_that_never_frees(*_a, **_k):
+            in_wait.set()
+            await asyncio.Event().wait()
+            went_on.append(True)
+
+        monkeypatch.setattr(escalate_mod, "dispatch", a_slot_that_never_frees)
+        wid = _in_state(client, repo, _STUCK)
+        r = _escalate(client, wid, "look at the import")
+        assert r.status_code == 200, r.text
+        mid = r.json()["message_id"]
+        assert in_wait.wait(10)
     assert client.get(f"/api/work-items/{wid}").json()["chat"]["state"] == "not_started"
 
     r = client.post(f"/api/work-items/{wid}/escalate/stop")
@@ -532,6 +557,9 @@ def test_stop_withdraws_a_waiting_message_and_hands_its_text_back(client, repo, 
     item = client.get(f"/api/work-items/{wid}").json()
     assert (item["status"], item["chat"]["records"]) == ("needs_human", [])
     assert client.post(f"/api/work-items/{wid}/escalate/stop").status_code == 409
+    if not queued:
+        # Its wait ended with it: no task left to start a turn.
+        assert not deps.task_is_live(client.app, wid) and went_on == []
 
 
 #: `lifecycle_doors.json`'s states and doors, for the doors only one state takes.
@@ -623,6 +651,30 @@ def test_a_message_whose_task_ends_without_its_turn_is_returned(client, repo, mo
         r.json()["message_id"],
         "Not sent: its start was cancelled",
     )
+
+
+@pytest.mark.parametrize("replayed", [False], ids=["fresh"])
+def test_a_message_whose_task_cannot_be_registered_is_not_left_waiting(
+    client, repo, monkeypatch, replayed
+):
+    """The task registry refusing the turn's task (another walk got there
+    first): a message this request wrote goes with the 409, and none is left
+    waiting with no task to start it."""
+    from support.api import _in_state
+
+    from kraft.api import deps
+
+    def taken(app, w, coro):
+        deps.discard(coro)
+        raise deps.AlreadyRunning(w)
+
+    monkeypatch.setattr(deps, "spawn", taken)
+    wid = _in_state(client, repo, _STUCK)
+
+    r = _escalate(client, wid, "look at the import")
+
+    assert r.status_code == 409, r.text
+    assert _records(client, wid) == []
 
 
 def test_a_second_message_is_refused_while_one_waits(client, repo, monkeypatch):
