@@ -749,3 +749,33 @@ def test_a_queued_start_waits_while_a_stopped_session_of_its_item_leaves(
     finally:
         client.portal.call(_cancel_task, client.app, ids.qualified(wid, "x1"))
     assert _tick(client) == [wid] and started == [verb]
+
+
+def test_a_queued_message_its_door_now_refuses_is_returned_with_why(client, stopped, board):
+    """Queued behind the checkout, then refused at its replay: the message is
+    returned with the door's reason, never left waiting with no queue to hold it."""
+    import sqlite3
+
+    from support.api import _create_escalation_session
+
+    from kraft.store import chat
+
+    wid = stopped
+    with _db() as c, c:
+        c.row_factory = sqlite3.Row
+        mid = chat.create(c, wid, thread=1, text="look again", sender="human")
+        request = {"message": "look again", "message_id": mid}
+        assert store.queue_work_item(
+            c, wid, verb="escalate", body=request, headers={}, from_statuses=["needs_human"]
+        )
+    _create_escalation_session(wid, "turn-1", "implementation")
+
+    _set_status(board, "paused")
+    assert _tick(client) == []
+
+    [record] = client.get(f"/api/work-items/{wid}").json()["chat"]["records"]
+    assert (record["id"], record["state"], record["reason"]) == (
+        mid,
+        "returned",
+        "Not sent: an escalation turn (turn-1) is already running",
+    )
