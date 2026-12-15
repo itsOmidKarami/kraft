@@ -4,11 +4,9 @@ no secret is on it. Argv only; the real bwrap is proven by the e2e tier."""
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 import signal
 import stat
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -670,16 +668,6 @@ def test_system_args_never_bind_lib32(monkeypatch):
     monkeypatch.setattr(bwrap.os.path, "isdir", lambda p: True)
     monkeypatch.setattr(bwrap.os.path, "islink", lambda p: False)
     assert not [a for a in bwrap.system_args() if a in ("/lib32", "/libx32")]
-
-
-@pytest.fixture
-def leader():
-    """A `sleep` in a session of its own, as the launcher starts a session; reaped on exit."""
-    proc = subprocess.Popen(["sleep", "30"], start_new_session=True)
-    yield proc
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait()
 
 
 @pytest.mark.parametrize(

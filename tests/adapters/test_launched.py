@@ -3,17 +3,14 @@ it left and forgets nothing of the session."""
 
 from __future__ import annotations
 
-import contextlib
 import os
 import signal
-import subprocess
 import threading
 from types import SimpleNamespace
 
 import psutil
 import pytest
 from support.fake_backend import Remote
-from support.harness import git
 
 from kraft import ids
 from kraft.adapters import subprocess as sp
@@ -75,13 +72,6 @@ async def test_turn_end_sync_collects_then_publishes_without_naming_the_session(
     assert fake.code_out_ids == ([None] if touched else [])
 
 
-@pytest.fixture
-def worktree(repo, tmp_path):
-    wt = tmp_path / "wt"
-    git(repo, "worktree", "add", "-q", "-b", BRANCH, str(wt))
-    return wt
-
-
 @pytest.mark.parametrize("final", [False, True], ids=["turn-keeps-the-mount-record", "final"])
 async def test_the_mount_record_of_the_session_outlives_a_turn_sync_only(
     tmp_path, worktree, monkeypatch, final
@@ -123,16 +113,6 @@ async def test_a_live_seatbelt_marker_is_a_problem_only_for_the_final_sync(
         await launch.turn_end_sync()
 
     assert [("outlived it" in p) for p in recorded] == ([True] if final else [])
-
-
-@pytest.fixture
-def leader():
-    """A `sleep` in a session of its own, as a launch starts one; reaped on exit."""
-    proc = subprocess.Popen(["sleep", "30"], start_new_session=True)
-    yield proc
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait()
 
 
 @pytest.mark.parametrize(
