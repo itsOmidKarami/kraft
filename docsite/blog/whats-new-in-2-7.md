@@ -12,7 +12,7 @@ Kraft 2.7 is out. It runs any agent that speaks the Agent Client Protocol from o
 
 ## Run any ACP agent
 
-Before 2.7, every agent needed a harness file mapping Kraft's capabilities onto its command line: which flag sets the model, how a session resumes, where it writes usage. The [Agent Client Protocol](https://agentclientprotocol.com) settles all that between agent and client, so an ACP agent needs no flags mapped. Here is OpenCode's entry:
+Before 2.7, every agent needed a harness file mapping Kraft's capabilities onto its command line: which flag sets the model, how a session resumes, where it writes usage. The [Agent Client Protocol](https://agentclientprotocol.com) settles all that between agent and client, so an ACP agent needs no flags mapped. This is the core of OpenCode's entry:
 
 ```yaml [config/harnesses/opencode-acp.yaml]
 id: opencode-acp
@@ -30,7 +30,7 @@ options:
 Kraft's own ACP client starts the agent, and the agent says what it offers when the session starts. The other keys are how Kraft keeps control:
 
 - **Tool limits.** `asks_everything` makes the agent ask before every tool call, and Kraft's permission gate answers each one from the task's `allowed_tools` and `deny_tools`. `tool_names` maps the agent's tool names onto Kraft's.
-- **Caps.** `reports` says the agent sends tokens and cost, so a dollar cap can count them. Under a cap it can't count, Kraft refuses to launch rather than run blind.
+- **Caps.** `reports` says the agent sends tokens and cost, so a token budget and a dollar cap can count them. Under a cap it can't count, Kraft refuses to launch rather than run blind.
 - **Where it runs.** Like any other agent, an ACP agent runs in a sandbox or on a remote machine. Only the agent's command goes in the sandbox; Kraft's client stays outside.
 
 ::blog-animation
@@ -49,13 +49,13 @@ Before you trust a new entry, run `kraft admin acp-probe` on it. It runs one sho
 
 ## Take over a stopped item
 
-An item stops when it needs you: a question it can't answer, a cap it hit, a fix loop that ran out of rounds. Until now you steered it from outside, with a note on a retry. Now you can open its session:
+When an item is paused, or has stopped because it needs you, you used to steer it from outside, with a note on a resume or a retry. Now you can open its session:
 
 ```bash
 kraft item takeover ID
 ```
 
-Your own agent opens in the item's worktree, with the worker's conversation behind it. Claude Code and Codex fork that conversation and leave the worker's untouched. OpenCode, Amp, Antigravity and Cursor can't fork: you continue the worker's own, and Kraft says so before the agent starts.
+Your own agent opens in the item's worktree, with the worker's conversation behind it. Claude Code and Codex fork that conversation and leave the worker's untouched. OpenCode, Amp, Antigravity and Cursor can't fork: you continue the worker's own, and Kraft says so before the agent starts. An item that stopped for you has no paused session to pick up, so there you start a fresh one.
 
 You work as in any session, and permission prompts come to you: you are the policy now. While you hold it, the board, the console, VS Code and Herdr show the item as **taken over since 14:02**, with no buttons, and Kraft refuses every verb that would act on it.
 
@@ -67,7 +67,7 @@ alt: "An illustration of a takeover: an item is paused at implementation. kraft 
 ---
 ::
 
-When you exit, Kraft frees the item and prints what to do next. Usually that's `kraft item resume ID`: the step runs again with your commits and your conversation, and its tests and reviews still check what you did. The agent that picks it up is told a person worked in the session, and it checks `git log` and `git status` first.
+When you exit, Kraft frees the item and prints what to do next. For a paused item that's usually `kraft item resume ID`: the step runs again with your commits and your conversation, and its tests and reviews still check what you did. The agent that picks it up is told a person worked in the session, and it checks `git log` and `git status` first. For an item that stopped for you, it's `skip` if you finished the step, or `retry --steer` to run it again on your commits, without your conversation.
 
 **What it costs.** Kraft doesn't record your session's spend, so dollar caps don't see it. Neither Kraft's tool limits nor the repo's `env:` settings apply: the session runs with your login and environment. You can't take over a sandboxed item or one that runs on a remote machine. [Take over a stopped item](/guides/day-to-day/take-over-an-item) has the full list.
 
