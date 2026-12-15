@@ -1189,6 +1189,26 @@ def _auto_escalate_already_handled(evts: list) -> bool:
     return False
 
 
+def _person_wrote(evts: list) -> bool:
+    """True once a person has sent the item's agent a message in the current
+    thread (the newest one) since a person last retried it: auto-escalation
+    stays off from then until such a retry (or the item ending). Kraft's own
+    turns don't count, nor does stopping one, nor a message in a thread since
+    left; the agent retrying the item itself (`escalated`) is no person's retry."""
+    current = None
+    for e in reversed(evts):
+        if e["type"] == WorkItemEvent.RETRIED and not e["payload"].get("escalated"):
+            return False
+        if e["type"] != EscalationEvent.ESCALATION_MESSAGE:
+            continue
+        thread = e["payload"].get("thread") or 1
+        if current is None:
+            current = thread
+        if thread == current and not e["payload"].get("auto"):
+            return True
+    return False
+
+
 def _current_run_escalation_session_id(evts: list) -> str | None:
     """The `session_id` of the newest `escalation_message` dispatched since
     this run of `needs_human` stuckness began, or None if none was.
@@ -1287,6 +1307,19 @@ async def auto_escalate_stuck(
         )
         return status
     if escalate.escalation_running(db, work_item_id) is not None:
+        return status
+    if _person_wrote(evts):
+        # A person is talking to the agent: Kraft doesn't send its own turn
+        # into the conversation. Recorded once, like the skips below.
+        if not _auto_escalate_already_handled(evts):
+            await db.write(
+                lambda c: events.append(
+                    c,
+                    work_item_id,
+                    EscalationEvent.WORK_ITEM_AUTO_ESCALATE_SKIPPED,
+                    {"reason": "person_writing"},
+                )
+            )
         return status
     row = db.read(
         lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (work_item_id,)).fetchone()

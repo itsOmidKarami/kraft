@@ -644,8 +644,10 @@ describe("an escalation turn", () => {
     const u = usageOf(S, id, s.id);
     expect(ticks(1, id)).toEqual([["worker_session_exited", { session_id: s.id, status: "done", wall_ms: expect.any(Number), ...u }]]);
     expect(s).toMatchObject({ status: "done", exited_at: NG_NOW, session_summary_ref: ref, cost_usd: u.cost_usd });
-    // The item stays as it stopped, its thread ended with its turn.
-    expect((await call("GET", `/work-items/${id}`)).body).toMatchObject({ status: "needs_human", display_status: shown, escalation_threads: [{ thread: 1, session_id: s.id, status: "done", ended_at: NG_NOW }] });
+    // The item stays as it stopped, its thread ended with its turn; the chat shows its reply as the turn's final answer.
+    const detail = (await call("GET", `/work-items/${id}`)).body;
+    expect(detail).toMatchObject({ status: "needs_human", display_status: shown, escalation_threads: [{ thread: 1, session_id: s.id, status: "done", ended_at: NG_NOW }] });
+    expect(detail.chat.turns.find((x: any) => x.session_id === s.id)).toMatchObject({ status: "done", cost_usd: u.cost_usd, answer: expect.stringContaining(found) });
     // The indexer files the summary as the item's document, the one the task's Output links by its path.
     // Beside the documents its nodes and earlier sessions wrote, one at the thread's path.
     const at = async () => (await call("GET", `/work-items/${id}/documents`)).body.documents.filter((d: any) => d.path === ref);

@@ -35,6 +35,7 @@ from kraft import (
 from kraft import harness as harness_mod
 from kraft import progress as progress_mod
 from kraft.adapters import forge as forge_mod
+from kraft.adapters import subprocess as _subprocess
 from kraft.adapters.forge.git import PUSHED_REFS
 from kraft.api import api_router, deps, item_ids, perimeter
 from kraft.api.routes import board, search
@@ -44,6 +45,7 @@ from kraft.executor import dispatch, gates, stops, walk
 from kraft.executor import slices as slices_mod
 from kraft.policy import NO_CAP, PolicyError
 from kraft.remote import runs as remote_runs
+from kraft.store import chat
 from kraft.templates.forks import ChainPath, PathError, override_record
 from kraft.templates.models import (
     PATH_SEPARATOR,
@@ -181,6 +183,9 @@ class CancelWorkItem(EndWorkItem):
 class Escalate(BaseModel):
     message: str
     new_thread: bool = False
+    #: The waiting chat message this request starts: set only by the start
+    #: queue's replay of a queued escalation, which carries its record's id.
+    message_id: int | None = None
 
 
 def _decided_by_caller(request: Request) -> str:
@@ -673,7 +678,7 @@ async def abandon_work_item(wid: str, request: Request, body: AbandonWorkItem | 
     worktree is reaped separately, right before the worktree goes.
     """
     st = request.app.state
-    deps.forbid_self_action(st, request, wid)
+    deps.forbid_self_action(st, request, wid, escalation_may=False)
     await deps.refuse_if_taken_over(st, wid)
     row = deps._work_item_row(st, wid)
     reason = (body.reason if body else "").strip() or None
@@ -703,6 +708,7 @@ async def abandon_work_item(wid: str, request: Request, body: AbandonWorkItem | 
     if row["status"] != WorkItemStatus.ABANDONED:
         kept = removed["branch_kept"] if in_place else None
         await st.db.write(lambda c: store.abandon_work_item(c, wid, reason, branch_kept=kept))
+        await _return_messages(st, wid, chat.ended("abandon"))
         await executor.settle_beads_on_abandon(row, deps.bd_cwd(), reason)
     if not in_place:
         worktree = st.run_dirs.worktrees / wid
@@ -968,6 +974,9 @@ async def pause_work_item(wid: str, request: Request):
     # mark first, then signal: the adapter checks the row when its child dies, and
     # a SIGTERM that lands before the row is paused would resolve as 'failed'
     await st.db.write(lambda c: store.pause_work_item(c, wid, ids))
+    # Before the cancel below ends a message's slot wait, which would say only
+    # that its start was cancelled.
+    await _return_messages(st, wid, chat.PAUSED)
     for s in sessions:
         _terminate(s["pid"], started=s["pid_start_time"])
     if store.group_unjoined(row):
@@ -1014,6 +1023,7 @@ async def takeover_work_item(wid: str, body: Takeover, request: Request):
         )
     except takeover.TakeoverRefused as exc:
         raise HTTPException(409, str(exc)) from exc
+    await _return_messages(st, wid, chat.TAKEN_OVER)
     return {
         "argv": prepared.argv,
         "cwd": prepared.cwd,
@@ -2280,6 +2290,7 @@ async def _retry(wid: str, body: Retry, request: Request):
             if st.db.read(store.active_count) >= limit:
                 return await queued_answer(request, wid, "retry", asked, admitting(Verb.RETRY))
             raise HTTPException(409, "work item is not stopped")
+        await _return_messages(st, wid, chat.RETRIED)
         if store.group_unjoined(row):
             # Only once the parent's own claim has held, so a 409 never leaves its
             # slices woken: the ones its pause or its cap stopped wake with it.
@@ -2491,6 +2502,8 @@ class RaiseBudget(BaseModel):
     #: `raiseBudget`). Omitting the field entirely is a 422 -- there is no
     #: sensible "raise by nothing".
     budget_usd: float | None
+    #: A refused chat message: raise the cap its record names, and retry nothing.
+    message_id: int | None = None
 
 
 #: `set-policy` replaces the item's whole policy override, so a hint that
@@ -2575,6 +2588,8 @@ async def raise_budget(wid: str, body: RaiseBudget, request: Request):
             f"(`kraft item raise-budget {row['parent_id']} --usd N`), which wakes the slices "
             "it stopped",
         )
+    if body.message_id is not None:
+        return await _raise_for_message(st, wid, body)
     if row["status"] not in admitting(Verb.RAISE_BUDGET):
         raise HTTPException(409, held_refusal(row) or "work item is not stopped")
     stop = (board._current_stop(st, wid) or {}).get("budget") or {}
@@ -2600,22 +2615,9 @@ async def raise_budget(wid: str, body: RaiseBudget, request: Request):
 
     # The slices share the parent's cap (`store.share_cap`, in the same write), and
     # the retry wakes the ones it stopped.
-    write = (
-        _raise_policy_budget(wid, body.budget_usd)
-        if item_wide
-        else (lambda c: store.raise_budget(c, wid, body.budget_usd))
+    write = _raise_write(
+        wid, body.budget_usd, item_wide=item_wide, unknown=bool(stop.get("unknown_launches"))
     )
-    if item_wide and stop.get("unknown_launches"):
-        # An item-wide stop on unknown spend comes from the policy's `budget_usd` or, for an
-        # ACP session's, from the item's own cap (`budget.work_item_usd`), and only no cap on
-        # both passes that. A `kind: cli` session's counts as $0 under the own cap: kept.
-        policy_write = write
-
-        def write(c):
-            policy_write(c)
-            if store.unknown_acp_launches(c, wid)[0]:
-                store.raise_budget(c, wid, None)
-
     _refuse_a_retry_that_cannot_start(request, wid, row)
     await st.db.write(write)
     try:
@@ -2630,6 +2632,59 @@ async def raise_budget(wid: str, body: RaiseBudget, request: Request):
 
 def _usd(value: float | None) -> str:
     return "no cap" if value is None else f"${value:g}"
+
+
+async def _raise_for_message(st, wid: str, body: RaiseBudget) -> dict:
+    """`raise_budget`'s variant for a refused chat message: raise the cap its
+    record's breach names, whatever the item's own stop, and retry nothing --
+    the message offers "Send again" after. The same rules as the stop's raise:
+    only the item's own cap or its policy's item-wide `budget_usd`, above what
+    is spent, and only `none` past spend a harness never reported."""
+    record = st.db.read(lambda c: chat.get(c, wid, body.message_id))
+    if record is None:
+        raise HTTPException(404, f"no message {body.message_id} on work item {wid}")
+    breach = record["breach"] or {}
+    if record["state"] != chat.REFUSED or not breach.get("raisable"):
+        raise HTTPException(
+            409,
+            f"message {body.message_id} was not refused by a cap this raises"
+            + (f": {breach['where']}" if breach.get("where") else ""),
+        )
+    item_wide = breach.get("scope") == "usd" and not breach.get("path")
+    if item_wide and breach.get("unknown_launches") and body.budget_usd is not None:
+        raise HTTPException(409, _UNKNOWN_SPEND)
+    spent = breach.get("spent_usd")
+    if body.budget_usd is not None and spent is not None and body.budget_usd <= spent:
+        raise HTTPException(
+            422,
+            f"the item has already spent {_usd(spent)}; a cap of {_usd(body.budget_usd)} "
+            "would refuse the message again: raise it above that, or to none",
+        )
+    write = _raise_write(
+        wid, body.budget_usd, item_wide=item_wide, unknown=bool(breach.get("unknown_launches"))
+    )
+    await st.db.write(write)
+    return {"id": wid, "budget_usd": body.budget_usd, "message_id": body.message_id}
+
+
+def _raise_write(wid: str, budget_usd: float | None, *, item_wide: bool, unknown: bool):
+    """The one write both raises make: the item's own cap, or the item-wide
+    `budget_usd` of its policy. An item-wide breach on unknown spend comes
+    from the policy's `budget_usd` or, for an ACP session's, from the item's
+    own cap (`budget.work_item_usd`), and only no cap on both passes that. A
+    `kind: cli` session's counts as $0 under the own cap: kept."""
+    if not item_wide:
+        return lambda c: store.raise_budget(c, wid, budget_usd)
+    policy_write = _raise_policy_budget(wid, budget_usd)
+    if not unknown:
+        return policy_write
+
+    def write(c):
+        policy_write(c)
+        if store.unknown_acp_launches(c, wid)[0]:
+            store.raise_budget(c, wid, None)
+
+    return write
 
 
 def _raise_policy_budget(wid: str, budget_usd: float | None):
@@ -2689,7 +2744,8 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
     """
     when_free.refuse_if_claimed()
     st = request.app.state
-    deps.forbid_self_action(st, request, wid)
+    # Skipping is a person's call, an escalation turn's included.
+    deps.forbid_self_action(st, request, wid, escalation_may=False)
     await deps.refuse_if_taken_over(st, wid)
     await deps.refuse_while_a_stopped_session_exits(st, wid)
     refuse_unjoined(st, deps._work_item_row(st, wid), "skip")
@@ -2831,6 +2887,9 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
                 raise
             if not claimed:
                 raise checkout_refusal(st, wid) or HTTPException(409, TAKEN_FIRST)
+            # Only once nothing can refuse the skip, as `_retry` returns them
+            # only once its claim holds.
+            await _return_messages(st, wid, chat.SKIPPED)
             note = (body.note or "").strip() or None
             session_ids = [s["id"] for s in sessions]
             # mark first, then signal: same race pause_work_item guards against —
@@ -2926,6 +2985,7 @@ async def _skip_within_node(st, request: Request, wid: str, row, target: ChainPa
     sessions = st.db.read(lambda c: store.running_sessions_under(c, wid, target.path))
     session_ids = [s["id"] for s in sessions]
     if row["status"] in HOLDS_SLOT:
+        await _return_messages(st, wid, chat.SKIPPED)
         # mark first, then signal: the same race `pause_work_item` guards against.
         await st.db.write(
             lambda c: store.skip_scope(c, wid, target.path, note, session_ids=session_ids)
@@ -2958,6 +3018,7 @@ async def _skip_within_node(st, request: Request, wid: str, row, target: ChainPa
             raise
         if not claimed:
             raise checkout_refusal(st, wid) or HTTPException(409, TAKEN_FIRST)
+        await _return_messages(st, wid, chat.SKIPPED)
         await st.db.write(lambda c: store.skip_scope(c, wid, target.path, note))
         await _clear_outputs(st, wid, row, target.node.id, target.path)
         try:
@@ -3130,7 +3191,7 @@ async def _end_work_item(request: Request, wid: str, action: str, reason: str):
     reason, stops whatever runs -- sessions, an escalation turn, the walk --
     and leaves the item where no door leads back onto its chain."""
     st = request.app.state
-    deps.forbid_self_action(st, request, wid)
+    deps.forbid_self_action(st, request, wid, escalation_may=False)
     await deps.refuse_if_taken_over(st, wid)
     row = deps._work_item_row(st, wid)
     reason = reason.strip()
@@ -3157,6 +3218,7 @@ async def _end_work_item(request: Request, wid: str, action: str, reason: str):
         if head:
             await st.db.write(lambda c: store.pin_head(c, wid, head))
     await st.db.write(lambda c: store.end_work_item(c, wid, action, reason, session_ids=ids))
+    await _return_messages(st, wid, chat.ended(action))
     for s in sessions:
         _terminate(s["pid"], started=s["pid_start_time"])
     # Bounded, as pause's is: the status is already terminal, so a walk that
@@ -3174,7 +3236,8 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
     """
     when_free.refuse_if_claimed()
     st = request.app.state
-    deps.forbid_self_action(st, request, wid)
+    # An escalation agent may not post as the person it works for.
+    deps.forbid_self_action(st, request, wid, escalation_may=False)
     await deps.refuse_if_taken_over(st, wid)
     await deps.refuse_while_a_stopped_session_exits(st, wid)
     row = deps._live_work_item_row(st, wid)
@@ -3183,129 +3246,247 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
     # A `paused` item that has never started (current_node_id is NULL, per
     # /work-items' "it lands paused" default) has no node/context to
     # escalate about -- dispatch reads row["current_node_id"] straight into
-    # the session it creates, which is NOT NULL (Kraft-k5ol widened this
-    # check to admit `paused`; a never-started item is `paused` too, and
-    # was never the case that widening was meant to cover).
+    # the session it creates, which is NOT NULL.
     if row["current_node_id"] is None:
         raise HTTPException(409, "work item has not started")
-    budget = (board._current_stop(st, wid) or {}).get("budget") or {}
-    if row["status"] == WorkItemStatus.NEEDS_HUMAN and budget:
-        # The escalation's agent spends against the same cap, which refused
-        # its session with nothing on the item to say so (R12E-05). Every
-        # budget stop, the daily cap's too (`tests/api/lifecycle_doors.json`).
-        how = (
-            "raise budget.daily_usd on Settings › Policy or in policy.yaml, or wait for "
-            "local midnight"
-            if budget.get("scope") == "daily"
-            else f"raise it with `kraft item raise-budget {wid} --usd N` where that takes "
-            f"it (`kraft view show {wid}` names the cap)"
-        )
-        raise HTTPException(
-            409,
-            f"a spend cap stopped this item, and an escalation's agent would hit it too: "
-            f"{how}, then escalate",
-        )
     message = body.message.strip()
     if not message:
         raise HTTPException(400, "message is required")
+    # `message_id` is the start queue's own, naming the message it held: set
+    # only while it replays a queued request (`store.REPLAY_CLAIMED`), never
+    # read from anyone else's body.
+    replay = store.REPLAY_CLAIMED.get() is not None
+    if body.message_id is not None and not replay:
+        raise HTTPException(400, "message_id is the start queue's own: send the message alone")
     running = escalate.escalation_running(st.db, wid)
     if running is not None:
         raise HTTPException(409, f"an escalation turn ({running}) is already running")
-    # Kraft-s7c04.20: `escalation_running` only catches another *escalation*.
-    # A gate's own auto-review (`gates.review_gates`) is a live walk task
-    # under this same `wid`, holds the worktree, and is invisible to that
-    # check -- this is the guard `/retry` (line ~654) and `/resume` (line
-    # ~392) already have and this route was missing, which is how 43717ee6
-    # got two agents committing to one worktree.
+    # One message waits at a time: it holds the door, except to its own replay.
+    waiting = st.db.read(lambda c: chat.waiting(c, wid))
+    if body.message_id is not None and (waiting is None or waiting["id"] != body.message_id):
+        raise HTTPException(409, f"message {body.message_id} is no longer waiting to start")
+    if waiting is not None and body.message_id is None:
+        raise HTTPException(
+            409, "a message is already waiting to start: stop it to withdraw it, then send again"
+        )
+    # `escalation_running` only catches another *escalation*. A gate's own
+    # auto-review is a live walk task under this same `wid`, holds the
+    # worktree, and is invisible to that check.
     if deps.task_is_live(request.app, wid):
         raise HTTPException(409, "a walk is already running for this work item")
-    if holder := st.db.read(lambda c: store.checkout_holder(c, wid)):
-        return await queued_answer(
-            request, wid, "escalate", body, admitting(Verb.ESCALATE), held_by=holder
+    launch = deps.launch(st, row["repo"])
+    # The pre-turn check, now, so a refusal shows at once: kept on the
+    # message's record, with the cap it hit, and answered 409 with the same
+    # words. A spend cap that stopped the item refuses here while it still
+    # binds, and not once it has been raised.
+    refusal = escalate.turn_refusal(st.db, row, launch, new_thread=body.new_thread)
+    thread = _message_thread(st, wid, body.new_thread)
+    sender = _decided_by_caller(request)
+    if refusal is not None:
+        await st.db.write(
+            lambda c: chat.refuse(
+                c,
+                wid,
+                reason=refusal.reason,
+                breach=refusal.breach,
+                message_id=body.message_id,
+                thread=thread,
+                text=message,
+                sender=sender,
+                new_thread=body.new_thread,
+            )
         )
+        raise HTTPException(409, refusal.reason)
+    mid = body.message_id
+    if mid is None:
+        mid = await st.db.write(
+            lambda c: chat.create(
+                c, wid, thread=thread, text=message, sender=sender, new_thread=body.new_thread
+            )
+        )
+    carried = body.model_copy(update={"message_id": mid})
+    if holder := st.db.read(lambda c: store.checkout_holder(c, wid)):
+        try:
+            held = await queued_answer(
+                request, wid, "escalate", carried, admitting(Verb.ESCALATE), held_by=holder
+            )
+        except HTTPException as exc:
+            await _drop_unsent(st, wid, mid, fresh=not replay, why=str(exc.detail))
+            raise
+        return {**held, "message_id": mid}
 
     headers = deps.caller_headers(request)
 
     async def _run_escalation() -> None:
-        cursor_evts = st.db.read(lambda c: events.read_after(c, 0, wid))
-        cursor = cursor_evts[-1]["seq"] if cursor_evts else 0
+        # The message is returned whenever this task ends without its turn's
+        # row (a turn's row deletes it, so this is a no-op then): unless the
+        # checkout queues it again, or the server is stopping, when startup's
+        # sweep returns what its queue no longer holds.
+        kept = False
+        reason = chat.CANCELLED_START
         try:
-            await escalate.dispatch(
+            cursor_evts = st.db.read(lambda c: events.read_after(c, 0, wid))
+            cursor = cursor_evts[-1]["seq"] if cursor_evts else 0
+            try:
+                await escalate.dispatch(
+                    st.db,
+                    st.run_dirs,
+                    work_item_id=wid,
+                    message=message,
+                    launch=deps.launch(st, row["repo"]),
+                    new_thread=body.new_thread,
+                    chat_message_id=mid,
+                )
+            except store.CheckoutBusy as exc:
+                # Taken since the check above: waits for it as if found then.
+                holder = exc.holder
+                kept = await st.db.write(
+                    lambda c: store.queue_work_item(
+                        c,
+                        wid,
+                        verb="escalate",
+                        body=carried.model_dump(mode="json", exclude_defaults=True),
+                        headers=headers,
+                        from_statuses=admitting(Verb.ESCALATE),
+                        held_by=holder,
+                    )
+                )
+                return
+            except inplace.CheckoutRefused as exc:
+                await inplace.stop_refused(st.db, wid, row["current_node_id"], exc)
+                return
+            except Exception:
+                # A crash, not a cancellation (that is a BaseException).
+                reason = chat.FAILED_START
+                raise
+            # The agent may have called `kraft item retry` on itself mid-turn
+            # (the `work_item_self_retry_requested` deferral in `_retry`) --
+            # consume it the same way `gates.auto_escalate_stuck` does, or a
+            # human-escalated agent that fixes the problem and retries silently
+            # stays `needs_human` forever.
+            await executor.resume_after_escalation(
                 st.db,
                 st.run_dirs,
                 work_item_id=wid,
-                message=message,
+                cursor=cursor,
+                policy=st.policy,
                 launch=deps.launch(st, row["repo"]),
-                new_thread=body.new_thread,
+                bd_cwd=deps.bd_cwd(),
+                on_approve=deps._on_approve(st),
             )
-        except store.CheckoutBusy as exc:
-            # Taken since the check above: waits for it as if found then.
-            holder = exc.holder
-            await st.db.write(
-                lambda c: store.queue_work_item(
-                    c,
-                    wid,
-                    verb="escalate",
-                    body=body.model_dump(mode="json", exclude_defaults=True),
-                    headers=headers,
-                    from_statuses=admitting(Verb.ESCALATE),
-                    held_by=holder,
-                )
-            )
-            return
-        except inplace.CheckoutRefused as exc:
-            await inplace.stop_refused(st.db, wid, row["current_node_id"], exc)
-            return
-        # The agent may have called `kraft item retry` on itself mid-turn
-        # (lifecycle.py's `work_item_self_retry_requested` deferral above) --
-        # consume it the same way `gates.auto_escalate_stuck` does, or a
-        # human-escalated agent that fixes the problem and retries silently
-        # stays `needs_human` forever (Kraft code-review finding).
-        await executor.resume_after_escalation(
-            st.db,
-            st.run_dirs,
-            work_item_id=wid,
-            cursor=cursor,
-            policy=st.policy,
-            launch=deps.launch(st, row["repo"]),
-            bd_cwd=deps.bd_cwd(),
-            on_approve=deps._on_approve(st),
-        )
+        finally:
+            if not kept and not _subprocess.server_is_stopping():
+                await st.db.write(lambda c: chat.return_message(c, wid, mid, reason))
 
     try:
-        # Registered under `wid`, not a separate `f"{wid}:escalate"` key
-        # (Kraft-s7c04.20): sharing the walk's own task-registry slot is what
-        # lets `task_is_live` above -- and `/retry`'s existing
-        # `deps.cancel(request.app, wid)` preemption -- actually see this
-        # turn. `stop_escalation` (below) doesn't use this registry at all,
-        # so nothing else depended on the old key.
+        # Registered under `wid`, not a separate key: sharing the walk's own
+        # task-registry slot is what lets `task_is_live` above -- and
+        # `/retry`'s `deps.cancel(request.app, wid)` preemption -- see this
+        # turn. `stop_escalation` (below) doesn't use this registry at all.
         deps.spawn(
             request.app,
             wid,
             deps.guard(st.db, wid, _run_escalation()),
         )
     except deps.AlreadyRunning:
-        raise HTTPException(409, "a walk is already running for this work item") from None
-    return {"id": wid, "status": "escalating"}
+        why = "a walk is already running for this work item"
+        await _drop_unsent(st, wid, mid, fresh=not replay, why=why)
+        raise HTTPException(409, why) from None
+    return {"id": wid, "status": "escalating", "message_id": mid}
+
+
+@api_router.delete("/work-items/{wid}/chat/messages/{message_id}")
+async def dismiss_chat_message(wid: str, message_id: int, request: Request):
+    """Dismiss a refused or returned chat message. A waiting one is withdrawn
+    with `escalate/stop` instead. The person's own: an agent dismisses none."""
+    st = request.app.state
+    deps.forbid_self_action(st, request, wid, escalation_may=False)
+    deps._work_item_row(st, wid)
+    record = st.db.read(lambda c: chat.get(c, wid, message_id))
+    if record is None:
+        raise HTTPException(404, f"no message {message_id} on work item {wid}")
+    if not await st.db.write(lambda c: chat.dismiss(c, wid, message_id)):
+        raise HTTPException(409, "the message is waiting to start: stop it to withdraw it")
+    return {"id": wid, "dismissed": message_id}
+
+
+def _withdraw(c, wid: str) -> dict | None:
+    """Delete the item's waiting message, in one write with the queued start
+    that carries it: `{id, text, in_task}`, `in_task` when no queue held it (its
+    task holds it, waiting for a slot). None when no message waits."""
+    held = (store.queued_request_of(_row_on(c, wid)) or {}) if _row_on(c, wid) else {}
+    withdrawn = chat.withdraw(c, wid)
+    if withdrawn is None:
+        return None
+    queued = (
+        held.get("verb") == "escalate"
+        and (held.get("body") or {}).get("message_id") == withdrawn["id"]
+    )
+    if queued:
+        store.dequeue_work_item(c, wid, why="withdrawn")
+    return {**withdrawn, "in_task": not queued}
+
+
+def _row_on(c, wid: str):
+    return c.execute("SELECT * FROM work_items WHERE id = ?", (wid,)).fetchone()
+
+
+def _message_thread(st, wid: str, new_thread: bool) -> int:
+    """The escalation thread a message posted now goes to."""
+    latest = st.db.read(lambda c: store.latest_escalation_thread(c, wid))
+    return latest + 1 if new_thread else (latest or 1)
+
+
+async def _drop_unsent(st, wid: str, mid: int, *, fresh: bool, why: str) -> None:
+    """A message the door took and then could not carry: one a person posted
+    in this request goes, since the 409 says why; one the start queue replays
+    is returned with the 409's words (`why`), as `start_queue._dequeued` would."""
+    if fresh:
+        await st.db.write(
+            lambda c: c.execute(
+                "DELETE FROM chat_messages WHERE id = ? AND work_item_id = ? AND state = ?",
+                (mid, wid, chat.WAITING),
+            )
+        )
+    else:
+        await st.db.write(lambda c: chat.return_message(c, wid, mid, f"Not sent: {why}"))
+
+
+async def _return_messages(st, wid: str, reason: str) -> None:
+    """Return the item's waiting message, if any, with `reason`: a door took
+    the item somewhere its turn cannot start."""
+    await st.db.write(lambda c: chat.return_waiting(c, wid, reason, queued_too=True))
 
 
 # UI v2 · 06, "Stop agent".
 @api_router.post("/work-items/{wid}/escalate/stop")
 async def stop_escalation(wid: str, request: Request):
-    """Kill the running escalation turn. The item stays
-    needs_human at whatever it was stopped for -- only the turn ends."""
+    """Kill the running escalation turn, or withdraw the message waiting to
+    start one. A killed turn leaves the item needs_human at whatever it was
+    stopped for -- only the turn ends. A withdrawn message never starts: its
+    record goes, its text comes back in the answer (`withdrawn`), and the
+    queued start or slot wait carrying it ends with it. The person's own:
+    an agent, its own escalation turn included, neither ends a turn nor
+    withdraws a message as the person."""
     st = request.app.state
+    deps.forbid_self_action(st, request, wid, escalation_may=False)
     deps._work_item_row(st, wid)
     running = escalate.escalation_running(st.db, wid)
     if running is None:
-        raise HTTPException(409, "no escalation turn is running")
+        withdrawn = await st.db.write(lambda c: _withdraw(c, wid))
+        if withdrawn is None:
+            raise HTTPException(409, "no escalation turn is running and no message is waiting")
+        if withdrawn.pop("in_task"):
+            # Waiting for a local slot inside the item's task: end the wait.
+            await deps.cancel(request.app, wid, timeout=deps.CANCEL_TIMEOUT)
+        return {"id": wid, "withdrawn": withdrawn}
     row = st.db.read(
         lambda c: c.execute(
             "SELECT pid, pid_start_time FROM worker_sessions WHERE work_item_id = ? AND id = ?",
             (wid, running),
         ).fetchone()
     )
-    await st.db.write(lambda c: store.stop_escalation_session(c, wid, running))
+    await st.db.write(lambda c: store.stop_escalation_session(c, wid, running, by_person=True))
     _terminate(row and row["pid"], started=row and row["pid_start_time"])
     return {"id": wid, "session_id": running, "status": WorkItemStatus.PAUSED}
 

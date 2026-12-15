@@ -147,7 +147,7 @@ def test_every_verb_is_an_item_action():
 F = DoorFacts
 NH = S.NEEDS_HUMAN
 STOPPED_ON = {"started": True, "on_chain": True, "skippable": True}
-BUDGET = {**STOPPED_ON, "budget_stop": True, "raisable": True}
+BUDGET = {**STOPPED_ON, "cap_reached": True, "raisable": True}
 
 
 @pytest.mark.parametrize(
@@ -176,6 +176,10 @@ BUDGET = {**STOPPED_ON, "budget_stop": True, "raisable": True}
             "unblock skip escalate complete cancel abandon",
         ),
         (
+            F(S.PAUSED, **STOPPED_ON, cap_reached=True),
+            "resume skip complete cancel abandon",
+        ),
+        (
             F(S.PAUSED, **STOPPED_ON, agent_paused=True),
             "resume steer skip escalate complete cancel abandon",
         ),
@@ -194,7 +198,7 @@ BUDGET = {**STOPPED_ON, "budget_stop": True, "raisable": True}
             "skip escalate complete cancel abandon",
         ),
         (
-            F(NH, started=True, budget_stop=True, raisable=True, mr_closed=True),
+            F(NH, started=True, cap_reached=True, raisable=True, mr_closed=True),
             "complete cancel abandon",
         ),
         (
@@ -217,6 +221,7 @@ BUDGET = {**STOPPED_ON, "budget_stop": True, "raisable": True}
         "must-fix-closes-approve",
         "question",
         "dead-dependency",
+        "a-cap-reached-closes-escalate-on-any-stop",
         "paused-agent-steer",
         "not-started",
         "mr-closed",

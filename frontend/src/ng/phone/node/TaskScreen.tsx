@@ -4,14 +4,13 @@ import { findNode } from "../../item/cursor";
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ago, elapsed, inAgent, lineCount, tokenText, usd } from "../../../format";
+import { elapsed, inAgent, lineCount, tokenText, usd } from "../../../format";
 import type { Subagent, WorkerSession } from "../../../types";
-import { escalationsIn, ESCALATION, FIX_LOOP, isSessionDoc, inHandler, JUDGE, lookWord, loopIdle, loopIdleSentence, loopRounds, NO_DOCUMENTS, progressWords, subTasks, NOT_RUN_IN_ROUND, messagesThrough, passWords, roundShown, sessionLook, sessionsOf, statusWords } from "../../item/nodeGraph";
+import { escalationsIn, ESCALATION, FIX_LOOP, isSessionDoc, inHandler, JUDGE, lookWord, loopIdle, loopIdleSentence, loopRounds, NO_DOCUMENTS, progressWords, subTasks, NOT_RUN_IN_ROUND, passWords, roundShown, sessionLook, sessionsOf, statusWords } from "../../item/nodeGraph";
 import { stepsOf, taskName } from "../../item/paths";
 import { materialized, planTaskPath } from "../../item/chainValues";
 import { isScopeTask, roundWords, scopeLead, scopesView } from "../../item/scopeView";
 import { placeUrl, selPath, type Place } from "../../item/url";
-import { useEventLog } from "../../item/useEvents";
 import { agentEntries, byState, PROMPT_NOT_SHOWN, subagentMeta, subagentSaid } from "../../item/subagents";
 import { useSessionSubagents, useSubagentDetail } from "../../item/useSubagents";
 import { LogLines } from "../log/LogLines";
@@ -22,12 +21,13 @@ import { Block, Facts, TabStrip } from "../ui/Rows";
 import type { PlaceProps } from "./NodeScreen";
 import "./node.css";
 import { Chip } from "../ui/Chip";
+import { Button } from "../../ui/Button";
 
 type TaskTab = "overview" | "log" | "config" | "thread";
 const SOURCES = ["all", "agent", "tool", "sys", "stdout"] as const;
 
 /** A task of a node, or the node's escalation (W17 brief E): its attempts, and Overview / Log / Config, with Thread first on an escalation. */
-export function TaskScreen({ item, version, events, docs, place, node: nodeId, now, setPlace }: PlaceProps & { place: Place & { sel: { kind: "task"; node: string; step: string; task: string } } }) {
+export function TaskScreen({ item, events, docs, place, node: nodeId, now, setPlace }: PlaceProps & { place: Place & { sel: { kind: "task"; node: string; step: string; task: string } } }) {
   const navigate = useNavigate();
   const path = selPath(place.sel)!;
   const esc = place.sel.step === ESCALATION;
@@ -191,7 +191,8 @@ export function TaskScreen({ item, version, events, docs, place, node: nodeId, n
             ...(at?.head_sha ? ([["head", <span key="h" className="ph-mono">{at.head_sha.slice(0, 10)}</span>]] as [string, React.ReactNode][]) : []),
           ]} />
         )}
-        {tab === "thread" && <Thread item={item} version={version} node={nodeId} upTo={at === sessions.at(-1) && !item.earlier_pass ? undefined : at} />}
+        {/* The thread is the agent chat, a screen of its own. */}
+        {tab === "thread" && <><p className="ph-note">The escalation's thread is the chat with the agent.</p><Button className="ph-btn" onClick={() => navigate(`/work-items/${encodeURIComponent(item.id)}?chat=1`)}>Open the chat</Button></>}
       </div>
     </>
   );
@@ -296,29 +297,6 @@ export function TaskLog({ workItemId, session, agent: start }: { workItemId: str
         />
       )}
       {error ? <p className="ph-note">{error}</p> : <LogLines lines={shown} empty="No lines to show. Clear the filter, or the task has not started." />}
-    </>
-  );
-}
-
-/** The node's escalation thread: every message through the picked thread's last turn, by thread and turn. */
-function Thread({ item, version, node, upTo }: { item: PlaceProps["item"]; version: string; node: string; upTo?: WorkerSession }) {
-  const events = useEventLog(item.id, version);
-  const all = (events ?? []).filter((e) => e.type === "escalation_message" && (e.node_id ?? node) === node).map((e) => ({ thread: Number(e.payload.thread ?? 1), turn: Number(e.payload.turn ?? 1), who: e.payload.auto ? "kraft" : "you", text: String(e.payload.message ?? ""), at: e.created_at, node, session: typeof e.payload.session_id === "string" ? e.payload.session_id : null }));
-  const turns = all.slice(0, messagesThrough(all, upTo, item));
-  if (events == null) return <p className="ph-note">Reading the thread…</p>;
-  if (!turns.length) return <p className="ph-note">No messages yet.</p>;
-  return (
-    <>
-    {turns.length < all.length && <p className="ph-note">{all.length - turns.length} later {all.length - turns.length === 1 ? "message" : "messages"} after this thread.</p>}
-    <ol className="ph-turns">
-      {turns.map((t, i) => (
-        <li key={i} className="ph-turn">
-          <p className="ph-turn-head"><span className="ph-mono">thread {t.thread} · turn {t.turn}</span><span>{ago(t.at)}</span></p>
-          <p className="ph-turn-who ph-mono">{t.who}</p>
-          <p className="ph-turn-text">{t.text}</p>
-        </li>
-      ))}
-    </ol>
     </>
   );
 }

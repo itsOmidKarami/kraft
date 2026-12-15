@@ -83,19 +83,6 @@ export const escalationsIn = (item: ItemDetail, node: string) => {
   return escalationsOf(item, node).filter((s) => (s.pass ?? 1) === pass);
 };
 
-/** How many of an item's escalation messages, oldest first, a thread shows for
- *  the turn `upTo`: through that turn's own message, and all of them when no
- *  turn is picked. A message names the session it started; one that does not
- *  is matched by the turn's place among its node's turns and messages. */
-export function messagesThrough(msgs: { session: string | null; node: string | null }[], upTo: WorkerSession | undefined, item: ItemDetail): number {
-  if (!upTo) return msgs.length;
-  const own = msgs.findIndex((m) => m.session === upTo.id);
-  if (own >= 0) return own + 1;
-  const k = escalationsOf(item, upTo.node_id).findIndex((s) => s.id === upTo.id);
-  const here = msgs.flatMap((m, i) => (m.node === upTo.node_id ? [i] : []));
-  return k >= 0 && k < here.length ? here[k] + 1 : msgs.length;
-}
-
 type Look = Pick<GraphItem, "state" | "meta" | "running" | "paused" | "attemptStopped">;
 const FAILED_LOOK = (): Look => ({ state: "failed" });
 const DONE_LOOK = (s: WorkerSession): Look => ({ state: "done", meta: s.wall_ms != null ? elapsed(s.wall_ms) : undefined });

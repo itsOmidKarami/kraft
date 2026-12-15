@@ -3276,3 +3276,48 @@ and a slice SHALL be filed with the parent's harness overrides, cross-repo paths
 and merge policy.
 enforced-by: tests/test_archive_poller.py::test_a_slices_child_is_archived_only_after_its_parent_joined[with-an-archived-parent], tests/api/test_lifecycle_slices.py::test_archiving_a_parent_already_archived_alone_archives_its_slices_too, tests/store/test_slices.py::test_children_are_filed_together_or_not_at_all, tests/executor/test_slices.py::test_a_group_with_two_slices_files_two_children_and_waits
 origin: src/kraft/archive.py
+
+## REQ a-persons-message-is-kept-until-its-turn-starts
+
+WHEN a person sends an item's escalation agent a message, the system SHALL keep
+a record of it until the turn's session row is written, SHALL delete the record
+in that same write only while it still waits, and SHALL start no turn for a
+message that was withdrawn or returned meanwhile. WHILE a message waits, the
+system SHALL refuse another one, and Stop SHALL withdraw it and hand its text back.
+enforced-by: tests/store/test_chat.py::test_a_turns_row_consumes_its_message_only_while_it_waits[waiting-is-consumed], tests/store/test_chat.py::test_a_turns_row_consumes_its_message_only_while_it_waits[withdrawn-starts-nothing], tests/store/test_chat.py::test_a_turns_row_consumes_its_message_only_while_it_waits[returned-starts-nothing], tests/test_escalate_turn_check.py::test_a_persons_message_that_cannot_start_keeps_its_record_and_starts_no_turn[withdrawn], tests/api/test_escalate_chat.py::test_a_second_message_is_refused_while_one_waits, tests/api/test_escalate_chat.py::test_stop_withdraws_a_waiting_message_and_hands_its_text_back[in-its-queue], tests/api/test_escalate_chat.py::test_stop_withdraws_a_waiting_message_and_hands_its_text_back[in-its-task]
+origin: src/kraft/store/chat.py §consume -- the record and the session row are one write, so a message is either a turn or still the person's, never both and never lost.
+
+## REQ a-message-that-never-starts-says-why
+
+WHEN a waiting message ends without a turn (a pause, a retry, a skip, a gate
+decision, a takeover, an ending of the item, or a restart), the system SHALL
+keep its record with the reason it wasn't sent, and SHALL let the person
+dismiss it.
+enforced-by: tests/api/test_startup.py::test_start_up_returns_a_chat_message_nothing_will_start, tests/api/test_escalate_chat.py::test_a_door_that_takes_the_item_elsewhere_returns_its_message[approve], tests/api/test_escalate_chat.py::test_a_door_that_takes_the_item_elsewhere_returns_its_message[reject], tests/api/test_escalate_chat.py::test_a_door_that_takes_the_item_elsewhere_returns_its_message[takeover], tests/api/test_escalate_chat.py::test_a_message_whose_task_ends_without_its_turn_is_returned[crashed], tests/api/test_escalate_chat.py::test_a_skip_refused_after_its_early_checks_leaves_the_message_waiting, tests/api/test_escalate_chat.py::test_a_door_that_takes_the_item_elsewhere_returns_its_message[pause-a-queued-one], tests/api/test_escalate_chat.py::test_a_door_that_takes_the_item_elsewhere_returns_its_message[retry], tests/api/test_escalate_chat.py::test_a_door_that_takes_the_item_elsewhere_returns_its_message[skip], tests/api/test_escalate_chat.py::test_a_door_that_takes_the_item_elsewhere_returns_its_message[complete], tests/api/test_escalate_chat.py::test_a_door_that_takes_the_item_elsewhere_returns_its_message[cancel], tests/api/test_escalate_chat.py::test_a_door_that_takes_the_item_elsewhere_returns_its_message[abandon], tests/store/test_chat.py::test_return_waiting_keeps_the_message_its_queue_still_holds, tests/api/test_escalate_chat.py::test_dismiss_deletes_a_message_that_will_not_start[refused-200], tests/api/test_escalate_chat.py::test_dismiss_deletes_a_message_that_will_not_start[returned-200], tests/api/test_escalate_chat.py::test_dismiss_deletes_a_message_that_will_not_start[waiting-409]
+origin: src/kraft/store/chat.py §return_held
+
+## REQ one-pre-turn-check-refuses-a-turn-a-cap-would-stop
+
+Before an escalation turn starts, and when a person sends a message, the system
+SHALL check the item's effective cap, the node's cap, the daily cap and, for an
+ACP agent, a cost it cannot count; a turn a cap would stop SHALL NOT start, and
+the message SHALL keep the cap it hit and where to change it. A spend-cap stop
+whose cap was raised since SHALL take a message, and raising a cap from a
+refused message SHALL NOT retry the item.
+enforced-by: tests/test_escalate_turn_check.py::test_the_pre_turn_check_names_the_cap_a_turn_would_hit[the-items-own-cap], tests/test_escalate_turn_check.py::test_the_pre_turn_check_names_the_cap_a_turn_would_hit[the-daily-cap], tests/test_escalate_turn_check.py::test_the_pre_turn_check_names_the_cap_a_turn_would_hit[an-acp-agent-it-cannot-count], tests/test_escalate_turn_check.py::test_the_pre_turn_check_names_the_cap_a_turn_would_hit[acp-spend-unknown-today], tests/test_escalate_turn_check.py::test_the_pre_turn_check_names_the_cap_a_turn_would_hit[under-every-cap], tests/test_escalate_turn_check.py::test_a_persons_message_that_cannot_start_keeps_its_record_and_starts_no_turn[refused], tests/api/test_lifecycle_actions.py::test_actions_are_the_doors_this_table_lists[cap_raised_since], tests/api/test_escalate_chat.py::test_raise_from_a_refused_message_raises_its_cap_and_retries_nothing[raises-the-items-cap], tests/api/test_escalate_chat.py::test_raise_from_a_refused_message_raises_its_cap_and_retries_nothing[a-cap-it-cannot-raise]
+origin: src/kraft/escalate.py §turn_refusal -- one check at the door and at turn start, so the door can't promise a turn the launch then refuses.
+
+## REQ a-person-writing-keeps-automatic-escalation-off
+
+WHEN a person has sent the item's agent a message since the item's last
+retry, the system SHALL NOT start an automatic escalation turn, and SHALL
+record that skip once; stopping Kraft's own turn SHALL NOT count as writing.
+enforced-by: tests/executor/test_escalation.py::test_auto_escalate_stuck_dispatches_only_onto_an_unattended_stop[a-person-wrote], tests/executor/test_escalation.py::test_auto_escalate_stuck_dispatches_only_onto_an_unattended_stop[a-person-wrote-before-a-retry], tests/executor/test_escalation.py::test_auto_escalate_stuck_dispatches_only_onto_an_unattended_stop[kraft-turn-stopped]
+origin: src/kraft/executor/gates.py §_person_wrote
+
+## REQ an-escalation-turn-leaves-the-decisions-to-the-person
+
+An escalation turn SHALL NOT escalate, skip, abandon, complete or cancel its
+own item, nor change its overrides or policy.
+enforced-by: tests/api/test_deps_session_ref.py::test_a_worker_session_cannot_act_on_its_own_item[own-escalation-escalate], tests/api/test_deps_session_ref.py::test_a_worker_session_cannot_act_on_its_own_item[own-escalation-skip], tests/api/test_deps_session_ref.py::test_a_worker_session_cannot_act_on_its_own_item[own-escalation-abandon], tests/api/test_deps_session_ref.py::test_a_worker_session_cannot_act_on_its_own_item[own-escalation-complete], tests/api/test_deps_session_ref.py::test_a_worker_session_cannot_act_on_its_own_item[own-escalation-cancel], tests/api/test_deps_session_ref.py::test_a_worker_session_cannot_act_on_its_own_item[own-escalation-agent-overrides], tests/api/test_deps_session_ref.py::test_a_worker_session_cannot_act_on_its_own_item[own-escalation-node-overrides], tests/api/test_deps_session_ref.py::test_a_worker_session_cannot_act_on_its_own_item[own-escalation-policy]
+origin: src/kraft/api/routes/lifecycle.py §escalate_work_item -- the chat's agent answers; the person decides.

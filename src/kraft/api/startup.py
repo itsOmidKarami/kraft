@@ -51,6 +51,7 @@ from kraft.remote import listener as workers_listener
 from kraft.remote import local_link
 from kraft.remote import registry as workers_registry
 from kraft.remote import runs as workers_runs
+from kraft.store import chat as store_chat
 from kraft.worker import channel as channel_mod
 from kraft.worker import reattach, sandbox
 from kraft.worker.egress import EgressProxy
@@ -295,6 +296,9 @@ async def _lifespan(app: FastAPI):
     app.state.trigger_token = auth_mod.ensure_mcp_token(run_dirs.base, auth_mod.TRIGGER_TOKEN_FILE)
     app.state.login_failures = {}
     database = await Database.open(run_dirs.db)
+    # A chat message that was waiting to start when the last server stopped, and
+    # that its item's queue does not hold for a replay, will never start: say so.
+    await database.write(store_chat.sweep)
     # Before reattach, which re-opens adopted sessions' egress channels: the
     # listeners run on this loop, the one every launch awaits on.
     # The proxy serves the worker API (host `kraft`) out of this app, and

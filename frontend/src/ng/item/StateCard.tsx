@@ -20,13 +20,13 @@ import { BROKEN_BASE_TEXT, brokenBase, forgeHint, failedFix, failureFacts, headl
 import type { ItemDetail } from "./useItem";
 import { sendOnModEnter } from "../keys";
 import { useNow } from "../useNow";
-import { CHECK_REPO_SETTINGS, MR_SYNC_STOPPED, REBASE_NEEDS_YOU, REVIEW_THE_CONFLICTS, WAITING_ON_THE_PROVIDER, WAITING_FOR_SLICES, slicesWaitText, waitTitle, ABANDONED, ABANDONED_TEXT, NO_REASON_GIVEN } from "./sharedWords";
+import { TALK, CHECK_REPO_SETTINGS, MR_SYNC_STOPPED, REBASE_NEEDS_YOU, REVIEW_THE_CONFLICTS, WAITING_ON_THE_PROVIDER, WAITING_FOR_SLICES, slicesWaitText, waitTitle, ABANDONED, ABANDONED_TEXT, NO_REASON_GIVEN } from "./sharedWords";
 import { LinkButton, linkButtonClass } from "../ui/LinkButton";
 import { Select } from "../ui/Select";
 
 type Handlers = {
   reload: () => void;
-  /** The header's cancel card and Escalate… dialog. */
+  /** The header's cancel card, and the chat with the escalation agent (the one-message card on a server with no chat). */
   onCancel: () => void;
   onEscalate: () => void;
   onDuplicate: () => void;
@@ -168,7 +168,7 @@ function cardFor(item: ItemDetail, h: Handlers & { now: number; steer: string; s
         </>
       ),
       facts: [...keptFact, ...rows.slice(0, 3 - keptFact.length), ...(spent ? [spent] : [])],
-      actions: [...failedActions(item, retry, h, run), ...when(admits(item, "escalate", true), { label: "Escalate…", run: h.onEscalate })],
+      actions: [...failedActions(item, retry, h, run), ...when(admits(item, "escalate", true), { label: TALK, run: h.onEscalate })],
       // What Retry does, in the card's words: the task it restarts. The branch and the spend are already facts above.
       note: retries ? `Restarts ${retry.target}${item.branch ? " on the kept branch" : ""}` : undefined,
     };
@@ -251,7 +251,7 @@ function cardFor(item: ItemDetail, h: Handlers & { now: number; steer: string; s
       actions: [
         ...when(rerun, { label: "Re-run CI", primary: true, run: () => run(act.rerunCi(item.id)) }),
         ...when(admits(item, "retry", true), { ...retryFrom(item, node, run), primary: !rerun }),
-        ...when(admits(item, "escalate", true), { label: "Escalate…", run: h.onEscalate }),
+        ...when(admits(item, "escalate", true), { label: TALK, run: h.onEscalate }),
       ],
     };
   }

@@ -57,10 +57,10 @@ describe("MainButton", () => {
     // Focus alone opens nothing.
     expect(screen.queryByRole("menu")).toBeNull();
     await userEvent.keyboard(key);
-    expect(within(menu()).getAllByRole("menuitem").map((m) => m.textContent?.trim())).toEqual(["Pause", "Escalate…", "Mark complete…", "Archive", "Cancel…"]);
+    expect(within(menu()).getAllByRole("menuitem").map((m) => m.textContent?.trim())).toEqual(["Pause", "Talk to the agent", "Mark complete…", "Archive", "Cancel…"]);
     await vi.waitFor(() => expect(within(menu()).getByRole("menuitem", { name: "Pause" })).toHaveFocus());
     await userEvent.keyboard("{ArrowDown}");
-    expect(within(menu()).getByRole("menuitem", { name: /Escalate/ })).toHaveFocus();
+    expect(within(menu()).getByRole("menuitem", { name: "Talk to the agent" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
     expect(toggle).toHaveFocus();

@@ -172,7 +172,8 @@
         "spent_usd": 0.07,
         "cap_usd": 0.05,
         "unknown_launches": 0
-      }
+      },
+      "spend": true
     },
     "budget_daily": {
       "status": "needs_human",
@@ -184,7 +185,50 @@
         "spent_usd": 50,
         "cap_usd": 50,
         "unknown_launches": 0
+      },
+      "spend": true
+    },
+    "cap_raised_since": {
+      "status": "needs_human",
+      "node": "implementation",
+      "stop": "budget",
+      "reason": "budget cap reached",
+      "budget": {
+        "scope": "work_item",
+        "spent_usd": 0.07,
+        "cap_usd": 0.05,
+        "unknown_launches": 0
+      },
+      "spend": true,
+      "raised_to": 1.0
+    },
+    "stuck_over_daily_cap": {
+      "status": "needs_human",
+      "node": "implementation",
+      "stop": "stuck",
+      "reason": "stuck: 1 finding(s) unchanged across cycle 1",
+      "mr": true,
+      "daily_spent": {
+        "spent_usd": 50,
+        "cap_usd": 50
       }
+    },
+    "paused_over_daily_cap": {
+      "status": "paused",
+      "node": "implementation",
+      "daily_spent": {
+        "spent_usd": 50,
+        "cap_usd": 50
+      }
+    },
+    "running_over_daily_cap": {
+      "status": "active",
+      "node": "implementation",
+      "daily_spent": {
+        "spent_usd": 50,
+        "cap_usd": 50
+      },
+      "message": "refused"
     },
     "mr_closed": {
       "status": "needs_human",
@@ -205,6 +249,14 @@
       "stop": "stuck",
       "reason": "stuck: 1 finding(s) unchanged across cycle 1",
       "escalation": true
+    },
+    "message_waiting": {
+      "status": "needs_human",
+      "node": "implementation",
+      "stop": "stuck",
+      "reason": "stuck: 1 finding(s) unchanged across cycle 1",
+      "mr": true,
+      "message": "waiting"
     },
     "completed": {
       "status": "completed",
@@ -265,7 +317,8 @@
         "queued",
         "queued_at_gate",
         "blocked",
-        "slices_waiting"
+        "slices_waiting",
+        "running_over_daily_cap"
       ]
     },
     "resume": {
@@ -276,7 +329,8 @@
         "paused_agent",
         "not_started",
         "question",
-        "slices_paused"
+        "slices_paused",
+        "paused_over_daily_cap"
       ]
     },
     "retry": {
@@ -299,10 +353,13 @@
         "infra_on_pipeline",
         "budget_item_cap",
         "budget_daily",
+        "cap_raised_since",
         "mr_closed",
         "mr_closed_no_ref",
         "escalated",
-        "slices_needs_human"
+        "slices_needs_human",
+        "message_waiting",
+        "stuck_over_daily_cap"
       ]
     },
     "skip": {
@@ -330,8 +387,13 @@
         "failed_after_abandoned",
         "budget_item_cap",
         "budget_daily",
+        "cap_raised_since",
         "mr_closed",
-        "mr_closed_no_ref"
+        "mr_closed_no_ref",
+        "message_waiting",
+        "stuck_over_daily_cap",
+        "paused_over_daily_cap",
+        "running_over_daily_cap"
       ]
     },
     "escalate": {
@@ -360,7 +422,8 @@
         "mr_closed",
         "mr_closed_no_ref",
         "slices_paused",
-        "slices_needs_human"
+        "slices_needs_human",
+        "cap_raised_since"
       ]
     },
     "budget_raise": {
@@ -369,7 +432,8 @@
         "budget_usd": 5
       },
       "takes": [
-        "budget_item_cap"
+        "budget_item_cap",
+        "cap_raised_since"
       ]
     },
     "reopen_mr": {
@@ -425,6 +489,7 @@
         "failed_after_abandoned",
         "budget_item_cap",
         "budget_daily",
+        "cap_raised_since",
         "mr_closed",
         "mr_closed_no_ref",
         "escalated",
@@ -433,7 +498,11 @@
         "blocked",
         "slices_waiting",
         "slices_paused",
-        "slices_needs_human"
+        "slices_needs_human",
+        "message_waiting",
+        "stuck_over_daily_cap",
+        "paused_over_daily_cap",
+        "running_over_daily_cap"
       ]
     },
     "complete": {
@@ -470,12 +539,17 @@
         "failed_after_abandoned",
         "budget_item_cap",
         "budget_daily",
+        "cap_raised_since",
         "mr_closed",
         "mr_closed_no_ref",
         "escalated",
         "queued",
         "queued_at_gate",
-        "blocked"
+        "blocked",
+        "message_waiting",
+        "stuck_over_daily_cap",
+        "paused_over_daily_cap",
+        "running_over_daily_cap"
       ]
     },
     "archive": {
@@ -559,6 +633,7 @@
         "failed_after_abandoned",
         "budget_item_cap",
         "budget_daily",
+        "cap_raised_since",
         "mr_closed",
         "mr_closed_no_ref",
         "escalated",
@@ -570,7 +645,10 @@
         "blocked",
         "slices_paused",
         "slices_needs_human",
-        "slices_waiting"
+        "slices_waiting",
+        "message_waiting",
+        "stuck_over_daily_cap",
+        "paused_over_daily_cap"
       ]
     },
     "unblock": {
@@ -584,7 +662,8 @@
         "paused_after_abandoned",
         "not_started",
         "blocked",
-        "slices_paused"
+        "slices_paused",
+        "paused_over_daily_cap"
       ]
     },
     "takeover": {

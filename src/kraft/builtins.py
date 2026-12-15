@@ -2545,6 +2545,8 @@ async def start_session(
     head_sha: str | None = None,
     reuse_if_waiting: bool = False,
     repository: str | None = None,
+    #: `store.create_session`'s: the chat message this row is the turn of.
+    chat_message_id: int | None = None,
 ) -> tuple[str, Path, Path]:
     """Create the session row before the in-process work starts, not after.
 
@@ -2578,6 +2580,7 @@ async def start_session(
             result_path=str(result_path),
             round=round,
             head_sha=head_sha,
+            chat_message_id=chat_message_id,
             reuse_if_waiting=reuse_if_waiting,
             repository=repository,
         )

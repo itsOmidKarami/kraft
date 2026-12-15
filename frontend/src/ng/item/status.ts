@@ -256,7 +256,7 @@ export const MAIN_LABEL: Record<Main, string> = {
   rerun: "Re-run CI",
 };
 
-/** The header's ⋮ doors that act on the item: Duplicate once it has ended. Escalate… and
+/** The header's ⋮ doors that act on the item: Duplicate once it has ended. Talk to the agent and
  *  Cancel… are the main button's menu's only, so the ⋮ never repeats them (WI-13). */
 export function menuDoors(item: Pick<WorkItem, "display_status">): "duplicate"[] {
   return ["done", "cancelled", "archived"].includes(item.display_status ?? "") ? ["duplicate"] : [];

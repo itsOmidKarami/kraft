@@ -9,6 +9,7 @@ from pathlib import Path
 from kraft import events, ids, item_paths
 from kraft import usage as _usage
 from kraft.store import _now as _now  # test seam for wall-clock checks
+from kraft.store import chat
 from kraft.store._common import _span_ms
 from kraft.store.work_items import CheckoutBusy, checkout_holder, checkout_reason
 from kraft.usage import Usage
@@ -74,6 +75,9 @@ def create_session(
     #: may stop (`reviewed_head.moved_under`). On the `worker_session_created`
     #: event, so a restart keeps it. None for every other session.
     tips: dict | None = None,
+    #: The chat message this session is the turn of (`store.chat`): deleted in
+    #: this write, and only while it still waits, else `MessageWithdrawn` and no row.
+    chat_message_id: int | None = None,
 ) -> tuple[str, str, str]:
     """`round` is the fix-cycle index this session was dispatched in (0 = first pass).
 
@@ -91,6 +95,8 @@ def create_session(
     """
     if takes_checkout and (holder := checkout_holder(conn, work_item_id)):
         raise CheckoutBusy(holder, checkout_reason(conn, holder)["held_by_title"])
+    if chat_message_id is not None:
+        chat.consume(conn, work_item_id, chat_message_id)
     if reuse_if_waiting:
         existing = conn.execute(
             "SELECT id, log_path, result_path FROM worker_sessions WHERE work_item_id = ? "
@@ -934,11 +940,14 @@ def session_exited(
     events.append(conn, row["work_item_id"], SessionEvent.WORKER_SESSION_EXITED, payload)
 
 
-def stop_escalation_session(conn: sqlite3.Connection, work_item_id: str, session_id: str) -> None:
+def stop_escalation_session(
+    conn: sqlite3.Connection, work_item_id: str, session_id: str, *, by_person: bool = False
+) -> None:
     """Kill a running escalation turn without touching the item's own status
     (06 'Stop agent') -- the item was, and remains, needs_human; only the turn
     stops. Mirrors the per-session half of `pause_work_item`, minus the
-    work_items UPDATE that function also does."""
+    work_items UPDATE that function also does. `by_person`: a person's Stop
+    ended it (`escalate/stop`), which its event says, so the chat can."""
     now = _now()
     conn.execute(
         "UPDATE worker_sessions SET status = 'paused', exited_at = ? "
@@ -946,7 +955,10 @@ def stop_escalation_session(conn: sqlite3.Connection, work_item_id: str, session
         (now, work_item_id, session_id),
     )
     events.append(
-        conn, work_item_id, SessionEvent.WORKER_SESSION_PAUSED, {"session_id": session_id}
+        conn,
+        work_item_id,
+        SessionEvent.WORKER_SESSION_PAUSED,
+        {"session_id": session_id, **({"stopped": "person"} if by_person else {})},
     )
 
 

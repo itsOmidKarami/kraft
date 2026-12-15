@@ -5,6 +5,10 @@
 .item-top { flex: none; min-width: 0; }
 .item-title { margin: 0; font-size: var(--fs-h1); font-weight: 600; line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
 .item-canvas { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 240px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); }
+/* The chat column lives in the canvas: while it is open the canvas keeps room for a conversation, and the page grows
+   and scrolls rather than squeezing it under the stop card. */
+.item-canvas.is-chatting { min-height: 560px; }
+.item-page:has(.item-canvas.is-chatting) { height: auto; min-height: calc(100vh - 44px); }
 .item-area { position: relative; flex: 1 1 0; min-height: 0; }
 
 /* Shared bits: facts, checks, inputs, errors, pop cards. */
@@ -220,14 +224,6 @@ button.ip-recent-line:focus-visible { outline: 2px solid var(--focus); outline-o
 .ip-log:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .ip-log-t { display: inline-block; min-width: 44px; margin-right: 8px; color: var(--text-muted); }
 .ip-log-line.src-agent { color: var(--text); }
-.ip-thread { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-.ip-thread-head { margin: 0; font-size: var(--fs-meta); color: var(--text-muted); }
-.ip-turn { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); }
-.ip-turn.is-here { border-color: color-mix(in oklab, var(--warn) 50%, transparent); }
-.ip-turn-head { display: flex; align-items: center; gap: 10px; font-size: var(--fs-meta); color: var(--text); }
-.ip-turn-head .link-btn { margin-left: auto; font-size: var(--fs-meta); }
-.ip-turn-who { margin: 0; font-size: var(--fs-meta); color: var(--warn); }
-.ip-turn-text { margin: 0; font-size: var(--fs-meta); color: var(--text); line-height: 1.45; }
 .ip-findings { margin: 4px 0 0; padding-left: 16px; font-size: var(--fs-label); color: var(--text-sub); }
 
 /* Gate pane (Decisions §5 Gate pane). */

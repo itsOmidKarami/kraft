@@ -1291,6 +1291,88 @@ def _session_id_acp(log_path: Path) -> str | None:
     return None
 
 
+#: A finished turn's answer is read off the end of its log: no more than this.
+_ANSWER_TAIL = 1024 * 1024
+
+
+def _tail_lines(log_path: Path) -> list[str]:
+    """The last `_ANSWER_TAIL` bytes of the log, as whole lines."""
+    try:
+        with log_path.open("rb") as fh:
+            size = fh.seek(0, 2)
+            fh.seek(max(size - _ANSWER_TAIL, 0))
+            data = fh.read()
+    except OSError:
+        return []
+    lines = data.decode("utf-8", errors="replace").split("\n")
+    return lines[1:] if size > _ANSWER_TAIL else lines
+
+
+def _answer_claude(log_path: Path) -> str | None:
+    """The text of the stream's closing `result` line: Claude Code's, and the
+    Cursor and Amp logs that share its shape."""
+    answer = None
+    for obj in _json_lines(_tail_lines(log_path)):
+        if obj.get("type") == "result" and isinstance(obj.get("result"), str):
+            answer = obj["result"]
+    return answer.strip() or None if answer is not None else None
+
+
+def _answer_codex(log_path: Path) -> str | None:
+    """The last `agent_message` item `codex exec --json` completed."""
+    answer = None
+    for obj in _json_lines(_tail_lines(log_path)):
+        item = obj.get("item") if obj.get("type") == "item.completed" else None
+        if isinstance(item, dict) and item.get("type") == "agent_message":
+            text = item.get("text")
+            answer = text if isinstance(text, str) else answer
+    return answer.strip() or None if answer is not None else None
+
+
+def _answer_opencode(log_path: Path) -> str | None:
+    """The last `text` part `opencode run --format json` printed: what the
+    agent said after its last tool call."""
+    answer = None
+    for obj in _json_lines(_tail_lines(log_path)):
+        part = obj.get("part") if obj.get("type") == "text" else None
+        text = part.get("text") if isinstance(part, dict) else None
+        answer = text if isinstance(text, str) else answer
+    return answer.strip() or None if answer is not None else None
+
+
+def _answer_antigravity(log_path: Path) -> str | None:
+    """The closing `result` event's `response`: `agy`'s answer to the turn. A
+    failed launch's is empty."""
+    answer = None
+    for obj in _json_lines(_tail_lines(log_path)):
+        result = obj.get("result") if obj.get("event") == "result" else None
+        text = result.get("response") if isinstance(result, dict) else None
+        answer = text if isinstance(text, str) else answer
+    return answer.strip() or None if answer is not None else None
+
+
+def _answer_acp(log_path: Path) -> str | None:
+    """The agent's message chunks since the log's last prompt, joined: what it
+    said in answer to that prompt. History a `session/load` replayed is not its."""
+    chunks: list[str] = []
+    for rec in _acp_log.records(_tail_lines(log_path)):
+        if rec.get("replay"):
+            continue
+        msg = rec.get("msg")
+        if not isinstance(msg, dict):
+            continue
+        if rec.get("dir") == "to_agent" and msg.get("method") == "session/prompt":
+            chunks = []
+            continue
+        update = (msg.get("params") or {}).get("update") if rec.get("dir") == "from_agent" else None
+        if isinstance(update, dict) and update.get("sessionUpdate") == "agent_message_chunk":
+            content = update.get("content")
+            text = content.get("text") if isinstance(content, dict) else None
+            if isinstance(text, str):
+                chunks.append(text)
+    return "".join(chunks).strip() or None
+
+
 @dataclass(frozen=True)
 class Reader:
     """A log schema Kraft knows how to parse.
@@ -1328,6 +1410,9 @@ class Reader:
     #: per-invocation `result`, amp's per-request `assistant` lines,
     #: antigravity's steps): netting those would zero a resume (Kraft-tugdf.23).
     running_totals: bool = True
+    #: A finished turn's final answer, as its log says it, or None: a schema
+    #: Kraft reads no answer from shows the turn's session summary instead.
+    answer: Callable[[Path], str | None] = lambda _log_path: None
 
 
 READERS: dict[str, Reader] = {
@@ -1338,6 +1423,7 @@ READERS: dict[str, Reader] = {
         rate_limit=_rate_limit_claude,
         session_id=_session_id_claude,
         unfinished_jobs=_unfinished_jobs_claude,
+        answer=_answer_claude,
     ),
     "codex-json": Reader(
         name="codex-json",
@@ -1346,6 +1432,7 @@ READERS: dict[str, Reader] = {
         rate_limit=_rate_limit_codex,
         session_id=_session_id_codex,
         reports_cost=False,
+        answer=_answer_codex,
     ),
     # Cursor's `agent -p --output-format stream-json` (Kraft-bosip). Its
     # `system`/`init` line is claude's shape, so the chat id reads the same.
@@ -1360,6 +1447,7 @@ READERS: dict[str, Reader] = {
         session_id=_session_id_claude,
         reports_cost=False,
         running_totals=False,
+        answer=_answer_claude,
     ),
     # Amp's `--stream-json` is Claude Code's shape (ampcode.com/docs/cli/
     # streaming-json, Kraft-gvrke): live progress off `assistant` lines and the
@@ -1377,6 +1465,7 @@ READERS: dict[str, Reader] = {
         session_id=_session_id_claude,
         reports_cost=False,
         running_totals=False,
+        answer=_answer_claude,
     ),
     "opencode-json": Reader(
         name="opencode-json",
@@ -1384,6 +1473,7 @@ READERS: dict[str, Reader] = {
         envelope=_envelope_opencode,
         rate_limit=_rate_limit_opencode,
         session_id=_session_id_opencode,
+        answer=_answer_opencode,
     ),
     "antigravity-stream-json": Reader(
         name="antigravity-stream-json",
@@ -1393,6 +1483,7 @@ READERS: dict[str, Reader] = {
         session_id=_session_id_antigravity,
         reports_cost=False,
         running_totals=False,
+        answer=_answer_antigravity,
     ),
     "acp": Reader(
         name="acp",
@@ -1401,6 +1492,7 @@ READERS: dict[str, Reader] = {
         rate_limit=lambda _log_path: None,
         session_id=_session_id_acp,
         running_totals=False,
+        answer=_answer_acp,
     ),
 }
 

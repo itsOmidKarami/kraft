@@ -1,4 +1,5 @@
 import { ShortcutHelp } from "../shell/ShortcutHelp";
+import { chat } from "../chat/testkit";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -547,27 +548,27 @@ describe("BoardPage", () => {
   });
 
   it("leaves Escape in a dialog opened from the peek to the dialog, the peek and what was typed staying", async () => {
-    const failed = item("f1", "failed", { status: "needs_human", stop: { kind: "failed", node: "verification", task: null, reason: "The forge refused.", resume_at: null } as WorkItem["stop"] });
-    put(failed);
-    stubFetch({ "GET /work-items/f1": [200, { ...failed, worker_sessions: [] }], "GET /work-items/f1/events": [200, []] });
+    const closed = item("f1", "needs_you", { status: "needs_human", stop: { kind: "mr_closed", node: "mr_checks", task: null, reason: null, resume_at: null, facts: { ref: 142, url: "u" } } as WorkItem["stop"] });
+    put(closed);
+    stubFetch({ "GET /work-items/f1": [200, { ...closed, worker_sessions: [], chat: chat() }], "GET /work-items/f1/events": [200, []], "GET /work-items/f1/cancel-preview": [200, { running: null, beads: [], kept: { branch: "b", worktree: "/wt", findings: 0, threads: 0 }, mr: null, spend: { spent_usd: 0, cap_usd: null } }] });
     board("/?sel=f1");
     const pane = await screen.findByRole("complementary", { name: "Item f1 pane" });
-    await userEvent.click(await within(pane).findByRole("button", { name: "Escalate…" }));
-    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Look at the lint step");
+    await userEvent.click(await within(pane).findByRole("button", { name: "Cancel item…" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Reason" }), "Superseded");
     await userEvent.keyboard("{Escape}");
     expect(where()).toBe("/?sel=f1");
     expect(screen.getByRole("complementary", { name: "Item f1 pane" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Reason" })).toHaveValue("Superseded");
   });
 
-  // The header's card is told the item's threads; the peek's must be too, or it can never start a fresh one.
-  it("offers a new escalation thread from the peek once the item has one", async () => {
+  it("talks to the agent in the item page's chat from the peek, where the server has a chat", async () => {
     const failed = item("f1", "failed", { status: "needs_human", stop: { kind: "failed", node: "verification", task: null, reason: "The forge refused.", resume_at: null } as WorkItem["stop"] });
     put(failed);
-    stubFetch({ "GET /work-items/f1": [200, { ...failed, worker_sessions: [], escalation_threads: [{ thread: 1, session_id: "s", turns: 2, started_at: "t", ended_at: null, status: "done" }] }], "GET /work-items/f1/events": [200, []] });
+    stubFetch({ "GET /work-items/f1": [200, { ...failed, worker_sessions: [], chat: chat() }], "GET /work-items/f1/events": [200, []] });
     board("/?sel=f1");
     const pane = await screen.findByRole("complementary", { name: "Item f1 pane" });
-    await userEvent.click(await within(pane).findByRole("button", { name: "Escalate…" }));
-    expect(screen.getByRole("checkbox", { name: "Start a new thread" })).toBeInTheDocument();
+    await userEvent.click(await within(pane).findByRole("button", { name: "Talk to the agent" }));
+    expect(where()).toBe("/work-items/f1?chat=1");
   });
 
   it("hands focus back to the row when Escape closes the peek with focus on the page", async () => {

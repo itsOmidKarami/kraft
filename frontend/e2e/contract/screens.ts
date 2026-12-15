@@ -206,11 +206,11 @@ export const STATES: State[] = [
   { area: "settings", state: "forge-accounts-test-result", app: forgeEdit("corp-gl", async (p) => { await p.getByRole("button", { name: "Test", exact: true }).click(); await p.getByLabel("Test output").waitFor(); }) },
   { area: "settings", state: "board-and-code", ...appSettings("/settings/board-and-code") },
   { area: "settings", state: "about", ...appSettings("/settings/about") },
-  // Item header (H1–H6): the main button's menu, ⋮, the four anchored cards, the diff line
+  // Item header (H1–H6): the main button's menu, ⋮, the three anchored cards, the chat Talk to the agent opens, the diff line
   { area: "work-item", state: "header-menu", app: appHeader("running", async (p) => { await appMain(p).hover(); }) },
   { area: "work-item", state: "header-kebab", app: appHeader("running", (p) => p.getByRole("button", { name: "Item menu" }).click()) },
   { area: "work-item", state: "header-pause", app: appHeader("running", appMenuRow(/^Pause/)) },
-  { area: "work-item", state: "header-escalate", app: appHeader("failed", async (p) => { await p.getByRole("button", { name: "Item menu" }).click(); await p.getByRole("menuitem", { name: /^Escalate/ }).click(); }) },
+  { area: "work-item", state: "header-talk", app: appHeader("failed", async (p) => { await p.getByRole("button", { name: "Item menu" }).click(); await p.getByRole("menuitem", { name: "Talk to the agent" }).click(); await p.getByRole("region", { name: "Agent chat" }).waitFor(); }) },
   { area: "work-item", state: "header-complete", app: appHeader("running", appMenuRow(/^Mark complete/)) },
   { area: "work-item", state: "header-cancel", app: appHeader("running", appMenuRow(/^Cancel/)) },
   { area: "work-item", state: "header-title-edit", app: appHeader("running", (p) => p.locator(".item-title-btn").click()) },

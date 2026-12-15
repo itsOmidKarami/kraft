@@ -8,6 +8,7 @@ from kraft.api import api_router, deps
 from kraft.api.routes import artifacts, board
 from kraft.api.routes.lifecycle import (
     _moved_under_refusal,
+    _return_messages,
     _stop_live_sessions,
     chain_or_409,
     head_moved_refusal,
@@ -17,6 +18,7 @@ from kraft.api.routes.lifecycle import (
 )
 from kraft.config import git_read
 from kraft.executor import stops
+from kraft.store import chat
 from kraft.templates import revision, slicing
 from kraft.templates.models import ForgeAction, ForgeTask, GateNode
 from kraft.vocab import ChainEvent, GateEvent, StopKind
@@ -420,6 +422,7 @@ async def approve_gate(wid: str, gate: str, request: Request, body: GateApprove 
         if approval is None:
             overtaken = True
             raise HTTPException(409, f"gate {gate!r} is not pending")
+        await _return_messages(st, wid, chat.DECIDED)
         if isinstance(approval, str):
             # Approved, and queued to go on once the checkout frees.
             return held_answer(st, wid, approval)
@@ -544,6 +547,7 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
             raise HTTPException(409, f"gate {gate!r} is not pending") from None
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        await _return_messages(st, wid, chat.DECIDED)
         if target is None:
             # A spent reject loop goes to a human, not an agent (Ruling 176).
             return deps.work_item_answer(st, wid)

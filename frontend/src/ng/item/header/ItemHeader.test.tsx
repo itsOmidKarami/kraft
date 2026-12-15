@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useStore } from "../../../store";
 import { item } from "../../../testFixtures";
@@ -18,9 +19,14 @@ const writes = (calls: { method: string }[]) => calls.filter((c) => c.method !==
 beforeEach(() => useStore.setState({ workItems: {} }));
 afterEach(() => vi.unstubAllGlobals());
 
-type Handlers = { reload: () => void; onSettings: () => void; onRaise: () => void; onGate: (gate: string) => void; onAnswer: () => void };
+type Handlers = { reload: () => void; onSettings: () => void; onRaise: () => void; onGate: (gate: string) => void; onAnswer: () => void; onTalk: () => void };
+/** Where the router is: what a door that navigates went to. */
+function Where() {
+  const at = useLocation();
+  return <output aria-label="where">{at.pathname + at.search}</output>;
+}
 const show = (over: Parameters<typeof detail>[0] = {}, handlers: Partial<Handlers> = {}, bodyActs?: boolean) =>
-  inShell(<ItemHeader bodyActs={bodyActs} item={detail(over)} reload={handlers.reload ?? (() => {})} onSettings={handlers.onSettings ?? (() => {})} onRaise={handlers.onRaise} onGate={handlers.onGate} onAnswer={handlers.onAnswer} />);
+  inShell(<><ItemHeader bodyActs={bodyActs} item={detail(over)} reload={handlers.reload ?? (() => {})} onSettings={handlers.onSettings ?? (() => {})} onRaise={handlers.onRaise} onGate={handlers.onGate} onAnswer={handlers.onAnswer} onTalk={handlers.onTalk} /><Where /></>);
 
 describe("ItemHeader", () => {
   it("counts the others that need you, never this item, and hides at zero", () => {
@@ -344,7 +350,6 @@ describe("ItemHeader", () => {
   // R12b-08: a card's own button had the focus, and went with the card once its action was done.
   it.each([
     ["Cancel…", "More actions", "Cancel this item?", "Reason", "Cancel item", "POST /work-items/w1/cancel"],
-    ["Escalate…", "More actions", "Escalate this item", "Message", "Escalate", "POST /work-items/w1/escalate"],
   ])("hands the focus to the main button once %s is done", async (opener, door, card, field, send, route) => {
     stubFetch({ ...WRITES, ...acceptWrites(route), "GET /work-items/w1/cancel-preview": [200, { running: null, kept: { branch: "b", worktree: "/w", findings: 0, threads: 0 }, mr: null, spend: { spent_usd: 0, cap_usd: null } }] });
     show({ display_status: "failed", status: "needs_human", stop: { kind: "failed", node: "verification", task: null, resume_at: null, reason: null } });
@@ -357,28 +362,34 @@ describe("ItemHeader", () => {
     await waitFor(() => expect(document.querySelector(".item-main-action")).toHaveFocus());
   });
 
-  it("tells the Escalate card the item's escalation threads (WI-15)", async () => {
+  it.each([
+    ["the host's own, where it gives one (the item page's column)", true],
+    ["the item page with its chat open, where it gives none (a review page)", false],
+  ])("Talk to the agent opens the chat: %s", async (_name, hosted) => {
     stubFetch(WRITES);
-    show({ display_status: "failed", status: "needs_human", stop: { kind: "failed", node: "verification", task: null, resume_at: null, reason: null }, escalation_threads: [{ thread: 1, session_id: "s", turns: 2, started_at: "t", ended_at: null, status: "done" }] });
-    // Escalate… is the main button's menu's only: the ⋮ beside it does not repeat it.
+    const onTalk = vi.fn();
+    show({ display_status: "failed", status: "needs_human", stop: { kind: "failed", node: "verification", task: null, resume_at: null, reason: null } }, hosted ? { onTalk } : {});
+    // It is the main button's menu's only: the ⋮ beside it does not repeat it.
     await userEvent.click(screen.getByRole("button", { name: "Item menu" }));
-    expect(screen.queryByRole("menuitem", { name: /Escalate/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Talk to the agent" })).toBeNull();
     await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: "More actions" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Escalate…" }));
-    expect(await screen.findByText("continues thread 1 (turn 3), so it remembers the earlier turns")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Talk to the agent" }));
+    expect([onTalk.mock.calls.length, screen.getByRole("status", { name: "where" }).textContent]).toEqual(hosted ? [1, "/work-items/w1"] : [0, "/work-items/w1?chat=1"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   // F4: the server's `actions` refuse every way on: no main button, and its panel's doors are on the ⋮ instead.
   it("with no main button the server admits, puts the panel's doors on the ⋮, and they act", async () => {
     stubFetch(WRITES);
-    show({ display_status: "failed", status: "needs_human", stop: { kind: "failed", node: "verification", task: null, resume_at: null, reason: null }, actions: ["escalate", "complete", "cancel"], escalation_threads: [{ thread: 1, session_id: "s", turns: 2, started_at: "t", ended_at: null, status: "done" }] });
+    const onTalk = vi.fn();
+    show({ display_status: "failed", status: "needs_human", stop: { kind: "failed", node: "verification", task: null, resume_at: null, reason: null }, actions: ["escalate", "complete", "cancel"] }, { onTalk });
     expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Item menu" }));
-    expect(screen.getAllByRole("menuitem").map((m) => m.textContent).slice(-3)).toEqual(["Escalate…", "Mark complete…", "Cancel…"]);
-    await userEvent.click(screen.getByRole("menuitem", { name: "Escalate…" }));
-    expect(await screen.findByText("continues thread 1 (turn 3), so it remembers the earlier turns")).toBeInTheDocument();
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent).slice(-3)).toEqual(["Talk to the agent", "Mark complete…", "Cancel…"]);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Talk to the agent" }));
+    expect(onTalk).toHaveBeenCalledTimes(1);
   });
 
   // R11b-01: /pause answers every stopped item 409, so a needs-you stop's main button is its way on, never Pause.

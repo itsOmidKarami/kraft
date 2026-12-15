@@ -52,6 +52,9 @@ def _end_overtaken_holds(conn) -> None:
         apart,
     ).fetchall():
         conn.execute("UPDATE work_items SET queued_request = NULL WHERE id = ?", (wid,))
+        from kraft.store import chat  # it imports this module
+
+        chat.return_held(conn, wid, json.loads(saved), chat.CANCELLED_START)
         events.append(
             conn,
             wid,

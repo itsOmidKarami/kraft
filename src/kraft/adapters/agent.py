@@ -1198,6 +1198,8 @@ async def _run_agent_task(
     #: The branch tips an agent at the final gate starts over, read by the
     #: caller before this launch (`store.create_session(tips=...)`).
     tips: dict | None = None,
+    #: The chat message this launch is the turn of (`store.create_session`).
+    chat_message_id: int | None = None,
     #: Awaited once the session is written, before anything else: what the
     #: caller records only for a session that holds its checkout, never for
     #: one `CheckoutBusy` refused (an escalation's message, a review's start).
@@ -1746,6 +1748,7 @@ async def _run_agent_task(
         harness=harness,
         takes_checkout=takes_checkout,
         tips=tips,
+        chat_message_id=chat_message_id,
         model=model,
         ro_paths=(*rules_files, *remote_ro, *extra_ro),
         before_launch=before_launch if borrows or in_copy or on_session or after_checkout else None,

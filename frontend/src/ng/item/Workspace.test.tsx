@@ -4,8 +4,9 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-rou
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkerSession } from "../../types";
 import { layout } from "../graph/layout";
-import { detail, fresh, SLICED, stubFetch } from "./testkit";
-import { openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
+import { canvasWidth, chatting, detail, fresh, SLICED, stubFetch } from "./testkit";
+import { record, turn } from "../chat/testkit";
+import { askChat, openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
 
 beforeEach(() => {
   stubFetch();
@@ -309,6 +310,107 @@ describe("Workspace", () => {
 
 // R11a-05's request to open the budget editor is this item's, and taken at once: one the
 // item page never took does not open the editor on a later visit (#504 review).
+describe("the chat column", () => {
+  const talked = chatting({ turns: [turn()] });
+  // `canvasWidth`'s stub, undone after every test, a failed one's too.
+  let undo = () => {};
+  afterEach(() => { undo(); undo = () => {}; });
+  const chatShown = () => screen.queryByRole("region", { name: "Agent chat" });
+  it.each([
+    ["?chat=1", "/work-items/w1?chat=1"],
+    ["a board peek's thread link", "/work-items/w1/nodes/verification?tab=thread"],
+    ["the escalation's Thread tab, linked", "/work-items/w1/nodes/verification?sel=verification.escalation.escalation&tab=thread"],
+  ])("opens from %s", (_n, path) => {
+    mount(path, talked);
+    expect(chatShown()).toBeInTheDocument();
+  });
+
+  it("stays open while the person picks nodes, folds and unfolds the pane and presses Esc", async () => {
+    undo = canvasWidth(1000);
+    mount("/work-items/w1", talked);
+    await userEvent.click(screen.getByRole("button", { name: "Agent" }));
+    await userEvent.click(screen.getByRole("button", { name: /^plan, node/ }));
+    expect(where()).toBe("/work-items/w1?sel=plan&chat=1");
+    // The pick unfolds the pane the chat's opening folded: over the chat, where the two don't fit.
+    expect(screen.getByRole("complementary", { name: "plan pane" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Collapse pane" }));
+    await userEvent.click(screen.getByRole("button", { name: "Expand pane" }));
+    await userEvent.keyboard("{Escape}");
+    expect(where()).toContain("chat=1");
+    expect(chatShown()).toBeInTheDocument();
+  });
+
+  it("offers an Agent entry once the item has a thread, and closing the chat brings it back", async () => {
+    const { container } = mount("/work-items/w1", talked);
+    // Room for the conversation only while it is open (item.css: a 560 px floor, the page scrolling instead).
+    const roomy = () => container.querySelector(".item-canvas")!.classList.contains("is-chatting");
+    expect(chatShown()).toBeNull();
+    expect(roomy()).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Agent" }));
+    expect(where()).toBe("/work-items/w1?chat=1");
+    expect(chatShown()).toBeInTheDocument();
+    expect(roomy()).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Close the chat" }));
+    expect(where()).toBe("/work-items/w1");
+    expect(screen.getByRole("button", { name: "Agent" })).toBeInTheDocument();
+    expect(roomy()).toBe(false);
+  });
+
+  it.each([
+    ["before the first message: none", chatting(), false],
+    ["after a first message that was refused, with no turn: one", chatting({ state: "refused", records: [record()] }), true],
+  ])("Agent entry %s", (_n, over, shown) => {
+    mount("/work-items/w1", over);
+    expect(screen.queryByRole("button", { name: "Agent" }) !== null).toBe(shown);
+  });
+
+  it("opens from the escalation task's Thread tab", async () => {
+    const esc = { id: "e1", node_id: "verification", hook_point: "verification.escalation", status: "done", attempt: 1, thread: 1, created_at: "2026-09-13T09:00:00Z", started_at: "2026-09-13T09:00:00Z" } as unknown as WorkerSession;
+    undo = canvasWidth(1000);
+    mount("/work-items/w1/nodes/verification?sel=verification.escalation.escalation&tab=log", { ...talked, worker_sessions: [esc] });
+    expect(chatShown()).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Thread" }));
+    expect(chatShown()).toBeInTheDocument();
+    // At 1000 px the chat (380) and the pane (380) leave the graph under 360: the pane folds to its rail.
+    expect(screen.getByRole("complementary", { name: /pane, collapsed$/ })).toBeInTheDocument();
+  });
+
+  // Both 380 px wide by default, the chat and the pane fit beside the graph's 360 from 1120 px.
+  describe("opening it gives it the room, measured", () => {
+    const folded = () => screen.queryByRole("complementary", { name: /pane, collapsed$/ }) !== null;
+    it("lets the chat widen until the graph keeps 360 px beside the pane's rail", () => {
+      undo = canvasWidth(1400);
+      mount("/work-items/w1?chat=1", talked);
+      expect(screen.getByRole("separator", { name: "Resize the chat" })).toHaveAttribute("aria-valuemax", String(1400 - 360 - 40));
+    });
+
+    it.each([
+      ["folds the pane where the two don't fit", 1000, true],
+      ["keeps the pane open where both fit", 1400, false],
+    ])("from the URL on load: %s", (_n, w, folds) => {
+      undo = canvasWidth(w);
+      mount("/work-items/w1?sel=plan&chat=1", talked);
+      expect(chatShown()).toBeInTheDocument();
+      expect(folded()).toBe(folds);
+    });
+
+    const esc = { id: "e1", node_id: "verification", hook_point: "verification.escalation", status: "done", attempt: 1, thread: 1, created_at: "2026-09-13T09:00:00Z", started_at: "2026-09-13T09:00:00Z" } as unknown as WorkerSession;
+    it.each([
+      ["a stop's Talk to the agent", "/work-items/w1?sel=plan&chat=1", async () => act(() => askChat())],
+      ["the escalation's Thread tab", "/work-items/w1/nodes/verification?sel=verification.escalation.escalation&tab=log&chat=1", () => userEvent.click(screen.getByRole("tab", { name: "Thread" }))],
+    ])("folds the pane picked open over it again on %s, though the chat was already open", async (_n, path, reopen) => {
+      undo = canvasWidth(1000);
+      mount(path, { ...talked, worker_sessions: [esc] });
+      expect(folded()).toBe(true);
+      await userEvent.click(screen.getByRole("button", { name: "Expand pane" }));
+      expect(folded()).toBe(false);
+      await reopen();
+      expect(chatShown()).toBeInTheDocument();
+      expect(folded()).toBe(true);
+    });
+  });
+});
+
 describe("a request to open the budget editor", () => {
   it.each([
     ["this item's, just made, opens it", "w1", 0, true],

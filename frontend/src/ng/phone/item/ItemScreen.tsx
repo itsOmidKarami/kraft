@@ -22,6 +22,7 @@ import { ChoiceSheet, EditSheet, useSheet } from "../nav/Sheet";
 import { ScreenHeader } from "../nav/ScreenHeader";
 import { ActionBar, Block } from "../ui/Rows";
 import { ChainList } from "./ChainList";
+import { STATE_WORD } from "../../chat/model";
 import { approvalLine } from "../../item/oneOff";
 import { OneOffSheet } from "./OneOffSheet";
 import { PauseSheet } from "./PauseSheet";
@@ -83,7 +84,9 @@ export function ItemScreen({ item, events, reload, now }: { item: ItemDetail; ev
     switch (id) {
       case "pause": return sheet.open("pause");
       case "raise": return sheet.open(item.stop?.kind === "cap" ? "raise-cap" : "raise");
-      case "steer": case "reject": case "answer": case "escalate": case "cancel": case "complete": return navigate(itemUrl(item.id, `?compose=${id}`));
+      // The agent chat.
+      case "escalate": return navigate(itemUrl(item.id, "?chat=1"));
+      case "steer": case "reject": case "answer": case "cancel": case "complete": return navigate(itemUrl(item.id, `?compose=${id}`));
       case "review": return navigate(reviewUrl(item.id, gate ? `?gate=${encodeURIComponent(gate)}` : ""));
       case "conflicts": return navigate(reviewUrl(item.id, item.stop?.node ? `?nodes=${encodeURIComponent(item.stop.node)}` : ""));
       case "unblock": return void run(act.unblock(item.id), "Unblocked. It starts when a slot is free.");
@@ -175,6 +178,12 @@ export function ItemScreen({ item, events, reload, now }: { item: ItemDetail; ev
                 {card.facts.map(([k, v, to], i) => <div key={i} className="ph-fact"><dt>{k}</dt><dd>{to ? <button type="button" className="ph-linkbtn ph-factlink ph-underline" onClick={() => navigate(itemUrl(to))}>{v}</button> : v}</dd></div>)}
               </dl>
             )}
+          </section>
+        )}
+        {(item.chat.turns.length > 0 || item.chat.records.length > 0) && (
+          <section className="ph-chat-card" aria-label="The agent chat">
+            <p className="ph-chat-card-line">Agent · {STATE_WORD[item.chat.state]}{item.chat.why ? `: ${item.chat.why}` : ""}</p>
+            <Button className="ph-btn" onClick={() => navigate(itemUrl(item.id, "?chat=1"))}>Open the chat</Button>
           </section>
         )}
         <ChainList item={item} now={now} />

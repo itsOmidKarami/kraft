@@ -681,6 +681,9 @@ def _in_state(client, repo, state: dict, **body) -> str:
         from support.harness import git
 
         git(Path(repo), "branch", "-f", client.get(f"/api/work-items/{wid}").json()["branch"])
+    from support.api_spend import chat_state
+
+    chat_state(client, wid, state)
     return wid
 
 

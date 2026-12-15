@@ -1,4 +1,5 @@
 import { FAILURE_STOP_KINDS, LIVE_SESSION_STATUSES, WORK_ITEM_TRAITS, type DisplayStatus, type EventType, type SessionStatus, type StopKind, type WorkItemStatus } from "../../../src/types/vocab.generated";
+import type { ChatRecord } from "../../../src/types";
 import { commandLog, documentsFor, gateRoundsOf, hex, logLines, serverKeys, sessionLog, type ItemBundle, type Scenario } from "./fixtures";
 import { ngDryRun } from "./ngBoard";
 import { chainOf, frozenOf } from "./ngChain";
@@ -7,6 +8,7 @@ import { buildNeverStarted } from "./ngItems";
 import { DOCS_SCOPE, isAgentSession, MODEL, RUNS, runningS, scopeRunsOf, taskRun, type Run } from "./taskKinds";
 import { ownFailure } from "./nodeRecipe";
 import { changedFiles, isLate, itemDocs, mergeDocs, mrOf, planOf } from "./ngContent";
+import { chatStateOf, latestThread, recordsOf, turnRefusal } from "./chat";
 
 /**
  * The work item's transitions, as the server makes them: what each door changes, the event row it appends
@@ -88,14 +90,15 @@ const ADMITS: Record<string, readonly string[]> = {
   archive: ["completed", "abandoned"],
 };
 
-/** The board's row of an item: the item, its `stop` without facts, task or attempt (W4's list), and its plan progress
- *  without the task list (`board._board_progress`). */
-export function listRow(item: any) {
+/** The board's row of an item: the item, its `stop` without facts, task or attempt (W4's list), its plan progress
+ *  without the task list (`board._board_progress`), and its chat's state (`board._list_chat_state`). */
+export function listRow(b: ItemBundle) {
+  const item = b.item;
   const s = item.stop;
   const p = item.progress;
   // The detail's `limit` is read against the chain; the row only says there is one to raise (`board._list_stop`).
   return { ...item, stop: s ? { kind: s.kind, node: s.node, resume_at: s.resume_at, reason: s.reason, ...(s.limit ? { raisable: true } : {}) } : null,
-    progress: p ? { current: p.current, total: p.total, title: p.title } : null };
+    progress: p ? { current: p.current, total: p.total, title: p.title } : null, chat_state: chatStateOf(b) };
 }
 
 /** `board._stop_task_and_attempt`: the hook point and attempt of `node`'s latest session that is not an escalation turn. */
@@ -200,6 +203,8 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
   let sessions = 0;
   let forks = 0;
   let mrs = 0;
+  /** The last chat message's id (`chat_messages.id`), one sequence across items. */
+  let messages = Math.max(0, ...Object.values(S.bundles).flatMap((b) => (b.chat ?? []).map((r) => r.id)));
   let indexed = 0;
   /** Reviews submitted: the sample's comments are review `r1`'s, so the first one here is `r2`. */
   let reviews = 1;
@@ -517,11 +522,27 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
       settle(it);
       return ok({ id, status: it.status });
     },
-    /** POST /work-items/{id}/budget/raise: the cap a spend stop names, then a retry. */
-    raiseBudget(id: string, budgetUsd: number | null): Result {
+    /** POST /work-items/{id}/budget/raise: the cap a spend stop names, then a retry. With `messageId`
+     *  (`lifecycle._raise_for_message`), the cap a refused message's record names, and no retry: the message offers
+     *  Send again after. */
+    raiseBudget(id: string, budgetUsd: number | null, messageId: number | null = null): Result {
       const x = find(id, true);
       if (refused(x)) return x;
-      const { it } = x;
+      const { b, it } = x;
+      if (messageId != null) {
+        const r = recordsOf(b).find((y) => y.id === messageId);
+        if (!r) return no(404, `no message ${messageId} on work item ${id}`);
+        const breach = r.breach;
+        if (r.state !== "refused" || !breach?.raisable)
+          return no(409, `message ${messageId} was not refused by a cap this raises${breach?.where ? `: ${breach.where}` : ""}`);
+        const spent = breach.spent_usd ?? null;
+        if (budgetUsd !== null && spent !== null && budgetUsd <= spent)
+          return no(422, `the item has already spent ${usd(spent)}; a cap of ${usd(budgetUsd)} would refuse the message again: raise it above that, or to none`);
+        it.budget_cap = { ...(it.budget_cap ?? {}), cap_usd: budgetUsd, source: "item" };
+        append(id, "budget_raised", { budget_usd: budgetUsd });
+        settle(it);
+        return ok({ id, budget_usd: budgetUsd, message_id: messageId });
+      }
       if (!ADMITS.retry.includes(it.status)) return no(409, "work item is not stopped");
       if (it.stop?.kind !== "budget") return no(409, "work item was not stopped by a spend cap");
       const spent = it.budget_cap?.spent_usd ?? null;
@@ -539,14 +560,31 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
       const { b, it } = x;
       if (!ADMITS.escalate.includes(it.status)) return no(409, "work item is not needs_human or paused");
       if (it.current_node_id == null) return no(409, "work item has not started");
-      if (it.status === "needs_human" && it.stop?.kind === "budget")
-        return no(409, `a spend cap stopped this item, and an escalation's agent would hit it too: raise it with \`kraft item raise-budget ${id} --usd N\` where that takes it (\`kraft view show ${id}\` names the cap), then escalate`);
       if (!String(message ?? "").trim()) return no(400, "message is required");
       const busy = running(b);
       if (busy) return busy;
+      const records = recordsOf(b);
+      if (records.some((r) => r.state === "waiting")) return no(409, "a message is already waiting to start: stop it to withdraw it, then send again");
       // The thread is its sessions: a turn joins the last one, or starts the next.
       const last = escalationThreads(b.sessions).at(-1);
       const thread = newThread || !last ? (last?.thread ?? 0) + 1 : last.thread;
+      // `chat.create` and `chat.refuse`: a new message replaces whatever refused or returned one the chat still shows.
+      const fresh = (state: "waiting" | "refused", more: Partial<ChatRecord> = {}): ChatRecord => {
+        b.chat = records.filter((r) => r.state === "waiting");
+        const r: ChatRecord = { id: ++messages, thread: newThread ? (latestThread(b) ?? 0) + 1 : (latestThread(b) ?? 1), text: message.trim(), state, reason: null, new_thread: newThread, created_at: now(), breach: null, ...more };
+        b.chat.push(r);
+        return r;
+      };
+      // The pre-turn check, now: a refusal is kept on the message's record, with the cap it hit, and answered in the same words.
+      const refusal = turnRefusal(b);
+      if (refusal) {
+        fresh("refused", { reason: refusal.reason, breach: refusal.breach });
+        return no(409, refusal.reason);
+      }
+      // The message waits until its turn's session row is written, which deletes it (`store.create_session`'s
+      // `chat_message_id`): here at once, since nothing holds the checkout.
+      const mid = fresh("waiting").id;
+      b.chat = b.chat!.filter((r) => r.id !== mid);
       const turn = newThread || !last ? 1 : last.turns + 1;
       const from = b.sessions.at(-1) ?? {};
       const node = it.current_node_id;
@@ -565,20 +603,41 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
       append(id, "worker_session_created", { session_id: sid, node_id: node, hook_point: "escalation", round: 0, attempt, thread });
       append(id, "worker_session_started", { session_id: sid, node_id: node, hook_point: "escalation", round: 0, attempt, thread, pid: 40_000 + sessions });
       settle(it);
-      return ok({ id, status: "escalating" });
+      return ok({ id, status: "escalating", message_id: mid });
     },
-    /** POST /work-items/{id}/escalate/stop (`lifecycle.stop_escalation`): the running turn ends, the item stays as it stopped. */
+    /** POST /work-items/{id}/escalate/stop (`lifecycle.stop_escalation`): the running turn ends, the item stays as it
+     *  stopped; with none running, the message waiting to start is withdrawn, its text handed back. */
     stopEscalation(id: string): Result {
       const x = find(id);
       if (refused(x)) return x;
       const { b, it } = x;
       const live = liveTurn(b);
-      if (!live) return no(409, "no escalation turn is running");
-      // `store.stop_escalation_session`: the session, and with it its thread (`settle` reads them off the sessions).
+      if (!live) {
+        const waiting = recordsOf(b).find((r) => r.state === "waiting");
+        if (!waiting) return no(409, "no escalation turn is running and no message is waiting");
+        b.chat = recordsOf(b).filter((r) => r !== waiting);
+        settle(it);
+        return ok({ id, withdrawn: { id: waiting.id, text: waiting.text } });
+      }
+      // `store.stop_escalation_session(by_person=True)`: the session, and with it its thread (`settle` reads them off
+      // the sessions); the event says a person stopped it, which the chat labels.
       Object.assign(b.sessions.find((y) => y.id === live.session_id), { status: "paused", exited_at: now() });
-      append(id, "worker_session_paused", { session_id: live.session_id });
+      append(id, "worker_session_paused", { session_id: live.session_id, stopped: "person" });
       settle(it);
       return ok({ id, session_id: live.session_id, status: "paused" });
+    },
+    /** DELETE /work-items/{id}/chat/messages/{mid} (`lifecycle.dismiss_chat_message`): a refused or returned message
+     *  goes; a waiting one is withdrawn with Stop instead. */
+    dismissMessage(id: string, mid: number): Result {
+      const x = find(id);
+      if (refused(x)) return x;
+      const { b, it } = x;
+      const r = recordsOf(b).find((y) => y.id === mid);
+      if (!r) return no(404, `no message ${mid} on work item ${id}`);
+      if (r.state === "waiting") return no(409, "the message is waiting to start: stop it to withdraw it");
+      b.chat = recordsOf(b).filter((y) => y !== r);
+      settle(it);
+      return ok({ id, dismissed: mid });
     },
     /** A `request_changes` review with no gate pending (`review._request_changes_now`): a rewind to `target`, then a
      *  stopped item retries there, a running one at that node reruns it, anything else waits for it: the next
@@ -730,7 +789,7 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
      *  spend, and the summary it wrote, if it wrote one (`summary`, its `session_summary_ref`). A builtin, forge or
      *  command task reports none (`usage` null): only its wall time, and `status` (a failed scope command); an agent's
      *  task that started no agent (`noAgent`) says so in its log. A session still `waiting` on a forge ends too. */
-    sessionExited(id: string, sid: string, usage: { model: string; tokens_in: number; tokens_cache_write?: number; tokens_cache_read?: number; tokens_out: number; cost_usd: number } | null, summary: string | null = null, o: { status?: string; noAgent?: boolean } = {}): Result {
+    sessionExited(id: string, sid: string, usage: { model: string; tokens_in: number; tokens_cache_write?: number; tokens_cache_read?: number; tokens_out: number; cost_usd: number } | null, summary: string | null = null, o: { status?: string; noAgent?: boolean; answer?: string } = {}): Result {
       const x = find(id, true);
       if (refused(x)) return x;
       const { b, it } = x;
@@ -758,6 +817,8 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
       Object.assign(s, { status, exited_at: at, wall_ms, ...usage, ...cache });
       // An agent on an item with content: its sub-agents have all answered by now.
       if (b.content) b.logs[sid] = logLines(sid, 12, false, { content: b.content, hook: s.hook_point, status, wall_ms });
+      // The final answer its log closes with, which the chat shows under the turn (`chat_view._answer`).
+      if (o.answer) (b.answers ??= {})[sid] = o.answer;
       const u = it.usage;
       if (u) {
         const add = (r: any) => ({ ...r, tokens_in: r.tokens_in + usage.tokens_in, tokens_cache_write: (r.tokens_cache_write ?? 0) + cache.tokens_cache_write, tokens_cache_read: (r.tokens_cache_read ?? 0) + cache.tokens_cache_read, tokens_out: r.tokens_out + usage.tokens_out, cost_usd: dollars(r.cost_usd + usage.cost_usd), wall_ms: r.wall_ms + wall_ms, sessions: r.sessions + 1 });

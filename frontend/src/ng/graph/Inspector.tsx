@@ -44,11 +44,13 @@ type Props = {
   titleEdit?: ReactNode;
   footer?: ReactNode;
   children?: ReactNode;
+  /** How far from the canvas's right edge the pane sits: a column beside it (the item page's chat) takes the rest. */
+  right?: number;
 };
 
 /** The side pane over a canvas (Inspector.dc.html): crumb, icon and title,
  *  tabs, a body that alone scrolls, a footer; collapses to a 40px rail. */
-export function Inspector({ id, open, size, crumbs, icon, taskKind, gate, title, prose, sub, prob, tabs, tab, onTab, onCollapse, onExpand, rail, onFocus, focusAs, onTitle, titleLocked, titleEdit, onIcon, footer, children }: Props) {
+export function Inspector({ id, open, size, crumbs, icon, taskKind, gate, title, prose, sub, prob, tabs, tab, onTab, onCollapse, onExpand, rail, onFocus, focusAs, onTitle, titleLocked, titleEdit, onIcon, footer, children, right = 0 }: Props) {
   const railBtn = useRef<HTMLButtonElement>(null);
   // The pane unfolds out of its rail and folds back into it, but only once it has
   // changed: a page that opens with it open or collapsed shows it still.
@@ -76,7 +78,7 @@ export function Inspector({ id, open, size, crumbs, icon, taskKind, gate, title,
 
   if (!open)
     return (
-      <aside className={`pane-rail${motion}`} aria-label={`${title} pane, collapsed`} style={{ "--pane-w": `${size.width}px` } as CSSProperties}>
+      <aside className={`pane-rail${motion}`} aria-label={`${title} pane, collapsed`} style={{ "--pane-w": `${size.width}px`, right } as CSSProperties}>
         <button ref={railBtn} type="button" className="rail-btn" {...tip("Expand pane")} onClick={onExpand}><PanelRightOpen size={14} /></button>
         <button type="button" className="rail-name" aria-label={`Expand ${rail ?? title}`} onClick={onExpand}>
           <span className="rail-icon">{glyph}{prob && <span className="rail-prob" aria-label="has a problem" />}</span>
@@ -97,7 +99,7 @@ export function Inspector({ id, open, size, crumbs, icon, taskKind, gate, title,
     onCollapse();
   };
   return (
-    <aside className={`pane${size.overlay ? " is-overlay" : ""}${motion}`} aria-label={`${title} pane`} style={{ width: size.width }} onKeyDown={onKeyDown} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+    <aside className={`pane${size.overlay ? " is-overlay" : ""}${motion}`} aria-label={`${title} pane`} style={{ width: size.width, right }} onKeyDown={onKeyDown} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
       {size.handle && <div className="pane-handle" {...size.handle} />}
       <div className="pane-crumb">
         <nav aria-label="Pane path" className="pane-crumbs">

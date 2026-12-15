@@ -5,6 +5,7 @@ import { vi } from "vitest";
 import type { ChainNode, ScopeRun, WorkItem, WorkerSession } from "../../types";
 import { Shell } from "../shell/Shell";
 import type { ItemDetail } from "./useItem";
+import { chat } from "../chat/testkit";
 
 /** Test helpers for ng/item: a V1 chain, an item on it, a fetch that records
  *  every call and answers by route, and rendering inside the Shell (the
@@ -85,7 +86,7 @@ export const detail = (over: Partial<ItemDetail> = {}): ItemDetail =>
     id: "w1", title: "Design the cache", description: "Cache embeddings by content hash.", repo: "/code/kraft-plugins", status: "active",
     chain_template: "default", chain_definition: { template_id: "default", nodes: V1 }, current_node_id: "verification",
     bead_id: "kraft-cb59", created_at: "2026-09-13T08:00:00Z", updated_at: "2026-09-13T09:00:00Z",
-    display_status: "running", stop: null, worker_sessions: [] as WorkerSession[],
+    display_status: "running", stop: null, worker_sessions: [] as WorkerSession[], chat: chat(),
     ...over,
   }) as ItemDetail;
 
@@ -114,6 +115,20 @@ function emptyAnswer(path: string): [number, unknown] {
   if (path === "/editors") return [200, { available: [], system: false, default: null }];
   if (path === "/apply") return [200, { restart: [], reload: [], managed: false }];
   return [200, {}];
+}
+
+/** An item with a chat: the server's `chat` payload (`ng/chat/testkit`'s `chat`), the item's other fields as given. */
+export const chatting = (c: Parameters<typeof chat>[0] = {}, over: Partial<ItemDetail> = {}) => detail({ chat: chat(c), ...over });
+
+/** The item canvas measured at `w` px (jsdom lays nothing out, so every width reads 0), and the panes' remembered
+ *  widths forgotten, so the chat column and the node pane take their defaults. Call the returned function to undo it. */
+export function canvasWidth(w: number) {
+  localStorage.clear();
+  const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth") ?? Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!;
+  const spy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("item-canvas") ? w : (own.get!.call(this) as number);
+  });
+  return () => spy.mockRestore();
 }
 
 /** Stub fetch: `answers` maps "METHOD /path" (no /api, no query) to [status, body].

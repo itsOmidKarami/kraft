@@ -686,6 +686,7 @@
       "branch": "_",
       "chain_definition": "_",
       "chain_template": "_",
+      "chat_state": "_",
       "children": "_",
       "created_at": "_",
       "current_node_id": "_",
@@ -756,6 +757,18 @@
      "template_id": "_"
     },
     "chain_template": "_",
+    "chat": {
+     "agent": "_",
+     "cap": "_",
+     "dividers": [],
+     "records": [],
+     "since": "_",
+     "spend_warning": "_",
+     "state": "_",
+     "thread": "_",
+     "turns": [],
+     "why": "_"
+    },
     "children": "_",
     "ci_pipeline_ref": "_",
     "concerns": [],

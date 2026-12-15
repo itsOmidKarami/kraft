@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "../../api";
 import { useStore } from "../../store";
-import type { WorkItem, WorkerSession } from "../../types";
+import type { ItemChat, WorkItem, WorkerSession } from "../../types";
 
 export type ItemDetail = WorkItem & {
   worker_sessions: WorkerSession[];
+  /** The conversation with the escalation agent: the detail always sends it. */
+  chat: ItemChat;
   /** Set by `asOfPass` alone, never by the server: the node whose earlier pass this copy of the item shows, and which pass. */
   earlier_pass?: { node: string; pass: number };
 };

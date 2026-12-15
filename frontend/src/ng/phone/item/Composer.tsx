@@ -19,8 +19,8 @@ import { ActionBar, Facts, SwitchRow } from "../ui/Rows";
 import { running, steerDoor, stopped } from "./steer";
 import { CANCEL_THIS_ITEM, GOES_IN_THE_RUN_LOG } from "../../item/sharedWords";
 
-export type ComposeKind = "steer" | "reject" | "answer" | "escalate" | "cancel" | "complete";
-export const COMPOSE_KINDS: ComposeKind[] = ["steer", "reject", "answer", "escalate", "cancel", "complete"];
+export type ComposeKind = "steer" | "reject" | "answer" | "cancel" | "complete";
+export const COMPOSE_KINDS: ComposeKind[] = ["steer", "reject", "answer", "cancel", "complete"];
 export const isComposeKind = (v: string | null): v is ComposeKind => COMPOSE_KINDS.includes(v as ComposeKind);
 
 const gateOf = (item: ItemDetail) => item.pending_gate ?? item.stop?.node ?? "";
@@ -81,12 +81,6 @@ const SPEC: Record<ComposeKind, Spec> = {
     placeholder: "Write your answer…",
     label: "Send and resume",
   },
-  escalate: {
-    title: "Escalate",
-    help: () => "The escalation agent reads the whole item: every node, round, finding and earlier turn. It either decides and resumes, or comes back to you with a question. The run keeps going meanwhile.",
-    placeholder: "What should it look at? e.g. “the review keeps flagging the same race; decide if it's real”",
-    label: "Escalate",
-  },
   cancel: {
     title: CANCEL_THIS_ITEM,
     help: (i) => (neverStarted(i) ? "Nothing was made yet, so there is nothing to keep. A cancelled item stays cancelled." : "The run stops where it is. Everything it produced is kept, and a cancelled item stays cancelled."),
@@ -119,8 +113,7 @@ export function Composer({ item, kind, reload }: { item: ItemDetail; kind: Compo
   }, [kind, item.id]);
 
   const flagLabel =
-    kind === "escalate" && (item.escalation_threads?.length ?? 0) > 0 ? "Start a new thread"
-    : kind === "cancel" && preview?.mr?.state === "open" ? `Also close ${mrRefText({ number: preview.mr.ref, url: preview.mr.url })} on the forge`
+    kind === "cancel" && preview?.mr?.state === "open" ? `Also close ${mrRefText({ number: preview.mr.ref, url: preview.mr.url })} on the forge`
     : kind === "complete" ? "Also close its beads"
     : null;
   const target = spec.target?.(item) ?? null;
@@ -139,7 +132,6 @@ export function Composer({ item, kind, reload }: { item: ItemDetail; kind: Compo
       case "steer": r = await steer(item, t); ok = running(item) ? `Steered. ${nodeName(item) ?? "The item"} is running again.` : stopped(item) ? "Retrying with your steer." : "Steer sent. The item is running again."; break;
       case "reject": r = await act.reject(item.id, gateOf(item), t); ok = "Changes requested."; break;
       case "answer": r = await act.resume(item.id, t); ok = "Sent. The item is running again."; break;
-      case "escalate": r = await act.escalate(item.id, t, flag); ok = "Escalated. A new thread started."; break;
       case "cancel": r = await act.cancel(item.id, t, flag); ok = "Item cancelled."; break;
       default: r = await act.complete(item.id, t, flag); ok = "Marked complete.";
     }

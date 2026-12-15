@@ -223,6 +223,92 @@ export interface EscalationThread {
   status: SessionStatus;
 }
 
+/** The chat's state, worked out by the server from its records and sessions, in precedence order. */
+export type ChatState = "taken_over" | "read_only" | "working" | "not_started" | "refused" | "failed" | "closed";
+
+/** The agent that answers in the chat: which one, and what it can do. */
+export interface ChatAgent {
+  harness: string;
+  label: string;
+  acp: boolean;
+  /** Its log carries text and actions as they happen. */
+  streams: boolean;
+  /** It resumes its conversation; false: each message stands alone. */
+  remembers: boolean;
+  stays_open: boolean;
+  why_not_open?: string | null;
+}
+
+/** What a cap refusal names: the cap's scope, whether it has a raise door, and else where to change it. */
+export interface ChatBreach {
+  /** The stop's own scopes, and an ACP refusal's `uncountable` (cost not countable under a dollar cap) and
+   *  `unknown_today` (today's cost unknown under a daily cap): those two are never raisable. */
+  scope: BudgetStop["scope"] | "uncountable" | "unknown_today";
+  path?: string | null;
+  spent_usd?: number | null;
+  cap_usd?: number | null;
+  unknown_launches?: number | null;
+  raisable: boolean;
+  /** Where to change the cap, for a refusal with no raise door. */
+  where?: string | null;
+}
+
+/** A message that has not become a turn: waiting to start, refused before it started, or returned unsent. */
+export interface ChatRecord {
+  id: number;
+  thread: number;
+  text: string;
+  state: "waiting" | "refused" | "returned";
+  reason?: string | null;
+  new_thread: boolean;
+  created_at: string;
+  breach?: ChatBreach | null;
+}
+
+/** One turn: the message that started it (a person's, or Kraft's own when `auto`) and how it went. */
+export interface ChatTurn {
+  /** Null, with `status`, for a turn refused before it launched: no session, so no log. */
+  session_id: string | null;
+  thread: number;
+  turn: number;
+  auto: boolean;
+  message: string;
+  at: string;
+  node: string | null;
+  /** Null for a turn with no session row: refused before it launched. */
+  status: SessionStatus | null;
+  cost_usd: number | null;
+  /** The agent's final answer (the session summary where no reader exists); null while the turn runs. */
+  answer: string | null;
+  streams: boolean;
+  /** A person ended it with Stop; an automatic turn stays `auto`. */
+  stopped_by_you?: boolean;
+}
+
+/** A line the server draws between turns and records: a thread's start, or where the chat closed or went read-only. */
+export interface ChatDivider {
+  at: string;
+  text: string;
+}
+
+/** `GET /work-items/{id}`'s `chat`: the item's conversation with its escalation agent. */
+export interface ItemChat {
+  state: ChatState;
+  /** One line for read_only, failed and not_started. */
+  why?: string | null;
+  /** When the turn or the wait started (working, not_started). */
+  since?: string | null;
+  thread: number;
+  agent: ChatAgent;
+  spend_warning?: string | null;
+  records: ChatRecord[];
+  turns: ChatTurn[];
+  /** In timeline order. */
+  dividers?: ChatDivider[];
+  /** The cap that binds the chat's spend. */
+  cap?: { scope: "item" | "node"; cap_usd: number; spent_usd: number } | null;
+}
+
 export interface OneOffSummary {
   extends: string | null;
   custom: number;
@@ -343,6 +429,8 @@ export interface WorkItem {
   /** One entry per escalation thread this item has had, oldest first
    *  (Kraft-dkb6g). Only on the detail endpoint. */
   escalation_threads?: EscalationThread[];
+  /** The chat's state, on the list rows (the detail sends the whole chat: `ItemDetail.chat`). */
+  chat_state?: ChatState;
   worktree_path?: string;
   /** Whether `worktree_path` is on disk: false once it was reclaimed or
    *  deleted (and before the item first ran). On the list rows and the detail. */

@@ -6,10 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import os
-import sqlite3
 import time
-from pathlib import Path
 
 import pytest
 from support.api import (
@@ -21,6 +18,8 @@ from support.api import (
     _set_status,
     _wait_for_status,
 )
+from support.api_spend import _spend_to
+from support.escalate_api import _escalate, _sql
 
 
 def _post(client, repo, title="fine so far", **body):
@@ -49,19 +48,6 @@ def _needs_human_item(client, repo, title="KRAFT_FAIL once"):
     )
     _wait_for_status(client, wid, "needs_human", timeout=WALK_TIMEOUT)
     return wid
-
-
-def _sql(sql, *args):
-    """Direct SQL on the client's own database -- driving a real item to a
-    state through the full machinery needs more than these route checks are
-    worth exercising for."""
-    conn = sqlite3.connect(Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db")
-    try:
-        rows = conn.execute(sql, args).fetchall()
-        conn.commit()
-        return rows
-    finally:
-        conn.close()
 
 
 def _seed_running_escalation(client, wid, session_id="running-turn", *, pid=None):
@@ -98,10 +84,6 @@ def _settled(client, repo, post=_post):
         time.sleep(0.05)
     assert not deps.task_is_live(api.app, wid), "work item's walk never settled"
     return wid
-
-
-def _escalate(client, wid, message="help", **body):
-    return client.post(f"/api/work-items/{wid}/escalate", json={"message": message, **body})
 
 
 def test_escalate_refuses_an_item_that_is_not_needs_human(client, repo):
@@ -147,20 +129,42 @@ def test_escalate_still_409s_from_active(client, repo):
 
 
 @pytest.mark.parametrize(
-    ("scope", "named"),
-    [("work_item", "kraft item raise-budget {wid}"), ("daily", "budget.daily_usd")],
-    ids=["own-cap", "daily-cap"],
+    ("scope", "named", "raised"),
+    [
+        ("work_item", "kraft item raise-budget {wid}", False),
+        ("daily", "budget.daily_usd", False),
+        ("work_item", None, True),
+    ],
+    ids=["own-cap", "daily-cap", "own-cap-raised-since"],
 )
-def test_escalate_refuses_a_budget_stop_up_front(client, repo, scope, named):
-    """R12E-05: the escalation's session was refused by the same cap, and the
-    answer said it had started. Refused here, naming how to raise that cap:
-    raise-budget raises the item's own, not the daily one."""
-    wid = _budget_stopped_item(client, repo, {"scope": scope, "spent_usd": 1.0, "cap_usd": 1.0})
-    r = _escalate(client, wid)
-    assert r.status_code == 409
-    assert named.format(wid=wid) in r.json()["detail"]
-    assert ("raise-budget" in r.json()["detail"]) is (scope == "work_item")
-    assert client.get(f"/api/work-items/{wid}").json()["status"] == "needs_human"
+def test_escalate_runs_the_pre_turn_check_on_a_budget_stop(
+    client, repo, monkeypatch, scope, named, raised
+):
+    """The escalation's agent spends against the same caps, so the door runs the
+    pre-turn check: while the cap still binds it refuses, naming how to raise
+    it (raise-budget takes the item's own, not the daily one), and keeps the
+    message as refused with the cap it hit. A cap raised since passes."""
+    breach = {"scope": scope, "spent_usd": 1.0, "cap_usd": 1.0}
+    wid = _budget_stopped_item(client, repo, breach)
+    undo = _spend_to(client, wid, breach)
+    try:
+        if raised:
+            from kraft.api import deps
+
+            _sql("UPDATE work_items SET budget_usd = 5 WHERE id = ?", wid)
+            monkeypatch.setattr(deps, "spawn", lambda app, w, coro: deps.discard(coro))
+            assert _escalate(client, wid).status_code == 200
+            return
+        r = _escalate(client, wid)
+        assert r.status_code == 409
+        assert named.format(wid=wid) in r.json()["detail"]
+        assert ("raise-budget" in r.json()["detail"]) is (scope == "work_item")
+        assert client.get(f"/api/work-items/{wid}").json()["status"] == "needs_human"
+        [record] = client.get(f"/api/work-items/{wid}").json()["chat"]["records"]
+        assert (record["state"], record["breach"]["scope"]) == ("refused", scope)
+        assert record["breach"]["raisable"] is (scope == "work_item")
+    finally:
+        undo()
 
 
 def test_escalate_requires_a_nonempty_message(client, repo):
@@ -361,6 +365,12 @@ def test_stop_escalation_kills_the_turn_without_changing_item_status(client, rep
 
     assert _sql("SELECT status FROM worker_sessions WHERE id = 'turn-1'") == [("paused",)]
     assert _sql("SELECT status FROM work_items WHERE id = ?", wid) == [("needs_human",)]
+    # The chat shows it as the person's Stop (`turns[].stopped_by_you`).
+    assert _sql(
+        "SELECT json_extract(payload, '$.stopped') FROM events "
+        "WHERE work_item_id = ? AND type = 'worker_session_paused'",
+        wid,
+    ) == [("person",)]
 
 
 def test_stop_escalation_refuses_when_none_is_running(client, repo):

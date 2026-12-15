@@ -36,3 +36,37 @@ def test_an_in_place_item_anchors_and_reviews_at_its_branch_tip(client, repo, mo
 
     assert r.status_code == 200, r.text
     assert (anchor, client.get(f"/api/work-items/{wid}").json()["last_review_sha"]) == (tip, tip)
+
+
+def test_the_reply_agent_closes_an_idle_chat_agent_first(client, repo, monkeypatch):
+    """The reply agent runs in the item's worktree, where an idle chat agent
+    holds no task slot to keep it out: it closes that agent before it starts."""
+    import time
+
+    calls: list[str] = []
+
+    async def close(db, run_dirs, wid):
+        calls.append("close")
+
+    async def reply(*a, **kw):
+        calls.append("reply")
+        return "done"
+
+    monkeypatch.setattr("kraft.escalate.close_idle_agent", close)
+    monkeypatch.setattr("kraft.review_reply.run", reply)
+    wid = _in_state(client, repo, DOORS["states"]["gate"], in_place=True)
+    git(repo, "checkout", "-q", client.get(f"/api/work-items/{wid}").json()["branch"])
+    write(repo, "a.py", "one\n")
+    commit_all(repo, "the item's work")
+    git(repo, "checkout", "-q", "main")
+    _new_thread(client, wid, label="question")
+
+    r = client.post(
+        f"/api/work-items/{wid}/gates/spec_approval/review", json={"outcome": "comment"}
+    )
+
+    assert r.status_code == 200, r.text
+    deadline = time.monotonic() + 10
+    while len(calls) < 2 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert calls == ["close", "reply"]

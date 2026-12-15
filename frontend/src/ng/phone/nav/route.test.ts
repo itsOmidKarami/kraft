@@ -21,6 +21,7 @@ describe("parentOf", () => {
     expect(parentOf("/work-items/a/nodes/n?sel=n.s.t&doc=spec")).toBe("/work-items/a/nodes/n?sel=n.s.t");
     // R10b-10: an attachment read before start sits over its item, as a document does.
     expect(parentOf("/work-items/a?attached=spec")).toBe("/work-items/a");
+    expect(parentOf("/work-items/a?chat=1")).toBe("/work-items/a");
     expect(parentOf("/settings/access?yaml=1")).toBe("/settings/access");
   });
 
@@ -81,6 +82,10 @@ describe("tabOf", () => {
 });
 
 describe("screenKey", () => {
+  it("tells the agent chat from the item screen under it, so opening it moves the focus", () => {
+    expect(screenKey("/work-items/a?chat=1")).not.toBe(screenKey("/work-items/a"));
+  });
+
   it("tells a task from its node by sel, and ignores the rest of the query", () => {
     expect(screenKey("/work-items/a/nodes/n?tab=log")).toBe(screenKey("/work-items/a/nodes/n"));
     expect(screenKey("/work-items/a/nodes/n?sel=n.s.t")).not.toBe(screenKey("/work-items/a/nodes/n"));

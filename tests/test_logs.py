@@ -169,3 +169,80 @@ def test_a_line_nested_past_the_parser_reads_as_plain_stdout(monkeypatch):
 
     monkeypatch.setattr(logs.json, "loads", too_deep)
     assert classify('{"type": "assistant"}') == ("stdout", None)
+
+
+def _update(update: dict) -> dict:
+    return {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {"sessionId": "s", "update": update},
+    }
+
+
+@pytest.mark.parametrize(
+    ("line", "src", "text"),
+    [
+        pytest.param(
+            (
+                "from_agent",
+                _update(
+                    {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "two\nlines "},
+                    }
+                ),
+            ),
+            "agent",
+            "two\nlines ",
+            id="a-chunk-is-its-whole-text",
+        ),
+        pytest.param(
+            (
+                "from_agent",
+                _update(
+                    {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "t",
+                        "title": "Run ls",
+                        "kind": "execute",
+                        "rawInput": {"command": "ls -la"},
+                    }
+                ),
+            ),
+            "tool",
+            "Run ls(ls -la)",
+            id="a-tool-call-names-its-title-and-target",
+        ),
+        pytest.param(
+            (
+                "from_agent",
+                _update(
+                    {"sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed"}
+                ),
+            ),
+            "tool",
+            "tool completed",
+            id="a-tool-update-its-status",
+        ),
+        pytest.param(
+            ("to_agent", {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {}}),
+            "sys",
+            "session/prompt",
+            id="the-prompt-is-the-session-speaking",
+        ),
+        pytest.param(("client", "starting"), "sys", "starting", id="a-client-event"),
+    ],
+)
+def test_an_acp_log_reads_as_agent_text_and_tool_rows(tmp_path, line, src, text):
+    """An ACP turn's log reads like Claude's: what the agent says is `agent`,
+    what it does is `tool` with a one-line summary, the rest `sys`, each with
+    the time the line was written."""
+    from kraft.acp import log as acp_log
+
+    direction, body = line
+    raw = acp_log.event(body) if direction == "client" else acp_log.message(direction, body)
+    path = tmp_path / "s.log"
+    path.write_text(raw + "\n")
+    [row] = list(logs.jsonl(path))
+    assert (row["src"], row["summary"]) == (src, text)
+    assert row["t"] is not None

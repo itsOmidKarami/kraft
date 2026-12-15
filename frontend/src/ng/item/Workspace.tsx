@@ -32,6 +32,11 @@ import { useSubagentLists } from "./useSubagents";
 import { chainName } from "./chainName";
 import { materialized, producerOf } from "./chainValues";
 import { isTextField } from "../keys";
+import { MessageSquare } from "../icons";
+import { Chat } from "../chat/Chat";
+import { itemChatProps } from "../chat/forItem";
+import { CHAT_RESERVE, columns } from "../chat/model";
+import { PANE } from "../graph/useResizable";
 
 const PAGE = "item";
 
@@ -50,6 +55,11 @@ export const usePaneMemory = create<{ pane: { open: boolean; userCollapsed: bool
 const useBudgetEditor = create<{ id: string | null; at: number }>(() => ({ id: null, at: 0 }));
 const BUDGET_ASK_MS = 5_000;
 export const openBudgetEditor = (id: string, at = Date.now()) => useBudgetEditor.setState({ id, at });
+
+/** A request, from an opener outside the workspace (a stop's Talk to the agent), to show the chat: counted, so a click
+ *  while the URL already has `?chat=1` still gives the chat its room. */
+const useChatAsk = create<{ n: number }>(() => ({ n: 0 }));
+export const askChat = () => useChatAsk.setState((s) => ({ n: s.n + 1 }));
 
 /** Opens the pane for what someone asked to see (Open gate, a problem, a new
  *  node): an earlier collapse does not keep it shut. */
@@ -72,6 +82,8 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const { pane: pane_, setPane } = usePaneMemory();
   const [frame, canvasW] = useWidth();
   const size = useResizable(PAGE, canvasW);
+  // The chat column, resizable on its own; the graph keeps GRAPH_MIN beside it and the pane's rail.
+  const chatSize = useResizable("chat", canvasW, PANE.DEFAULT, CHAT_RESERVE, "Resize the chat");
   const events = useEvents(item.id, version);
   const docs = useDocuments(item.id, runVersion(raw));
   const [artifact, setArtifact] = useState(false);
@@ -124,7 +136,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     // The pass and the fix-loop round shown are the node view's: they stay while the selection moves inside it, and
     // another node has its own. The chain view has neither: `placeUrl` writes them only with a node.
     const stays = next.node === place.node;
-    go({ node: next.level === "node" ? next.node : undefined, sel: next.sel, tab: moved ? undefined : place.tab, attempt: moved ? undefined : place.attempt, round: stays ? place.round : undefined, pass: stays ? place.pass : undefined, ...extra });
+    go({ node: next.level === "node" ? next.node : undefined, sel: next.sel, tab: moved ? undefined : place.tab, attempt: moved ? undefined : place.attempt, round: stays ? place.round : undefined, pass: stays ? place.pass : undefined, chat: place.chat, ...extra });
   };
   // One Escape for the whole page (WI-1, the prototype's `key()`): what is open over the page takes
   // it first (the review, a picker, the escalation card, the full-screen log, a document: each a
@@ -171,8 +183,33 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     return Object.keys(reviewMarks).length ? { ...marked, nodes: marked.nodes.map((n) => (reviewMarks[n.id] ? { ...n, mark: reviewMarks[n.id] } : n)) } : marked;
   }, [item, now, draft, marks, reviewMarks]);
   const selectedNode = place.sel.kind === "chain" ? undefined : place.sel.node;
-  const reserve = size.overlay ? 0 : pane_.open ? size.width : 40;
-  const cover = size.overlay && pane_.open ? size.width : 0;
+  // The chat is the item's conversation with its escalation agent: shown when the URL opens it.
+  const chatOn = !!place.chat;
+  const cols = columns({ canvas: canvasW, overlay: size.overlay, chat: chatOn ? chatSize.width : null, pane: size.width, paneOpen: pane_.open });
+  const { reserve, cover } = cols;
+  // Opening the chat where it and the node pane don't both fit gives it the room: the pane folds to its rail. An
+  // opening is the URL's on load, a change to `?chat=1`, or any opener clicked while the chat is already open; the
+  // pane picked open after that overlays the chat. The decision waits for the canvas's measured width.
+  const chatAsks = useChatAsk((s) => s.n);
+  const [opened, setOpened] = useState(0);
+  const seen = useRef({ chatOn: false, chatAsks, opened });
+  const fold = useRef(false);
+  useEffect(() => {
+    const was = seen.current;
+    seen.current = { chatOn, chatAsks, opened };
+    if (!chatOn) return void (fold.current = false);
+    if (!was.chatOn || was.chatAsks !== chatAsks || was.opened !== opened) fold.current = true;
+    if (!fold.current || canvasW <= 0) return;
+    fold.current = false;
+    if (pane_.open && columns({ canvas: canvasW, overlay: size.overlay, chat: chatSize.width, pane: size.width, paneOpen: true }).paneOverChat) setPane({ open: false, userCollapsed: false });
+    // Once per opening; the widths are read as they stand then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatOn, chatAsks, opened, canvasW]);
+  const openChat = () => {
+    setOpened((n) => n + 1);
+    go({ ...live.current.place, chat: true });
+  };
+  const closeChat = () => { const p = live.current.place; go({ ...p, chat: false, tab: p.tab === "thread" ? undefined : p.tab }); };
 
   const sel = place.sel;
   // A step or task picked from the chain canvas's pane opens its node's view, as
@@ -225,6 +262,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     onProduced: (kind, path) => setProduced({ kind, path }),
     canEdit: draft?.editable,
     applied,
+    openChat,
   });
   const plain = viewing && nodeGraph(shown, viewing, now, events, place.round, subagents);
   const inside = plain && draft ? { ...plain, steps: markSteps(plain.steps, viewing.id, marks) } : plain;
@@ -244,7 +282,8 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const inGroup = viewing && selNode?.startsWith(`${viewing.id}.`) ? selNode.slice(viewing.id.length + 1) : undefined;
 
   return (
-    <div className="item-canvas" ref={frame}>
+    // While the chat is open the canvas keeps room for a conversation: the page scrolls instead (item.css).
+    <div className={`item-canvas${chatOn ? " is-chatting" : ""}`} ref={frame}>
       {viewing && <ChainStrip nodes={graph.nodes} viewing={viewing.id} names onOpen={(node) => dispatch({ type: "focus", node })} onBack={() => dispatch({ type: "back" })} />}
       <div className="item-area" ref={areaRef}>
         {viewing?.kind === "gate" ? (
@@ -326,14 +365,26 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
           tabs={pane.tabs}
           // The pane's first tab when the URL names none (Thread, on an escalation).
           tab={pane.tabs?.some((t) => t.value === tab) ? tab : pane.tabs?.[0]?.value}
-          onTab={(t) => go({ ...place, tab: t === pane.tabs?.[0]?.value ? undefined : t })}
+          // The Thread tab is the chat's: picking it opens the column too.
+          onTab={(t) => { if (t === "thread") setOpened((n) => n + 1); go({ ...place, tab: t === pane.tabs?.[0]?.value ? undefined : t, ...(t === "thread" ? { chat: true } : {}) }); }}
           onCollapse={() => dispatch({ type: "collapse" })}
           onExpand={() => dispatch({ type: "expand" })}
           onFocus={state.level === "chain" && sel.kind === "node" ? () => dispatch({ type: "focus", node: sel.node }) : undefined}
           footer={pane.footer}
+          right={cols.paneRight}
         >
           {pane.body}
         </Inspector>
+        {chatOn && (
+          <div className="chat-column" style={{ width: chatSize.width }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+            {chatSize.handle && <div className="chat-handle" {...chatSize.handle} />}
+            <Chat key={raw.id} chat={raw.chat} {...itemChatProps(raw, reload)} onClose={closeChat} />
+          </div>
+        )}
+        {/* The way back to a conversation the item has had, while its column is shut: turns, or only messages refused. */}
+        {!chatOn && !!(raw.chat.turns.length || raw.chat.records.length) && (
+          <button type="button" className="chat-open" style={{ right: reserve + cover + 12 }} onClick={openChat}><MessageSquare size={13} aria-hidden /> Agent</button>
+        )}
       </div>
       {adding && draft && <AddNodeMenu at={adding.at} seam={adding.seam} onClose={() => setAdding(null)} />}
       {place.doc && <DocViewer source={{ kind: "document", id: place.doc, by: docBy(docs.find((d) => d.document_id === place.doc), item.chain_definition.nodes) }} query={place.q} onClose={() => go({ ...place, doc: undefined, q: undefined })} />}

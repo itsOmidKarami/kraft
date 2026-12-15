@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from support.api import _cancel_task, _in_state, _spawn_never_returning
+from support.api_spend import undo_spend
 from support.sessions import _adopted
 
 DOORS = json.loads((Path(__file__).parent / "lifecycle_doors.json").read_text())
@@ -75,4 +76,5 @@ def test_a_door_takes_only_the_states_this_table_lists(client, repo, monkeypatch
                 client.portal.call(_cancel_task, client.app, wid)
             if row.get("exiting"):
                 client.portal.call(_cancel_task, client.app, ids.qualified(wid, "x1"))
+            undo_spend(client)
     assert not wrong, f"{door} takes the wrong states:\n" + "\n".join(wrong)

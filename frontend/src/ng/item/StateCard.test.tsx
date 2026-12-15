@@ -119,7 +119,7 @@ describe("StateCard", () => {
     await userEvent.click(within(card).getByRole("button", { name: "Retry from open_draft" }));
     await waitFor(() => expect(h.reload).toHaveBeenCalled());
     expect(posts(calls)).toEqual([{ method: "POST", path: "/work-items/w1/retry", body: { path: "merge_request.open.open_draft" } }]);
-    await userEvent.click(within(card).getByRole("button", { name: "Escalate…" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Talk to the agent" }));
     expect(h.onEscalate).toHaveBeenCalled();
     await userEvent.click(within(card).getByRole("button", { name: "Open merge request →" }));
     expect(h.onOpenNode).toHaveBeenCalledWith("merge_request");
@@ -140,7 +140,7 @@ describe("StateCard", () => {
     const { unmount } = show(failed(3));
     await userEvent.click(screen.getByRole("button", { name: /^Failed/ }));
     expect(screen.getByRole("button", { name: /^Failed/ })).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: "Escalate…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Talk to the agent" })).toBeNull();
     unmount();
     show(failed(3));
     expect(screen.queryByText("The forge refused.")).not.toBeVisible();
@@ -172,7 +172,7 @@ describe("StateCard", () => {
     await userEvent.click(within(card).getByRole("button", { name: label }));
     await waitFor(() => expect(h.reload).toHaveBeenCalled());
     expect(posts(calls)).toEqual([{ method: "POST", path: "/work-items/w1/retry", body: { path } }]);
-    await userEvent.click(within(card).getByRole("button", { name: "Escalate…" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Talk to the agent" }));
     expect(h.onEscalate).toHaveBeenCalled();
   });
 
@@ -198,7 +198,7 @@ describe("StateCard", () => {
     const logs = within(rows).getAllByRole("link");
     expect(logs.map((l) => l.getAttribute("aria-label"))).toEqual(["log: job e2e failed: script_failure", "log: verification.checks.lint failed"]);
     for (const l of logs) expect(l.getAttribute("href")).toMatch(/tab=log/);
-    expect(acts(card)).toEqual(["Re-run CI", "Retry from verification", "Escalate…", "Open verification →"]);
+    expect(acts(card)).toEqual(["Re-run CI", "Retry from verification", "Talk to the agent", "Open verification →"]);
     expect(within(card).getByRole("button", { name: "Re-run CI" })).toHaveClass("btn-primary");
     expect(within(card).getByRole("button", { name: "Retry from verification" })).toHaveClass("btn-secondary");
     await userEvent.click(within(card).getByRole("button", { name: "Re-run CI" }));
@@ -218,7 +218,7 @@ describe("StateCard", () => {
     await waitFor(() => expect(calls.some((c) => c.path === "/work-items/w1/events")).toBe(true));
     await act(() => new Promise((done) => setTimeout(done, 0))); // the events have landed
     expect(!!within(card).queryByRole("list", { name: "Findings" })).toBe(listed);
-    expect(acts(card)).toEqual(["Retry from verification", "Escalate…", "Open verification →"]);
+    expect(acts(card)).toEqual(["Retry from verification", "Talk to the agent", "Open verification →"]);
     expect(within(card).getByRole("button", { name: "Retry from verification" })).toHaveClass("btn-primary");
   });
 
@@ -226,7 +226,7 @@ describe("StateCard", () => {
   it.each([
     ["listing rerun_ci", ["retry", "rerun_ci", "complete", "cancel"], ["Re-run CI", "Retry from open_draft", "Open merge request →"]],
     ["not listing it", ["retry", "complete", "cancel"], ["Retry from open_draft", "Open merge request →"]],
-    ["an older server sending no actions", undefined, ["Retry from open_draft", "Escalate…", "Open merge request →"]],
+    ["an older server sending no actions", undefined, ["Retry from open_draft", "Talk to the agent", "Open merge request →"]],
   ] as const)("a failed stop, the server %s, offers %j", async (_name, actions, labels) => {
     const calls = stubFetch(acceptWrites("POST /work-items/w1/ci-rerun"));
     const { h } = show({ display_status: "failed", stop: stop("failed", { reason: "pipeline 7 is red" }), ...(actions && { actions: [...actions] as ItemAction[] }) });
@@ -242,11 +242,11 @@ describe("StateCard", () => {
 
   // The infra stop's `facts.cause` picks what the card offers (Kraft-9d8b2.67); every other cause, or none, says where to look.
   it.each([
-    ["forge_auth", ["Retry from open_draft", "Escalate…", "Open merge request →"], null],
-    ["stranded", ["Retry from open_draft", "Escalate…", "Open merge request →"], "the run was left behind by a restart"],
-    ["git", ["Retry from open_draft", "Check the repo settings", "Escalate…", "Open merge request →"], null],
-    [undefined, ["Retry from open_draft", "Check the repo settings", "Escalate…", "Open merge request →"], null],
-    ["forge_unreachable", ["Retry from open_draft", "Check the repo settings", "Escalate…", "Open merge request →"], "the forge could not be reached"],
+    ["forge_auth", ["Retry from open_draft", "Talk to the agent", "Open merge request →"], null],
+    ["stranded", ["Retry from open_draft", "Talk to the agent", "Open merge request →"], "the run was left behind by a restart"],
+    ["git", ["Retry from open_draft", "Check the repo settings", "Talk to the agent", "Open merge request →"], null],
+    [undefined, ["Retry from open_draft", "Check the repo settings", "Talk to the agent", "Open merge request →"], null],
+    ["forge_unreachable", ["Retry from open_draft", "Check the repo settings", "Talk to the agent", "Open merge request →"], "the forge could not be reached"],
   ])("an infra failure with cause %s offers %j", async (cause, labels, why) => {
     stubFetch();
     show({ display_status: "failed", stop: stop("infra", { facts: cause ? { cause } : {} }) });
@@ -629,7 +629,7 @@ describe("StateCard", () => {
 
   // The server's `actions` (F4): a door it does not list is no button; links and Open node stay.
   it.each<[string, Parameters<typeof detail>[0], string, string[]]>([
-    ["a failed infra stop, the server refusing retry", { display_status: "failed", stop: stop("infra"), actions: ["escalate", "cancel"] }, "Failed", ["Check the repo settings", "Escalate…", "Open merge request →"]],
+    ["a failed infra stop, the server refusing retry", { display_status: "failed", stop: stop("infra"), actions: ["escalate", "cancel"] }, "Failed", ["Check the repo settings", "Talk to the agent", "Open merge request →"]],
     ["a stuck stop, the server refusing escalate", { display_status: "needs_you", stop: stop("stuck"), actions: ["retry", "cancel"] }, "Stuck", ["Retry from open_draft", "Open merge request →"]],
     ["a conflict, the server refusing escalate", { display_status: "needs_you", stop: stop("conflict"), actions: ["cancel"] }, "Rebase needs you", ["Review the conflicts", "Open merge request →"]],
     ["cancelled, the server refusing archive", { display_status: "cancelled", stop: null, current_node_id: null, actions: [] }, "Cancelled", ["Duplicate as new item"]],

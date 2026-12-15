@@ -145,9 +145,23 @@ def budget_breach(
         )
     if budget.work_item_usd is not None and item_usd >= budget.work_item_usd:
         return WorkItemBreach(scope="work_item", spent_usd=item_usd, cap_usd=budget.work_item_usd)
-    if budget.daily_usd is not None and daily_usd >= budget.daily_usd:
-        return DailyBreach(scope="daily", spent_usd=daily_usd, cap_usd=budget.daily_usd)
+    return _daily(budget, daily_usd)
+
+
+def _daily(budget: _policy.Budget, spent: float) -> DailyBreach | None:
+    if budget.daily_usd is not None and spent >= budget.daily_usd:
+        return DailyBreach(scope="daily", spent_usd=spent, cap_usd=budget.daily_usd)
     return None
+
+
+def daily_breach(db, budget: _policy.Budget) -> DailyBreach | None:
+    """`budget.daily_usd` reached, instance-wide today: what `budget_breach`
+    finds for every item once the rest pass, read once (the board list's
+    escalate door asks it for every row)."""
+    if budget.daily_usd is None:
+        return None
+    since = store.local_midnight_utc()
+    return _daily(budget, db.read(lambda c: store.spend_since(c, since)))
 
 
 def budget_reason(breach: Breach) -> str:
