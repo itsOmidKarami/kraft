@@ -329,11 +329,19 @@ def cap_refusal(app, row) -> escalate.Refusal | None:
     return refusal if refusal is not None and refusal.breach is not None else None
 
 
+def cap_asked(row) -> bool:
+    """Whether the escalate door would run the pre-turn check on `row`: a
+    started item in a status it admits. Only then can a cap close it."""
+    return row["status"] in admitting(Verb.ESCALATE) and row["current_node_id"] is not None
+
+
 def budget_held(app, row, stop_payload: dict | None, *, daily: bool) -> bool:
     """The list's `cap_reached`, from what it reads once: the daily cap, which
     refuses every item's turn alike (`daily`, `stops.daily_breach`), else the
     pre-turn check run for a budget-stopped row only, so the list pays nothing
     for the rest. The detail runs the check itself (`cap_refusal`)."""
+    if not cap_asked(row):
+        return False
     if daily:
         return True
     if row["status"] != WorkItemStatus.NEEDS_HUMAN or not (stop_payload or {}).get("budget"):
@@ -1681,11 +1689,7 @@ async def get_work_item(wid: str, request: Request):
     newest_record = st.db.read(lambda c: store_chat.newest(c, wid))
     waiting = st.db.read(lambda c: store_chat.waiting(c, wid)) is not None
     # The pre-turn check's spend half, as the door runs it.
-    cap = (
-        cap_refusal(request.app, row)
-        if status in admitting(Verb.ESCALATE) and row["current_node_id"] is not None
-        else None
-    )
+    cap = cap_refusal(request.app, row) if cap_asked(row) else None
     held = cap is not None
     actions = item_actions(
         request.app,

@@ -66,7 +66,7 @@ def test_actions_are_the_doors_this_table_lists(client, repo, state):
     assert listed["actions"] == want
     # The chat's state, read per item on the detail and from grouped facts on the list.
     assert listed["chat_state"] == detail["chat"]["state"]
-    if row.get("daily_spent"):
+    if row.get("daily_spent") and row["status"] != "active":
         # Not a budget stop: the chat says which cap closes it, and where it changes.
         assert detail["chat"]["why"].startswith("A spend cap is reached"), detail["chat"]
         assert "budget.daily_usd" in detail["chat"]["why"], detail["chat"]

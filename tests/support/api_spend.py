@@ -59,7 +59,7 @@ def chat_state(client, wid: str, state: dict) -> None:
     """The door-table state's spend and chat fields, made true of `wid`: the
     budget stop's breach (`_spend_to`), the cap raised past it since
     (`raised_to`), the daily cap spent with no budget stop (`daily_spent`), a
-    person's message waiting to start (`message`). A daily spend is the whole
+    person's message waiting to start or refused (`message`). A daily spend is the whole
     instance's: `undo_spend` takes it back."""
     db = Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db"
     if daily := state.get("daily_spent"):
@@ -76,11 +76,14 @@ def chat_state(client, wid: str, state: dict) -> None:
             with closing(sqlite3.connect(db)) as c, c:
                 c.row_factory = sqlite3.Row
                 store.set_budget(c, wid, state["raised_to"])
-    if state.get("message") == "waiting":
+    if state.get("message") in ("waiting", "refused"):
         from kraft.store import chat
 
         with closing(sqlite3.connect(db)) as c, c:
-            chat.create(c, wid, thread=1, text="help", sender="human")
+            if state["message"] == "waiting":
+                chat.create(c, wid, thread=1, text="help", sender="human")
+            else:
+                chat.refuse(c, wid, reason="cap", breach=None, text="help", sender="human")
 
 
 def undo_spend(client) -> None:

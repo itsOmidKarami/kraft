@@ -221,6 +221,15 @@
         "cap_usd": 50
       }
     },
+    "running_over_daily_cap": {
+      "status": "active",
+      "node": "implementation",
+      "daily_spent": {
+        "spent_usd": 50,
+        "cap_usd": 50
+      },
+      "message": "refused"
+    },
     "mr_closed": {
       "status": "needs_human",
       "node": "implementation",
@@ -308,7 +317,8 @@
         "queued",
         "queued_at_gate",
         "blocked",
-        "slices_waiting"
+        "slices_waiting",
+        "running_over_daily_cap"
       ]
     },
     "resume": {
@@ -382,7 +392,8 @@
         "mr_closed_no_ref",
         "message_waiting",
         "stuck_over_daily_cap",
-        "paused_over_daily_cap"
+        "paused_over_daily_cap",
+        "running_over_daily_cap"
       ]
     },
     "escalate": {
@@ -490,7 +501,8 @@
         "slices_needs_human",
         "message_waiting",
         "stuck_over_daily_cap",
-        "paused_over_daily_cap"
+        "paused_over_daily_cap",
+        "running_over_daily_cap"
       ]
     },
     "complete": {
@@ -536,7 +548,8 @@
         "blocked",
         "message_waiting",
         "stuck_over_daily_cap",
-        "paused_over_daily_cap"
+        "paused_over_daily_cap",
+        "running_over_daily_cap"
       ]
     },
     "archive": {
