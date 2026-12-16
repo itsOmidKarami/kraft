@@ -1,17 +1,34 @@
 """`run_agent_task` for an agent kept open (`open_agent`): the driver's command and first prompt."""
 
+import dataclasses
 import json
 
 import pytest
 
+from kraft import harness as _harness
+
+
+def _context_in_the_prompt():
+    """The shipped harnesses, with Claude's context folded into the prompt instead."""
+    hs = _harness.load(None)
+    claude = hs.valid["claude"]
+    context = dataclasses.replace(claude.capabilities["context"], channel="prompt", argv=())
+    folded = dataclasses.replace(claude, capabilities={**claude.capabilities, "context": context})
+    return _harness.HarnessSet(valid={**hs.valid, "claude": folded}, invalid=hs.invalid)
+
 
 @pytest.mark.parametrize(
-    ("harness", "runner", "keeps_open"),
-    [("claude", None, True), ("claude", "m1", False), ("codex", None, False)],
-    ids=["claude-local", "claude-on-a-machine", "no-stream-input"],
+    ("harness", "runner", "keeps_open", "harnesses"),
+    [
+        ("claude", None, True, None),
+        ("claude", "m1", False, None),
+        ("codex", None, False, None),
+        ("claude", None, False, _context_in_the_prompt),
+    ],
+    ids=["claude-local", "claude-on-a-machine", "no-stream-input", "context-in-the-prompt"],
 )
 def test_an_open_launch_runs_the_driver_only_where_the_harness_streams_its_input(
-    run, tmp_path, harness, runner, keeps_open
+    run, tmp_path, harness, runner, keeps_open, harnesses
 ):
     """The launch's first prompt is the driver's first message, final only here; any other
     launch ignores `open_agent` and is the one-shot launch it always was."""
@@ -25,12 +42,13 @@ def test_an_open_launch_runs_the_driver_only_where_the_harness_streams_its_input
         open_agent=spec,
         run_dirs=RunDirs(base=tmp_path / "run"),
         resume_session_id="cli-7",
+        harnesses=harnesses() if harnesses else None,
     )
     assert ("driver_spec" in seen) is keeps_open
     if not keeps_open:
         assert "open_agent" not in seen and "driver" not in seen
         assert "--input-format" not in seen["cmd"]
-        assert any(a.startswith("do the thing") for a in seen["cmd"])  # the prompt is in argv
+        assert any("do the thing" in a for a in seen["cmd"])  # the prompt is in argv, with context
         return
     assert seen["driver"] is True and seen["cmd"][-2:] == ["--spec", str(seen["driver_spec"])]
     assert "do the thing" in seen["open_agent"].prompt  # filled, with the resumed-files note
@@ -55,8 +73,16 @@ _TRAILER = json.dumps({"type": "system", "subtype": "ui_status"})
         ([_TRAILER], "claude-stream-json", "done"),
         ([json.dumps({"is_error": True})], "claude-stream-json", "failed"),  # no `result`: the last
         ([_ERR, _TRAILER], "amp-stream-json", "done"),  # another reader's envelope is its last line
+        ([_ERR, '{"type":"rate_limit_event"}'], "claude-stream-json", "failed"),
     ],
-    ids=["error-then-trailers", "the-last-result", "no-result", "no-result-but-an-error", "other"],
+    ids=[
+        "error-then-trailers",
+        "the-last-result",
+        "no-result",
+        "no-result-but-an-error",
+        "other",
+        "a-one-shot-error-then-a-rate-limit-line",
+    ],
 )
 def test_the_envelope_is_the_last_result_line_not_a_trailer_after_it(tmp_path, log, reader, status):
     from kraft.adapters import agent

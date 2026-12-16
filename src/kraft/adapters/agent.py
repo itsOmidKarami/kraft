@@ -1651,6 +1651,9 @@ async def _run_agent_task(
             and not runner
             and h.supports("stream_input")
             and log_reader(h) == "claude-stream-json"  # the one log the driver speaks
+            # Context folded into the prompt would be lost: the prompt is the driver's first
+            # message, not argv.
+            and h.capabilities["context"].channel == "system_prompt"
         )
         cmd = _harness.build_argv(
             h,
