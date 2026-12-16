@@ -3,12 +3,13 @@ call that runs with other arguments ends the turn as a policy violation."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
 from support.acp import ASK_CALL as CALL
 from support.acp import ASK_INPUT as INPUT
-from support.acp import events, fake_gate
+from support.acp import ASK_TOOLS, client_inprocess, events, fake_gate, recorded
 from support.acp import play_asks as _play
 
 from kraft.acp.client import POLICY_VIOLATION_EXIT
@@ -95,3 +96,42 @@ async def test_an_allow_is_once(tmp_path, monkeypatch):
     assert code == 0 and not events(records, "policy_violation")
     assert len([f for f in control.sent if f["t"] == "ask"]) == 1
     assert INPUT != {"command": "pwd"}
+
+
+async def test_a_withdrawal_that_wins_leaves_no_allow_for_a_call_that_reuses_the_id(
+    tmp_path, monkeypatch
+):
+    """The person allows, but the agent's withdrawal wins the race: the allow dies with the ask.
+    A later call with the same id and other input, which the gate allows outright, is then
+    allowed, not rejected against the digest of an input the person saw for a call that ended."""
+    base = fake_gate({"Bash": "askable"}, [])
+
+    async def gate(tool, input, tool_use_id=None, **kw):  # allows the second call, asks the first
+        got = await base(tool, input, tool_use_id, **kw)
+        return {**got, "behavior": "allow"} if input == {"command": "pwd"} else got
+
+    calls = [CALL, {**CALL, "input": {"command": "pwd"}}]
+    client, control, out, task = client_inprocess(
+        tmp_path,
+        monkeypatch,
+        "ask_all",
+        ask=gate,
+        calls=calls,
+        policy=True,
+        allowlist=True,
+        tool_names=ASK_TOOLS,
+    )
+    await control.until("ask")
+    (frame,) = [f for f in control.sent if f["t"] == "ask"]
+    held = client.ts.asks.held[frame["id"]]
+    # Both land in one step, so the permission task wakes to an answer and a withdrawal together.
+    client.ts.asks.answer({"id": frame["id"], "allow": True, "sha": frame["sha"]})
+    client._withdraw(held.rid)
+    assert await asyncio.wait_for(task, 30) == 0
+
+    answers = [m for m in recorded(tmp_path) if m.get("id") == "ask-c1" and "result" in m]
+    assert [a["result"]["outcome"].get("optionId", "cancelled") for a in answers] == [
+        "cancelled",
+        "once",
+    ]
+    assert not client.ts.asks.pending

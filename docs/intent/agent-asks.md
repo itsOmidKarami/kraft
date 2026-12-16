@@ -51,5 +51,5 @@ origin: src/kraft/acp/conformance.py
 
 ## REQ an-allow-is-for-the-input-as-the-person-saw-it
 WHEN a person allows a call whose input has changed while they decided, the driver SHALL answer the agent `reject_once`, never `allow_once`, and SHALL record the allow only once it answers `allow_once`. WHEN a call has no string id, the driver SHALL NOT ask. The digest is of exact JSON (`1` and `1.0` differ), so an agent that re-serialises its input fails closed.
-enforced-by: tests/acp/test_client_asks_binding.py::test_an_allow_holds_only_for_the_input_that_was_shown[changed-during-the-hold], tests/acp/test_client_asks.py::test_a_call_that_cannot_be_answered_is_rejected_as_today_and_sends_no_frame[id-not-a-string]
+enforced-by: tests/acp/test_client_asks_binding.py::test_an_allow_holds_only_for_the_input_that_was_shown[changed-during-the-hold], tests/acp/test_client_asks.py::test_a_call_that_cannot_be_answered_is_rejected_as_today_and_sends_no_frame[id-not-a-string], tests/acp/test_client_asks_binding.py::test_a_withdrawal_that_wins_leaves_no_allow_for_a_call_that_reuses_the_id
 origin: src/kraft/acp/asks.py §accept

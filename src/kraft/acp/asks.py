@@ -169,7 +169,9 @@ class Asks:
         return True
 
     def discard(self, cid: str) -> None:
-        """The agent is not told `allow_once`: a person's allow, if any, is dropped."""
+        """The agent is not told `allow_once` (the person declined, the input changed, or the
+        agent withdrew the request first): a person's allow, if any, is dropped, so a later call
+        that reuses the id is not held to it."""
         self.pending.pop(cid, None)
 
     def end(self, aid: str) -> Held | None:
