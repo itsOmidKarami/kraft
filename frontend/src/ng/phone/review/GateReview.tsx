@@ -186,7 +186,7 @@ export function GateReview({ item, events, reload }: { item: ItemDetail; events:
         </div>
         {verdict && (
           <section className="ph-autocard" aria-label="Agent review">
-            <span className={`ph-autocard-title ph-tone-${CHIP_TONE[OUTCOME[verdict.kind].tone]}`}>auto_review · {OUTCOME[verdict.kind].word}</span>
+            <span className={`ph-autocard-title ph-tone-${CHIP_TONE[OUTCOME[verdict.kind].tone]}`}>{verdict.by ?? "auto_review"} · {OUTCOME[verdict.kind].word}</span>
             {verdict.note && <span className="ph-autocard-text">{verdict.note}</span>}
           </section>
         )}

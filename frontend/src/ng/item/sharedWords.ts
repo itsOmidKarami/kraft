@@ -1,6 +1,7 @@
 /** Wording that the desktop and phone trees both show: one source, imported by each. */
 import { sinceTime } from "../../format";
-import type { WorkItem } from "../../types";
+import type { WithAgent, WorkItem } from "../../types";
+import { harnessName } from "../review/sharedWords";
 
 export const LIMIT_REACHED = "A limit was reached";
 export const APPLY_AND_START = "Apply and start";
@@ -44,3 +45,8 @@ export const takenOverText = (item: Pick<WorkItem, "id" | "takeover">, now?: Dat
 
 /** The way to the escalation agent's chat, wherever a stop offers it. */
 export const TALK = "Talk to the agent";
+
+/** The item page's line while an outside agent has the gate (`with_agent`): it says what the agent says it is,
+ *  since Kraft can't check a harness or a name. */
+export const withAgentLine = (w: WithAgent, now = new Date()) =>
+  `${w.name} (says it is ${harnessName(w.harness)}) is reviewing this gate until ${sinceTime(w.until, now)}; you can still decide it.`;

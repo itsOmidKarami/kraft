@@ -723,6 +723,7 @@
       "takeover": "_",
       "title": "_",
       "updated_at": "_",
+      "with_agent": "_",
       "worktree_exists": "_"
      }
     ]
@@ -907,6 +908,7 @@
      ],
      "total": "_"
     },
+    "with_agent": "_",
     "worker_sessions": [
      {
       "attempt": "_",

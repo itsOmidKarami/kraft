@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException, Request
 
 from kraft import (
+    agent_asks,
     caps,
     chat_view,
     ci_reruns,
@@ -520,6 +521,8 @@ async def list_work_items(request: Request):
         ).fetchall()
         doors["children"] = [dict(k) for k in kids]
         doors["child_views"] = _child_views(c, doors["children"])
+        # Who has each item's gate now (an agent's ask), in one read.
+        doors["with_agent"] = agent_asks.with_agent(c)
         return (
             rows,
             cursor,
@@ -593,7 +596,12 @@ async def list_work_items(request: Request):
         if taken:
             taken_kids.add(kid["id"])
         views_by_parent.setdefault(kid["parent_id"], []).append(
-            {**view, "display_status": _list_shown(kid, taken), "takeover": _takeover(kid, taken)}
+            {
+                **view,
+                "display_status": _list_shown(kid, taken),
+                "takeover": _takeover(kid, taken),
+                "with_agent": doors["with_agent"].get(kid["id"]),
+            }
         )
 
     def _list_actions(r, mr_ref: dict | None, chain, taken: bool, held: bool) -> list[str]:
@@ -703,6 +711,8 @@ async def list_work_items(request: Request):
             "in_place": in_place,
             "branch": store.branch_for(r),
             "queued": _queued(r, latest.get((r["id"], WorkItemEvent.QUEUED))),
+            # The agent reviewing its gate, and until when; `display_status` stays needs_you.
+            "with_agent": doors["with_agent"].get(r["id"]),
         }
 
     # Each row's chain parsed once, for the stage bar and `actions` both.
@@ -1466,6 +1476,8 @@ async def get_work_item(wid: str, request: Request):
     skipped = st.db.read(lambda c: store.skipped_paths(c, wid))
     skipped_nodes = st.db.read(lambda c: store.skipped_nodes(c, wid))
     pending = _pending_gate(st, wid)
+    # Who has the gate now, for the item and its children (`agent_asks.with_agent`).
+    agents_now = st.db.read(agent_asks.with_agent)
     stop_payload, escalated = _stop_episode(st, wid)
     # Over both chain shapes, so a V1 item's stage bar is *correct* rather than
     # merely not crashing. `steerable` below reads the frozen snapshot directly.
@@ -1550,6 +1562,7 @@ async def get_work_item(wid: str, request: Request):
                 **view,
                 "display_status": _child_display_status(st, kid, kid["id"] in taken_kids),
                 "takeover": _takeover(kid, kid["id"] in taken_kids),
+                "with_agent": agents_now.get(kid["id"]),
             }
             for kid, view in zip(
                 children, st.db.read(lambda c: _child_views(c, children)), strict=True
@@ -1701,6 +1714,8 @@ async def get_work_item(wid: str, request: Request):
         ),
         # While a person has its session open (`kraft item takeover`): since when.
         "takeover": _takeover(row, taken),
+        # The agent reviewing its gate, and until when (the list row's).
+        "with_agent": agents_now.get(wid),
         "stop": _stop(st, row, sessions, pending, stop_payload),
         "test_result": _test_result(st, row),
         "scope_runs": _scope_runs(st, row, passes),

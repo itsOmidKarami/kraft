@@ -8,7 +8,7 @@ import { gateOf, groupOf, stopOf } from "./model";
 /** What a board row says and offers (W6 brief B.4, B.5, B.7), from the
  *  server's `display_status` and `stop` and the raw row, one table each. */
 
-type Row = Pick<WorkItem, "display_status" | "stop" | "current_node_id" | "progress" | "step" | "mr_ref" | "fallback" | "pending_gate" | "chain_definition" | "retry_at" | "queued" | "takeover"> & { status?: WorkItem["status"] };
+type Row = Pick<WorkItem, "display_status" | "stop" | "current_node_id" | "progress" | "step" | "mr_ref" | "fallback" | "pending_gate" | "chain_definition" | "retry_at" | "queued" | "takeover"> & { status?: WorkItem["status"]; with_agent?: WorkItem["with_agent"] };
 
 const nodeOf = (i: Row) => i.stop?.node ?? i.current_node_id ?? "";
 
@@ -100,6 +100,8 @@ export function reasonTail(i: Row, now = Date.now()): string {
   const tail = (() => {
     switch (i.display_status) {
       case "needs_you":
+        // An agent has the gate: who, and until when; a person can still decide it.
+        if (i.with_agent) return `with ${i.with_agent.name} until ${sinceTime(i.with_agent.until, new Date(now))}`;
         switch (i.stop?.kind) {
           case "gate": return gateName(i.chain_definition?.nodes, i.pending_gate ?? nodeOf(i));
           case "question": return `agent asks: ${(i.stop.reason ?? "").replace(/^needs_context:\s*/, "")}`.trim();

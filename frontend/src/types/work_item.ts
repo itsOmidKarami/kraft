@@ -540,6 +540,9 @@ export interface WorkItem {
   /** Set while a person holds the item's session (`kraft item takeover`) and its CLI still runs: when they took it,
    *  UTC. Null otherwise, a dead lock included; absent from an older server. */
   takeover?: { since: string } | null;
+  /** The outside agent reviewing the pending gate under its grant, and until when (UTC); null when none has it,
+   *  absent from an older server. `display_status` stays `needs_you`: a person can still decide. */
+  with_agent?: WithAgent | null;
   /** The item actions the server admits now (`vocab.work_item.open_doors`),
    *  list and detail. A surface offers a door only when its verb is here;
    *  absent from a server older than it, where the UI keeps its own reading
@@ -694,6 +697,14 @@ export interface RoundThread {
  *  ending the gate was never asked for (an unchanged chain revision, a review-thread bounce). */
 /** The coding agent a call named (`X-Kraft-Agent`), as it says it is. Name and session are null until an agent asks for a
  *  role. */
+/** An agent's ask on the item's gate (`agent_asks.with_agent`). */
+export interface WithAgent {
+  ask_id: string;
+  name: string;
+  harness: string;
+  until: string;
+}
+
 export interface AgentRecord {
   harness: string;
   name: string | null;

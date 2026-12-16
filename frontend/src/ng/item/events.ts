@@ -71,7 +71,8 @@ export function eventLine(e: KraftEvent, nodes?: Nodes, before?: KraftEvent): st
     case "gate_superseded": return `${gate} · closed by a ${p.by === "takeover" ? "takeover" : "retry"}`;
     // A checks-first reviewer's outcome; any other skip reason keeps the type's own words.
     case "gate_auto_review_skipped":
-      if (p.reason === "passed") return `${gate} · reviewer: ready for you`;
+      // An outside agent's recommendation is named, never read as Kraft's reviewer.
+      if (p.reason === "passed") return `${gate} · ${agentOf(p.agent) ?? "reviewer"}: ready for you`;
       if (p.reason === "undecided") return `${gate} · reviewer could not decide`;
       return e.type.replaceAll("_", " ");
     // An approved gate a retry, a base-change restart, or a merge node sending the item back opened again: the rerun asks it anew.
@@ -209,4 +210,10 @@ export function age(iso: string, now = Date.now()): string {
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   return m % 60 ? `${h}h ${String(m % 60).padStart(2, "0")}m` : `${h}h`;
+}
+
+/** An outside agent's name on an event that records one (`agent: {harness, name, session}`). */
+function agentOf(agent: unknown): string | null {
+  const name = agent && typeof agent === "object" ? (agent as { name?: unknown }).name : null;
+  return typeof name === "string" && name ? name : null;
 }

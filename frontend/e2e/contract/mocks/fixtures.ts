@@ -471,6 +471,8 @@ function buildItem(state: DisplayState, seed: number, variant: Variant): ItemBun
     display_status: "running", stop: null,
     // Set only while a person holds its session (`board._takeover`); ngBoard.ts's taken-over row does.
     takeover: null,
+    // Set only while an outside agent has its gate (`agent_asks.with_agent`).
+    with_agent: null,
     // Kraft UI v2 · B13: the item page's chain pane reads these.
     summary: {
       nodes_done: Math.max(cur, 0),

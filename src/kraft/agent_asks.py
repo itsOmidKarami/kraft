@@ -827,3 +827,26 @@ def inbox_line(frame: dict) -> str | None:
         word = "closed" if p["outcome"] in _OWN_OUTCOMES else "withdrawn"
         return f"{word} {p['ask_id']} {wid} {p['outcome']}"
     return None
+
+
+def with_agent(conn: sqlite3.Connection, wids: list[str] | None = None) -> dict[str, dict]:
+    """Per item, the agent that has its gate now: an open ask not handed
+    back whose request still stands. One read of the open asks."""
+    out = {}
+    wanted = set(wids) if wids is not None else None
+    for a in open_asks(conn):
+        wid = a["work_item_id"]
+        if a["handed_at"] is not None or (wanted is not None and wid not in wanted):
+            continue
+        if a["kind"] == "gate_review" and store.gate_request(conn, wid, a["gate"]) != (
+            a["round"],
+            a["requested_seq"],
+        ):
+            continue
+        out[wid] = {
+            "ask_id": a["ask_id"],
+            "name": a["agent"]["name"],
+            "harness": a["agent"]["harness"],
+            "until": a["answer_by"],
+        }
+    return out

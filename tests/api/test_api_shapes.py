@@ -143,6 +143,8 @@ _FORGE_READ = "a live forge read, and the SPA never calls it (`kraft view`)"
 SKIPS: dict[str, str] = {
     "GET /{path}": "the SPA's own pages, HTML rather than JSON",
     "GET /api/agents/role-requests/{rid}": "a fresh server holds no role request to read",
+    "GET /api/agents/inbox": "only an agent session reads it; the web UI never does",
+    "GET /api/agents/asks/{ask_id}": "only the agent an ask went to reads it, never the web UI",
     "GET /api/harnesses/profiles/{pid}": "the SPA never calls it: it reads the list",
     "GET /api/harnesses/providers/{hid}": "the SPA never calls it: it reads the list",
     "GET /api/intake/checks": "empty on a fresh server, where no intake check has run",

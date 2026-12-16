@@ -203,6 +203,10 @@ def _tail(row: dict, stop: dict, node: str, now: float) -> str:
     match row.get("display_status"):
         case "needs_you":
             reason = stop.get("reason")
+            if agent := row.get("with_agent"):
+                # An agent has the gate: who, and until when; a person can still decide it.
+                by = takeover.since_text(agent["until"], datetime.fromtimestamp(now))
+                return f"with {agent['name']} until {by}"
             match stop.get("kind"):
                 case "gate":
                     return gate_name(nodes_of(row), _or(row.get("pending_gate"), _node_of(row)))
