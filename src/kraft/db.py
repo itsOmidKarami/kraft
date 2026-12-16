@@ -26,7 +26,7 @@ T = TypeVar("T")
 
 _STOP = object()
 
-SCHEMA_VERSION = 67
+SCHEMA_VERSION = 68
 
 _SCHEMA_TEMPLATE = """
 CREATE TABLE work_items (
@@ -545,6 +545,38 @@ CREATE TABLE agent_grants (
 ;
 
 CREATE INDEX idx_agent_grants_agent ON agent_grants(name, harness)
+;
+
+CREATE TABLE agent_asks (
+  id           TEXT PRIMARY KEY,
+  work_item_id TEXT NOT NULL REFERENCES work_items(id),
+  -- the turn's session row the ask belongs to
+  session_id   TEXT NOT NULL,
+  -- the driver's id for the ask (unique per launch: a re-sent frame repeats it), and the
+  -- agent's tool-call id, which an agent may reuse for a later ask of the same turn
+  frame_id     TEXT NOT NULL,
+  call_id      TEXT NOT NULL,
+  -- JSON [Kraft tool names] the call is
+  tools        TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  -- the canonical JSON of the arguments the person is shown, and its sha-256
+  input        TEXT NOT NULL,
+  input_sha    TEXT NOT NULL,
+  why          TEXT NOT NULL,
+  state        TEXT NOT NULL CHECK (state IN ('pending', 'allowed', 'denied', 'expired')),
+  -- person, timeout, stop, restart, turn, withdrawn, policy or lost
+  decided_by   TEXT,
+  reason       TEXT,
+  device_id    TEXT,
+  device_agent TEXT,
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT NOT NULL,
+  decided_at   TEXT,
+  UNIQUE (work_item_id, session_id, frame_id)
+)
+;
+
+CREATE INDEX idx_agent_asks_item ON agent_asks(work_item_id, state)
 """
 
 #: The DDL with the vocabulary filled in. A placeholder, not an f-string: the
@@ -1699,6 +1731,38 @@ SELECT rowid, id, work_item_id, node_id, hook_point, pid, pid_start_time, log_pa
   uses         INTEGER NOT NULL DEFAULT 0
 )""",
         "CREATE INDEX idx_agent_grants_agent ON agent_grants(name, harness)",
+    ],
+    # A tool call an ACP agent asked a person about: recorded when the driver's `ask` frame
+    # arrives, decided once, and expired wherever its turn ends. Additive; dark until asks ship.
+    67: [
+        """CREATE TABLE agent_asks (
+  id           TEXT PRIMARY KEY,
+  work_item_id TEXT NOT NULL REFERENCES work_items(id),
+  -- the turn's session row the ask belongs to
+  session_id   TEXT NOT NULL,
+  -- the driver's id for the ask (unique per launch: a re-sent frame repeats it), and the
+  -- agent's tool-call id, which an agent may reuse for a later ask of the same turn
+  frame_id     TEXT NOT NULL,
+  call_id      TEXT NOT NULL,
+  -- JSON [Kraft tool names] the call is
+  tools        TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  -- the canonical JSON of the arguments the person is shown, and its sha-256
+  input        TEXT NOT NULL,
+  input_sha    TEXT NOT NULL,
+  why          TEXT NOT NULL,
+  state        TEXT NOT NULL CHECK (state IN ('pending', 'allowed', 'denied', 'expired')),
+  -- person, timeout, stop, restart, turn, withdrawn, policy or lost
+  decided_by   TEXT,
+  reason       TEXT,
+  device_id    TEXT,
+  device_agent TEXT,
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT NOT NULL,
+  decided_at   TEXT,
+  UNIQUE (work_item_id, session_id, frame_id)
+)""",
+        "CREATE INDEX idx_agent_asks_item ON agent_asks(work_item_id, state)",
     ],
 }
 

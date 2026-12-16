@@ -8,6 +8,7 @@ import sqlite3
 from kraft import events
 from kraft.policy import RETIRED_WAIT_TIMEOUT, deprecated
 from kraft.store import _now as _now  # test seam for wall-clock checks
+from kraft.store import asks as _asks
 from kraft.store._common import record_state, write_status
 from kraft.templates.one_off import ONE_OFF_TEMPLATE
 from kraft.vocab import (
@@ -552,6 +553,7 @@ def skip_node(
             "WHERE work_item_id = ? AND id = ?",
             (now, work_item_id, sid),
         )
+        _asks.expire_session(conn, work_item_id, sid, _asks.STOP)
         events.append(conn, work_item_id, SessionEvent.WORKER_SESSION_PAUSED, {"session_id": sid})
 
 
@@ -586,6 +588,7 @@ def skip_scope(
             "WHERE work_item_id = ? AND id = ?",
             (now, work_item_id, sid),
         )
+        _asks.expire_session(conn, work_item_id, sid, _asks.STOP)
         events.append(conn, work_item_id, SessionEvent.WORKER_SESSION_PAUSED, {"session_id": sid})
     events.append(conn, work_item_id, ChainEvent.SCOPE_SKIPPED, {"path": path, "note": note})
 

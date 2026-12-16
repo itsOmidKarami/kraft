@@ -27,6 +27,7 @@
       ],
       "items": {
         "enum": [
+          "agent_asking",
           "agent_overrides_changed",
           "agent_role_requested",
           "agent_session_resumed",

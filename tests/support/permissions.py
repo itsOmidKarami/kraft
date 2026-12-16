@@ -98,6 +98,21 @@ def add_session(sid, wid, hook_point=PATH, log_path="/tmp/kraft-test.log"):
         )
 
 
+def seed_message(sid="s1", wid="w1", *, auto=False):
+    """The `escalation_message` that says session `sid` is a turn, begun from a person
+    (`auto=False`) or by Kraft's own escalation: what an ask is allowed from."""
+    from kraft import escalate, events
+
+    with closing(sqlite3.connect(Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db")) as c, c:
+        events.append(
+            c,
+            wid,
+            "escalation_message",
+            escalate.message_payload(sid, "go", auto, 1, 1, None),
+            node_id="implementation",
+        )
+
+
 def ask(client, tool_name="Bash", sid="s1", input=None, wid="w1", **extra):
     """POST one ask to the gate, for session `sid` of item `wid`; `input`
     defaults to `{"command": "ls"}`."""

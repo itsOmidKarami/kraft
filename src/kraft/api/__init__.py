@@ -74,6 +74,7 @@ from kraft.api.routes import (  # noqa: E402,F401
     admin,
     agents,
     artifacts,
+    asks,
     auth,
     board,
     check,

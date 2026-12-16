@@ -1246,6 +1246,9 @@ async def _run_agent_task(
     #: a local launch of a harness that declares `stream_input` is kept open; any other
     #: launch ignores it and runs once, as ever.
     open_agent: OpenSpec | None = None,
+    #: A person's escalation turn: an ACP agent on it may put a tool call to the person
+    #: (`kraft.asks`). Any other launch ignores it.
+    asks: bool = False,
 ) -> str:
     runner = None if runner == "local" else runner
     # An update holds the moment: no session starts until the server restarts.
@@ -1411,8 +1414,8 @@ async def _run_agent_task(
             "restricted and gates are not enforced",
             repo_path,
         )
-    asks = h.capabilities.get("approval_channel")
-    if sandbox and not channel and asks is not None and asks.always:
+    approval = h.capabilities.get("approval_channel")
+    if sandbox and not channel and approval is not None and approval.always:
         # Every launch names Kraft's MCP permission tool, and only a channel
         # reaches a Kraft MCP server from a sandbox: without one the CLI exits
         # at start naming the missing tool (spike 5.5).
@@ -1587,7 +1590,7 @@ async def _run_agent_task(
         # host's registration is not in the sandbox (spike 5.5).
         url = f"{_callback.address(sandbox['kind'])}/mcp"
         options["mcp_config"] = json.dumps({"mcpServers": {"kraft": {"type": "http", "url": url}}})
-    elif not sandbox and asks is not None and asks.always == _registration.DIRECT:
+    elif not sandbox and approval is not None and approval.always == _registration.DIRECT:
         # On the host the tool's name is whatever registered the server: a
         # plugin-only install namespaces it, and a name that does not exist
         # fails the session's first permission ask, not its start. A copy is
@@ -1800,6 +1803,7 @@ async def _run_agent_task(
             if driver_spec
             else {}
         ),
+        **({"asks": True} if asks and h.kind == "acp" else {}),
     )
     if borrows:
         await inplace.check_task(db, run_dirs, item_row, Path(cwd), node_id, hook_point)

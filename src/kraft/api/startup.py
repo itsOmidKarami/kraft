@@ -28,6 +28,7 @@ from kraft import (
     waits,
     when_free,
 )
+from kraft import asks as asks_mod
 from kraft import auth as auth_mod
 from kraft import builtins as _builtins
 from kraft import config as config_mod
@@ -54,6 +55,7 @@ from kraft.remote import listener as workers_listener
 from kraft.remote import local_link
 from kraft.remote import registry as workers_registry
 from kraft.remote import runs as workers_runs
+from kraft.store import asks as store_asks
 from kraft.store import chat as store_chat
 from kraft.worker import channel as channel_mod
 from kraft.worker import reattach, sandbox
@@ -302,6 +304,9 @@ async def _lifespan(app: FastAPI):
     # A chat message that was waiting to start when the last server stopped, and
     # that its item's queue does not hold for a replay, will never start: say so.
     await database.write(store_chat.sweep)
+    # An ask that was waiting for a person when the last server stopped can no longer be
+    # answered: its desk and its driver's connection went with it.
+    await database.write(store_asks.expire_all)
     # Before reattach, which re-opens adopted sessions' egress channels: the
     # listeners run on this loop, the one every launch awaits on.
     # The proxy serves the worker API (host `kraft`) out of this app, and
@@ -420,6 +425,9 @@ async def _lifespan(app: FastAPI):
     # turn settled as failed before reap_stopped and reattach see the turn's row, or `hold()`
     # would record a second job for a process that is still going.
     open_agents.install(supervisor.SupervisorCloser(database, run_dirs))
+    from kraft.api.routes import sessions as session_routes
+
+    asks_mod.install(partial(session_routes.classify_ask, app.state))
     try:
         await open_agents.kill_all_at_startup(database, run_dirs)
     except Exception:  # noqa: BLE001 -- never a refused boot
@@ -677,6 +685,8 @@ async def _lifespan(app: FastAPI):
         # nothing; joined here, before the database closes.
         await supervisor.stop_all()
         open_agents.install(None)
+        asks_mod.install(None)
+        asks_mod.drop_all()
         # After the walks: a cancelled walk stops its own git and aborts what
         # it left. Ended before that, a `git rebase` read as a conflict.
         _builtins.end_running_git_groups()
