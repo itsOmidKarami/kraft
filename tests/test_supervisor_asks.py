@@ -4,6 +4,7 @@ else with them."""
 from __future__ import annotations
 
 import pytest
+from support.asks import asked, asks_desk  # noqa: F401 -- the fixture
 from support.open_agent import fixture_open_agent  # noqa: F401 -- the fixture
 from support.remote import until
 
@@ -25,25 +26,13 @@ _ASK = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _desk_policy():
-    async def classify(*_):
-        return True
-
-    asks_mod.install(classify)
-    yield
-    asks_mod.install(None)
-    asks_mod.drop_all()
-
-
-def _asked(database):
-    return [dict(r) for r in database.read(lambda c: c.execute("SELECT * FROM agent_asks"))]
+pytestmark = pytest.mark.usefixtures("asks_desk")
 
 
 async def test_an_open_agents_ask_frame_reaches_its_items_desk(open_agent, database):
     sup = await open_agent([{"frames": [_ASK], "sleep": 0.3}], asks=True)
-    await until(lambda: _asked(database))
-    [row] = _asked(database)
+    await until(lambda: asked(database))
+    [row] = asked(database)
     assert (row["state"], row["session_id"], row["call_id"]) == ("pending", "s1", "c1")
     assert asks_mod.desk_for("w1") is not None
     assert await sup.first == "done"
@@ -54,4 +43,13 @@ async def test_without_a_desk_the_frame_is_dropped_and_the_supervisor_carries_on
 ):
     sup = await open_agent([{"frames": [_ASK], "sleep": 0.2}])  # not a person's turn: no desk
     assert await sup.first == "done"
-    assert _asked(database) == []
+    assert asked(database) == []
+
+
+async def test_while_asking_is_off_the_frame_is_dropped_whoever_reads_it(
+    open_agent, database, monkeypatch
+):
+    monkeypatch.setattr(driver, "ENABLED", False)
+    sup = await open_agent([{"frames": [_ASK], "sleep": 0.2}], asks=True)
+    assert await sup.first == "done"
+    assert asked(database) == [] and asks_mod.desk_for("w1") is None

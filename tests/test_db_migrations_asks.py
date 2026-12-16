@@ -32,11 +32,11 @@ def test_migrate_v67_to_v68_adds_agent_asks_with_one_row_per_call_and_a_closed_s
 
     assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
     _ask(conn)
-    with pytest.raises(sqlite3.IntegrityError):  # the same call of the same turn, asked twice
+    with pytest.raises(sqlite3.IntegrityError):  # the same frame of the same turn, re-sent
         conn.execute(
             "INSERT INTO agent_asks (id, work_item_id, session_id, frame_id, call_id, tools, "
             "title, input, input_sha, why, state, created_at, expires_at) "
-            "VALUES ('other', 'w1', 's1', 'ask-2', 'c1', '[]', 't', '{}', 'sha', 'w', 'pending', "
+            "VALUES ('other', 'w1', 's1', 'ask-1', 'c9', '[]', 't', '{}', 'sha', 'w', 'pending', "
             "'now', 'later')"
         )
     with pytest.raises(sqlite3.IntegrityError):  # not one of the four states

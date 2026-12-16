@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from support.asks import decisions
 from support.sessions import _exit, _session
 from support.store_fixtures import mk_item
 
@@ -17,14 +18,14 @@ async def database(database):
     return database
 
 
-def _make(database, call="c1", sid="s1", ask_s=300.0):
+def _make(database, call="c1", sid="s1", ask_s=300.0, frame=None):
     return database.write(
         lambda c: asks.create(
             c,
             "w1",
             session_id=sid,
             node_id="verify",
-            frame_id="ask-1",
+            frame_id=frame or f"ask-{call}",
             call_id=call,
             tools=["Bash"],
             title="run",
@@ -40,14 +41,6 @@ def _row(database, ask_id):
     return database.read(
         lambda c: c.execute("SELECT * FROM agent_asks WHERE id = ?", (ask_id,)).fetchone()
     )
-
-
-def _decisions(database):
-    return [
-        e["payload"]
-        for e in database.read(lambda c: events.read_after(c, 0, "w1"))
-        if e["type"] == "permission_decision"
-    ]
 
 
 def _answer(database, ask_id, allow=True, device="d1"):
@@ -67,6 +60,13 @@ async def test_an_ask_is_recorded_once_with_agent_asking_and_no_arguments(databa
     assert _row(database, first)["state"] == "pending"
 
 
+async def test_an_agent_that_reuses_a_call_id_for_a_later_ask_gets_a_card_for_it(database):
+    first = await _make(database, call="c1", frame="ask-1")
+    again = await _make(database, call="c1", frame="ask-2")  # a continuation, the same call id
+    assert again is not None and again != first
+    assert await _make(database, call="c1", frame="ask-2") is None  # the re-sent frame
+
+
 async def test_the_first_answer_wins_and_names_who_and_where(database):
     ask_id = await _make(database)
     won = await _answer(database, ask_id, allow=True, device="d1")
@@ -79,14 +79,14 @@ async def test_the_first_answer_wins_and_names_who_and_where(database):
         "d1",
         "UA",
     )
-    assert [(d["decision"], d["decided_by"]) for d in _decisions(database)] == [("allow", "person")]
+    assert [(d["decision"], d["decided_by"]) for d in decisions(database)] == [("allow", "person")]
 
 
 async def test_a_deny_is_recorded_as_denied(database):
     ask_id = await _make(database)
     await _answer(database, ask_id, allow=False)
     assert _row(database, ask_id)["state"] == "denied"
-    assert _decisions(database)[0]["decision"] == "deny"
+    assert decisions(database)[0]["decision"] == "deny"
 
 
 async def test_an_answer_for_another_item_or_an_unknown_id_is_unknown(database):
@@ -104,7 +104,7 @@ async def test_a_late_answer_is_refused_and_ends_the_ask_as_a_timeout(database):
     assert await _answer(database, ask_id) == "expired"
     row = _row(database, ask_id)
     assert (row["state"], row["decided_by"]) == ("expired", "timeout")
-    assert [d["decided_by"] for d in _decisions(database)] == ["timeout"]
+    assert [d["decided_by"] for d in decisions(database)] == ["timeout"]
 
 
 async def test_a_pending_ask_past_its_time_reads_as_expired_without_a_write(database):
@@ -123,7 +123,7 @@ async def test_an_allow_the_agent_never_got_is_rewritten_as_lost(database):
     assert await database.write(lambda c: asks.lose(c, "w1", ask_id))
     row = _row(database, ask_id)
     assert (row["state"], row["decided_by"]) == ("expired", "lost")
-    assert [(d["decision"], d["decided_by"]) for d in _decisions(database)] == [
+    assert [(d["decision"], d["decided_by"]) for d in decisions(database)] == [
         ("allow", "person"),
         ("deny", "lost"),
     ]
@@ -156,7 +156,7 @@ async def test_every_way_a_turn_ends_expires_its_asks_once(database, how):
     await database.write(write)  # a second exit changes nothing
     row = _row(database, ask_id)
     assert (row["state"], row["decided_by"]) == ("expired", by)
-    assert [d["decided_by"] for d in _decisions(database)] == [by]
+    assert [d["decided_by"] for d in decisions(database)] == [by]
     assert not database.read(lambda c: asks.pending(c, "w1"))
 
 
@@ -165,7 +165,7 @@ async def test_a_decided_ask_is_not_expired_by_its_turns_end(database):
     await _answer(database, ask_id, allow=True)
     await _exit(database, "s1", "done")
     assert _row(database, ask_id)["state"] == "allowed"
-    assert len(_decisions(database)) == 1
+    assert len(decisions(database)) == 1
 
 
 async def test_a_decided_ask_shows_only_the_start_of_a_long_input(database):

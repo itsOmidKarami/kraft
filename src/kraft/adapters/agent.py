@@ -1414,8 +1414,8 @@ async def _run_agent_task(
             "restricted and gates are not enforced",
             repo_path,
         )
-    asks = h.capabilities.get("approval_channel")
-    if sandbox and not channel and asks is not None and asks.always:
+    approval = h.capabilities.get("approval_channel")
+    if sandbox and not channel and approval is not None and approval.always:
         # Every launch names Kraft's MCP permission tool, and only a channel
         # reaches a Kraft MCP server from a sandbox: without one the CLI exits
         # at start naming the missing tool (spike 5.5).
@@ -1590,7 +1590,7 @@ async def _run_agent_task(
         # host's registration is not in the sandbox (spike 5.5).
         url = f"{_callback.address(sandbox['kind'])}/mcp"
         options["mcp_config"] = json.dumps({"mcpServers": {"kraft": {"type": "http", "url": url}}})
-    elif not sandbox and asks is not None and asks.always == _registration.DIRECT:
+    elif not sandbox and approval is not None and approval.always == _registration.DIRECT:
         # On the host the tool's name is whatever registered the server: a
         # plugin-only install namespaces it, and a name that does not exist
         # fails the session's first permission ask, not its start. A copy is

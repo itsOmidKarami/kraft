@@ -89,7 +89,7 @@ def drop_all() -> None:
 
 async def feed(wid: str, body: dict) -> None:
     """An `ask` or `ask_end` frame an open agent's supervisor read."""
-    desk = _desks.get(wid)
+    desk = _desks.get(wid) if enabled() else None
     if desk is not None:
         await desk.feed(body)
 
@@ -118,6 +118,8 @@ class Desk:
                 await self.feed(body)
 
     async def feed(self, body: dict) -> None:
+        if not enabled():
+            return  # dark: whatever a driver sends, nothing is recorded
         try:
             if body.get("t") == "ask":
                 await self._ask(body)

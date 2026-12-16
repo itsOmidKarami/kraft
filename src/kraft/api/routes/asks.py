@@ -16,6 +16,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
 from kraft import asks as asks_mod
+from kraft import store
 from kraft.api import api_router, deps, perimeter
 
 _DEVICE = re.compile(r"[A-Za-z0-9._-]{8,64}")
@@ -26,6 +27,9 @@ class AskAnswer(BaseModel):
     allow: bool
     #: The browser's own id (it keeps one per browser): the record names it.
     device: str
+    #: The digest of the arguments the card showed (`input_sha` in the chat's ask): an answer for
+    #: any other arguments is refused, so an answer is only ever to what the person saw.
+    sha: str
 
 
 def _refuse_non_browsers(request: Request) -> None:
@@ -48,6 +52,9 @@ async def answer_ask(wid: str, ask_id: str, body: AskAnswer, request: Request):
         )
     st = request.app.state
     deps._work_item_row(st, wid)
+    held = st.db.read(lambda c: store.asks.get(c, wid, ask_id))
+    if held is not None and held["input_sha"] != body.sha:
+        raise HTTPException(409, "this answer is not for the arguments the ask holds")
     got = await asks_mod.answer(
         st.db,
         wid,

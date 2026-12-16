@@ -220,6 +220,7 @@ def _asks_by_turn(db, wid: str) -> dict[str, list[dict]]:
                 "tools": a["tools"],
                 "title": a["title"],
                 "input": a["input"],
+                "sha": a["input_sha"],
                 "why": a["why"],
                 "state": a["state"],
                 "decided_by": a["decided_by"],

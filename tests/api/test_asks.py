@@ -67,10 +67,10 @@ def pending(client):
     asks_mod.drop_all()
 
 
-def _answer(client, ask_id, *, allow=True, wid="w1", headers=_BROWSER, device=_DEVICE):
+def _answer(client, ask_id, *, allow=True, wid="w1", headers=_BROWSER, device=_DEVICE, sha="sha"):
     return client.post(
         f"/api/work-items/{wid}/asks/{ask_id}/answer",
-        json={"allow": allow, "device": device},
+        json={"allow": allow, "device": device, "sha": sha},
         headers=headers,
     )
 
@@ -159,3 +159,11 @@ def test_the_answer_route_is_not_one_a_worker_can_reach():
     path = "/api/work-items/w1/asks/abc/answer"
     assert not callback.allowed(scope, "POST", path, thread_owner=lambda _: None)
     assert not any(p.fullmatch(path) for _, p, _ in callback.ROUTES)
+
+
+def test_an_answer_for_other_arguments_than_the_ask_holds_decides_nothing(client, pending):
+    make, link = pending
+    ask_id = make()
+    got = _answer(client, ask_id, sha="not-the-digest")
+    assert got.status_code == 409 and "arguments" in got.json()["detail"]
+    assert _row(ask_id)["state"] == "pending" and link.sent == []

@@ -1417,8 +1417,11 @@ async def _run_task(
     #: supervisor takes it over, or this call closes it.
     sub = None
     desk_wanted = asks and runner is None and runs_driver
-    if open_agent is not None or desk_wanted:
+    if desk_wanted:
         from kraft import asks as asks_mod
+
+        desk_wanted = asks_mod.enabled()  # dark: no subscription, no desk, nothing read
+    if open_agent is not None or desk_wanted:
         from kraft.remote import local_link
     try:
         if backend is not None:

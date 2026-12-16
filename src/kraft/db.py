@@ -552,7 +552,8 @@ CREATE TABLE agent_asks (
   work_item_id TEXT NOT NULL REFERENCES work_items(id),
   -- the turn's session row the ask belongs to
   session_id   TEXT NOT NULL,
-  -- the driver's id for the ask (per launch), and the agent's tool-call id
+  -- the driver's id for the ask (unique per launch: a re-sent frame repeats it), and the
+  -- agent's tool-call id, which an agent may reuse for a later ask of the same turn
   frame_id     TEXT NOT NULL,
   call_id      TEXT NOT NULL,
   -- JSON [Kraft tool names] the call is
@@ -571,7 +572,7 @@ CREATE TABLE agent_asks (
   created_at   TEXT NOT NULL,
   expires_at   TEXT NOT NULL,
   decided_at   TEXT,
-  UNIQUE (work_item_id, session_id, call_id)
+  UNIQUE (work_item_id, session_id, frame_id)
 )
 ;
 
@@ -1739,7 +1740,8 @@ SELECT rowid, id, work_item_id, node_id, hook_point, pid, pid_start_time, log_pa
   work_item_id TEXT NOT NULL REFERENCES work_items(id),
   -- the turn's session row the ask belongs to
   session_id   TEXT NOT NULL,
-  -- the driver's id for the ask (per launch), and the agent's tool-call id
+  -- the driver's id for the ask (unique per launch: a re-sent frame repeats it), and the
+  -- agent's tool-call id, which an agent may reuse for a later ask of the same turn
   frame_id     TEXT NOT NULL,
   call_id      TEXT NOT NULL,
   -- JSON [Kraft tool names] the call is
@@ -1758,7 +1760,7 @@ SELECT rowid, id, work_item_id, node_id, hook_point, pid, pid_start_time, log_pa
   created_at   TEXT NOT NULL,
   expires_at   TEXT NOT NULL,
   decided_at   TEXT,
-  UNIQUE (work_item_id, session_id, call_id)
+  UNIQUE (work_item_id, session_id, frame_id)
 )""",
         "CREATE INDEX idx_agent_asks_item ON agent_asks(work_item_id, state)",
     ],

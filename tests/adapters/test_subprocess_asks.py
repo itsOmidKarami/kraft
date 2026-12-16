@@ -8,6 +8,7 @@ import json
 import shlex
 
 import pytest
+from support.asks import asked, asks_desk  # noqa: F401 -- the fixture
 from support.local_worker import driver_argv
 from support.remote import until
 from support.worktree import make_item
@@ -31,15 +32,7 @@ _FRAME = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _desk_policy():
-    async def classify(*_):
-        return True
-
-    asks_mod.install(classify)
-    yield
-    asks_mod.install(None)
-    asks_mod.drop_all()
+pytestmark = pytest.mark.usefixtures("asks_desk")
 
 
 def _launch(database, run_dirs, tmp_path, script, **kw):
@@ -62,10 +55,6 @@ def _launch(database, run_dirs, tmp_path, script, **kw):
     )
 
 
-def _asked(database):
-    return [dict(r) for r in database.read(lambda c: c.execute("SELECT * FROM agent_asks"))]
-
-
 def _say(frame: dict) -> str:
     return f"say {shlex.quote(json.dumps(frame))}; "
 
@@ -77,8 +66,8 @@ async def test_a_one_shot_turn_has_its_ask_recorded_and_its_answer_delivered(
     run = _launch(
         database, run_dirs, tmp_path, _say(_FRAME) + 'read x <&$IN; echo "got $x"', asks=True
     )
-    await until(lambda: _asked(database))
-    [row] = _asked(database)
+    await until(lambda: asked(database))
+    [row] = asked(database)
     assert (row["state"], row["session_id"], row["input"]) == ("pending", "s1", _TEXT)
 
     got = await asks_mod.answer(
@@ -109,17 +98,29 @@ async def test_a_turn_not_marked_for_asks_has_no_desk_and_records_none(
     await make_item(database, "/r")
     run = _launch(database, run_dirs, tmp_path, _say(_FRAME) + "sleep 0.3")
     await asyncio.sleep(0.15)
-    assert asks_mod.desk_for("w1") is None and _asked(database) == []
+    assert asks_mod.desk_for("w1") is None and asked(database) == []
     await asyncio.wait_for(run, 10)
-    assert _asked(database) == []
+    assert asked(database) == []
 
 
 async def test_the_desk_and_the_asks_of_a_launch_end_with_it(database, run_dirs, tmp_path):
     await make_item(database, "/r")
     run = _launch(database, run_dirs, tmp_path, _say(_FRAME) + "sleep 0.3", asks=True)
-    await until(lambda: _asked(database))
+    await until(lambda: asked(database))
     assert asks_mod.desk_for("w1") is not None
     await asyncio.wait_for(run, 10)
     assert asks_mod.desk_for("w1") is None
-    [row] = _asked(database)
+    [row] = asked(database)
     assert (row["state"], row["decided_by"]) == ("expired", "turn")  # nobody can answer it now
+
+
+async def test_while_asking_is_off_a_turn_gets_no_desk_whatever_its_driver_says(
+    database, run_dirs, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(driver, "ENABLED", False)
+    await make_item(database, "/r")
+    run = _launch(database, run_dirs, tmp_path, _say(_FRAME) + "sleep 0.3", asks=True)
+    await asyncio.sleep(0.15)
+    assert asks_mod.desk_for("w1") is None and asked(database) == []
+    await asyncio.wait_for(run, 10)
+    assert asked(database) == []

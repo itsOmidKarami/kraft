@@ -229,3 +229,13 @@ async def test_an_escalation_turn_follows_the_placement_of_its_node(
         )
     await _escalate(database, run_dirs)
     assert launched[0]["runner"] == want
+
+
+@pytest.mark.parametrize("auto", [False, True], ids=["a-persons-turn", "an-automatic-turn"])
+async def test_only_a_persons_turn_may_put_a_call_to_them(database, run_dirs, launched, auto):
+    """An ACP agent on a turn Kraft started itself has nobody to ask."""
+    await _item(database, run_dirs)
+    await escalate.dispatch(
+        database, run_dirs, work_item_id="w1", message="help", launch=LAUNCH, auto=auto
+    )
+    assert launched[0]["asks"] is (not auto)
