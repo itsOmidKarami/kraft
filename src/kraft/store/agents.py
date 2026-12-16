@@ -15,7 +15,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from kraft.store._common import _now
-from kraft.vocab import SessionStatus
+from kraft.vocab import EscalationEvent, SessionStatus
 
 
 @dataclass(frozen=True)
@@ -102,11 +102,16 @@ def get_by_launch(
     return _rec(r) if r is not None else None
 
 
-def set_turn(conn: sqlite3.Connection, work_item_id: str, turn_sid: str) -> None:
-    conn.execute(
-        "UPDATE open_agents SET current_turn_sid = ? WHERE work_item_id = ?",
+def set_turn(conn: sqlite3.Connection, work_item_id: str, turn_sid: str) -> bool:
+    """Name `turn_sid` as the agent's running turn. Whether it did: the update holds only
+    while the agent is idle and not closing, so a delivery racing another turn or a close
+    loses by the row, and a caller in a write rolls back on False."""
+    cur = conn.execute(
+        "UPDATE open_agents SET current_turn_sid = ? WHERE work_item_id = ? "
+        "AND current_turn_sid IS NULL AND closing_at IS NULL",
         (turn_sid, work_item_id),
     )
+    return cur.rowcount == 1
 
 
 def clear_turn(conn: sqlite3.Connection, work_item_id: str) -> None:
@@ -117,12 +122,39 @@ def clear_turn(conn: sqlite3.Connection, work_item_id: str) -> None:
     )
 
 
-def mark_closing(conn: sqlite3.Connection, work_item_id: str) -> None:
-    """Idempotent: a second call keeps the first `closing_at`."""
+def end_turn(
+    conn: sqlite3.Connection, work_item_id: str, *, retry_since: int | None, job: bool = False
+) -> str | None:
+    """A turn ended, in one write: the agent is idle, and it is `closing` in the same write when
+    the turn asked for itself to be retried (`work_item_self_retry_requested` after the event
+    `retry_since`) or left a job running. Closing here and not afterwards means no delivery can
+    start a turn between the end and the close, and the retry the turn asked for runs only once
+    the close is confirmed. Why it closed (`job`, `retry`), None when it stays open."""
+    clear_turn(conn, work_item_id)
+    why = "job" if job else None
+    if why is None and retry_since is not None:
+        asked = conn.execute(
+            "SELECT 1 FROM events WHERE work_item_id = ? AND type = ? AND seq > ? LIMIT 1",
+            (work_item_id, EscalationEvent.WORK_ITEM_SELF_RETRY_REQUESTED, retry_since),
+        ).fetchone()
+        why = "retry" if asked is not None else None
+    if why is not None:
+        mark_closing(conn, work_item_id)
+    return why
+
+
+def mark_closing(conn: sqlite3.Connection, work_item_id: str, *, idle_only: bool = False) -> bool:
+    """Mark the agent closing, keeping the first `closing_at`. Whether it is closing now,
+    through this call or an earlier one. With `idle_only` the update holds only while no turn
+    runs: a delivery that committed first wins, and False says so (the caller leaves the agent
+    open), where a close of a working agent never asks it."""
     conn.execute(
-        "UPDATE open_agents SET closing_at = ? WHERE work_item_id = ? AND closing_at IS NULL",
+        "UPDATE open_agents SET closing_at = ? WHERE work_item_id = ? AND closing_at IS NULL"
+        + (" AND current_turn_sid IS NULL" if idle_only else ""),
         (_now(), work_item_id),
     )
+    rec = get(conn, work_item_id)
+    return rec is not None and rec.closing
 
 
 def delete(conn: sqlite3.Connection, work_item_id: str) -> None:

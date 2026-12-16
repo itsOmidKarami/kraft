@@ -211,6 +211,11 @@ async def close(db, wid: str, *, idle_only: bool = False, timeout: float) -> boo
     rec = db.read(lambda c: store.agents.get(c, wid))
     if rec is None or (idle_only and not rec.closing and not rec.idle):
         return False
+    if idle_only and not rec.closing:
+        # The read above is stale by the time anything is acted on: a delivery may commit a turn
+        # meanwhile. The write decides, and a turn that began first is left alone.
+        if not await db.write(lambda c: store.agents.mark_closing(c, wid, idle_only=True)):
+            return False
     _failed.pop(wid, None)
     task = _task(db, wid)
     await asyncio.wait({task}, timeout=timeout)

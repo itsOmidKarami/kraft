@@ -18,6 +18,7 @@ from kraft import (
     answers,
     caps,
     ci_reruns,
+    delivery,
     escalate,
     events,
     executor,
@@ -3302,7 +3303,10 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
     # An escalation agent may not post as the person it works for.
     deps.forbid_self_action(st, request, wid, escalation_may=False)
     await deps.refuse_if_taken_over(st, wid)
-    await deps.refuse_while_a_stopped_session_exits(st, wid)
+    # An agent that is closing is not waited for here: the door says so, and the message waits
+    # for the close (`_resubmit_when_closed`).
+    if not _agent_is_closing(st, wid):
+        await deps.refuse_while_a_stopped_session_exits(st, wid)
     row = deps._live_work_item_row(st, wid)
     if row["status"] not in admitting(Verb.ESCALATE):
         raise HTTPException(409, held_refusal(row) or "work item is not needs_human or paused")
@@ -3318,16 +3322,11 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
     # `message_id` is the start queue's own, naming the message it held: set
     # only while it replays a queued request (`store.REPLAY_CLAIMED`), never
     # read from anyone else's body.
-    replay = store.REPLAY_CLAIMED.get() is not None
-    if body.message_id is not None and not replay:
+    if body.message_id is not None and store.REPLAY_CLAIMED.get() is None:
         raise HTTPException(400, "message_id is the start queue's own: send the message alone")
     running = escalate.escalation_running(st.db, wid)
     if running is not None:
         raise HTTPException(409, f"an escalation turn ({running}) is already running")
-    if st.db.read(lambda c: store.agents.get(c, wid)) is not None:
-        # Delivering a message to an open agent is the chat's own (a later part): until then
-        # the door neither starts a second agent beside it nor closes it.
-        raise HTTPException(409, "an agent is open on this item")
     # One message waits at a time: it holds the door, except to its own replay.
     waiting = st.db.read(lambda c: chat.waiting(c, wid))
     if body.message_id is not None and (waiting is None or waiting["id"] != body.message_id):
@@ -3336,6 +3335,26 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
         raise HTTPException(
             409, "a message is already waiting to start: stop it to withdraw it, then send again"
         )
+    replay = store.REPLAY_CLAIMED.get() is not None
+    agent = st.db.read(lambda c: store.agents.get(c, wid))
+    if agent is not None and agent.closing:
+        # The agent is closing: the message is kept, waiting, and its close ends by resubmitting
+        # or returning it. Nothing here refuses it, for a refusal now would cost a message the
+        # close is about to make deliverable.
+        mid = body.message_id
+        if mid is None:
+            mid = await st.db.write(
+                lambda c: chat.create(
+                    c,
+                    wid,
+                    thread=_message_thread(st, wid, body.new_thread),
+                    text=message,
+                    sender=_decided_by_caller(request),
+                    new_thread=body.new_thread,
+                )
+            )
+        _resubmit_when_closed(request, wid, mid, body.model_copy(update={"message_id": mid}))
+        return {"id": wid, "status": "closing", "message_id": mid}
     # `escalation_running` only catches another *escalation*. A gate's own
     # auto-review is a live walk task under this same `wid`, holds the
     # worktree, and is invisible to that check.
@@ -3364,6 +3383,12 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
             )
         )
         raise HTTPException(409, refusal.reason)
+    if agent is not None and body.new_thread:
+        # A new thread is a new agent: the open one goes first, after every refusal above.
+        await deps.close_open_agent(st, wid, idle_only=True)
+        agent = st.db.read(lambda c: store.agents.get(c, wid))
+        if agent is not None:
+            raise HTTPException(409, "an escalation turn is already running")
     mid = body.message_id
     if mid is None:
         mid = await st.db.write(
@@ -3392,18 +3417,47 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
         kept = False
         reason = chat.CANCELLED_START
         try:
-            cursor_evts = st.db.read(lambda c: events.read_after(c, 0, wid))
-            cursor = cursor_evts[-1]["seq"] if cursor_evts else 0
+            cursor = st.db.read(lambda c: events.last_seq(c, wid))
             try:
-                await escalate.dispatch(
-                    st.db,
-                    st.run_dirs,
-                    work_item_id=wid,
-                    message=message,
-                    launch=deps.launch(st, row["repo"]),
-                    new_thread=body.new_thread,
-                    chat_message_id=mid,
-                )
+                handled = False
+                if agent is not None:
+                    outcome = await delivery.deliver(
+                        st.db,
+                        st.run_dirs,
+                        work_item_id=wid,
+                        message=message,
+                        launch=deps.launch(st, row["repo"]),
+                        message_id=mid,
+                        cursor=cursor,
+                    )
+                    if outcome.kind == delivery.REOPEN:
+                        # The rules changed, or nothing holds the agent: it goes, and the
+                        # message starts a new one, in this same task.
+                        left = await _close_for_reopen(st, wid)
+                        if left is not None:
+                            reason = left
+                            return
+                    elif outcome.kind == delivery.DECLINED and outcome.why == delivery.CLOSING:
+                        kept = True  # still waiting: its close resubmits or returns it
+                        _resubmit_when_closed(request, wid, mid, carried)
+                        return
+                    elif outcome.kind != delivery.DELIVERED:
+                        if outcome.why == delivery.TAKEN_OVER:
+                            reason = chat.TAKEN_OVER
+                        elif outcome.why == delivery.TURN_LIVE:
+                            reason = "Not sent: a turn is already running"
+                        return  # refused or withdrawn: its record says so
+                    handled = outcome.kind == delivery.DELIVERED
+                if not handled:
+                    await escalate.dispatch(
+                        st.db,
+                        st.run_dirs,
+                        work_item_id=wid,
+                        message=message,
+                        launch=deps.launch(st, row["repo"]),
+                        new_thread=body.new_thread,
+                        chat_message_id=mid,
+                    )
             except store.CheckoutBusy as exc:
                 # Taken since the check above: waits for it as if found then.
                 holder = exc.holder
@@ -3426,6 +3480,10 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
                 # A crash, not a cancellation (that is a BaseException).
                 reason = chat.FAILED_START
                 raise
+            # An agent the turn asked to retry, or left a job, closes at the turn's end: the
+            # retry below runs once that close is confirmed, never beside the agent.
+            if not await _closed_after_turn(st, wid):
+                return
             # The agent may have called `kraft item retry` on itself mid-turn
             # (the `work_item_self_retry_requested` deferral in `_retry`) --
             # consume it the same way `gates.auto_escalate_stuck` does, or a
@@ -3460,6 +3518,76 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
         await _drop_unsent(st, wid, mid, fresh=not replay, why=why)
         raise HTTPException(409, why) from None
     return {"id": wid, "status": "escalating", "message_id": mid}
+
+
+def _agent_is_closing(st, wid: str) -> bool:
+    rec = st.db.read(lambda c: store.agents.get(c, wid))
+    return rec is not None and rec.closing
+
+
+async def _close_for_reopen(st, wid: str) -> str | None:
+    """Close the item's open agent so a message can start a new one. None when it is gone,
+    else why it is not: the reason the message is returned with."""
+    try:
+        await deps.close_open_agent(st, wid, idle_only=True)
+    except HTTPException as exc:
+        return f"Not sent: {exc.detail}"
+    if st.db.read(lambda c: store.agents.get(c, wid)) is not None:
+        return "Not sent: an agent is open on this item"
+    return None
+
+
+async def _closed_after_turn(st, wid: str) -> bool:
+    """Whether the agent a turn closed is gone: its close joined, for a turn that asked for a
+    retry or left a job (`store.agents.end_turn`). True with no agent closing, and False when
+    the close did not finish in time, when the retry must not run."""
+    task = open_agents.leaving_task(st.db, wid)
+    if task is None:
+        return True
+    done, _ = await asyncio.wait({task}, timeout=deps.STOPPED_EXIT_S)
+    return bool(done) and st.db.read(lambda c: store.agents.get(c, wid)) is None
+
+
+def _resubmit_when_closed(request: Request, wid: str, mid: int, body: Escalate) -> None:
+    """A message turned away for a closing agent keeps its `waiting` record, and this is its
+    owner: once the close ends it makes the same request again through the door, or returns the
+    message. Every close has no door (the idle timer, the watchdog, an exit), so the one owner
+    is here and not in the closing action."""
+    headers = deps.caller_headers(request)
+    st = request.app.state
+    keep = getattr(st, "_resubmits", None)
+    if keep is None:
+        keep = st._resubmits = set()
+    task = asyncio.ensure_future(_resubmit(request, wid, mid, body, headers))
+    keep.add(task)
+    task.add_done_callback(keep.discard)
+
+
+async def _resubmit(request: Request, wid: str, mid: int, body: Escalate, headers) -> None:
+    st = request.app.state
+    why = None
+    try:
+        task = open_agents.leaving_task(st.db, wid)
+        if task is not None:
+            await asyncio.wait({task}, timeout=deps.STOPPED_EXIT_S)
+        if st.db.read(lambda c: store.agents.get(c, wid)) is not None:
+            why = "Couldn't stop the agent"
+        else:
+            waiting = st.db.read(lambda c: chat.waiting(c, wid))
+            if waiting is None or waiting["id"] != mid:
+                return  # withdrawn, or returned by the action that closed the agent
+            token = store.REPLAY_CLAIMED.set(asyncio.Event())
+            try:
+                await escalate_work_item(wid, body, start_queue._request(request.app, headers))
+            finally:
+                store.REPLAY_CLAIMED.reset(token)
+            return
+    except HTTPException as exc:
+        why = str(exc.detail)
+    except Exception:
+        logger.exception("could not resubmit the message %s kept for %s's closing agent", mid, wid)
+        why = "the turn failed to start"
+    await st.db.write(lambda c: chat.return_message(c, wid, mid, f"Not sent: {why}"))
 
 
 @api_router.delete("/work-items/{wid}/chat/messages/{message_id}")

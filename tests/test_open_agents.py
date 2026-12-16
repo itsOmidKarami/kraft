@@ -75,6 +75,7 @@ async def test_only_a_close_that_failed_is_logged_with_a_traceback(database, cap
     [
         "idle-closes",
         "idle-only-skips-a-turn",
+        "idle-only-loses-to-a-delivery",
         "idle-only-closes-a-closing-record-mid-turn",
         "timeout",
         "shared-task",
@@ -82,7 +83,9 @@ async def test_only_a_close_that_failed_is_logged_with_a_traceback(database, cap
         "failing-closer-is-not-restarted-by-every-tick",
     ],
 )
-async def test_close_runs_one_task_and_keeps_a_record_it_could_not_close(database, closer, case):
+async def test_close_runs_one_task_and_keeps_a_record_it_could_not_close(
+    database, closer, case, monkeypatch
+):
     mid_turn = case in ("idle-only-skips-a-turn", "idle-only-closes-a-closing-record-mid-turn")
     await _open(database, current_turn_sid="t1" if mid_turn else None)
     if case == "idle-only-closes-a-closing-record-mid-turn":
@@ -106,6 +109,15 @@ async def test_close_runs_one_task_and_keeps_a_record_it_could_not_close(databas
         assert closer.calls == ["w1"]
         assert agent_record(database) is None
     elif case == "idle-only-skips-a-turn":
+        assert await open_agents.close(database, "w1", idle_only=True, timeout=5) is False
+        assert closer.calls == [] and agent_record(database).closing_at is None
+    elif case == "idle-only-loses-to-a-delivery":
+        # The door read the agent idle, and a delivery committed a turn before its write.
+        stale = database.read(lambda c: store.agents.get(c, "w1"))
+        await database.write(lambda c: store.agents.set_turn(c, "w1", "t1"))
+        reads = iter([stale])
+        real_read = database.read
+        monkeypatch.setattr(database, "read", lambda fn: next(reads, None) or real_read(fn))
         assert await open_agents.close(database, "w1", idle_only=True, timeout=5) is False
         assert closer.calls == [] and agent_record(database).closing_at is None
     elif case == "timeout":

@@ -455,6 +455,26 @@ def sandbox_checkout(row, launch: LaunchContext | None, worktree: Path) -> _sand
     )
 
 
+def tip_dirs(row, launch: LaunchContext | None, worktree: Path) -> dict[str, Path | None]:
+    """Where each checkout of `row`'s item at `worktree` keeps its branches, by checkout path
+    (`reviewed_head.tips`' keys): the git dir to read a branch tip from while an open agent may
+    be writing the worktree, so host git runs in no worktree a sandbox can write. Derived as the
+    sandbox's mounts are, from the operator's repositories and never from a checkout's own
+    `.git`, which the worker writes: the root's from the item's repository, a member's from its
+    connected repository (`sandbox_checkout`). None for a checkout that cannot be derived."""
+    root = _config.git_read(
+        Path(row["repo"]),
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+        expected_failure=True,
+    )
+    dirs: dict[str, Path | None] = {str(worktree): Path(root) if root else None}
+    for rel, found in sandbox_checkout(row, launch, worktree).members.items():
+        dirs[str(worktree / rel)] = found[0] if found else None
+    return dirs
+
+
 def refuse_planted_repos(
     row, launch: LaunchContext | None, worktree: Path | None
 ) -> _sandbox.Checkout | None:

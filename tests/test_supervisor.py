@@ -316,15 +316,29 @@ async def test_a_message_that_cannot_be_sent_fails_the_turn_and_closes_the_agent
     await until(lambda: agent_record(database) is None)
 
 
-@pytest.mark.parametrize("idle_for", [0.3, 60], ids=["closes-when-idle-long-enough", "not-before"])
+@pytest.mark.parametrize(
+    "idle_for",
+    [0.3, 60, "a-delivery-won"],
+    ids=["closes-when-idle-long-enough", "not-before", "a-delivery-won"],
+)
 async def test_an_idle_agent_closes_after_the_idle_time(
     open_agent, database, monkeypatch, idle_for
 ):
     monkeypatch.setattr(supervisor, "POLL_S", 0.05)
-    monkeypatch.setattr(supervisor, "IDLE_CLOSE_S", idle_for)
+    monkeypatch.setattr(
+        supervisor, "IDLE_CLOSE_S", 0.3 if idle_for == "a-delivery-won" else idle_for
+    )
     sup = await open_agent([{}])
     await asyncio.wait_for(sup.first, 5)
 
+    if idle_for == "a-delivery-won":
+        # A delivery committed a turn the loop has not been told of: the record decides.
+        await database.write(lambda c: store.agents.set_turn(c, "w1", "committed"))
+        sup.idle_since -= 10  # long past the limit, so only the record can hold the close off
+        seen = sup.ticks
+        await until(lambda: sup.ticks >= seen + 2)
+        assert sup.state == supervisor.IDLE and agent_record(database).closing_at is None
+        return
     if idle_for == 60:
         await asyncio.sleep(0.6)
         assert sup.state == supervisor.IDLE and agent_record(database) is not None
