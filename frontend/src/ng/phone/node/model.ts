@@ -2,7 +2,7 @@ import type { ChainNode as ApiNode, ItemAction, KraftEvent } from "../../../type
 import type { ChainNode } from "../../graph/layout";
 import { nameOf } from "../../board/rowText";
 import { rejectTarget } from "../../item/graph";
-import { gateState, isPastRound, outcomeWord, roundShown } from "../../item/gateRounds";
+import { byWord, gateState, isPastRound, outcomeWord, roundShown } from "../../item/gateRounds";
 import type { ItemDetail } from "../../item/useItem";
 import { admits, retryable, skippable, slicesUnjoined } from "../../item/status";
 import { attemptsAt, capAt, materialized } from "../../item/chainValues";
@@ -71,12 +71,13 @@ export function reviewPath(item: ItemDetail, gate: ApiNode, picked?: number): Pa
   const outcome = round?.reviewer;
   const target = rejectTarget(item.chain_definition.nodes, gate.id);
   const standing = gateState(item, gate.id);
-  const decided = round && round.outcome === "approved" && round.by !== "agent" && (isPastRound(item, gate.id, picked) || standing.state === "done");
+  // `by: agent` alone is Kraft's own reviewer; with an `agent` it is an outside agent, named.
+  const decided = round && round.outcome === "approved" && (round.by !== "agent" || round.agent) && (isPastRound(item, gate.id, picked) || standing.state === "done");
   const you = isPastRound(item, gate.id, picked) && round
     ? outcomeWord(round)
     : standing.state === "current" ? "waiting for your decision"
     : standing.words === "skipped" ? "skipped, no decision needed"
-    : decided ? "approved"
+    : decided ? (round.agent ? `approved by ${byWord(round)}` : "approved")
     : "decides when the chain reaches it";
   return [
     ...(gate.auto_escalate

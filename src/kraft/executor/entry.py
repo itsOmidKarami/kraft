@@ -269,6 +269,10 @@ async def intake(
     policy_override: dict | None = None,
     source: str | None = None,
     bead_priority: int | None = None,
+    #: Who filed it and the agent it names, recorded on `work_item_created`
+    #: (`store.create_work_item`).
+    filed_by: str | None = None,
+    agent: dict | None = None,
     #: `MaterializedChain.repository_steering`, resolved by the door
     #: (`api.deps.repository_steering`). `None` freezes none, and the item's
     #: launches read its repository's names against the live library.
@@ -404,6 +408,8 @@ async def intake(
             bead_priority=bead_priority,
             one_off_chain=one_off_chain,
             one_off_approval=one_off_approval,
+            filed_by=filed_by,
+            agent=agent,
         )
         if bead_warning:
             # Same transaction as the row: an item with no bead and no record of

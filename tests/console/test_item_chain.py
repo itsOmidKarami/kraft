@@ -323,8 +323,44 @@ def test_a_node_that_is_not_the_implementing_one_has_no_tasks(board, monkeypatch
                 "50m approved by you",
             ],
         ),
+        (
+            _done(),
+            [
+                _event(
+                    3,
+                    "gate_approved",
+                    5,
+                    gate="spec_approval",
+                    by="agent",
+                    agent={"harness": "claude-code", "name": None, "session": None},
+                ),
+            ],
+            ["home", "down", "enter"],
+            ["done", "", "5m approved by an assistant that says it is Claude Code"],
+        ),
+        (
+            _done(),
+            [
+                _event(
+                    3,
+                    "gate_rejected",
+                    5,
+                    gate="spec_approval",
+                    note="vague",
+                    by="assistant",
+                    agent={"harness": "claude-code", "name": None, "session": None},
+                ),
+            ],
+            ["home", "down", "enter"],
+            ["done", "", "5m changes requested by an assistant that says it is Claude Code: vague"],
+        ),
     ],
-    ids=["pending", "decided"],
+    ids=[
+        "pending",
+        "decided",
+        "an-outside-agent-is-named-not-passed-on-its-own",
+        "a-rejection-names-its-agent",
+    ],
 )
 def test_a_gate_node_says_waiting_or_every_decision_in_the_servers_words(
     board, monkeypatch, detail, events, keys, shown

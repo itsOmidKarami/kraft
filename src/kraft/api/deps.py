@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import functools
 import json
 import logging
@@ -20,12 +21,13 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import yaml
 from fastapi import FastAPI, HTTPException
+from starlette.requests import HTTPConnection
 
-from kraft import archive, executor, ids, open_agents, storage, store, when_free
+from kraft import archive, executor, identity, ids, open_agents, storage, store, when_free
 from kraft import builtins as builtins_mod
 from kraft import config as config_mod
 from kraft import forges as forges_mod
@@ -37,6 +39,7 @@ from kraft.adapters.forge.models import ForgeError
 from kraft.addons import drift
 from kraft.addons import load as addons_load
 from kraft.config import RepoEntry
+from kraft.identity import AgentIdentity
 from kraft.policy import (
     DEFAULT_OUTPUTS_MAX_BYTES,
     NO_BUDGET,
@@ -323,13 +326,81 @@ def _live_work_item_row(st, wid):
     return row
 
 
-#: The headers that say who is asking (`routes.gates._decided_by`,
-#: `forbid_self_action`). Saved with a queued start request so the start reads
-#: the same caller. No credential is among them.
-CALLER_HEADERS = ("x-kraft-session-id", "x-kraft-client")
+#: The headers that say who is asking (`caller`, `forbid_self_action`). Saved
+#: with a queued start request so the start reads the same caller. No
+#: credential is among them.
+CALLER_HEADERS = ("x-kraft-session-id", "x-kraft-client", "x-kraft-agent")
+
+#: `X-Kraft-Client` values that mean a coding agent, not a person: the MCP server tags itself
+#: `mcp`; the `kraft` CLI tags a call from an agent's shell `agent-shell` (client.transport).
+ASSISTANT_CLIENTS = ("mcp", "agent-shell")
+
+
+@dataclass(frozen=True)
+class Caller:
+    by: Literal["agent", "assistant", "human"]
+    agent: AgentIdentity | None
+    worker_session: str | None
+
+    def agent_payload(self) -> dict | None:
+        """`agent` as an event records it: all three keys, or None."""
+        return dataclasses.asdict(self.agent) if self.agent else None
+
+
+def caller(request) -> Caller:
+    """Which of three kinds of caller this is (Kraft-s7c04.43), and the agent
+    it names.
+
+    A gate exists to record who decided, and the gate routes once recorded
+    everyone as a person, so the MCP approve/reject tools an agent calls landed
+    indistinguishable from a human clicking Approve. `analytics.py` branches on
+    `by` to decide whether a run boundary was real human oversight, so the
+    error ran in the safe-looking direction: an agent clearing its own gate
+    read as supervision.
+
+    * `agent` -- a Kraft worker. `X-Kraft-Session-Id` comes from
+      `KRAFT_SESSION_ID`, set only at `adapters.agent`'s dispatch, so its
+      presence means a session Kraft itself launched. Checked first, and
+      `X-Kraft-Agent` is then not read at all, malformed or not: what a caller
+      *is* outranks how it connected or what it says it is.
+    * `assistant` -- a call naming its harness in `X-Kraft-Agent`
+      (`kraft.identity`), or one through the MCP server (`mcp.serve_stdio`
+      tags its own process) or from a coding agent's shell
+      (`client.transport.agent_shell`). Not a worker deciding about its own
+      artifact, and not a person either. A malformed `X-Kraft-Agent` is a 400.
+    * `human` -- a browser, or `kraft item approve` typed at a person's own
+      terminal.
+
+    Deliberately not keyed on the MCP bearer token: `client.transport.http`
+    attaches it to every call it makes, CLI included, so it cannot tell an
+    agent from a person at all. Every header here is a label an honest caller
+    sends, not a lock.
+
+    Reads `request.headers or {}`, so a `Request`, a `WebSocket` and a queued
+    start's replay (`start_queue._request`) all read the same way.
+    """
+    headers = request.headers or {}
+    if session := headers.get("x-kraft-session-id"):
+        return Caller("agent", None, session)
+    try:
+        agent = identity.parse(headers.get("x-kraft-agent"))
+    except ValueError as exc:
+        raise HTTPException(400, f"{identity.HEADER}: {exc}") from None
+    if agent is not None or headers.get("x-kraft-client") in ASSISTANT_CLIENTS:
+        return Caller("assistant", agent, None)
+    return Caller("human", None, None)
+
+
+def check_caller(conn: HTTPConnection) -> None:
+    """A malformed `X-Kraft-Agent` answers 400 before any route acts, so a
+    door that reads the caller only after it has written something never
+    records half a call."""
+    if conn.scope["type"] == "http":
+        caller(conn)
 
 
 def caller_headers(request) -> dict[str, str]:
+    caller(request)  # a queued start with a malformed header is refused now, not at its replay
     return {h: v for h in CALLER_HEADERS if (v := request.headers.get(h))}
 
 

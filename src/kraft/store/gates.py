@@ -48,7 +48,13 @@ def gate_waiting(conn: sqlite3.Connection, work_item_id) -> str | None:
 
 
 def approve_gate(
-    conn: sqlite3.Connection, work_item_id, gate, *, by: str = "human", tips: dict | None = None
+    conn: sqlite3.Connection,
+    work_item_id,
+    gate,
+    *,
+    by: str = "human",
+    tips: dict | None = None,
+    agent: dict | None = None,
 ) -> bool | str:
     """Clear the gate and set the item running again. True when it is running.
 
@@ -84,7 +90,12 @@ def approve_gate(
         (_now(), work_item_id),
     ):
         return False
-    payload = {"gate": gate, "by": by, **({"tips": tips} if tips is not None else {})}
+    payload = {
+        "gate": gate,
+        "by": by,
+        **({"tips": tips} if tips is not None else {}),
+        **({"agent": agent} if agent else {}),
+    }
     events.append(conn, work_item_id, GateEvent.APPROVED, payload, node_id=gate)
     chain.complete_node(conn, work_item_id, gate)
     if holder is None:
@@ -239,6 +250,7 @@ def reject_gate(
     by: str = "human",
     verdict: str | None = None,
     rerun: Sequence[str] = (),
+    agent: dict | None = None,
 ) -> str | None:
     """Record the rejection. `reopen` flips the item back to active for the
     backward-motion re-run (02 §7.2); a rejection that breached the gate's
@@ -260,7 +272,7 @@ def reject_gate(
 
     `by` records who decided (Kraft-zr3s) -- a gate cleared by an agent and a
     gate cleared by a person have to be tellable apart in the timeline forever
-    after.
+    after. `agent` is the coding agent the caller names (`api.deps.Caller`).
 
     `verdict` records *what* was decided, for the same reason and one level
     down: `by: agent` alone cannot tell a reviewer that rejected from one that
@@ -300,6 +312,7 @@ def reject_gate(
             "verdict": verdict,
             "to": to,
             "cursor": cursor,
+            **({"agent": agent} if agent else {}),
         },
     )
     if reopen:
@@ -315,8 +328,9 @@ def reject_gate(
             )
         if note:
             set_steer(conn, work_item_id, note)
-        # An agent's note is not a person's steer (`walk.run`'s `steer_source`).
-        source = {"steer_source": "gate_review"} if by == "agent" else {}
+        # Kraft's reviewer's note is not a person's steer (`walk.run`'s
+        # `steer_source`). `by: agent` with an `agent` is an outside agent's.
+        source = {"steer_source": "gate_review"} if by == "agent" and agent is None else {}
         hold_for_checkout(conn, work_item_id, holder, {"node": node, **source})
     return holder
 
@@ -338,9 +352,10 @@ def steer_source(conn: sqlite3.Connection, work_item_id: str, steer: str | None)
     `steer_source`): `gate_review` when it is the note of an agent's rejection
     the item still sits on (a re-run `reject_gate` held for the checkout),
     `human` otherwise. Read off the rejection itself, so a person who pauses
-    the held item and resumes it does not make the agent's note theirs."""
+    the held item and resumes it does not make the agent's note theirs. A
+    rejection that names an outside `agent` is not Kraft's reviewer's."""
     rejected = last_rejection(conn, work_item_id)
-    by_agent = rejected is not None and rejected.get("by") == "agent"
+    by_agent = rejected is not None and rejected.get("by") == "agent" and not rejected.get("agent")
     return "gate_review" if steer and by_agent and rejected.get("note") == steer else "human"
 
 
@@ -511,8 +526,10 @@ def fold_rounds(evts, upto: int | None = None) -> dict[str, list[dict]]:
                 note=p.get("note") if rejected else None,
                 sent_to=p.get("node") if rejected else None,
                 verdict=p.get("verdict") if rejected else None,
+                agent=p.get("agent"),
             )
-            if p.get("by") == "agent":
+            # Kraft's own reviewer: `by: agent` with no outside `agent`.
+            if p.get("by") == "agent" and not p.get("agent"):
                 note = p.get("note") or p.get("reason") or p.get("summary") or ""
                 r["reviewer"] = {
                     "kind": "reject" if rejected else "approve",
@@ -546,6 +563,7 @@ def _round(n: int, requested_at: str | None) -> dict:
         "ended_at": None,
         "outcome": "pending",
         "by": None,
+        "agent": None,
         "note": None,
         "sent_to": None,
         "verdict": None,

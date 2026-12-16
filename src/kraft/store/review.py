@@ -247,7 +247,7 @@ def delete_draft_comment(conn, cid) -> None:
     conn.execute("DELETE FROM review_comments WHERE id = ?", (cid,))
 
 
-def set_thread_state(conn, tid, state: str) -> None:
+def set_thread_state(conn, tid, state: str, *, agent: dict | None = None) -> None:
     conn.execute(
         "UPDATE review_threads SET state = ?, resolved_at = ? WHERE id = ?",
         (state, _now() if state == ThreadState.RESOLVED else None, tid),
@@ -257,7 +257,7 @@ def set_thread_state(conn, tid, state: str) -> None:
         conn,
         t["work_item_id"],
         GateEvent.THREAD_UPDATED,
-        {"thread_id": tid, "state": state},
+        {"thread_id": tid, "state": state, **({"agent": agent} if agent else {})},
         node_id=t["node_id"],
     )
 
@@ -355,8 +355,9 @@ def record_review(conn, *, wid, gate: str | None, outcome, summary, head_sha, ba
     return rid
 
 
-def publish_review(conn, rid: str) -> None:
-    """`review_submitted`, once the review's gate call has taken."""
+def publish_review(conn, rid: str, *, agent: dict | None = None) -> None:
+    """`review_submitted`, once the review's gate call has taken. `agent` is the
+    coding agent the reviewer's call names (`api.deps.Caller`)."""
     r = conn.execute(
         "SELECT work_item_id, gate, outcome FROM reviews WHERE id = ?", (rid,)
     ).fetchone()
@@ -364,7 +365,12 @@ def publish_review(conn, rid: str) -> None:
         conn,
         r["work_item_id"],
         GateEvent.REVIEW_SUBMITTED,
-        {"review_id": rid, "gate": r["gate"], "outcome": r["outcome"]},
+        {
+            "review_id": rid,
+            "gate": r["gate"],
+            "outcome": r["outcome"],
+            **({"agent": agent} if agent else {}),
+        },
         node_id=r["gate"],
     )
 

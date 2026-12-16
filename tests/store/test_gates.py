@@ -6,6 +6,7 @@ from kraft.vocab import ChainEvent, GateEvent, WorkItemEvent
 from kraft.vocab.stop import StopKind
 
 REQ = (GateEvent.REQUESTED, {"gate": "g", "node_id": "g"})
+CC = {"harness": "claude-code", "name": None, "session": None}
 
 
 def approved(by="human"):
@@ -210,6 +211,11 @@ async def test_a_gates_rounds(database, evs, expected):
             id="a-human-decision-is-no-reviewer",
         ),
         pytest.param(
+            [REQ, (GateEvent.APPROVED, {"gate": "g", "by": "agent", "agent": CC})],
+            [None],
+            id="an-outside-agents-decision-is-no-reviewer",
+        ),
+        pytest.param(
             [
                 REQ,
                 (GateEvent.AUTO_REVIEW_SKIPPED, {"gate": "g", "reason": "passed", "note": "ok"}),
@@ -233,6 +239,66 @@ async def test_a_gates_rounds(database, evs, expected):
 async def test_a_rounds_reviewer_verdict(database, evs, expected):
     found = await rounds_of(database, evs)
     assert [r["reviewer"] for r in found["g"]] == expected
+
+
+@pytest.mark.parametrize(
+    ("decided", "by", "agent"),
+    [
+        ((GateEvent.APPROVED, {"gate": "g", "by": "assistant", "agent": CC}), "assistant", CC),
+        ((GateEvent.APPROVED, {"gate": "g", "by": "agent", "agent": CC}), "agent", CC),
+        (approved("human"), "human", None),
+    ],
+    ids=[
+        "an-assistants-decision-names-its-agent",
+        "an-outside-agents-decision-names-it",
+        "a-persons-names-none",
+    ],
+)
+async def test_a_round_names_the_agent_that_decided_it(database, decided, by, agent):
+    (r,) = (await rounds_of(database, [REQ, decided]))["g"]
+    assert (r["by"], r["agent"]) == (by, agent)
+
+
+@pytest.mark.parametrize(
+    ("payload", "source"),
+    [
+        ({"by": "agent"}, "gate_review"),
+        ({"by": "agent", "agent": CC}, "human"),
+    ],
+    ids=["kraft-reviewers-note", "an-outside-agents-note-is-a-persons-steer"],
+)
+async def test_an_outside_agents_rejection_note_is_a_persons_steer(database, payload, source):
+    await mk_item(database)
+    await database.write(
+        lambda c: events.append(c, "w1", GateEvent.REJECTED, {"gate": "g", "note": "n", **payload})
+    )
+    assert database.read(lambda c: store.steer_source(c, "w1", "n")) == source
+
+
+@pytest.mark.parametrize(
+    ("agent", "queued"),
+    [(None, {"steer_source": "gate_review"}), (CC, {})],
+    ids=["kraft-reviewers-rejection", "an-outside-agents-rejection-is-no-reviewers"],
+)
+async def test_a_rejection_held_for_the_checkout_queues_its_steer_source(
+    database, monkeypatch, agent, queued
+):
+    """The held re-run's queued body is what `walk.run` reads the steer source
+    from: only Kraft's own reviewer's note gets the reviewer's prompt."""
+    from kraft.store import gates as gates_store
+
+    bodies = []
+    monkeypatch.setattr(gates_store, "checkout_holder", lambda c, wid: "w2")
+    monkeypatch.setattr(
+        gates_store, "hold_for_checkout", lambda c, wid, holder, body: bodies.append(body)
+    )
+    await mk_item(database)
+    await database.write(
+        lambda c: store.reject_gate(
+            c, "w1", "g", "redo", reopen=True, node="plan", by="agent", agent=agent
+        )
+    )
+    assert bodies == [{"node": "plan", **queued}]
 
 
 async def test_fold_rounds_over_the_whole_log_is_what_gate_rounds_reads(database):

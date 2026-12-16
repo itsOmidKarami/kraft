@@ -164,7 +164,8 @@ _Added in 2.6_
 A `kraft` command run from a coding agent's shell is recorded as an assistant's, as an
 [MCP](/reference/mcp-tools) call is: a gate it decides reads as an assistant's decision, and it is
 refused the calls that are a person's, such as a node's `extra_prompt`. The command detects the
-shell from its environment and sends `X-Kraft-Client: agent-shell` with the call.
+shell from its environment and sends `X-Kraft-Client: agent-shell` with the call, and
+`X-Kraft-Agent: harness=claude-code` to name the agent.
 
 Claude Code is the only agent detected, through the `CLAUDE_CODE_CHILD_SESSION` variable it sets
 in the commands it runs. That needs Claude Code 2.1.172 or later: an older version isn't detected,
@@ -179,6 +180,8 @@ To be recorded as yourself in such a shell, set `KRAFT_CLIENT=cli` for the comma
 ```bash
 KRAFT_CLIENT=cli kraft item approve
 ```
+
+That sends neither header.
 
 A value in `KRAFT_CLIENT` always wins over detection. This is attribution, not a credential: it
 records who made a call and doesn't stop a caller that sets the variable.

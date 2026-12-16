@@ -16,10 +16,10 @@ import os
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from kraft import client
+from kraft import client, identity
 from kraft.update import installed
 
 
@@ -68,9 +68,49 @@ def _answers_as_get_work_item_does(
     return tool
 
 
+def _client_name(ctx: Context | None) -> str | None:
+    """The MCP client's own name (`clientInfo.name`), on either protocol era.
+    None when it sent none, which the 2026-07-28 era allows, or when the tool
+    was called with no request at all (`server.call_tool` in a test)."""
+    if ctx is None:
+        return None
+    try:
+        params = ctx.session.client_params
+    except ValueError:
+        return None
+    return params.client_info.name if params is not None else None
+
+
+def _learns_the_harness(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+    """`fn`, which first sets `KRAFT_AGENT` from the client that called it, so
+    every API call this process makes names the harness (`client.transport`).
+
+    The SDK hands a tool its `Context` by the parameter's type hint and builds
+    the tool's schema from its signature, so the wrapper declares `kraft_ctx`
+    in both `__signature__` and `__annotations__`, which the SDK reads
+    evaluated, and keeps it out of `fn`'s call. A value already set (an
+    embedder's, or a name a later `request_role` gave) is kept.
+    """
+
+    @functools.wraps(fn)
+    async def tool(*args: Any, kraft_ctx: Context | None = None, **kwargs: Any) -> Any:
+        if "KRAFT_AGENT" not in os.environ and (
+            harness := identity.slug(_client_name(kraft_ctx) or "")
+        ):
+            os.environ["KRAFT_AGENT"] = identity.format(identity.AgentIdentity(harness))
+        return await fn(*args, **kwargs)
+
+    sig = inspect.signature(fn, eval_str=True)
+    ctx = inspect.Parameter("kraft_ctx", inspect.Parameter.KEYWORD_ONLY, annotation=Context)
+    tool.__signature__ = sig.replace(parameters=[*sig.parameters.values(), ctx])  # type: ignore[attr-defined]
+    tool.__annotations__ = {**inspect.get_annotations(fn, eval_str=True), "kraft_ctx": Context}
+    return tool
+
+
 class _Server(MCPServer):
     """`MCPServer`, with every tool it registers wrapped by
-    `_refusals_reach_the_agent`, so no tool can be added without it."""
+    `_refusals_reach_the_agent` and `_learns_the_harness`, so no tool can be
+    added without them."""
 
     def tool(self, *args: Any, **kwargs: Any) -> Callable[[Callable], Callable]:
         register = super().tool(*args, **kwargs)
@@ -80,7 +120,7 @@ class _Server(MCPServer):
             # rather than here, where its author sees it.
             if not inspect.iscoroutinefunction(fn):
                 raise TypeError(f"MCP tool {fn.__name__} must be `async def`")
-            return register(_refusals_reach_the_agent(fn))
+            return register(_learns_the_harness(_refusals_reach_the_agent(fn)))
 
         return wrap
 
@@ -815,4 +855,5 @@ def serve_stdio() -> None:
     # (Kraft-s7c04.43). `setdefault`, so an embedder that has already named
     # itself keeps its own answer.
     os.environ.setdefault("KRAFT_CLIENT", "mcp")
+    # `KRAFT_AGENT`, which the first tool call sets, is what `transport.http()` sends.
     build().run(transport="stdio")

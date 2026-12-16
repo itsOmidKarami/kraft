@@ -44,7 +44,7 @@ export function GateBody({ item, version, gate, picked, onPick }: { item: ItemDe
   const concerns = (item.concerns ?? []).filter((c) => c.trim() !== outcome?.note);
   const to = (round?.outcome === "rejected" && round.sent_to) || rejectTarget(item.chain_definition.nodes, gate.id);
   const t = files && totals(files);
-  const who = round && byWord(round.by);
+  const who = round && byWord(round);
   return (
     <>
       {!past && files && files.length > 0 && (
@@ -88,7 +88,7 @@ export function GateBody({ item, version, gate, picked, onPick }: { item: ItemDe
           <h3 className="ip-h">History · {rounds.length} {rounds.length === 1 ? "round" : "rounds"}</h3>
           <ul className="ip-hist">
             {[...rounds].reverse().map((r) => {
-              const by = byWord(r.by);
+              const by = byWord(r);
               const tone = ({ approved: "ok", fixed: "ok", skipped: "ok", rejected: "bad", closed: "bad", pending: "run" } as const)[r.outcome];
               const shown = r.n === round?.n;
               return (
