@@ -27,7 +27,7 @@ CHAIN = """
 TASK = "work.main.impl"
 LAUNCH = executor.LaunchContext(repo_entry=None)
 ME = (os.getpid(), psutil.Process().create_time())
-#: The bundled harnesses and the example ACP entries (`claude-acp`, `opencode-acp`).
+#: The bundled harnesses (`opencode-acp` and `pi-acp` among them) and the example ACP entries.
 HARNESSES = harness.load(Path(__file__).resolve().parents[2] / "fixtures")
 
 

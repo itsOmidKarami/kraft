@@ -235,7 +235,7 @@ the gate's notes passed as pi's `--append-system-prompt` or goose's `--system`,
 and WHEN it ran on the `opencode-acp` or `cline-acp` example entry, SHALL warn
 that the session starts without them.
 enforced-by: tests/test_harnesses_interactive.py::test_interactive_argv_seeds_a_fresh_session[pi-acp], tests/test_harnesses_interactive.py::test_interactive_argv_seeds_a_fresh_session[goose-acp], tests/test_harnesses_interactive.py::test_a_harness_without_the_key_takes_no_seed[opencode-acp], tests/test_harnesses_interactive.py::test_a_harness_without_the_key_takes_no_seed[cline-acp], tests/test_takeover_gate.py::test_prepare_at_a_gate[pi-acp-pending], tests/test_takeover_gate.py::test_prepare_at_a_gate[cline-acp-pending]
-origin: fixtures/pi-acp.yaml
+origin: src/kraft/harnesses/pi-acp.yaml
 
 ## REQ takeover-at-a-gate-refuses-what-it-cannot-hand-back
 

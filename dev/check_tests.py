@@ -141,7 +141,19 @@ STALE_ALLOWLIST_MARGIN = 20
 #: submodules are the product); these are mocked at their adapter seam.
 GUARDED_BINARIES = {
     "bd",
-    *("claude", "codex", "gemini", "opencode", "amp", "agent", "cursor-agent", "cursor", "agy"),
+    *(
+        "claude",
+        "codex",
+        "gemini",
+        "opencode",
+        "amp",
+        "agent",
+        "cursor-agent",
+        "cursor",
+        "agy",
+        "codex-acp",
+        "pi-acp",
+    ),
     *("gh", "glab"),
 }
 

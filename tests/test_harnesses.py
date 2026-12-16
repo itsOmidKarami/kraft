@@ -10,7 +10,8 @@ from kraft.templates import environment as template_environment
 def test_bundled_harnesses_all_load():
     hs = harness.load(None)
     assert hs.invalid == {}
-    assert sorted(hs.valid) == "amp antigravity claude codex cursor gemini opencode".split()
+    ids = "amp antigravity claude codex codex-acp cursor gemini opencode opencode-acp pi-acp"
+    assert sorted(hs.valid) == ids.split()
 
 
 def test_only_cursor_is_refused_under_a_network_policy():
@@ -60,6 +61,9 @@ def test_the_shipped_harnesses_declare_how_their_keys_are_proxy_managed():
         "opencode": [],
         "cursor": [],
         "antigravity": [],
+        "opencode-acp": [],
+        "pi-acp": [],
+        "codex-acp": [],
     }
 
 

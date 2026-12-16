@@ -33,6 +33,8 @@ export const PROVIDER_STATUS = [
   { id: "gemini", label: "gemini", executable: "gemini", executable_found: false, kind: "cli", efforts: [], models: [], capabilities: {} },
   { id: "opencode", label: "opencode", executable: "opencode", executable_found: true, kind: "cli", efforts: [], models: [], capabilities: {} },
   { id: "amp", label: "amp", executable: "amp", executable_found: true, kind: "cli", efforts: ["low", "medium", "high", "ultra"], models: [], capabilities: {} },
+  // A bundled ACP entry: the server adds what it declares under `acp`.
+  { id: "opencode-acp", label: "opencode-acp", executable: "opencode", executable_found: false, kind: "acp", efforts: [], models: [], capabilities: {}, acp: { command: ["opencode", "acp"], reports: ["cost", "tokens"], asks_everything: "env", settles_itself: [], always_deny: [] } },
 ];
 
 

@@ -11,11 +11,17 @@ from kraft.acp import launch, tools
 from kraft.yamlload import safe_load
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
+BUNDLED = FIXTURES.parent / "src" / "kraft" / "harnesses"
 DOCS = FIXTURES.parent / "docsite" / "content" / "5.reference" / "05.harnesses"
 
 
+def entry_path(name: str) -> Path:
+    """Where an entry lives: bundled, or an example under fixtures/ to copy."""
+    return next(d / f"{name}.yaml" for d in (BUNDLED, FIXTURES) if (d / f"{name}.yaml").exists())
+
+
 def load(name: str) -> harness.Harness:
-    path = FIXTURES / f"{name}.yaml"
+    path = entry_path(name)
     return harness.Harness.from_mapping(safe_load(path.read_text()), where=str(path), path=path)
 
 
@@ -173,7 +179,7 @@ def test_the_docs_show_each_example_entry_exactly_as_the_file_has_it(name):
     shown = rf"```yaml \[config/harnesses/{name}\.yaml\]\n(.*?)```"
     blocks = re.findall(shown, page, re.S)
     assert blocks, f"{name} is not shown on the page"
-    assert safe_load(blocks[0]) == safe_load((FIXTURES / f"{name}.yaml").read_text())
+    assert safe_load(blocks[0]) == safe_load(entry_path(name).read_text())
 
 
 def test_no_other_page_shows_a_second_copy_of_an_example_entry():

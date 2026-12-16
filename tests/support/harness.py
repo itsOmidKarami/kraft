@@ -46,7 +46,7 @@ PROCESS_TMP = tempfile.gettempdir()
 #: conftest, so a test can import it without `import conftest`, which is
 #: ambiguous now the repo root has a conftest.py too.
 REAL_AGENT_BINARIES = frozenset(
-    "claude codex gemini opencode amp agent cursor-agent cursor agy".split()
+    "claude codex gemini opencode amp agent cursor-agent cursor agy codex-acp pi-acp".split()
 )
 
 
