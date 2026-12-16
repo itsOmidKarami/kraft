@@ -31,6 +31,16 @@ def _prompts(tmp_path) -> int:
     return [m.get("method") for m in recorded(tmp_path)].count("session/prompt")
 
 
+def _wait_cancel_recorded(tmp_path, timeout=10.0) -> None:
+    """Until the agent has read `session/cancel`: the cancel is out, whatever comes next."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if _cancels(tmp_path):
+            return
+        time.sleep(0.02)
+    raise TimeoutError("the agent never read session/cancel")
+
+
 def _wait_log(path, match, timeout=10.0) -> None:
     """Until a record of `path` satisfies `match`: the turn is where the test needs it."""
     end = time.monotonic() + timeout
@@ -101,11 +111,11 @@ def test_the_next_message_after_a_cancel_is_a_prompt_on_the_same_session(tmp_pat
 
 
 def test_an_unanswered_cancel_logs_cancel_timeout_and_exits_130(tmp_path):
-    """`late` answers the cancel a second on, after the driver gave up at 0.3 s: closing is the
-    plain answer, so the agent is ended and no `turn_end` says the turn finished."""
+    """`late` answers the cancel half a second on, after the driver gave up at 0.2 s: closing is
+    the plain answer, so the agent is ended and no `turn_end` says the turn finished."""
     ends = ControlEnds()
     with client_process(
-        tmp_path, "slow_on=1,late", control=ends, open=True, cancel_wait_s=0.3
+        tmp_path, "slow_on=1,late=0.5", control=ends, open=True, cancel_wait_s=0.2
     ) as proc:
         ends.read(until="ready")
         ends.send(message(1, "one", tmp_path / "turn-1.log"))
@@ -121,12 +131,12 @@ def test_an_unanswered_cancel_logs_cancel_timeout_and_exits_130(tmp_path):
 
 @pytest.mark.parametrize("how", ["sigint", "cancel-frame", "sigterm"])
 def test_a_close_while_a_cancel_is_out_waits_for_its_answer(tmp_path, how):
-    """The agent answers the cancel after a second (`late`); a `close` (or SIGTERM) 100 ms in must
-    not end it first (it is given 0.2 s to leave on its own), or the turn's `stop` and its usage
-    are lost."""
+    """The agent answers the cancel 0.6 s after reading it (`late`); a `close` (or SIGTERM) sent
+    once it has read it must not end the agent first (it is given 0.2 s to leave on its own), or
+    the turn's `stop` and its usage are lost."""
     ends = ControlEnds()
     with client_process(
-        tmp_path, "slow_on=1,late", control=ends, open=True, cancel_wait_s=3.0, grace_s=0.2
+        tmp_path, "slow_on=1,late=0.6", control=ends, open=True, cancel_wait_s=2.0, grace_s=0.2
     ) as proc:
         ends.read(until="ready")
         ends.send(message(1, "one", tmp_path / "turn-1.log"))
@@ -135,7 +145,7 @@ def test_a_close_while_a_cancel_is_out_waits_for_its_answer(tmp_path, how):
             proc.send_signal(signal.SIGINT)
         else:
             ends.send({"t": "cancel", "turn": 1})
-        time.sleep(0.1)
+        _wait_cancel_recorded(tmp_path)
         if how == "sigterm":
             proc.send_signal(signal.SIGTERM)
         else:
@@ -147,6 +157,23 @@ def test_a_close_while_a_cancel_is_out_waits_for_its_answer(tmp_path, how):
     assert events(recs, "stop")[-1]["stop_reason"] == "cancelled"
     assert any(r.get("msg", {}).get("result", {}).get("usage") for r in recs)
     assert not events(recs, "cancel_timeout")
+
+
+def test_sigterm_after_sigint_in_a_one_shot_launch_ends_the_agent_at_once(tmp_path):
+    """Only an open agent waits for a cancel in flight: a one-shot launch terminates on SIGTERM
+    as it always did, though the agent has not answered the SIGINT's cancel (it would take 2 s)."""
+    with client_process(tmp_path, "slow,late=2", cancel_wait_s=3.0) as proc:
+        end = time.monotonic() + 10
+        while not _prompts(tmp_path) and time.monotonic() < end:
+            time.sleep(0.02)
+        time.sleep(0.2)  # the prompt is out and the driver waits on it
+        proc.send_signal(signal.SIGINT)
+        _wait_cancel_recorded(tmp_path)
+        started = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        code = proc.wait(30)
+        assert time.monotonic() - started < 1.0
+    assert code == 130
 
 
 def test_sigint_mid_turn_in_open_mode_logs_stop_and_exits_130_with_no_failed_result(tmp_path):
@@ -163,6 +190,59 @@ def test_sigint_mid_turn_in_open_mode_logs_stop_and_exits_130_with_no_failed_res
     assert not events(recs, "turn_end")
     result = tmp_path / "result.json"  # a pause is not a failed result
     assert not result.exists() or json.loads(result.read_text()).get("status") != "failed"
+
+
+def test_the_persons_cancel_decides_the_turns_stop_not_the_agents_answer(tmp_path):
+    """An agent that finished before the cancel arrived answers `end_turn`: its own `stop` event
+    keeps that, and the turn the person cancelled is `cancelled`."""
+    ends = ControlEnds()
+    with client_process(tmp_path, "slow_on=1,cancel_end_turn", control=ends, open=True) as proc:
+        ends.read(until="ready")
+        ends.send(message(1, "one", tmp_path / "turn-1.log"))
+        _wait_log(tmp_path / "turn-1.log", _prompting)
+        ends.send({"t": "cancel", "turn": 1})
+        frames = ends.read(until="turn_end")
+        ends.send({"t": "close"})
+        ends.read(timeout=10)
+        proc.wait(30)
+    assert [f["stop"] for f in frames if f["t"] == "turn_end"] == ["cancelled"]
+    recs = log_records(tmp_path / "turn-1.log")
+    assert events(recs, "stop")[-1]["stop_reason"] == "end_turn"
+    assert events(recs, "turn_end")[-1]["stop"] == "cancelled"
+
+
+async def test_a_cancel_between_a_rejections_prompts_ends_the_turn_cancelled(tmp_path):
+    """A rejection ended the prompt `cancelled`; the cancel lands while the driver settles, before
+    the continuation is sent: it is latched, and the turn ends `cancelled` with no second prompt."""
+    import io
+
+    from support.acp import spec
+
+    from kraft.acp.client import Client, Ended
+    from kraft.acp.spec import LaunchSpec
+
+    client = Client(
+        LaunchSpec.model_validate_json(spec(tmp_path, open=True).read_text()),
+        io.StringIO(),
+        control=object(),
+    )
+    ignored: list = []
+    client.note = ignored.append
+    handlers = client._frame_handlers(client.control)
+    client._turn_open, client._turn_n = True, 1
+    answers = iter([{"stopReason": "cancelled"}, {"stopReason": "end_turn"}])
+
+    async def turn(sid, text):
+        client.ts.turn_rejects = [("Bash", None, None)]
+        return next(answers)
+
+    async def end_asks(why):  # the window between the prompts
+        await handlers["cancel"]({"t": "cancel", "turn": 1})
+
+    client.turn, client.end_asks = turn, end_asks
+
+    assert await client.run_turn("s", "go") == Ended("cancelled")
+    assert not ignored and next(answers)["stopReason"] == "end_turn"  # the second was never asked
 
 
 @pytest.mark.parametrize("turn", [2, True], ids=["another-turn", "a-bool"])
