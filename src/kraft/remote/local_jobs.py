@@ -75,7 +75,7 @@ class LocalJobs:
     def close_controls(self) -> None:
         """Release every control pipe, for a worker that is shutting down."""
         for key in list(self._controls):
-            self._controls.pop(key).close()
+            self._controls.pop(key).close(deliver=False)
 
     def _record_path(self, key: str) -> Path:
         if not _valid(key):
@@ -123,14 +123,17 @@ class LocalJobs:
             # One session per key, whatever order frames from two connections arrive in.
             raise SpawnRefused(f"session {key} is already running")
         ends: tuple[int, int, int, int] | None = None
+        channel: Control | None = None
         pass_fds: tuple[int, ...] = ()
-        if control:
-            in_r, in_w = os.pipe()
-            out_r, out_w = os.pipe()
-            ends = (in_r, in_w, out_r, out_w)
-            env = {**env, control_frames.ENV: f"{in_r},{out_w}"}
-            pass_fds = (in_r, out_w)
         try:
+            if control:
+                in_r, in_w = os.pipe()
+                out_r, out_w = os.pipe()
+                ends = (in_r, in_w, out_r, out_w)
+                env = {**env, control_frames.ENV: f"{in_r},{out_w}"}
+                pass_fds = (in_r, out_w)
+                # Made before the child starts: if it cannot be, no session runs unwatched.
+                channel = Control(in_w, out_r)
             try:
                 with open(log_path, "ab") as log:
                     proc = subprocess.Popen(
@@ -150,12 +153,12 @@ class LocalJobs:
             for fd in ends or ():
                 os.close(fd)
             raise
-        if ends is not None:
+        if ends is not None and channel is not None:
             # The child holds its own copies. A parent copy left open would keep the driver from
             # ever seeing EOF on its in-pipe, and this worker from seeing EOF on the out-pipe.
             os.close(ends[0])
             os.close(ends[3])
-            self._controls[key] = Control(ends[1], ends[2])
+            self._controls[key] = channel
         try:
             start = psutil.Process(proc.pid).create_time()
         except psutil.Error:

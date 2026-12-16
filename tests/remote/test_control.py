@@ -11,6 +11,8 @@ import time
 import pytest
 from support.local_worker import bare_env, driver_argv, open_fds
 
+from kraft.remote import control as control_mod
+from kraft.remote.control import Control
 from kraft.remote.local_jobs import LocalJobs
 
 
@@ -119,3 +121,48 @@ async def test_control_reader_caps_the_line_and_drains_on_close(tmp_path, script
     jobs._children["w/s"].wait()  # blocks the loop on purpose: no reader callback has run
     assert await _until(lambda: jobs.reap() == ["w/s"])
     assert got == frames
+
+
+async def test_a_wakeup_takes_one_bounded_read_and_close_drains_the_rest(monkeypatch):
+    monkeypatch.setattr(control_mod, "_READ", 16)
+    out_r, out_w = os.pipe()
+    in_r, in_w = os.pipe()
+    control = Control(in_w, out_r)
+    got: list = []
+    control.attach(asyncio.get_running_loop(), lambda seq, body: got.append(seq))
+    try:
+        os.write(out_w, b'{"a":1}\n' * 4)  # 32 bytes: two reads of 16
+        control._readable()  # no await since attach: the loop has not called it
+        assert got == [1, 2]  # a loop here would have taken all four
+        control._readable()
+        assert got == [1, 2, 3, 4]
+        os.write(out_w, b'{"a":1}\n' * 3)
+        control.close()  # the one drain that does loop
+        assert got == [1, 2, 3, 4, 5, 6, 7]
+    finally:
+        control.close()
+        os.close(out_w)
+        os.close(in_r)
+
+
+async def test_a_partial_line_at_eof_is_counted_as_dropped(tmp_path):
+    jobs, control, _ = _spawn(tmp_path, "printf '{\"t\":' >&$OUT")
+    control.attach(asyncio.get_running_loop(), lambda seq, body: None)
+    assert await _until(lambda: not control.alive)
+    assert control.drops == 1
+    assert await _until(lambda: jobs.reap() == ["w/s"])
+
+
+async def test_closing_leaves_no_writer_registered_on_the_closed_descriptor(tmp_path):
+    jobs, control, spawned = _spawn(tmp_path, "sleep 30")
+    loop = asyncio.get_running_loop()
+    control.attach(loop, lambda seq, body: None)
+    fd = control._in_w
+    try:
+        assert control.send({"t": "message", "text": "x" * (1 << 19)}) == (True, None)
+        assert fd in loop._selector.get_map()  # the driver reads nothing: a writer waits
+        control.close()
+        assert fd not in loop._selector.get_map()  # or it would fire on whatever reuses the fd
+    finally:
+        os.killpg(spawned.pid, signal.SIGKILL)
+        assert await _until(lambda: jobs.reap() == ["w/s"])

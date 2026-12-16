@@ -68,27 +68,32 @@ class Control:
                 self._loop.remove_reader(self._out_r)
         self._reading = False
 
-    def _read(self) -> None:
-        """Take what the pipe holds now, up to EAGAIN or EOF."""
-        while self._out_r is not None and not self._eof and not self._broken:
-            try:
-                data = os.read(self._out_r, _READ)
-            except (BlockingIOError, InterruptedError):
-                return
-            except OSError:
-                data = b""
-            if not data:
-                self._eof = True
-                self._stop_reading()
-                return
-            try:
-                self._deliver(self._split.feed(data))
-            except LineTooLong:
-                self._break("line over 1 MiB")
-                return
+    def _read_once(self) -> bool:
+        """One read of at most `_READ` bytes. True when there may be more to take."""
+        if self._out_r is None or self._eof or self._broken:
+            return False
+        try:
+            data = os.read(self._out_r, _READ)
+        except (BlockingIOError, InterruptedError):
+            return False
+        except OSError:
+            data = b""
+        if not data:
+            self._eof = True
+            self._split.finish()
+            self._stop_reading()
+            return False
+        try:
+            self._deliver(self._split.feed(data))
+        except LineTooLong:
+            self._break("line over 1 MiB")
+            return False
+        return True
 
     def _readable(self) -> None:
-        self._read()
+        """One bounded read per wake-up: the selector is level-triggered and calls again while
+        the pipe holds more, so other tasks run between reads."""
+        self._read_once()
 
     def _break(self, why: str) -> None:
         """The driver is not speaking the protocol: end it by EOF and report it gone."""
@@ -152,11 +157,14 @@ class Control:
                 os.close(self._in_w)
             self._in_w = None
 
-    def close(self) -> None:
+    def close(self, *, deliver: bool = True) -> None:
         """Take the last frames the driver wrote (its `turn_end` may be unread when its job is
-        reaped), then release both descriptors. Safe to call twice."""
-        if not self._broken:
-            self._read()
+        reaped), then release both descriptors. Safe to call twice. With `deliver=False` the
+        unread frames are left: for a worker shutting down, where delivering would start tasks
+        on a loop that is about to end."""
+        if deliver:
+            while self._read_once():  # once, at the end: a loop here cannot starve anything
+                pass
         self._stop_reading()
         self._close_in()
         if self._out_r is not None:

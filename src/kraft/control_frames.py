@@ -26,7 +26,8 @@ def encode(frame: dict) -> bytes:
 
 class LineSplitter:
     """Cuts a byte stream into frames. A line that is not a JSON object is skipped and counted
-    in `drops`; a buffer past `LINE_LIMIT` with no newline raises `LineTooLong`."""
+    in `drops`; a line `encode` would refuse (its newline counted) raises `LineTooLong`, whether
+    or not its newline has arrived. `finish` counts what is left at EOF."""
 
     def __init__(self) -> None:
         self._buf = b""
@@ -37,6 +38,8 @@ class LineSplitter:
         *lines, self._buf = self._buf.split(b"\n")
         frames: list[dict] = []
         for line in lines:
+            if len(line) + 1 > LINE_LIMIT:
+                raise LineTooLong(f"a line over {LINE_LIMIT} bytes")
             if not line.strip():
                 continue
             try:
@@ -47,6 +50,12 @@ class LineSplitter:
                 frames.append(frame)
             else:
                 self.drops += 1
-        if len(self._buf) > LINE_LIMIT:
+        if len(self._buf) + 1 > LINE_LIMIT:
             raise LineTooLong(f"a line over {LINE_LIMIT} bytes with no newline")
         return frames
+
+    def finish(self) -> None:
+        """The stream ended: a partial line that is left was never a frame, and is a drop."""
+        if self._buf.strip():
+            self.drops += 1
+        self._buf = b""
