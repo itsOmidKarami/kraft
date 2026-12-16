@@ -59,3 +59,19 @@ def test_the_ask_goes_to_the_session_kraft_session_id_names(monkeypatch, ref, pa
     got = asyncio.run(reads.permission_request("Bash", {}))
     assert asked == ([path] if path else [])
     assert got["behavior"] == ("allow" if path else "deny")
+
+
+@pytest.mark.parametrize(("ask", "body_has_it"), [(True, True), (False, False)])
+def test_the_ask_key_is_in_the_request_only_when_set(monkeypatch, ask, body_has_it):
+    """A request that does not ask is exactly what it was: a gate that never heard of `ask`
+    must see none."""
+    monkeypatch.setenv("KRAFT_SESSION_ID", "k7m2x9qa/p3n8w2")
+    sent = []
+
+    async def post(path, body, **kw):
+        sent.append(body)
+        return 200, {"behavior": "deny", "message": "no"}
+
+    monkeypatch.setattr(reads.transport, "_post", post)
+    asyncio.run(reads.permission_request("Bash", {"c": 1}, mode="enforce", ask=ask))
+    assert ("ask" in sent[0]) is body_has_it

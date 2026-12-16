@@ -674,11 +674,15 @@ class Client:
         if (held := self.ts.asks.end(aid)) is not None and self.control is not None:
             self.control.emit({"t": "ask_end", "id": held.id, "why": why})
 
-    def end_asks(self, why: str) -> None:
-        """Every ask still out ends, and its request is answered `cancelled` (as a pause does)."""
+    async def end_asks(self, why: str) -> None:
+        """Every ask still out ends, and its request is answered `cancelled` (as a pause does):
+        the answers are sent before this returns."""
+        waiting = [self._asks[h.rid] for h in self.ts.asks.held.values() if h.rid in self._asks]
         for held in list(self.ts.asks.held.values()):
             self.end_ask(held.id, why)
             self._withdraw(held.rid)
+        if waiting:
+            await asyncio.wait(waiting, timeout=GATE_S)
 
     async def heartbeat(self, call: dict) -> None:
         """While an ask waits, the log must not go quiet: `idle_s` kills a session whose log
@@ -900,7 +904,7 @@ class Client:
             got = await self.turn(sid, text)
             if isinstance(got, int):
                 return got
-            self.end_asks("ended")  # the turn is over: nobody can use an answer now
+            await self.end_asks("ended")  # the turn is over: nobody can use an answer now
             reason = got.get("stopReason")
             ts.last_stop = reason if isinstance(reason, str) else None
             self.emit(log.event("stop", stop_reason=reason))
@@ -1083,7 +1087,7 @@ class Client:
     async def cancel(self, sid: str, prompt) -> int:
         """A pause: `session/cancel`, then the turn's answer (its usage) if it comes in time."""
         await self.notify("session/cancel", {"sessionId": sid})
-        self.end_asks("cancelled")
+        await self.end_asks("cancelled")
         # ACP: after `session/cancel` the client answers every pending ask `cancelled`, or an
         # agent that waits on them never ends the turn and its usage never lands.
         for fut in self._withdrawn.values():
@@ -1287,7 +1291,7 @@ class Client:
         except Exception as exc:  # noqa: BLE001 -- a bug here is still a failed result file
             code = self.fail(f"the client failed: {exc!r}")
         finally:
-            self.end_asks("ended")
+            await self.end_asks("ended")
             for task in list(self._asks.values()):
                 task.cancel()
             self.resolve_turn(None)  # a turn that never answered: what it left running is checked
