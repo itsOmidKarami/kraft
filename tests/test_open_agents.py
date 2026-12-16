@@ -181,3 +181,31 @@ async def test_a_sandbox_that_cannot_be_asked_counts_as_alive(
             assert await open_agents.close(database, "w1", timeout=5) is True
     finally:
         open_agents.install(None)
+
+
+async def test_a_settle_that_raises_still_drops_the_record_and_fails_the_turn(
+    database, run_dirs, monkeypatch
+):
+    """At startup a turn whose settling raises is failed on its own, never left `running` for
+    `reattach` to adopt, and the record still goes."""
+    await _open(database, current_turn_sid="t1")
+    await database.write(
+        lambda c: store.create_session(
+            c,
+            id="t1",
+            work_item_id="w1",
+            node_id="implementation",
+            hook_point="escalation",
+            log_path="/l",
+            result_path="/r",
+        )
+    )
+    await database.write(lambda c: store.session_running(c, "t1", 4242, 0.0, work_item_id="w1"))
+
+    async def boom(*_a, **_k):
+        raise RuntimeError("log unreadable")
+
+    monkeypatch.setattr(open_agents, "_settle_turn", boom)
+    assert await open_agents.kill_all_at_startup(database, run_dirs) == ["w1"]
+    assert _get(database) is None
+    assert database.read(lambda c: store.session_status(c, "t1", work_item_id="w1")) == "failed"
