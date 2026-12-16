@@ -19,7 +19,7 @@ import yaml
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from support.harness import fake_templates_dir, isolated_bd
-from support.notify import _notifier
+from support.notify import _drain, _notifier, _seed_item
 
 from kraft import config, events, notify
 from kraft import db as kdb
@@ -123,36 +123,6 @@ def test_a_saved_notify_yaml_holds_only_the_known_keys(tmp_path):
     path = tmp_path / "notify.yaml"
     config.Notify().save(path)
     assert set(yaml.safe_load(path.read_text())) == set(config.Notify.model_fields)
-
-
-async def _seed_item(database, wid="w1", title="Ship the thing", parent_id=None):
-    await database.write(
-        lambda c: c.execute(
-            "INSERT INTO work_items (id, title, repo, chain_template, chain_definition, "
-            "status, created_at, updated_at, parent_id) VALUES (?, ?, '/r', 'quick-task', "
-            "'{}', 'active', 'now', 'now', ?)",
-            (wid, title, parent_id),
-        )
-    )
-
-
-async def _drain(database, n: notify.Notifier) -> None:
-    """Wake the notifier, wait for the drain to reach the tail, then wait out any
-    detached send.
-
-    Both halves are needed. `not n._inflight` is true *before* the drain task has
-    even been scheduled, so waiting on that alone passes vacuously — and when
-    notifications are disabled nothing is ever put in flight, so the cursor is
-    the only signal there is."""
-    tail = database.read(
-        lambda c: c.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
-    )
-    n.notify()
-    for _ in range(200):
-        await asyncio.sleep(0.01)
-        if n.cursor >= tail and not n._inflight:
-            return
-    raise AssertionError(f"notifier never settled (cursor={n.cursor}, tail={tail})")
 
 
 @pytest.mark.parametrize(

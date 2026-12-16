@@ -119,3 +119,8 @@ origin: frontend/src/ng/chat/AskCard.tsx
 WHILE an item's chat is asking and not open in front of the person, the app SHALL show a toast with an Open the chat action that has no timer and no dismiss and is not counted against the toast limit, and a decision of an ask SHALL read the item again, as the ask itself does.
 enforced-by: frontend/src/ng/chat/AskToasts.test.tsx::the ask toast on the desktop, frontend/src/ng/chat/AskToasts.test.tsx::the ask toast on the phone, frontend/src/store.test.ts::applyEvent
 origin: frontend/src/ng/chat/AskToasts.tsx
+
+## REQ a-person-is-told-of-an-ask-and-a-reply
+WHEN a person's turn ends without a Stop or a restart, the system SHALL append `agent_replied` with its `status` in the exit's own transaction, and a failed turn SHALL count; an automatic turn, a Stop and a restart SHALL write none. A browser SHALL offer `agent_asking` and `agent_replied` on by default and its alert SHALL open the chat.
+enforced-by: tests/store/test_sessions_replied.py::test_agent_replied_is_written_for_a_persons_turn_that_ended_on_its_own[person-done], tests/store/test_sessions_replied.py::test_agent_replied_is_written_for_a_persons_turn_that_ended_on_its_own[person-failed], tests/store/test_sessions_replied.py::test_agent_replied_is_written_for_a_persons_turn_that_ended_on_its_own[automatic-turn], tests/store/test_sessions_replied.py::test_agent_replied_is_written_for_a_persons_turn_that_ended_on_its_own[restart], tests/store/test_sessions_replied.py::test_agent_replied_is_not_written_for_a_turn_a_stop_ended, tests/store/test_sessions_replied.py::test_agent_replied_is_not_written_for_a_session_that_is_not_an_escalation_turn, frontend/src/browserNotify.test.ts::the chat's events
+origin: src/kraft/store/sessions.py §_record_reply

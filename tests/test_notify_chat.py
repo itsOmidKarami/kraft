@@ -6,8 +6,7 @@ import itertools
 from types import SimpleNamespace
 
 import pytest
-from support.notify import _notifier
-from test_notify import _drain, _seed_item
+from support.notify import _drain, _notifier, _seed_item
 
 from kraft import events, notify
 

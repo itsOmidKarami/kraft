@@ -29,8 +29,8 @@ enforced-by: tests/test_notify.py::test_start_honours_a_passed_cursor_instead_of
 origin: src/kraft/notify.py §start
 
 ## REQ notify-coalesces-per-item-family
-WHEN a subscribed event is committed for a work item within the coalescing window (`COALESCE_SECONDS`) of a message sent for that item or for another item of its slice family, the notifier SHALL send nothing for it.
-enforced-by: tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[one-item-two-stops], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[two-items], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[slice-children-stopping-together-fold-into-one], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[parent-and-child-share-one-window], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[family-stops-outside-the-window-each-send]
+WHEN a subscribed event is committed for a work item within the coalescing window (`COALESCE_SECONDS`) of a message of the same kind (a stop, or a chat event) sent for that item or for another item of its slice family, the notifier SHALL send nothing for it; a message of the other kind SHALL not hold it back.
+enforced-by: tests/test_notify_chat.py::test_the_window_is_per_item_family_and_kind[an-ask-after-a-stop-is-not-dropped], tests/test_notify_chat.py::test_the_window_is_per_item_family_and_kind[a-stop-after-an-ask-is-not-dropped], tests/test_notify_chat.py::test_the_window_is_per_item_family_and_kind[another-item-has-its-own-window], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[one-item-two-stops], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[two-items], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[slice-children-stopping-together-fold-into-one], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[parent-and-child-share-one-window], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[family-stops-outside-the-window-each-send]
 origin: src/kraft/notify.py §_should_send
 
 ## REQ notify-never-sends-events-from-before-it-started
@@ -42,3 +42,8 @@ origin: src/kraft/notify.py §start
 WHERE notifications are on with a webhook URL and `agent_role_requested` is in `events`, the notifier SHALL send a role request's page whether or not `kraft_default` is on.
 enforced-by: tests/test_notify_roles.py::test_a_role_request_notice_follows_the_events_list[subscribed], tests/test_notify_roles.py::test_a_role_request_notice_follows_the_events_list[kraft-default-off-still-sends], tests/test_notify_roles.py::test_a_role_request_notice_follows_the_events_list[not-subscribed]
 origin: src/kraft/notify.py §_send_notice
+
+## REQ notify-chat-events-are-opt-in-and-link-to-the-chat
+WHERE `notify.yaml` names `agent_asking` or `agent_replied`, the notifier SHALL send it with a `url` ending in `?chat=1` and no tool or arguments in the body, and a `notify.yaml` that names no `events` SHALL send neither.
+enforced-by: tests/test_notify_chat.py::test_the_default_subscription_sends_neither_chat_event, tests/test_notify_chat.py::test_a_subscribed_chat_event_links_to_the_chat_and_says_nothing_of_the_call[asking], tests/test_notify_chat.py::test_a_subscribed_chat_event_links_to_the_chat_and_says_nothing_of_the_call[replied], tests/test_notify_chat.py::test_a_stop_still_links_to_the_item
+origin: src/kraft/notify.py §_body
