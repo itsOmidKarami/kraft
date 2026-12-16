@@ -54,7 +54,8 @@ item title (or description) containing `KRAFT_FAIL` or `KRAFT_SLOW` steers its o
 
 Every MCP tool but `permission_request` is also a subcommand, so a hook or a
 non-MCP agent gets the same surface; `item abandon`, `item archive`,
-`item restore` and `item takeover` are the `item` verbs with no tool. `--json` prints the raw API
+`item restore` and `item takeover` are the `item` verbs with no tool, and `agent grants` and
+`agent revoke` the `agent` ones. `--json` prints the raw API
 payload on every verb except `console`, `view watch`, `repo path`, `item takeover` (interactive; `--release` accepts it), and the `admin` ones
 that manage the server process (`start`, `stop`, `restart`, the service verbs,
 `update`, `mcp`, `permission-hook`, `acp-client`), `admin addon enable` and `disable`, and
@@ -106,6 +107,9 @@ kraft repo connect [PATH] [--test-command C] [--setup-command C] [--no-tests] [-
 kraft repo disconnect [PATH]
 kraft repo library [PATH] [-y | --check]     # review the repo's .kraft/ library and take it; --check exits 0 current, 1 waiting, 2 refused, 3 could not check
 kraft repo path [ID] (alias cd) / kraft repo open [ID]
+kraft agent request-role NAME --kind gate_review|questions|coordinator --reason "..." [--gate PATTERN ...] [--repo P] [--work-item ID] [--decides]  # an agent asks for a role; a person decides in the web UI
+kraft agent role-request ID                 # the request as a person decided it
+kraft agent grants [--all] / kraft agent revoke ID  # the grants agents hold; --all adds revoked ones
 kraft admin start [--host H] [--port P]      # same as bare `kraft`
 kraft admin stop [--now]                     # SIGTERM to run/kraft.pid; local steps of worktree items keep running in the worker, --now stops them
 kraft admin restart [-y] [--when-free]          # stop, then start again the same way it was running; -y skips the question; --when-free waits for nothing to be running
@@ -142,8 +146,8 @@ kraft admin acp-probe [HARNESS | --file PATH] [--model M] [--effort E] [--execut
 kraft admin acp-client --spec P               # run by an ACP launch as the agent's session command, not by hand
 ```
 
-Verbs live in four groups: `item` acts, `view` reads, `repo` is repositories and
-their worktrees, `admin` is this machine's server. Typing an old flat verb
+Verbs live in five groups: `item` acts, `view` reads, `repo` is repositories and
+their worktrees, `agent` is agents' roles and grants, `admin` is this machine's server. Typing an old flat verb
 (`kraft list`) prints where it moved. `kraft console`, beside the groups, opens
 the terminal UI.
 
