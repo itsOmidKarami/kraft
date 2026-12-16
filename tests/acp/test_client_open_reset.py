@@ -47,25 +47,36 @@ async def _play(tmp_path, monkeypatch, turns, *, gate, flags="", after=None, **f
 
 
 @pytest.mark.parametrize(
-    ("first", "second", "gate_1", "gate_2", "violates"),
+    ("first", "second", "gate_1", "gate_2", "violates", "stop_2"),
     [
         # turn 1 rejected tc-1; in turn 2 the same id runs unasked, and the gate allows it now
-        (_call(ask=True), _call(ask=False), "deny", "allow", False),
+        (_call(ask=True), _call(ask=False), "deny", "allow", False, None),
         # turn 1 allowed tc-1's ask; in turn 2 it runs unasked, and the gate denies it now
-        (_call(ask=True), _call(ask=False), "allow", "deny", True),
+        (_call(ask=True), _call(ask=False), "allow", "deny", True, None),
         # turn 1's backstop looked at tc-1 and allowed it; in turn 2 the same id is looked at again
-        (_call(ask=False), _call(ask=False), "allow", "deny", True),
+        (_call(ask=False), _call(ask=False), "allow", "deny", True, None),
+        # turn 1 asked about tc-1; in turn 2 it fails unasked, and that still is looked at
+        (_call(ask=True), _call(ask=False, end="failed"), "allow", "deny", True, None),
+        # turn 1 ran tc-1; in turn 2 the id is a queued call that never ran, and went with a
+        # cancelled turn: turn 1's `in_progress` is not turn 2's
+        (_call(ask=True), _call(end="declined"), "allow", "deny", False, "cancelled"),
     ],
-    ids=["a-stale-deny-is-forgotten", "a-stale-allow-is-forgotten", "a-stale-check-is-forgotten"],
+    ids=[
+        "a-stale-deny-is-forgotten",
+        "a-stale-allow-is-forgotten",
+        "a-stale-check-is-forgotten",
+        "a-stale-ask-is-forgotten",
+        "a-stale-run-is-forgotten",
+    ],
 )
 async def test_a_repeated_call_id_in_the_next_turn_is_judged_afresh(
-    tmp_path, monkeypatch, first, second, gate_1, gate_2, violates
+    tmp_path, monkeypatch, first, second, gate_1, gate_2, violates, stop_2
 ):
     decisions = {"Bash": gate_1}
     code, recs = await _play(
         tmp_path,
         monkeypatch,
-        [{"calls": [first]}, {"calls": [second]}],
+        [{"calls": [first]}, {"calls": [second], **({"stop": stop_2} if stop_2 else {})}],
         gate=fake_gate(decisions),
         after=lambda _n: decisions.update(Bash=gate_2),
     )
@@ -79,11 +90,17 @@ async def test_a_repeated_call_id_in_the_next_turn_is_judged_afresh(
     ("late", "violates"),
     [
         # the agent's own late word that tc q1 never ran: nothing to check
-        (_call("q1", ask=False, end="failed"), False),
+        (_call("q1", ask=False, end="failed", announce=False), False),
+        # the same id announced again is a new call, and a new call that fails unasked is checked
+        (_call("q1", ask=False, end="failed"), True),
         # a bare late `completed` (no name, no kind): it ran after all, as the tool announced
         (_call("q1", ask=False, end="completed", announce=False), True),
     ],
-    ids=["a-late-failure-of-a-call-that-never-ran", "a-late-completion-is-still-checked"],
+    ids=[
+        "a-late-failure-of-a-call-that-never-ran",
+        "a-reused-id-that-fails-is-a-new-call",
+        "a-late-completion-is-still-checked",
+    ],
 )
 async def test_a_call_a_turn_took_with_it_is_still_judged_when_its_end_arrives_later(
     tmp_path, monkeypatch, late, violates

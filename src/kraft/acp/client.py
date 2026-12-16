@@ -69,11 +69,12 @@ class TurnState:
     waved: dict[str, None] = field(default_factory=dict)
 
     def reset(self) -> None:
-        """A turn ended: forget it. `ran` and `waved` stay, capped at `CARRY_CAP` each."""
+        """A turn ended: forget it. `waved` stays, capped at `CARRY_CAP`, and so does `ran` for
+        the calls in it: a call that ran in this turn and was not set aside is judged by its own
+        turn, and a reused id must not inherit its `in_progress`."""
         for cid in list(self.waved)[: max(0, len(self.waved) - CARRY_CAP)]:
             del self.waved[cid]
-        for cid in list(self.ran)[: max(0, len(self.ran) - CARRY_CAP)]:
-            del self.ran[cid]
+        self.ran = {cid: None for cid in self.ran if cid in self.waved}
         keep = {
             cid: self.calls[cid] for cid in self.waved if cid in self.calls and cid not in self.ran
         }
@@ -82,10 +83,8 @@ class TurnState:
         self.verdicts.clear()
         self.decided_on.clear()
         self.asked.clear()
-        self.turn_rejects = []
         self.continuations = 0
         self.checked.clear()
-        self.deferred.clear()
         self.last_stop = None
 
 
@@ -324,7 +323,10 @@ class Client:
         if method is None:
             fut = self._pending.pop(id_, None) if hashable else None
             if fut is None:
-                if self._open and not (hashable and id_ in self._gave_up):
+                if hashable and id_ in self._gave_up:  # its one late answer; a second is a copy
+                    self._gave_up.discard(id_)
+                    self._answered.add(id_)
+                elif self._open:
                     again = hashable and id_ in self._answered
                     self.violate(
                         "the agent answered a request the client "
@@ -358,8 +360,12 @@ class Client:
         kind = update.get("sessionUpdate") if isinstance(update, dict) else None
         if kind not in ("tool_call", "tool_call_update") or self.replay:
             return  # replayed history ran in an earlier launch, under that launch's check
-        self.remember(update)
         cid, status = update.get("toolCallId"), update.get("status")
+        if kind == "tool_call" and isinstance(cid, str) and cid in self.ts.waved:
+            # a new call under an id an earlier turn took with it: not that call's late word
+            for carried in (self.ts.waved, self.ts.ran, self.ts.calls):
+                carried.pop(cid, None)
+        self.remember(update)
         if (
             not self.spec.policy
             or status not in ("completed", "failed")  # a call that ran can still end failed
@@ -1182,6 +1188,9 @@ class Client:
             _, rest = await asyncio.wait(pumps, timeout=PUMP_DRAIN_S)
             for pump in rest:
                 pump.cancel()
+            # what was held between turns (a crash's traceback, an idle close's last words) has no
+            # next turn to open: it goes into the log this driver ends in
+            self.sink.release()
         if self.violation is not None and not self._violation_logged:
             if code in (INTERRUPTED_EXIT, TERMINATED_EXIT):
                 # a pause or a stop keeps its code, but the violation is still on record
