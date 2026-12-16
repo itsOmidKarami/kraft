@@ -259,5 +259,5 @@ origin: src/kraft/acp/client.py
 
 ## REQ control-frames-are-never-resent
 The system SHALL NOT resend a `send` or an `out` frame; a frame lost to a disconnect is visible as a seq gap, and the turn log is the truth.
-enforced-by: tests/remote/test_local_link.py::test_subscribe_survives_a_reconnect_and_sees_a_gap[direct], tests/remote/test_local_link.py::test_subscribe_survives_a_reconnect_and_sees_a_gap[local], tests/remote/test_local_link.py::test_send_after_disconnect_raises_closed
+enforced-by: tests/remote/test_local_link.py::test_subscribe_survives_a_reconnect_and_sees_a_gap[direct], tests/remote/test_local_link.py::test_subscribe_survives_a_reconnect_and_sees_a_gap[local], tests/remote/test_local_link.py::test_send_after_disconnect_raises_closed[direct], tests/remote/test_local_link.py::test_send_after_disconnect_raises_closed[local]
 origin: src/kraft/remote/local_link.py

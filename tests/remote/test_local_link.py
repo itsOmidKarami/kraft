@@ -11,6 +11,7 @@ import time
 import psutil
 import pytest
 from support.local_worker import RunningWorker, bare_env, driver_argv, kill_group
+from support.remote import until
 
 from kraft.remote import local_link, local_serve, protocol
 from kraft.remote.local_jobs import LocalJobs
@@ -498,14 +499,17 @@ async def _mend(link):
 @pytest.fixture(params=["direct", "local"])
 async def driver_link(request, tmp_path):
     """`(link, cut, mend, seqs)`: a connected link, how to cut it from the worker and join it
-    again (a `DirectLink` has no connection to cut), and the `seq`s a subscriber sees across
-    the cut."""
+    again, and the `seq`s a subscriber sees across the cut. A `DirectLink` has no connection:
+    it is marked down and up, and its frames are not lost."""
     if request.param == "direct":
 
-        async def nothing(_link):
-            pass
+        async def down(link):
+            link.set_connected(False)
 
-        yield DirectLink(LocalJobs(tmp_path / "state")), nothing, nothing, [1, 2, 3]
+        async def up(link):
+            link.set_connected(True)
+
+        yield DirectLink(LocalJobs(tmp_path / "state")), down, up, [1, 2, 3]
         return
     async with _Rig(tmp_path / "run") as rig:
         await asyncio.wait_for(rig.link.wait_connected(), 10)
@@ -548,20 +552,75 @@ async def test_subscribe_survives_a_reconnect_and_sees_a_gap(driver_link, tmp_pa
         kill_group(proc.pid)
 
 
-async def test_send_after_disconnect_raises_closed(tmp_path):
-    async with _Rig(tmp_path / "run") as rig:
-        link = rig.link
-        await asyncio.wait_for(link.wait_connected(), 10)
-        proc = await _driver(link, tmp_path, 'say \'{"t":"hello","v":1}\'; sleep 30')
-        try:
-            assert link.has_control("w/s")
-            assert await link.send("w/s", {"t": "message"}) == (True, None)
-            await _cut(link)
-            assert not link.has_control("w/s")  # unknown until the next `hold`
-            with pytest.raises(protocol.Closed):
-                await link.send("w/s", {"t": "message"})
-            await _mend(link)
-            assert await link.hold([("w/s", proc.pid, proc.pid_start_time)]) == {"w/s": True}
-            assert link.has_control("w/s")
-        finally:
-            kill_group(proc.pid)
+async def test_send_after_disconnect_raises_closed(driver_link, tmp_path):
+    link, cut, mend, _ = driver_link
+    proc = await _driver(link, tmp_path, 'say \'{"t":"hello","v":1}\'; sleep 30')
+    try:
+        assert link.has_control("w/s")
+        assert await link.send("w/s", {"t": "message"}) == (True, None)
+        await cut(link)
+        assert not link.has_control("w/s")  # unknown until the next `hold`
+        with pytest.raises(protocol.Closed):
+            await link.send("w/s", {"t": "message"})
+        await mend(link)
+        assert not link.has_control("w/s")
+        assert await link.hold([("w/s", proc.pid, proc.pid_start_time)]) == {"w/s": True}
+        assert link.has_control("w/s")
+    finally:
+        kill_group(proc.pid)
+
+
+async def test_a_released_session_is_forgotten_and_an_empty_subscription_list_goes(
+    driver_link, tmp_path
+):
+    link, *_ = driver_link
+    sub = link.subscribe("w/s")
+    proc = await _driver(link, tmp_path, "sleep 30")
+    try:
+        assert link.has_control("w/s")
+        link.release("w/s")
+        assert not link.has_control("w/s") and "w/s" not in link._control
+        other = link.subscribe("w/s")
+        await sub.aclose()
+        assert "w/s" in link._subscriptions  # another subscriber is still listening
+        await other.aclose()
+        assert "w/s" not in link._subscriptions
+    finally:
+        kill_group(proc.pid)
+
+
+async def test_a_full_subscriber_queue_drops_the_new_frame_and_keeps_the_old(tmp_path):
+    link = DirectLink(LocalJobs(tmp_path / "state"))
+    sub = link.subscribe("w/s")
+    for seq in range(1, local_link._SUBSCRIBER_QUEUE + 3):
+        link._deliver("w/s", {"t": "out", "seq": seq})
+    kept = [(await anext(sub))["seq"] for _ in range(local_link._SUBSCRIBER_QUEUE)]
+    assert kept == list(range(1, local_link._SUBSCRIBER_QUEUE + 1))  # 1025 and 1026 never arrived
+    await sub.aclose()
+    assert [f async for f in sub] == []
+
+
+class _Wire:
+    """The server's end of a worker connection that never answers by itself."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    async def send(self, frame):
+        self.sent.append(frame)
+
+
+async def test_a_late_answer_to_a_send_that_timed_out_is_dropped(tmp_path):
+    link = LocalLink(tmp_path, kraft_version="2.3.0", start_worker=lambda: None)
+    link._t = _Wire()
+    assert await link.send("w/s", {"n": 1}, timeout=0.01) == (False, "timeout")
+    second = asyncio.create_task(link.send("w/s", {"n": 2}, timeout=1))
+    await until(lambda: len(link._t.sent) == 2, 1)
+    first_seq, second_seq = (f["seq"] for f in link._t.sent)
+    assert first_seq != second_seq
+    await link._on_frame({"t": "sent", "id": "w/s", "seq": first_seq, "ok": False, "why": "x"})
+    await asyncio.sleep(0)
+    assert not second.done()  # the late answer was not taken for this send's
+    await link._on_frame({"t": "sent", "id": "w/s", "seq": second_seq, "ok": True, "why": None})
+    assert await second == (True, None)
+    assert not link._pending
