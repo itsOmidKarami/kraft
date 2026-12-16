@@ -4,8 +4,9 @@ folded by the rules of an item of its own, and a child's event cuts a frame of t
 from __future__ import annotations
 
 import time
+from datetime import timedelta
 
-from support.timeline_fold import CHAIN, NOW, START, ev
+from support.timeline_fold import CHAIN, NOW, START, T0, ev
 
 from kraft import item_rules, timeline
 
@@ -172,11 +173,51 @@ def test_the_childrens_views_are_read_again_only_after_a_child_event_or_a_new_ge
     assert len(calls) <= 5
 
 
-def test_a_family_of_two_thousand_events_folds_inside_a_generous_ceiling():
-    """A ceiling, not a benchmark (the replay script prints the real times): a fold that rescans
-    the log for every event is quadratic and runs far past it. Measured once on the
-    implementer's machine: 0.02 s for these 2,000 events, so ten seconds is far past any honest
-    fold."""
+def test_the_last_frame_reads_the_children_at_the_clock_even_when_no_child_has_just_written():
+    """A child's `escalation_message` with no session row reads as a live turn for 60 s. The
+    parent's last event comes after the child's last, so the child is not stale: only the last
+    frame's rule reads it again, at `now`, where the window has closed and it shows `failed`
+    (a minute-old reading would still show `escalated`)."""
+    c1 = kid(
+        "c1",
+        1,
+        _filed(20),
+        ev(21, "work_item_needs_human", {"node_id": "build", "reason": "x", "kind": "failed"}),
+        ev(22, "escalation_message", {"session_id": "e1", "thread": 1}),
+    )
+    parent = [*START, FORK, ev(100, "steer_context_set", {}, at=300)]
+
+    def shown(now):
+        body = timeline.build(parent, chain=CHAIN, now=now, children=[c1, kid("c2", 2)])
+        frames = timeline.expand(body["frames"])
+        return [(f["seq"], f["children"][0]["display_status"]) for f in frames if "children" in f]
+
+    assert shown(NOW)[-2:] == [(22, "escalated"), (100, "failed")]
+    # inside the window the last frame is the same as the child's own: no new frame is cut
+    assert shown(T0 + timedelta(seconds=230))[-1] == (22, "escalated")
+
+
+def test_a_family_of_two_thousand_events_folds_in_work_that_does_not_grow_with_each_event(
+    monkeypatch,
+):
+    """The cost is counted, not only timed: the parent's stop is read from its log a handful of
+    times (15 measured) and the children are read once for each child event and once for the fork
+    (1,209 measured against 1,208 child events), never once for each of the parent's events. A fold
+    that rescans the log or the children at every event of the 2,200 runs into the thousands. The
+    time bound (0.02 s measured) only catches work the counts cannot see."""
+    counts = {"stop": 0, "slices": 0}
+
+    def counted(name, key):
+        real = getattr(item_rules, name)
+
+        def wrapper(*a, **k):
+            counts[key] += 1
+            return real(*a, **k)
+
+        monkeypatch.setattr(item_rules, name, wrapper)
+
+    counted("stop_episode", "stop")
+    counted("slice_counts", "slices")
     progress = {"node_id": "build", "task": 1, "total": 9, "title": "t"}
     ids = ["c1", "c2", "c3", "c4"]
     parent = [*START, ev(4, "slices_forked", {"generation": 1, "children": ids})]
@@ -188,5 +229,7 @@ def test_a_family_of_two_thousand_events_folds_inside_a_generous_ceiling():
     ]  # fmt: skip
     started = time.perf_counter()
     body, _ = _group(parent, kids)
-    assert time.perf_counter() - started < 10
+    assert time.perf_counter() - started < 1
     assert body["events_total"] + body["children_events_total"] > 2000
+    assert counts["stop"] < 30
+    assert counts["slices"] <= body["children_events_total"] + 5

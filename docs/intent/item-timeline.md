@@ -179,8 +179,8 @@ enforced-by: tests/test_timeline_groups.py::test_a_childs_events_never_enter_the
 origin: src/kraft/timeline.py
 
 ## REQ timeline-reads-the-children-again-only-when-one-changes
-The system SHALL read a slice group's children again only after a child's event or a new generation, and fold a family of two thousand events inside a fixed ceiling.
-enforced-by: tests/test_timeline_groups.py::test_the_childrens_views_are_read_again_only_after_a_child_event_or_a_new_generation, tests/test_timeline_groups.py::test_a_family_of_two_thousand_events_folds_inside_a_generous_ceiling
+The system SHALL read a slice group's children again only after a child's event or a new generation, and at the last frame (at `now`), and fold a family of two thousand events in work that does not grow with each of its events.
+enforced-by: tests/test_timeline_groups.py::test_the_childrens_views_are_read_again_only_after_a_child_event_or_a_new_generation, tests/test_timeline_groups.py::test_the_last_frame_reads_the_children_at_the_clock_even_when_no_child_has_just_written, tests/test_timeline_groups.py::test_a_family_of_two_thousand_events_folds_in_work_that_does_not_grow_with_each_event
 origin: src/kraft/timeline.py
 
 ## REQ timeline-cache-follows-the-children

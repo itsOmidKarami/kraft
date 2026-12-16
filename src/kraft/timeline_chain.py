@@ -162,6 +162,7 @@ def _changes(forks: Sequence, evs: Sequence[Mapping]) -> list[dict]:
             "kind": "fork",
             "chain": f.materialized_chain,
             "id": getattr(f, "id", None),
+            "override": bool(getattr(f, "override", None)),
         }
         for f in forks
     ]
@@ -226,14 +227,38 @@ def _undo(change: Mapping, after: dict) -> tuple[dict, str | None]:
     return after, "chain_not_recorded"
 
 
+def _before(change: Mapping, previous: Mapping | None, intake_raw: str | None) -> dict | None:
+    """The chain before `change`, when something recorded it; None when nothing did. A revision or
+    a reread says what it replaced, and that wins. Right after a fork, the fork's copy is the chain.
+    A fork's own copy is the chain before it only when the retry changed nothing: with an override
+    the copy has the override written in, so the chain before the first fork is the intake
+    column's, and after a write that is not a fork it is not recorded."""
+    if change["kind"] in ("revised", "sandbox") and (was := view_of(change.get("replaced"))):
+        return was
+    if previous is not None and previous["kind"] == "fork":
+        return view_of(previous["chain"])
+    if change["kind"] != "fork":
+        return None
+    if not change["override"]:
+        return view_of(change["chain"])
+    return view_of(intake_raw) if previous is None else None
+
+
 def history(
-    *, current: dict, current_raw: str | None, forks: Sequence, evs: Sequence[Mapping]
+    *,
+    current: dict,
+    current_raw: str | None,
+    forks: Sequence,
+    evs: Sequence[Mapping],
+    intake_raw: str | None = None,
 ) -> History:
-    """The chain at each event. `current` is the item's chain now (`store.chain_view(row)`) and
-    `current_raw` the JSON text of the column it came from (`run_chain` else
-    `materialized_chain`); a legacy row has none (all 92 items a splice touched are such rows),
-    and its chain is `current` for every stretch no fork or recorded write says otherwise: a
-    write that recorded nothing still leaves its gap and its change."""
+    """The chain at each event. `current` is the item's chain now (`store.chain_view(row)`),
+    `current_raw` the JSON text of the column it came from (`run_chain` else `materialized_chain`)
+    and `intake_raw` the intake column's (`materialized_chain`), the chain before a first retry that
+    carried an override. A legacy row has none of them (all 92 items a splice touched are such
+    rows), and its chain is `current` for every stretch no fork or recorded write says otherwise:
+    a write that recorded nothing still leaves its gap and its change. The gaps come out oldest
+    first."""
     changes = _changes(forks, evs)
     if not changes:
         return single(current)
@@ -244,13 +269,7 @@ def history(
     gaps: list[dict] = []
     for j in range(n - 1, -1, -1):
         c = changes[j]
-        before = (
-            view_of(changes[j - 1]["chain"]) if j > 0 and changes[j - 1]["kind"] == "fork" else None
-        )
-        if before is None and c["kind"] == "fork":
-            before = view_of(c["chain"])
-        if before is None and c["kind"] in ("revised", "sandbox"):
-            before = view_of(c.get("replaced"))
+        before = _before(c, changes[j - 1] if j else None, intake_raw)
         if before is None:
             before, kind = _undo(c, chains[j + 1])
             start = changes[j - 1]["at"] if j > 0 else 0
@@ -259,4 +278,4 @@ def history(
         chains[j] = before
     spans = [Span(0, chains[0])] + [Span(changes[j]["at"], chains[j + 1]) for j in range(n)]
     marks = [m for c in changes if (m := log.change(c)) is not None]
-    return History(spans, sorted(gaps, key=lambda g: g["start_index"]), marks)
+    return History(spans, gaps[::-1], marks)  # found last first

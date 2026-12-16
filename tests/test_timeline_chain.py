@@ -28,8 +28,14 @@ def stamp(seq: int) -> str:
 EVS = [ev(s, "node_started") for s in (2, 4, 6, 8, 10, 12, 14)]
 
 
-def hist(current: str, evs=EVS, forks=()):
-    return tc.history(current=tc.view_of(current), current_raw=current, forks=forks, evs=evs)
+def hist(current: str, evs=EVS, forks=(), intake: str | None = None):
+    return tc.history(
+        current=tc.view_of(current),
+        current_raw=current,
+        forks=forks,
+        evs=evs,
+        intake_raw=intake,
+    )
 
 
 def test_with_no_change_the_chain_is_one_span_and_there_is_no_gap():
@@ -93,6 +99,71 @@ def test_a_revision_then_a_fork_reads_the_forks_copy_for_the_chain_between_them(
         (10, ["a", "b"]),
         (12, ["a"]),
     ]
+
+
+def _retry(after_seq: int, chain: str, *, override: bool = True, id: str = "f"):
+    return SimpleNamespace(
+        id=id,
+        after_seq=after_seq,
+        materialized_chain=chain,
+        override={"path": "a"} if override else None,
+    )
+
+
+def test_a_retry_with_an_override_draws_the_chain_before_it_from_the_intake_chain():
+    """The fork's copy has the override written in: it is the chain after the retry. The first
+    retry's chain before is the item's intake chain, and a stretch drawn with the copy would
+    show the changed node `x` for the whole first run."""
+    h = hist(raw("a", "x"), forks=[_retry(8, raw("a", "x"))], intake=raw("a", "b"))
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, ["a", "b"]), (9, ["a", "x"])]
+    assert h.gaps == []
+
+
+def test_a_second_retry_with_an_override_draws_the_chain_before_it_from_the_first_forks_copy():
+    forks = [_retry(4, raw("a", "x"), id="f1"), _retry(10, raw("a", "y"), id="f2")]
+    h = hist(raw("a", "y"), forks=forks, intake=raw("a", "b"))
+    assert [(s.seq, nodes(s)) for s in h.spans] == [
+        (0, ["a", "b"]),
+        (5, ["a", "x"]),
+        (11, ["a", "y"]),
+    ]
+    assert h.gaps == []
+
+
+@pytest.mark.parametrize(
+    "intake", [None, "not json"], ids=["no-intake-column", "unreadable-intake-column"]
+)
+def test_a_retry_with_an_override_and_no_known_chain_before_it_says_so(intake):
+    h = hist(raw("a", "x"), forks=[_retry(8, raw("a", "x"))], intake=intake)
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, ["a", "x"]), (9, ["a", "x"])]
+    (g,) = h.gaps
+    assert (g["kind"], g["start_seq"], g["end_seq"]) == ("chain_not_recorded", 2, 10)
+
+
+def test_a_retry_with_an_override_after_a_revision_has_no_chain_before_it_either():
+    """Between the revision and the retry the chain is neither the intake chain nor a fork's
+    copy: it is not recorded, and the later chain stands in for it."""
+    evs = [*EVS[:2], ev(5, "chain_revised", {"replaced": raw("a", "b", "c")}), *EVS[3:]]
+    h = hist(raw("a", "x"), evs=evs, forks=[_retry(8, raw("a", "x"))], intake=raw("a", "b"))
+    assert [(s.seq, nodes(s)) for s in h.spans] == [
+        (0, ["a", "b", "c"]),
+        (5, ["a", "x"]),
+        (9, ["a", "x"]),
+    ]
+    assert [g["kind"] for g in h.gaps] == ["chain_not_recorded"]
+
+
+def test_a_retry_with_no_override_still_draws_the_chain_before_it_as_its_own_copy():
+    h = hist(raw("a", "b"), forks=[_retry(8, raw("a", "b"), override=False)], intake=raw("x"))
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, ["a", "b"]), (9, ["a", "b"])]
+    assert h.gaps == []
+
+
+def test_a_revision_after_a_fork_prefers_the_chain_it_recorded_as_replaced():
+    fork = _retry(3, raw("a", "b"), override=False)
+    evs = [ev(2, "node_started"), ev(5, "chain_revised", {"replaced": raw("a", "c")})]
+    h = hist(raw("a"), evs=[*evs, ev(8, "node_started")], forks=[fork])
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, ["a", "b"]), (4, ["a", "c"]), (5, ["a"])]
 
 
 def test_a_write_that_recorded_nothing_right_after_a_fork_keeps_the_forks_copy_and_makes_no_gap():

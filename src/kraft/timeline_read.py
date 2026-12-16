@@ -39,6 +39,7 @@ def fold(inp: Inputs, now: datetime) -> dict:
     history = timeline_chain.history(
         current=chain,
         current_raw=row["run_chain"] or row["materialized_chain"],
+        intake_raw=row["materialized_chain"],
         forks=inp.forks,
         evs=evs,
     )
