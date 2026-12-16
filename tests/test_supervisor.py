@@ -477,3 +477,67 @@ async def test_a_close_the_agents_own_life_caused_is_noted_for_the_chat(
 
     noted = database.read(lambda c: events.read_after(c, 0, "w1"))
     assert [e["payload"] for e in noted if e["type"] == "open_agent_closed"] == [{"reason": reason}]
+
+
+def _tokens(database, sid):
+    return database.read(
+        lambda c: c.execute(
+            "SELECT tokens_in FROM worker_sessions WHERE id = ?", (sid,)
+        ).fetchone()[0]
+    )
+
+
+async def test_cancel_turn_sends_one_frame_and_leaves_the_agent_open_with_the_turns_usage(
+    open_agent, database
+):
+    """A Stop on an open ACP agent: one `cancel` frame, no signal to the group, the turn settles
+    `paused` with the usage of its own log (not turn 1's), and the next message has an agent."""
+    sup = await open_agent([{}, {"hang": True, "on_cancel": "end", "usage": 7}])
+    assert await asyncio.wait_for(sup.first, 5) == "done"
+    turn = await open_agent.turn(sup, "t2")
+    await _log_has(turn.log, "init")  # the stand-in writes to turn 2's log from here
+    await database.write(lambda c: store.stop_escalation_session(c, "w1", "t2", by_person=True))
+
+    assert await asyncio.wait_for(sup.cancel_turn(), 10) is True
+
+    assert await asyncio.wait_for(turn.done, 5) == "paused"
+    assert _row(database, "t2") == "paused" and _tokens(database, "t2") == 7
+    assert sup.state == supervisor.IDLE and await sup.launch.alive()
+    assert turn.log.read_text().count('"subtype": "control_seen"') == 1
+    assert sup.close_reason is None
+
+
+async def test_cancel_turn_closes_the_agent_when_the_turn_does_not_end(open_agent, monkeypatch):
+    monkeypatch.setattr(supervisor, "CANCEL_WAIT_S", 0.1)
+    monkeypatch.setattr(supervisor, "CANCEL_SLACK_S", 0.1)
+    sup = await open_agent([{"hang": True}])  # the stand-in ignores a `cancel` frame
+    await _log_has(sup.launch.log_path, "init")
+
+    assert await asyncio.wait_for(sup.cancel_turn(), 5) is False
+
+    assert sup.close_reason == "cancel_timeout"
+    await asyncio.wait_for(sup.closed.wait(), 10)
+
+
+async def test_a_close_in_a_later_turn_tears_down_with_that_turns_log(
+    open_agent, database, monkeypatch
+):
+    """The launch's own log is turn 1's. `finish_turn` records a paused turn's usage again from
+    its own log, so the argument is seen at the call and not in the row."""
+    seen = []
+    teardown = Launched.teardown
+
+    async def spy(self, **kw):
+        seen.append(kw.get("turn_log"))
+        return await teardown(self, **kw)
+
+    monkeypatch.setattr(Launched, "teardown", spy)
+    sup = await open_agent([{}, {"hang": True}])
+    assert await asyncio.wait_for(sup.first, 5) == "done"
+    turn = await open_agent.turn(sup, "t2")
+    await _log_has(turn.log, "init")
+
+    sup.request_close("test")
+
+    await asyncio.wait_for(sup.closed.wait(), 10)
+    assert seen == [turn.log]
