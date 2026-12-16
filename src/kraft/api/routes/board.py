@@ -721,6 +721,23 @@ async def list_work_items(request: Request):
     return {"items": [_item(r) for r in rows], "cursor": cursor}
 
 
+def _agent_sandbox_warning(st, row) -> str | None:
+    """The first grant covering the item whose repo lets a worker reach
+    Kraft's API, as doctor says it (`agent_asks.sandbox_warning`)."""
+    grants = st.db.read(store.list_grants)
+    if not grants:
+        return None
+    try:
+        entry = deps._entry_or_none(st, row["repo"])
+    except HTTPException:
+        return None  # a repos.yaml that doesn't load: the Settings page says so
+    gap = entry and agent_asks.sandbox_gap(entry, agent_asks.own_hosts(st.bound_host))
+    covering = agent_asks.grants_covering(
+        grants, repo=row["repo"], work_item_id=row["id"], parent_id=row["parent_id"]
+    )
+    return agent_asks.sandbox_warning(entry, covering[0], gap) if gap and covering else None
+
+
 def _child_views(c, children: list[dict]) -> list[dict]:
     """Each child as its parent's list row and detail show it, with its cost:
     `usage_rollup`'s total, summed for every child in one query. The caller
@@ -1716,6 +1733,8 @@ async def get_work_item(wid: str, request: Request):
         "takeover": _takeover(row, taken),
         # The agent reviewing its gate, and until when (the list row's).
         "with_agent": agents_now.get(wid),
+        # Set when a grant covers this item and its repo's workers can reach Kraft unsandboxed.
+        "agent_sandbox_warning": _agent_sandbox_warning(st, row),
         "stop": _stop(st, row, sessions, pending, stop_payload),
         "test_result": _test_result(st, row),
         "scope_runs": _scope_runs(st, row, passes),

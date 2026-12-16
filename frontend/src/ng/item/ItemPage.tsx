@@ -79,6 +79,7 @@ function Item({ item, version, reload }: { item: ItemDetail; version: string; re
         <DiffLine id={item.id} version={runVersion(item)} files={files} review={!reviewedBelow(item)} />
       </div>
       <Banner item={item} onRaise={raise} reload={reload} onTalk={talk} />
+      {item.agent_sandbox_warning && <p className="item-warn" role="note">{item.agent_sandbox_warning}</p>}
       <StateCard item={item} files={files} reload={reload} onCancel={() => setCancelling(true)} onEscalate={talk} onDuplicate={duplicate} onOpenNode={openNode} />
       {cardError && <p className="item-error" role="alert">{cardError}</p>}
       <ComesAfterCard item={item} reload={reload} />

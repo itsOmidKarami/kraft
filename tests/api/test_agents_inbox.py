@@ -231,3 +231,27 @@ def test_revoking_a_grant_hands_back_its_asks(client, repo):
         if e["type"] == "agent_ask_handed_to_person"
     ]
     assert (ask["outcome"], handed) == ("revoked", ["revoked"])
+
+
+@pytest.mark.parametrize(
+    ("path", "other"),
+    [
+        pytest.param("/api/work-items", True, id="listing-items-is-other-work"),
+        pytest.param("/api/agents/inbox", False, id="its-inbox-is-not"),
+        pytest.param(
+            "/api/work-items/w1/gates/plan_approval/approve", False, id="answering-its-ask-is-not"
+        ),
+    ],
+)
+def test_a_role_request_says_when_its_session_also_does_other_work(client, path, other):
+    rid = client.post(
+        "/api/agents/role-requests",
+        json={"name": "reviewer", "kind": "gate_review", "reason": "r", "gates": ["*"]},
+        headers=AGENT,
+    ).json()["request_id"]
+    client.app.state.listening = agent_asks.Listening()
+    if path.endswith("/approve"):
+        client.post(path, json={"ask_id": "ask_000000000000"}, headers=AGENT)
+    else:
+        client.get(path, headers=AGENT)
+    assert client.get(f"/api/agents/role-requests/{rid}").json()["other_work"] is other

@@ -543,6 +543,9 @@ export interface WorkItem {
   /** The outside agent reviewing the pending gate under its grant, and until when (UTC); null when none has it,
    *  absent from an older server. `display_status` stays `needs_you`: a person can still decide. */
   with_agent?: WithAgent | null;
+  /** Set when a grant covers this item and its repo's workers can reach Kraft unsandboxed: they could drop their
+   *  worker header and wear the grant. Only on the detail endpoint. */
+  agent_sandbox_warning?: string | null;
   /** The item actions the server admits now (`vocab.work_item.open_doors`),
    *  list and detail. A surface offers a door only when its verb is here;
    *  absent from a server older than it, where the UI keeps its own reading

@@ -60,3 +60,12 @@ def test_with_agent_on_the_board(client, repo, arrange, shown):
         }
     else:
         assert row["with_agent"] is None
+
+
+def test_the_item_page_marks_an_unsandboxed_granted_item(client, repo):
+    """The test repo runs with no sandbox: a grant covering it is marked."""
+    wid = at_gate(client, repo)
+    assert client.get(f"/api/work-items/{wid}").json()["agent_sandbox_warning"] is None
+    seat_agent(client, wid)
+    warning = client.get(f"/api/work-items/{wid}").json()["agent_sandbox_warning"]
+    assert warning.startswith(f"{repo} runs with no sandbox, and grant gr_seeded (reviewer,")

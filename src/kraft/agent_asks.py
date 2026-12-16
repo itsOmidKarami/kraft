@@ -16,7 +16,10 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
+import re
 import secrets
+import socket
 import sqlite3
 import time
 from collections.abc import Callable
@@ -709,6 +712,10 @@ def ask_view(st, ask: dict) -> dict:
     }
 
 
+#: A role session's own reads and replies, which are no other work (edge case 8).
+_ROLE_PATHS = re.compile(r"^/api/agents/|^/api/work-items/[^/]+/gates/.+/(approve|reject)$")
+
+
 async def note_caller(request, call_next):
     """Every call naming an agent session counts it as listening, before the
     route runs, whatever the route. A worker's never does."""
@@ -722,6 +729,8 @@ async def note_caller(request, call_next):
             who = None
         if who is not None and who.worker_session is None and who.agent and who.agent.session:
             listening.heard(who.agent)
+            if not _ROLE_PATHS.match(request.url.path):
+                listening.saw_other_work(who.agent)
     return await call_next(request)
 
 
@@ -850,3 +859,64 @@ def with_agent(conn: sqlite3.Connection, wids: list[str] | None = None) -> dict[
             "until": a["answer_by"],
         }
     return out
+
+
+def own_hosts(bound_host: str | None) -> set[str]:
+    """The names Kraft's own API answers on, from a worker's side."""
+    return {
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        socket.gethostname(),
+        *([bound_host] if bound_host else []),
+    }
+
+
+def sandbox_gap(entry, own: set[str]) -> str | None:
+    """How a repo's workers can reach Kraft's API and wear a grant: no
+    sandbox, open network, or a `network:` that allows Kraft's own address.
+    None when its sandbox keeps them out."""
+    sandbox = entry.effective_sandbox
+    if sandbox is None:
+        return "no sandbox"
+    if sandbox.unrestricted_network:
+        return "unrestricted network"
+    if sandbox.network is not None:
+        for host in sandbox.network.runtime.allow:
+            if host == "*" or host in own:
+                return f"its network allows {host}, Kraft's own address"
+    return None
+
+
+def _same_repo(a: str | None, b: str | None) -> bool:
+    return bool(a and b) and os.path.realpath(os.path.expanduser(a)) == os.path.realpath(
+        os.path.expanduser(b)
+    )
+
+
+def grants_covering(
+    grants: list[dict], *, repo: str, work_item_id: str | None = None, parent_id: str | None = None
+) -> list[dict]:
+    """The unrevoked grants that reach `repo` (or the item, or its parent)."""
+    mine = {work_item_id, parent_id} - {None}
+    return [
+        g
+        for g in grants
+        if not g.get("revoked_at")
+        and (
+            g["scope"] == "all"
+            or _same_repo(g.get("repo"), repo)
+            or (g["scope"] in ("item", "once") and g.get("work_item_id") in mine)
+        )
+    ]
+
+
+def sandbox_warning(entry, grant: dict, gap: str) -> str:
+    """The one sentence doctor and the item page say for an unsandboxed repo a grant covers."""
+    from kraft import identity
+
+    return (
+        f"{entry.path} runs with {gap}, and grant {grant['id']} ({grant['name']},"
+        f" says it is {identity.title(grant['harness'])}) covers it: a worker there can"
+        " drop its worker header and wear the grant"
+    )

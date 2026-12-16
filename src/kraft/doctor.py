@@ -19,7 +19,18 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from kraft import auth, capabilities, client, config, detect, harness, pidfile, registration, render
+from kraft import (
+    agent_asks,
+    auth,
+    capabilities,
+    client,
+    config,
+    detect,
+    harness,
+    pidfile,
+    registration,
+    render,
+)
 from kraft import forges as forges_mod
 from kraft import policy as policy_mod
 from kraft import skill as skill_mod
@@ -130,6 +141,7 @@ async def run_checks() -> list[dict]:
         checks.append(_check("review bots", True, "skipped: no server", skipped=True))
     else:
         checks.extend(await _repo_checks(accounts))
+        checks.extend(await _agent_grant_checks())
         checks.append(await _orphan_check())
         checks.append(await _review_bots_check())
     checks.append(_old_documents_check())
@@ -1680,6 +1692,36 @@ async def _review_bots_check() -> dict:
 
 def _label(repo: config.RepoEntry) -> str:
     return repo.name or repo.path
+
+
+async def _agent_grant_checks() -> list[dict]:
+    """A warning per repo a grant covers whose workers can reach Kraft's API
+    unsandboxed: one there can drop its worker header and wear the grant
+    (Agents in Kraft, the sandbox warning). The sandbox stays the operator's
+    choice, so it never fails."""
+    try:
+        grants = (await client.list_grants())["grants"]
+        repos = [
+            config.RepoEntry.model_validate(r, context={"unrecognised_keys_reported": True})
+            for r in await client.repos()
+        ]
+    except ValueError:
+        return []  # inside a Kraft session, or a server older than the route
+    own = agent_asks.own_hosts(None)
+    checks = []
+    for repo in repos:
+        if (gap := agent_asks.sandbox_gap(repo, own)) is None:
+            continue
+        for grant in agent_asks.grants_covering(grants, repo=repo.path):
+            checks.append(
+                _check(
+                    f"agent grant {grant['id']}",
+                    True,
+                    agent_asks.sandbox_warning(repo, grant, gap),
+                    warn=True,
+                )
+            )
+    return checks
 
 
 async def _repo_checks(accounts: dict[str, dict] | None) -> list[dict]:

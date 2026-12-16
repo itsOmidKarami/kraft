@@ -207,9 +207,12 @@ async def get_role_request(rid: str, request: Request):
     found = st.db.read(lambda c: store.get_role_request(c, rid))
     if found is None:
         raise HTTPException(404, f"no role request {rid}")
+    asker = AgentIdentity(found["harness"], found["name"], found["session"])
     return found | {
         "gate_matches": _gate_matches(st, found["gates"]),
         "unsandboxed": _unsandboxed(st, found),
+        # Whether the asking session has made Kraft calls that aren't a role's own (edge case 8).
+        "other_work": st.listening.other_work(asker),
     }
 
 

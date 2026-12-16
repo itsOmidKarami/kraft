@@ -270,7 +270,7 @@ def test_doctor_json_is_the_check_list(app, tmp_path, capsys):
     ("notify", "ok", "says"),
     [
         (None, True, "enabled: false"),
-        ("enabled: true\nurl: https://hooks.example/T0KEN\n", True, "enabled, 3 event type(s)"),
+        ("enabled: true\nurl: https://hooks.example/T0KEN\n", True, "enabled, 4 event type(s)"),
         (
             "url: https://hooks.example/T0KEN\nevents: [gate_requsted]\n",
             False,

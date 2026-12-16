@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from support.agent_asks import GATE, PLAN, Clock, grant_gate, listening_to, seed_gate
 from support.gate_review import POLICY, _chain2, _review_gates
+from support.harness import entry_of
 from support.roles import grant
 from support.store_fixtures import mk_item
 
@@ -342,3 +343,28 @@ async def test_holds_page(database, run_dirs, auto_gate, listening, held):
         ),
     )
     assert agent_asks.holds_page(st, ev) is held
+
+
+_DOCKER = {"kind": "docker", "image": "kraft/worker:1"}
+
+
+@pytest.mark.parametrize(
+    ("sandbox", "gap"),
+    [
+        pytest.param(None, "no sandbox", id="none"),
+        pytest.param(
+            {**_DOCKER, "unrestricted_network": True}, "unrestricted network", id="unrestricted"
+        ),
+        pytest.param(
+            {**_DOCKER, "network": {"runtime": {"allow": ["localhost"]}}},
+            "its network allows localhost, Kraft's own address",
+            id="own-address",
+        ),
+        pytest.param(
+            {**_DOCKER, "network": {"runtime": {"allow": ["pypi.org"]}}}, None, id="sandboxed"
+        ),
+    ],
+)
+def test_sandbox_gap(sandbox, gap):
+    entry = entry_of({"sandbox": sandbox} if sandbox else {})
+    assert agent_asks.sandbox_gap(entry, agent_asks.own_hosts(None)) == gap
