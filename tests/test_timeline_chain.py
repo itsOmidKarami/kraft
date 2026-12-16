@@ -1,0 +1,177 @@
+"""`kraft.timeline_chain`: the chain an item ran at each event, from its forks and the
+chain writes in its log, and the gaps and changes that come with it."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from support.harness import v1_chain, v1_node, v1_task
+from support.timeline_fold import ev
+
+from kraft import timeline_chain as tc
+
+
+def raw(*ids: str) -> str:
+    return v1_chain([v1_node(i, tasks=[v1_task("t")]) for i in ids], repo="r").to_json()
+
+
+def nodes(span: tc.Span) -> list[str]:
+    return [n["id"] for n in span.chain["nodes"]]
+
+
+def stamp(seq: int) -> str:
+    return ev(seq, "x")["created_at"]
+
+
+EVS = [ev(s, "node_started") for s in (2, 4, 6, 8, 10, 12, 14)]
+
+
+def hist(current: str, evs=EVS, forks=()):
+    return tc.history(current=tc.view_of(current), current_raw=current, forks=forks, evs=evs)
+
+
+def test_with_no_change_the_chain_is_one_span_and_there_is_no_gap():
+    h = hist(raw("a", "b"))
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, ["a", "b"])]
+    assert (h.gaps, h.changes) == ([], [])
+
+
+def test_a_fork_takes_over_after_its_after_seq_and_the_chain_before_it_is_the_forks_copy():
+    fork = SimpleNamespace(after_seq=8, materialized_chain=raw("a", "b"))
+    h = hist(raw("a", "b"), forks=[fork])
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, ["a", "b"]), (9, ["a", "b"])]
+    assert [h.at(s).seq for s in (2, 8, 9, 14)] == [0, 0, 9, 9]
+    assert h.gaps == []
+    # the change is the first event after `after_seq`: seq 10, the fifth event
+    assert h.changes == [{"kind": "fork", "seq": 10, "index": 5, "at": stamp(10)}]
+
+
+def test_a_fork_with_no_event_after_it_is_marked_from_its_own_run_forked_event():
+    """The fork's first later event is the usual mark. With none (the log ends at `after_seq`),
+    the mark is the fork's own `run_forked` event, found by the fork's id: a retry always has it."""
+    fork = SimpleNamespace(id="f1", after_seq=99, materialized_chain=raw("a", "b"))
+    evs = [ev(2, "node_started"), ev(4, "run_forked", {"fork": "f1"}), ev(6, "node_started")]
+    h = hist(raw("a", "b"), evs=evs, forks=[fork])
+    assert h.changes == [{"kind": "fork", "seq": 4, "index": 2, "at": stamp(4)}]
+    other = SimpleNamespace(id="f2", after_seq=99, materialized_chain=raw("a", "b"))
+    assert (
+        hist(raw("a", "b"), evs=evs, forks=[other]).changes == []
+    )  # a stranger's run_forked is not its own
+
+
+@pytest.mark.parametrize(
+    "replaced",
+    [
+        {"replaced": raw("a", "b", "c")},
+        {"replaced": {"materialized_chain": raw("a", "b", "c"), "run_chain": None}},
+        {"replaced": {"materialized_chain": raw("x"), "run_chain": raw("a", "b", "c")}},
+    ],
+    ids=["revision-text", "sandbox-reread-intake-column", "sandbox-reread-run-column"],
+)
+def test_a_write_that_recorded_the_chain_it_replaced_is_undone_exactly(replaced):
+    type_ = "chain_revised" if isinstance(replaced["replaced"], str) else "sandbox_reread"
+    h = hist(raw("a", "b"), evs=[*EVS[:2], ev(5, type_, replaced), *EVS[3:]])
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, ["a", "b", "c"]), (5, ["a", "b"])]
+    assert h.gaps == []
+    assert [c["kind"] for c in h.changes] == ["revision" if type_ == "chain_revised" else "reread"]
+
+
+def test_a_revision_then_a_fork_reads_the_forks_copy_for_the_chain_between_them():
+    """Revision at 5 (recorded), fork after 9, a later revision at 12 (recorded what ran)."""
+    fork = SimpleNamespace(after_seq=9, materialized_chain=raw("a", "b"))
+    evs = [
+        ev(5, "chain_revised", {"replaced": raw("a", "b", "c")}),
+        ev(12, "chain_revised", {"replaced": raw("a", "b")}),
+        ev(14, "node_started"),
+    ]
+    h = hist(raw("a"), evs=evs, forks=[fork])
+    assert [(s.seq, nodes(s)) for s in h.spans] == [
+        (0, ["a", "b", "c"]),
+        (5, ["a", "b"]),
+        (10, ["a", "b"]),
+        (12, ["a"]),
+    ]
+
+
+def test_a_write_that_recorded_nothing_right_after_a_fork_keeps_the_forks_copy_and_makes_no_gap():
+    """Rule 1 decides alone: the splice recorded nothing, so rule 3 has nothing to read, and the
+    chain now (`a`) differs from the fork's copy (`a`, `b`). Skip rule 1 and the stretch between
+    them shows `a`, with a gap."""
+    fork = SimpleNamespace(after_seq=4, materialized_chain=raw("a", "b"))
+    evs = [
+        ev(2, "node_started"),
+        ev(6, "node_started"),
+        ev(8, tc.CHAIN_SPLICED),
+        ev(10, "node_started"),
+    ]
+    h = hist(raw("a"), evs=evs, forks=[fork])
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, ["a", "b"]), (5, ["a", "b"]), (8, ["a"])]
+    assert h.gaps == []
+
+
+@pytest.mark.parametrize(
+    ("event", "kind", "change"),
+    [
+        (ev(5, tc.CHAIN_SPLICED), "chain_not_recorded", "unrecorded"),
+        (ev(5, "sandbox_reread", {"old": None, "new": None}), "chain_not_recorded", "reread"),
+        (ev(5, "chain_revised", {"gate": "g"}), "chain_not_recorded", "revision"),
+        (
+            ev(5, "chain_template_changed", {"from": "x", "to": "y"}),
+            "chain_not_recorded",
+            "unrecorded",
+        ),
+        (
+            ev(5, "attachments_changed", {"from": [], "to": ["spec"]}),
+            "chain_not_recorded",
+            "unrecorded",
+        ),
+    ],
+    ids=[
+        "chain-spliced",
+        "sandbox-reread-without-replaced",
+        "revision-without-replaced-or-diff",
+        "chain-template-changed",
+        "attachments-changed",
+    ],
+)
+def test_a_write_that_recorded_nothing_leaves_a_gap_and_shows_the_later_chain(event, kind, change):
+    h = hist(raw("a", "b"), evs=[ev(2, "node_started"), event, ev(8, "node_started")])
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, ["a", "b"]), (5, ["a", "b"])]
+    (g,) = h.gaps
+    assert g["kind"] == kind
+    assert g["note"] == tc.NOTES[kind]
+    # the gap covers the event of the span before the write (seq 2) and ends where visits end:
+    # at the next event, the write (seq 5)
+    assert (g["start_seq"], g["end_seq"], g["start_index"], g["end_index"]) == (2, 5, 1, 2)
+    assert (g["start"], g["end"]) == (stamp(2), stamp(5))
+    assert [c["kind"] for c in h.changes] == [change]
+
+
+def test_a_span_with_no_events_in_it_makes_no_gap_but_is_still_a_change():
+    h = hist(raw("a"), evs=[ev(5, tc.CHAIN_SPLICED), ev(8, "node_started")])
+    assert h.gaps == []  # nothing happened before the splice; there is nothing to be unsure of
+    assert [(c["kind"], c["seq"], c["index"]) for c in h.changes] == [("unrecorded", 5, 1)]
+
+
+def test_the_rank_of_a_node_is_its_place_in_the_chain_as_it_stood_at_that_event():
+    h = hist(raw("b", "a"), evs=[ev(5, "chain_revised", {"replaced": raw("a", "b")})])
+    assert (h.rank("a", 3), h.rank("a", 5), h.rank("zzz", 5)) == (0, 1, 2)
+
+
+def test_a_span_that_runs_to_the_last_event_is_open():
+    span = tc.Log.of([ev(2, "node_started"), ev(4, "node_started")]).span(2, 99)
+    assert span == {
+        "start": stamp(2),
+        "end": None,
+        "start_seq": 2,
+        "end_seq": None,
+        "start_index": 1,
+        "end_index": None,
+    }
+
+
+def test_the_same_chain_text_is_read_once():
+    text = raw("a", "b")
+    assert tc.view_of(text) is tc.view_of(text)
+    assert tc.view_of(None) is None and tc.view_of("not json") is None
