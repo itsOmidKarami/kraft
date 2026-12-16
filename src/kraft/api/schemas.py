@@ -204,9 +204,24 @@ class TimelineChange(_Shape):
     at: str
 
 
+class TimelineChild(_Shape):
+    """A slice child as its parent's frame shows it. `not_started` is a child of the current
+    generation with no event yet."""
+
+    id: str
+    title: str
+    slice_key: int | None = None
+    status: str
+    current_node_id: str | None = None
+    display_status: str
+    takeover: dict[str, Any] | None = None
+
+
 class TimelineFrame(_Shape):
     """The item's state after one write, closed by the event `seq` / `type`. `index` is that
-    event's 1-based place among the item's events (`seq` counts every item's). `gate_rounds`,
+    event's 1-based place among the item's events (`seq` counts every item's); for a frame closed
+    by a slice child's event it is the number of the item's own events at or before it, so
+    several frames can share an `index` and frames are keyed by `seq`. `gate_rounds`,
     `node_passes`, `skipped_paths`, `chain` and the three overrides appear only when they changed
     since the previous frame; `worker_sessions` holds the sessions new or changed since then."""
 
@@ -235,15 +250,21 @@ class TimelineFrame(_Shape):
     node_overrides: dict[str, Any] | None = None
     policy_override: dict[str, Any] | None = None
     agent_overrides: dict[str, Any] | None = None
+    slices: dict[str, int] | None = None
+    children: list[TimelineChild] | None = None
+    child_ids: list[str] | None = None
+    child_id: str | None = None
 
 
 class Timeline(_Shape):
     """`GET /api/work-items/{wid}/timeline`. `events_total` is how many events were folded:
     a frame is cut per write and dropped when it repeats, so it is not the frame count. A frame's
-    `index` is at most this."""
+    `index` is at most this. For a slice parent `children_events_total` counts its children's
+    events and `last_seq` is the newest event of the whole family."""
 
     last_seq: int
     events_total: int
+    children_events_total: int = 0
     visits: list[TimelineVisit]
     quiet: list[TimelineQuiet]
     ticks: list[TimelineTick]

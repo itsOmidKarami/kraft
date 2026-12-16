@@ -338,9 +338,18 @@ class _Fold:
             )
         self.dirty["sessions"] = True
 
-    def state(self, evs: Sequence[Mapping], i: int, clock: datetime, *, last: bool) -> dict:
+    def state(
+        self,
+        evs: Sequence[Mapping],
+        i: int,
+        clock: datetime,
+        *,
+        last: bool,
+        slices: dict | None = None,
+    ) -> dict:
         """The light state after event `i`, read at `clock`: all `_spans` needs. Made for every
-        event, whether or not a frame is cut there."""
+        event, whether or not a frame is cut there. `slices` is the group's counts at this
+        moment: a slice that needs a person puts the item under Needs you."""
         e = evs[i]
         if last:
             self.dirty["stop"] = True  # the clock may have moved since it was last read
@@ -365,7 +374,7 @@ class _Fold:
         row = self.row
         kind = item_rules.stop_kind(row.stop_kind, row.status, self._pending, self._stop[0])
         shown = item_rules.display_status(
-            row, kind, self._stop[1], self._pending, taken_over=row.takeover is not None
+            row, kind, self._stop[1], self._pending, slices, taken_over=row.takeover is not None
         )
         return {
             "seq": e["seq"],
@@ -377,8 +386,9 @@ class _Fold:
             "display_status": str(shown),
         }
 
-    def frame(self, st: dict, evs: Sequence[Mapping], i: int) -> dict:
-        """The full frame after event `i`, from its light state `st`."""
+    def frame(self, st: dict, evs: Sequence[Mapping], i: int, group: tuple | None = None) -> dict:
+        """The full frame after event `i`, from its light state `st`. `group` is a slice group's
+        `(slices, children)` at this moment, None for an item with no group."""
         if self.dirty["sessions"]:
             rows = list(self.sessions.values())
             numbered, by_node = pass_store.number_passes(rows, self.boundaries, self.order)
@@ -427,6 +437,8 @@ class _Fold:
             "worker_sessions": self._sessions_out,
             "chain": self.chain,
             **self.overrides,
+            **({"child_id": st["child_id"]} if st.get("child_id") else {}),
+            **({"slices": group[0], "children": group[1]} if group else {}),
         }
 
     def _window_open(self, clock: datetime) -> bool:
@@ -442,6 +454,110 @@ class _Fold:
         return self.saw_clock and self._window_open(self.now)
 
 
+NOT_STARTED = "not_started"  # a child in the current generation with no event yet
+
+
+@dataclass(frozen=True)
+class Child:
+    """One slice child of the item being folded: its row's `slice_key` and `title`, and its own
+    events."""
+
+    id: str
+    slice_key: int | None
+    title: str
+    events: Sequence[Mapping]
+
+
+class _Kids:
+    """The slice group's children, each folded by the rules of an item of its own over its own
+    events, so one child's gate or stop never reads as the parent's."""
+
+    def __init__(self, children: Sequence[Child], now: datetime):
+        self.meta = {c.id: c for c in children}
+        self.folds = {c.id: _Fold({"nodes": []}, now) for c in children}
+        self.seen: dict[str, list] = {c.id: [] for c in children}
+        self.ids: list[str] = []  # the current generation's children (`slices_forked`)
+        self.forked = False  # a `slices_forked` has been folded: the frames are a group's
+        self._read: tuple[list[dict], dict | None] = ([], None)
+        self._stale = True
+
+    def take(self, cid: str, e: Mapping) -> None:
+        self.seen[cid].append(e)
+        self.folds[cid].take(e)
+        self._stale = True
+
+    def fork(self, payload: Mapping) -> None:
+        self.ids = [c for c in payload.get("children") or [] if c in self.meta]
+        self.forked = True
+        self._stale = True
+
+    def read(self, clock: datetime, last: bool) -> tuple[list[dict], dict | None]:
+        """`(children, slices)` now. Read again only after a child's event or a `slices_forked`,
+        and at the last event (which is read at `now`): a parent's own events reuse the reading,
+        so a child's state is one clock reading earlier than a live page's, and the cost does not
+        grow with the parent's events."""
+        if not (self._stale or last):
+            return self._read
+        out = []
+        for cid in self.ids:
+            meta, seen = self.meta[cid], self.seen[cid]
+            if not seen:
+                out.append(
+                    {
+                        "id": cid,
+                        "title": meta.title,
+                        "slice_key": meta.slice_key,
+                        "status": NOT_STARTED,
+                        "current_node_id": None,
+                        "display_status": NOT_STARTED,
+                        "takeover": None,
+                    }
+                )
+                continue
+            fold = self.folds[cid]
+            shown = fold.state(seen, len(seen) - 1, clock, last=last)["display_status"]
+            out.append(
+                {
+                    "id": cid,
+                    "title": meta.title,
+                    "slice_key": meta.slice_key,
+                    "status": fold.row.status,
+                    "current_node_id": fold.row.current_node_id,
+                    "display_status": shown,
+                    "takeover": fold.row.takeover,
+                }
+            )
+        views = sorted(out, key=lambda c: (c["slice_key"] is None, c["slice_key"] or 0))
+        counted = [
+            {**v, "status": "queued" if v["status"] == NOT_STARTED else v["status"]} for v in views
+        ]
+        taken = {v["id"] for v in views if v["takeover"]}
+        slices = item_rules.slice_counts(counted, taken) if views else None
+        self._read, self._stale = (views, slices), False
+        return self._read
+
+    def clock_sensitive(self) -> bool:
+        return any(f.clock_sensitive() for f in self.folds.values())
+
+
+def _group_changes(f: Mapping, before: Mapping | None) -> dict:
+    """The wire keys of a group's frame `f` against `before`, the previous frame of the same
+    group (None for its first): `slices` when the counts changed, `children` as only those new or
+    changed since `before`, and `child_ids` when the current children or their order changed.
+    `expand` puts the full list back."""
+    out: dict = {}
+    if before is None or f["slices"] != before["slices"]:
+        out["slices"] = f["slices"]
+    known = {k["id"]: k for k in before["children"]} if before else {}
+    changed = [k for k in f["children"] if known.get(k["id"]) != k]
+    if changed or before is None:
+        out["children"] = changed
+    ids = [k["id"] for k in f["children"]]
+    if before is None or ids != [k["id"] for k in before["children"]]:
+        out["child_ids"] = ids
+    return out
+
+
 def _at(e: Mapping) -> datetime:
     return datetime.fromisoformat(e["created_at"])
 
@@ -453,6 +569,7 @@ def build(
     now: datetime,
     history: timeline_chain.History | None = None,
     overrides: Mapping | None = None,
+    children: Sequence[Child] = (),
 ) -> dict:
     """Fold `events` (one item's, oldest first, payloads decoded) into the timeline.
 
@@ -460,7 +577,9 @@ def build(
     `history` says what it ran at each event. `overrides` is the row's `node_overrides`,
     `policy_override` and `agent_overrides`, which stand until an event changes them. `now` is
     the clock the last event's state and frame are read at, every earlier one is read at its own
-    event time. The log is read once and passed to every rule by index."""
+    event time. The log is read once and passed to every rule by index. `children` are a slice
+    parent's children (every generation), each with its own events: they are folded apart, and a
+    child's event cuts a frame of the parent."""
     evs = list(events)
     hist = history or timeline_chain.single(chain)
     log = timeline_chain.Log.of(evs)
@@ -473,18 +592,40 @@ def build(
     current = overrides or {}
     start = {k: _EMPTY[k] if k in first_change else current.get(k, _EMPTY[k]) for k in _EMPTY}
     fold = _Fold(hist.spans[0].chain, now, start)
+    kids = _Kids(children, now)
+    stream = sorted(
+        [(e["seq"], None, e) for e in evs]
+        + [(e["seq"], c.id, e) for c in children for e in c.events],
+        key=lambda x: x[0],  # `seq` is global: one table, AUTOINCREMENT
+    )
     states: list[dict] = []
     full_frames: list[dict] = []
     previous: dict | None = None
-    for i, e in enumerate(evs):
-        fold.use(hist.at(e["seq"]).chain)
-        fold.take(e)
-        last = i == len(evs) - 1
-        st = fold.state(evs, i, now if last else _at(e), last=last)
+    taken = 0  # the parent's events folded so far
+    for k, (seq, cid, e) in enumerate(stream):
+        last = k == len(stream) - 1
+        clock = now if last else _at(e)
+        if cid is None:
+            fold.use(hist.at(seq).chain)
+            fold.take(e)
+            taken += 1
+            if e["type"] == WorkItemEvent.SLICES_FORKED:
+                kids.fork(e["payload"])
+        else:
+            kids.take(cid, e)
+        if taken == 0:
+            continue  # a child's event before the parent's first: nothing of the parent to draw
+        views, slices = kids.read(clock, last)
+        i = taken - 1
+        # plain `last`: a child's event must not mark the parent's stop dirty
+        st = fold.state(evs, i, clock, last=last, slices=slices)
+        if cid is not None:  # the state after a child's event: its place on the parent's scale
+            st = {**st, "seq": seq, "index": taken, "at": e["created_at"], "type": e["type"]}
+            st["child_id"] = cid
         states.append(st)
-        if not last and _at(evs[i + 1]) - _at(e) < WRITE_GAP:
+        if not last and _at(stream[k + 1][2]) - _at(e) < WRITE_GAP:
             continue  # the next event belongs to this write: no frame, but the state is kept
-        frame = fold.frame(st, evs, i)
+        frame = fold.frame(st, evs, i, (slices, views) if kids.forked else None)
         if previous is not None and _content(frame) == _content(previous):
             continue
         full_frames.append(frame)
@@ -511,9 +652,10 @@ def build(
             gaps.append(g)
     gaps.sort(key=lambda g: (g["start_index"], g["kind"]))
     return {
-        "last_seq": evs[-1]["seq"] if evs else 0,
+        "last_seq": stream[-1][0] if stream else 0,
         "events_total": len(evs),
-        "clock_sensitive": bool(evs) and fold.clock_sensitive(),
+        "children_events_total": sum(len(c.events) for c in children),
+        "clock_sensitive": bool(stream) and (fold.clock_sensitive() or kids.clock_sensitive()),
         "visits": visits,
         "quiet": quiet,
         "ticks": _ticks(evs),
@@ -704,16 +846,18 @@ def _spans(
 
 
 def _content(frame: dict) -> dict:
-    return {k: v for k, v in frame.items() if k not in ("seq", "index", "at", "type")}
+    skip = ("seq", "index", "at", "type", "child_id")
+    return {k: v for k, v in frame.items() if k not in skip}
 
 
 def _compact(frames: list[dict]) -> list[dict]:
     """Full frames to the wire shape: the heavy keys only where they changed, and only the
-    sessions that are new or changed since the previous frame."""
+    sessions (and a group's children) that are new or changed since the previous frame."""
     out: list[dict] = []
     prev: dict | None = None
+    skip = ("worker_sessions", "slices", "children")
     for f in frames:
-        c = {k: v for k, v in f.items() if k not in _HEAVY and k != "worker_sessions"}
+        c = {k: v for k, v in f.items() if k not in _HEAVY and k not in skip}
         for key in _HEAVY:
             # a chain is a large dict and most frames hold the very same object
             if prev is None or (f[key] is not prev[key] and f[key] != prev[key]):
@@ -722,27 +866,42 @@ def _compact(frames: list[dict]) -> list[dict]:
         changed = [s for s in f["worker_sessions"] if known.get(s["id"]) != s]
         if changed or prev is None:
             c["worker_sessions"] = changed
+        if "children" in f:
+            c |= _group_changes(f, prev if prev is not None and "children" in prev else None)
         out.append(c)
         prev = f
     return out
 
 
 def expand(frames: Sequence[Mapping]) -> list[dict]:
-    """The wire frames back to full ones: every key present, sessions in creation order."""
+    """The wire frames back to full ones: every key present, sessions in creation order, and a
+    group's children in slice order."""
     out: list[dict] = []
     carried: dict = {k: None for k in _HEAVY}
     sessions: dict[str, dict] = {}
+    kids: dict[str, dict] = {}
+    ids: list[str] = []
+    slices: dict | None = None
+    grouped = False
     for f in frames:
         for key in _HEAVY:
             if key in f:
                 carried[key] = f[key]
         for s in f.get("worker_sessions", []):
             sessions[s["id"]] = s
+        for k in f.get("children", []):
+            kids[k["id"]] = k
+        if "slices" in f:
+            slices, grouped = f["slices"], True
+        if "child_ids" in f:
+            ids = f["child_ids"]
+        left_out = ("worker_sessions", "children", "child_ids", "slices")
         out.append(
             {
-                **{k: v for k, v in f.items() if k != "worker_sessions"},
+                **{k: v for k, v in f.items() if k not in left_out},
                 **carried,
                 "worker_sessions": list(sessions.values()),
+                **({"slices": slices, "children": [kids[i] for i in ids]} if grouped else {}),
             }
         )
     return out
