@@ -13,6 +13,7 @@ from kraft import (
     gate_review,
     inplace,
     item_paths,
+    item_rules,
     node_runs,
     reviewed_head,
     store,
@@ -25,7 +26,6 @@ from kraft.store import _now as _now
 from kraft.templates import revision
 from kraft.templates.models import ExecNode, GateNode, GroupNode, ResolvedNode
 from kraft.vocab import (
-    GATE_CLOSED,
     RUN_BOUNDARY,
     ChainEvent,
     EscalationEvent,
@@ -64,10 +64,7 @@ def pending_gate(db, work_item_id: str, evts: list | None = None) -> str | None:
     """
     if evts is None:
         return db.read(lambda c: store.gate_waiting(c, work_item_id))
-    for e in reversed(evts):
-        if e["type"] in GATE_CLOSED or e["type"] == GateEvent.REQUESTED:
-            return e["payload"]["gate"] if e["type"] == GateEvent.REQUESTED else None
-    return None
+    return item_rules.pending_gate_in(evts)
 
 
 #: The one definition lives in the store, which both of its sites can import.

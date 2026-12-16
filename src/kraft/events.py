@@ -60,6 +60,18 @@ def read_after(
     """Events after `after_seq`, oldest first. `limit`, when given, caps it to
     the first `limit` of them (`GET /work-items/{id}/events`, Kraft UI v2 ·
     B13's paging)."""
+    return decode(read_rows_after(conn, after_seq, work_item_id, limit=limit))
+
+
+def read_rows_after(
+    conn: sqlite3.Connection,
+    after_seq: int,
+    work_item_id: str | None = None,
+    *,
+    limit: int | None = None,
+) -> list[sqlite3.Row]:
+    """`read_after`'s rows before their payloads are decoded: the part that needs the
+    connection. `decode` turns them into events, on any thread."""
     sql = "SELECT seq, work_item_id, type, payload, node_id, created_at FROM events WHERE seq > ?"
     params: tuple = (after_seq,)
     if work_item_id is not None:
@@ -69,7 +81,12 @@ def read_after(
     if limit is not None:
         sql += " LIMIT ?"
         params += (limit,)
-    return [_row_dict(r) for r in conn.execute(sql, params).fetchall()]
+    return conn.execute(sql, params).fetchall()
+
+
+def decode(rows: list[sqlite3.Row]) -> list[dict]:
+    """Event dicts from `read_rows_after`'s rows (JSON-decodes every payload)."""
+    return [_row_dict(r) for r in rows]
 
 
 def read_before(

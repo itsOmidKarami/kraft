@@ -14,6 +14,7 @@ _BOUNDARIES = (
     ChainEvent.BASE_CHANGE_RESTART,
     ChainEvent.MERGE_REJECTION_RESTART,
 )
+PASS_BOUNDARIES = _BOUNDARIES  # public: kraft.timeline numbers passes over the same boundaries
 
 
 def _started_by(event: dict, node: str, order: Sequence[str]) -> dict | None:
