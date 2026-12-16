@@ -17,13 +17,17 @@ A turn's entry (all optional). The agent reads one `user` line, then writes, in 
   hang       never write a `result`
   result     keys merged over the `result` line
   cost       `total_cost_usd` of the `result` (default: 0.01 times the turn's number)
+  init_session  the `session_id` of this turn's `system/init` (default: the one session)
   after      lines written right behind the `result`
   idle       [seconds, line]: written that long after `after`, with no message pending
   stderr     lines written to stderr before the `result`
   exit       exit with this code after the turn
 
-Top level `write_result`: before each `result`, write {"status": "done"} to $KRAFT_RESULT_PATH, as
-a worker that finished its task does (a supervisor settles a turn from that file).
+Top level `costs`: `"per_turn"` makes every turn's `total_cost_usd` and `modelUsage` its own
+(0.01 and 10 input tokens each) instead of running totals over the session; `ignore_eof` keeps
+the agent alive after stdin closes, as one that does not read it would. `write_result`: before
+each `result`, write {"status": "done"} to $KRAFT_RESULT_PATH, as a worker that finished its task
+does (a supervisor settles a turn from that file).
 
 Stdin EOF ends the agent with status 0, as measured.
 """
@@ -44,17 +48,19 @@ def say(obj, fd: int = 1) -> None:
     os.write(fd, text.encode() + b"\n")
 
 
-def init_line() -> dict:
+def init_line(session: str = SESSION) -> dict:
     return {
         "type": "system",
         "subtype": "init",
-        "session_id": SESSION,
+        "session_id": session,
         "model": "claude-haiku-4-5",
         "capabilities": ["interrupt_receipt_v1", "interrupt_cancel_queued_v1"],
     }
 
 
 def result_line(n: int, entry: dict) -> dict:
+    if SCRIPT.get("costs") == "per_turn":
+        n = 1
     cost = entry.get("cost", round(0.01 * n, 4))
     return {
         "type": "result",
@@ -84,7 +90,7 @@ def main() -> int:
         entry = turns[n - 1] if n <= len(turns) else {}
         init = entry.get("init", True)
         if init is True:
-            say(init_line())
+            say(init_line(entry.get("init_session", SESSION)))
         echo = entry.get("echo", True)
         if echo:
             replay = {
@@ -118,6 +124,8 @@ def main() -> int:
             say(entry["idle"][1])
         if "exit" in entry:
             return entry["exit"]
+    if SCRIPT.get("ignore_eof"):
+        time.sleep(3600)
     return 0  # stdin closed
 
 

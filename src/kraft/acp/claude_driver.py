@@ -7,8 +7,9 @@ pipes, the only writer to the agent's stdin, and turns the worker's control fram
 messages and the agent's stdout into per-turn session logs. It runs outside the sandbox: only the
 agent's argv, inside the spec, is wrapped.
 
-Frames in: `message{turn, log, prompt}` and `close`; anything else is noted in the log and
-ignored (`cancel` is part 4's, and nothing here ends a turn but the agent's own `result`). Frames
+Frames in: `message{turn, log, prompt}` and `close`; anything else is ignored, and noted in the
+log of a turn in flight (`cancel` is part 4's, and nothing here ends a turn but the agent's own
+`result`). Idle, nothing is written to a log: a note there would follow the `result`. Frames
 out: `hello`, `ready{session}` once the agent's session line is seen, `turn_end{turn, stop, code}`
 after a turn's `result` line is in its log, and `gone{why}`.
 
@@ -24,7 +25,8 @@ Measured on claude 2.1.328 (`tests/acp/test_claude_stream_e2e.py`):
 
 Not measured, so not built on: a `control_request` interrupt and SIGINT mid-turn (no interrupt
 ships: Stop and Pause end the agent), and whether `total_cost_usd` is cumulative (see
-`Driver.session_line`).
+`Driver.session_line`; a total that does not rise is noted and its turn's cost is unknown, see
+`Driver.check_totals`).
 """
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ from kraft.acp.client import (
 )
 from kraft.acp.control import DriverChannel, open_from_env
 from kraft.acp.spec import LaunchSpec
+from kraft.usage import TOTALS_REGRESSED
 
 #: What the agent may say between its `result` and the next message, or before the first message
 #: (with every `system` line, which turn 1 then holds). Measured: `ui_status` and
@@ -59,6 +62,11 @@ TRAILER_TYPES = frozenset({"rate_limit_event", "keep_alive", "command_lifecycle"
 TRAILER_SUBTYPES = frozenset(
     {"post_turn_summary", "ui_status", "command_lifecycle", "task_summary", "keep_alive"}
 )
+#: After a `result`, before the turn's end is reported: the agent's late trailers (`ui_status`
+#: comes after the `result`, measured) still belong to that turn's log, so the driver reads on
+#: until the agent has been quiet this long, or this long in all. Read at call time.
+TRAILER_QUIET_S = 0.2
+TRAILER_CAP_S = 1.0
 #: How many lines the driver holds for turn 1 before the first message (hooks, plugin events).
 HELD_LIMIT = 1000
 
@@ -104,6 +112,15 @@ class Violation(Exception):
 
 
 class Driver:
+    """One agent kept open, and the turns it is asked.
+
+    OPEN QUESTION FOR PART 3B (a reopen): `--resume` may replay the old session's messages as
+    `user` lines with `isReplay`. The policing below treats a replay whose uuid is not the one
+    just sent as a violation, which would end every reopened agent. Nothing here changes for it.
+    Part 3b's reopen must settle it from what `test_claude_stream_e2e.py` records (its
+    `resume_replays`), and not enable a reopen before it has.
+    """
+
     def __init__(self, spec: LaunchSpec, control: DriverChannel | None) -> None:
         self.spec, self.control = spec, control
         self.proc: asyncio.subprocess.Process | None = None
@@ -114,6 +131,11 @@ class Driver:
         self.failure: str | None = None  # the driver's own failure, not the agent's
         self.stopping = asyncio.Event()  # something is ending the agent
         self.turn_ended = asyncio.Event()
+        #: A turn's end is reported (and its late trailers drained): the next message waits.
+        self.settled = asyncio.Event()
+        self.settled.set()
+        self._ended: str | None = None  # `stop` of a `result` seen, its `turn_end` not yet sent
+        self._totals: dict[str, float] | None = None  # the last `result`'s running totals
         self.spawned = asyncio.Event()  # the agent was started, or could not be
         #: How the agent's stdout is read: `before` the first message, `turn` (a message went
         #: out and no `result` yet) or `idle`.
@@ -158,10 +180,11 @@ class Driver:
 
         ASSUMPTION, UNMEASURED: that `result.total_cost_usd` and `modelUsage` are running totals
         across the turns of one process (the docs say so; `usage` is per turn). A turn's spend
-        is then its own `result` minus the last turn's. If they are per turn, netting
-        under-counts and every dollar cap leaks. Part 3b, which turns this driver on, must not
-        ship until `tests/acp/test_claude_stream_e2e.py` has run against the real CLI and
-        confirmed it. Nothing user-visible depends on it before that.
+        is then its own `result` minus the last turn's. If they are per turn, netting would give
+        zero and every dollar cap would leak: `check_totals` is the tripwire, and a turn it trips
+        on has an unknown cost. Part 3b, which turns this driver on, must not ship until
+        `tests/acp/test_claude_stream_e2e.py` has run against the real CLI and confirmed it.
+        Nothing user-visible depends on it before that.
         """
         if self._init is None:
             return None
@@ -216,7 +239,7 @@ class Driver:
         kind, sub = obj.get("type"), obj.get("subtype")
         # No control request is ever sent, so no answer to one is expected; and a request from
         # the agent has nobody to answer it.
-        if kind in ("control_response", "control_request"):
+        if kind in ("control_response", "control_request", "control_cancel_request"):
             raise Violation(f"the agent sent a {kind}, which nothing asked for or can answer")
         if kind == "system" and sub == "init":
             return self._on_init(obj, raw)
@@ -237,11 +260,48 @@ class Driver:
                 raise Violation("the agent replayed a message the driver did not send")
             self._echoed = True  # consumed: the message is already on the item's events
             return
+        if kind == "result":
+            self.check_totals(obj)
         self._write(raw)
         if kind == "result":
             self._end_turn(obj)
 
+    def check_totals(self, result: dict) -> None:
+        """The tripwire for `session_line`'s assumption. A `result`'s `total_cost_usd` and the
+        cost in `modelUsage` are running totals, so none may fall below the last turn's, and the
+        cost may not stand still across a turn that spent tokens. Otherwise they are per turn,
+        netting would give this turn zero, and a `totals_regressed` note goes in the turn's log
+        (before the `result`): `usage.net_of_earlier` then takes the turn's cost as unknown."""
+        totals: dict[str, float] = {}
+        cost = result.get("total_cost_usd")
+        if isinstance(cost, int | float) and not isinstance(cost, bool):
+            totals["total_cost_usd"] = float(cost)
+        models = result.get("modelUsage")
+        for name, usage in (models if isinstance(models, dict) else {}).items():
+            figure = usage.get("costUSD") if isinstance(usage, dict) else None
+            if isinstance(figure, int | float) and not isinstance(figure, bool):
+                totals[f"modelUsage.{name}.costUSD"] = float(figure)
+        before, self._totals = self._totals, totals
+        if before is None:
+            return
+        spent = result.get("usage")
+        worked = isinstance(spent, dict) and any(
+            isinstance(v, int | float) and v > 0 for v in spent.values()
+        )
+        fell = [k for k, v in totals.items() if k in before and v < before[k]]
+        stood = (
+            "total_cost_usd" in totals
+            and "total_cost_usd" in before
+            and totals["total_cost_usd"] == before["total_cost_usd"]
+            and before["total_cost_usd"] > 0
+            and worked
+        )
+        if fell or stood:
+            self._write(note(TOTALS_REGRESSED, before=before, now=totals, fell=fell))
+
     def _on_init(self, obj: dict, raw: bytes) -> None:
+        if self._init is not None and obj.get("session_id") != self._init.get("session_id"):
+            raise Violation("the agent's session changed under us: a second, different session id")
         first = self._init is None
         if first:
             self._init = obj
@@ -258,10 +318,41 @@ class Driver:
     def _end_turn(self, obj: dict) -> None:
         self.state = "idle"
         self.turn_ended.set()
-        # After the `result` line is in the log, so the supervisor never reads a frame the log
-        # does not bear out.
-        stop = "error" if obj.get("is_error") else "end_turn"
-        self._emit({"t": "turn_end", "turn": self.turn, "stop": stop, "code": 0})
+        self.settled.clear()
+        self._ended = "error" if obj.get("is_error") else "end_turn"
+
+    async def _drain_trailers(self) -> None:
+        """Read on after a `result` until the agent has been quiet for `TRAILER_QUIET_S` (or
+        `TRAILER_CAP_S` has passed): what it writes late is still this turn's, and is in its log
+        before the worker can send the next message. Policed as idle lines are."""
+        assert self.proc is not None and self.proc.stdout is not None
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + TRAILER_CAP_S
+        while (wait := min(TRAILER_QUIET_S, deadline - loop.time())) > 0:
+            try:
+                raw = await asyncio.wait_for(self.proc.stdout.readline(), wait)
+            except TimeoutError:
+                return
+            except ValueError:  # a line past the limit: it is policed as the pump would
+                return
+            if not raw:
+                return  # the agent left: the pump reads the end of the stream itself
+            self.on_line(raw.rstrip(b"\r\n"))
+
+    def _report_end(self) -> None:
+        """After the `result` line is in the log (and its late trailers), so the supervisor never
+        reads a frame the log does not bear out."""
+        stop, self._ended = self._ended, None
+        if stop is not None:
+            self._emit({"t": "turn_end", "turn": self.turn, "stop": stop, "code": 0})
+        self.settled.set()
+
+    async def settle(self) -> None:
+        """A turn that has just ended: drain its trailers, then report it ended."""
+        try:
+            await self._drain_trailers()
+        finally:
+            self._report_end()
 
     # -- the agent -----------------------------------------------------------------------
     async def _stdout(self) -> None:
@@ -277,6 +368,8 @@ class Driver:
                 return
             try:
                 self.on_line(raw.rstrip(b"\r\n"))
+                if self._ended is not None:
+                    await self.settle()
             except Violation as exc:
                 self.violation = str(exc)
             except Exception as exc:  # noqa: BLE001 -- a bug here must end the agent, not hang it
@@ -318,6 +411,7 @@ class Driver:
                 return self._close()
             if kind == "message" and self.state != "turn":
                 await self.spawned.wait()  # a message the worker sent while the agent starts
+                await self.settled.wait()  # and one sent before the last turn's end is reported
                 if self.proc is not None and not self.stopping.is_set():
                     await self.begin_turn(frame)
             elif self.state == "turn":  # never after a `result`
@@ -331,7 +425,9 @@ class Driver:
         self._emit({"t": "gone", "why": "close"})
         self.stopping.set()
 
-    async def end(self) -> None:
+    async def end(self, *, at_once: bool = False) -> None:
+        """Close the agent's stdin, give it `grace_s` to leave, then TERM, then KILL. `at_once`
+        (a violation: the agent is not to be trusted with a grace) goes to TERM straight away."""
         proc = self.proc
         if proc is None or proc.returncode is not None:
             return
@@ -339,7 +435,7 @@ class Driver:
             assert proc.stdin
             proc.stdin.close()
         try:
-            await asyncio.wait_for(proc.wait(), self.spec.grace_s)
+            await asyncio.wait_for(proc.wait(), 0 if at_once else self.spec.grace_s)
             return
         except TimeoutError:
             pass
@@ -450,7 +546,7 @@ class Driver:
         finally:
             stopping.cancel()
             if self.proc.returncode is None:
-                await self.end()
+                await self.end(at_once=self.violation is not None)
             exited.cancel()
             _, rest = await asyncio.wait(pumps, timeout=PUMP_DRAIN_S)
             for pump in rest:

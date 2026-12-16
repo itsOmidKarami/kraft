@@ -4,16 +4,19 @@ claude 2.1.328 was measured; nothing here runs the real CLI (`test_claude_stream
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import signal
 import time
+from types import SimpleNamespace
 
 import pytest
 from support.claude_stream import DriverRig, lines
 
 from kraft.acp import claude_driver as cd
 from kraft.acp.spec import LaunchSpec
+from kraft.usage import from_envelope, net_of_earlier
 
 ASSISTANT = {"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}}
 RESULT = {"type": "result", "subtype": "success", "is_error": False}
@@ -79,6 +82,8 @@ UNASKED = [
     ("turn", {"type": "user", "isReplay": True, "uuid": "u1"}, True, "a-second-replay"),
     ("turn", {"type": "control_response", "response": {}}, False, "a-control-response"),
     ("turn", {"type": "control_request", "request": {}}, False, "a-control-request-in-a-turn"),
+    ("turn", {"type": "control_cancel_request", "request_id": "r"}, False, "a-control-cancel"),
+    ("idle", {"type": "control_cancel_request"}, False, "a-control-cancel-idle"),
     ("idle", ASSISTANT, False, "an-assistant-line-while-idle"),
     ("idle", RESULT, False, "a-second-result"),
     ("idle", {"type": "user", "isReplay": True, "uuid": "u1"}, True, "a-replay-while-idle"),
@@ -124,14 +129,118 @@ def test_system_lines_before_the_first_message_are_held_for_turn_one(tmp_path):
     assert logged(tmp_path) == [] and len(d._held) == 1
 
 
-def test_a_turn_ends_at_the_result_and_the_frame_follows_the_line(tmp_path):
+def test_a_stray_line_in_a_turn_is_kept_wrapped_never_raw(tmp_path):
     d = make_driver(tmp_path, "turn")
+    feed(d, b'["type", "result"]')  # JSON, but no object: it must not pose as a line of Claude's
+    (kept,) = logged(tmp_path)
+    assert kept == {"type": "kraft", "event": "stray", "text": '["type", "result"]'}
+
+
+@pytest.mark.parametrize("state", ["before", "turn", "idle"])
+def test_a_session_id_other_than_the_first_one_is_a_violation(tmp_path, state):
+    d = make_driver(tmp_path, state)
+    feed(d, {"type": "system", "subtype": "init", "session_id": "s1"})
+    feed(d, {"type": "system", "subtype": "init", "session_id": "s1"})  # the repeat is fine
+    with pytest.raises(cd.Violation):
+        feed(d, {"type": "system", "subtype": "init", "session_id": "s2"})
+
+
+def stdout_of(d: cd.Driver, *chunks: bytes, eof: bool = True) -> asyncio.StreamReader:
+    """The agent's stdout as the driver reads it after a `result`: what is already there."""
+    reader = asyncio.StreamReader()
+    for chunk in chunks:
+        reader.feed_data(chunk)
+    if eof:
+        reader.feed_eof()
+    d.proc = SimpleNamespace(stdout=reader)
+    return reader
+
+
+async def test_a_turn_ends_at_the_result_and_the_frame_follows_the_line(tmp_path):
+    d = make_driver(tmp_path, "turn")
+    stdout_of(d)
     feed(d, ASSISTANT)
     feed(d, RESULT)
+    assert d.control.frames == [] and d.state == "idle"  # not yet: the late trailers come first
+    await d.settle()
     ((frame, log_then),) = d.control.frames
     assert frame == {"t": "turn_end", "turn": 1, "stop": "end_turn", "code": 0}
     assert json.loads(log_then.splitlines()[-1]) == RESULT  # the line was already there
-    assert d.state == "idle"
+
+
+async def test_trailers_that_follow_the_result_are_drained_into_its_log_first(tmp_path):
+    d = make_driver(tmp_path, "turn")
+    stdout_of(d, json.dumps(TRAILERS[0]).encode() + b"\n", json.dumps(TRAILERS[1]).encode() + b"\n")
+    feed(d, RESULT)
+    await d.settle()
+    ((_, log_then),) = d.control.frames
+    assert [json.loads(x) for x in log_then.splitlines()] == [RESULT, *TRAILERS[:2]]
+
+
+async def test_the_drain_stops_when_the_agent_goes_quiet_or_at_its_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(cd, "TRAILER_QUIET_S", 0.05)
+    monkeypatch.setattr(cd, "TRAILER_CAP_S", 0.3)
+
+    async def drain(chatty: bool) -> float:
+        d = make_driver(tmp_path, "turn")
+        reader = stdout_of(d, eof=False)
+        feed(d, RESULT)
+
+        async def talk():  # a trailer every 30 ms, for as long as it is read
+            while chatty:
+                reader.feed_data(json.dumps(TRAILERS[0]).encode() + b"\n")
+                await asyncio.sleep(0.03)
+
+        task = asyncio.ensure_future(talk())
+        began = time.monotonic()
+        try:
+            await asyncio.wait_for(d.settle(), 5)
+        finally:
+            chatty = False
+            task.cancel()
+        return time.monotonic() - began
+
+    quiet, chatty = await drain(False), await drain(True)
+    assert 0.04 <= quiet < 0.25  # the quiet period, not the cap
+    assert 0.25 <= chatty < 1.0  # the cap, though it never went quiet
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "regressed"),
+    [
+        ({"total_cost_usd": 0.01}, {"total_cost_usd": 0.02}, False),
+        ({"total_cost_usd": 0.02}, {"total_cost_usd": 0.01}, True),
+        ({"total_cost_usd": 0.01}, {"total_cost_usd": 0.01}, True),  # a turn that spent tokens
+        ({"total_cost_usd": 0.0}, {"total_cost_usd": 0.0}, False),  # nothing was ever spent
+        (
+            {"total_cost_usd": 0.01, "modelUsage": {"m": {"costUSD": 0.01}}},
+            {"total_cost_usd": 0.02, "modelUsage": {"m": {"costUSD": 0.005}}},
+            True,
+        ),
+        (
+            {"total_cost_usd": 0.01, "modelUsage": {"m": {"costUSD": 0.01}}},
+            {"total_cost_usd": 0.02, "modelUsage": {"n": {"costUSD": 0.005}}},
+            False,  # another model, nothing to compare
+        ),
+    ],
+    ids=[
+        "rising",
+        "falling",
+        "standing-still-after-work",
+        "zero-throughout",
+        "a-models-cost-falls",
+        "a-different-model",
+    ],
+)
+def test_totals_that_do_not_rise_are_noted_in_the_turns_log(tmp_path, before, now, regressed):
+    d = make_driver(tmp_path, "turn")
+    spent = {"usage": {"input_tokens": 10, "output_tokens": 5}}
+    feed(d, {**RESULT, **before, **spent})
+    d.state = "turn"
+    feed(d, {**RESULT, **now, **spent})
+    notes = [o for o in logged(tmp_path) if o.get("event") == "totals_regressed"]
+    assert bool(notes) is regressed
+    assert logged(tmp_path)[-1]["type"] == "result"  # the note is before it
 
 
 # -- a real driver over pipes -----------------------------------------------------------------
@@ -158,7 +267,6 @@ def test_a_message_is_written_with_its_uuid_and_the_result_ends_the_turn(tmp_pat
     assert not any(o.get("isReplay") for o in objs)
 
 
-INIT = {"type": "system", "subtype": "init", "session_id": "fake-claude-session"}
 TURN_THREE = {"turns": [{}, {}, {}]}
 SESSION_LINES = [
     pytest.param(TURN_THREE, id="init-after-the-message-every-turn"),
@@ -189,7 +297,7 @@ def test_every_turns_log_starts_with_the_agents_session_line(tmp_path, script):
     for n, log in enumerate(logs, 1):
         objs = lines(log)
         inits = [o for o in objs if o.get("subtype") == "init"]
-        assert len(inits) == 1 and objs[0] is not None and objs[0]["subtype"] == "init", n
+        assert len(inits) == 1 and objs[0]["type"] == "system" and objs[0]["subtype"] == "init", n
         assert inits[0]["session_id"] == "fake-claude-session"
         assert ("kraft_replayed" in inits[0]) is (n > 1)  # turn 1 has the agent's own line
         assert objs[-1]["type"] == "result"
@@ -272,6 +380,62 @@ def test_trailers_after_a_result_do_not_kill_a_healthy_agent(tmp_path):
         rig.ends.send({"t": "close"})
         rig.drain()
         assert rig.proc.wait(30) == 143  # a close, not a violation
+
+
+def test_a_trailer_written_just_after_the_result_is_in_that_turns_log(tmp_path):
+    late = {"type": "system", "subtype": "ui_status", "late": True}
+    with DriverRig(tmp_path, {"turns": [{"idle": [0.1, late]}, {}]}) as rig:
+        first = rig.message()
+        rig.wait("turn_end")
+        second = rig.message("next")  # the moment the worker is told the turn ended
+        rig.wait("turn_end", count=2)
+        rig.ends.send({"t": "close"})
+        rig.drain()
+    assert [o.get("late") for o in lines(first)][-1] is True
+    assert not any(o.get("late") for o in lines(second))
+
+
+@pytest.mark.parametrize(
+    ("script", "unknown"),
+    [
+        ({"turns": [{}, {}]}, False),
+        ({"turns": [{}, {}], "costs": "per_turn"}, True),
+    ],
+    ids=["running-totals", "per-turn-totals"],
+)
+def test_a_turns_cost_is_unknown_when_the_totals_are_not_running_totals(tmp_path, script, unknown):
+    with DriverRig(tmp_path, script) as rig:
+        logs = []
+        for n in (1, 2):
+            logs.append(rig.message())
+            rig.wait("turn_end", count=n)
+        rig.ends.send({"t": "close"})
+        rig.drain()
+    envelope = next(o for o in lines(logs[1]) if o["type"] == "result")
+    own, failed = net_of_earlier(from_envelope(envelope), logs[1], logs[0], "fake-claude-session")
+    assert failed is unknown
+    if unknown:
+        assert own.cost_usd is None  # an unknown cost, never zero
+    else:
+        assert own.cost_usd == pytest.approx(0.01)  # 0.02 less the first turn's 0.01
+
+
+def test_a_violation_ends_the_agent_without_waiting_out_its_grace(tmp_path):
+    script = {"turns": [{"after": [ASSISTANT]}], "ignore_eof": True}
+    with DriverRig(tmp_path, script, grace_s=60.0) as rig:
+        rig.message()
+        began = time.monotonic()
+        assert rig.proc.wait(20) == 77  # the agent never reads its EOF: TERM, not the grace
+    assert time.monotonic() - began < 10
+
+
+def test_a_session_that_changes_mid_conversation_kills_the_agent(tmp_path):
+    with DriverRig(tmp_path, {"turns": [{}, {"init_session": "another-session"}]}) as rig:
+        rig.message()
+        rig.wait("turn_end")
+        log = rig.message()
+        assert rig.proc.wait(30) == 77
+    assert "kraft: failed:" in log.read_text()
 
 
 @pytest.mark.parametrize("how", ["close", "eof", "mid-turn"])
