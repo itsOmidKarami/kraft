@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import secrets
 import sqlite3
 import time
@@ -43,6 +44,8 @@ WAIT_MAX_S = 25
 #: A held page whose ask never opened is sent after this.
 HELD_GRACE_S = 60
 _INTERVAL_S = 10
+
+logger = logging.getLogger(__name__)
 
 _Key = tuple[str, str]
 
@@ -454,3 +457,132 @@ def holds_page(st, ev: dict) -> bool:
         return match(c, row, kind="gate_review", gate=gate, listening=listening) is not None
 
     return st.db.read(matched)
+
+
+def _epoch(iso: str) -> float:
+    return datetime.fromisoformat(iso).timestamp()
+
+
+def _decided(conn, ask: dict) -> str | None:
+    """How a decision on the ask's gate since its request ended it: its
+    own verdict, or a person's."""
+    r = conn.execute(
+        "SELECT type, json_extract(payload, '$.ask_id') AS ask_id FROM events"
+        " WHERE work_item_id = ? AND seq > ? AND type IN (?, ?)"
+        " AND json_extract(payload, '$.gate') = ? ORDER BY seq LIMIT 1",
+        (
+            ask["work_item_id"],
+            ask["requested_seq"],
+            GateEvent.APPROVED,
+            GateEvent.REJECTED,
+            ask["gate"],
+        ),
+    ).fetchone()
+    if r is None:
+        return None
+    if r["ask_id"] != ask["ask_id"]:
+        return "person_decided"
+    return "approved" if r["type"] == GateEvent.APPROVED else "rejected"
+
+
+def _gate_ended(conn, ask: dict) -> str | None:
+    """Rules 1-3, a gate ask's: decided, stopped, or no longer its request."""
+    if (outcome := _decided(conn, ask)) is not None:
+        return outcome
+    row = _row(conn, ask["work_item_id"])
+    if row is None or row["status"] != "needs_human":
+        return "stopped"
+    return store.verdict_refusal(
+        conn,
+        ask["work_item_id"],
+        ask["gate"],
+        round=ask["round"],
+        requested_seq=ask["requested_seq"],
+    )
+
+
+#: Outcomes `tick` reaches that page the person as they close.
+_HANDED_ON_CLOSE = frozenset({"revoked", "not_taken", "stopped_listening"})
+
+
+def _due(conn, ask: dict, now: float, listening: Listening) -> tuple[str, str] | None:
+    """`("close", outcome)` or `("deadline", "")` for what is due now, first
+    match wins."""
+    if ask["kind"] == "gate_review" and (ended := _gate_ended(conn, ask)) is not None:
+        return "close", ended
+    grant = store.get_grant(conn, ask["grant_id"])
+    if grant is None or grant["revoked_at"]:
+        return "close", "revoked"
+    started = _epoch(ask["started_at"])
+    if ask["taken_at"] is None:
+        if now - max(started, listening.started_at) >= NOT_TAKEN_S:
+            return "close", "not_taken"
+    else:
+        holder = AgentIdentity(**ask["agent"])
+        if now - (listening.last_seen(holder) or listening.started_at) >= STOPPED_LISTENING_S:
+            return "close", "stopped_listening"
+    deadline = _epoch(ask["answer_by"])
+    if now >= deadline + CLOSE_AFTER_S:
+        return "close", "undecided"
+    if now >= deadline and ask["handed_at"] is None:
+        return "deadline", ""
+    return None
+
+
+async def tick(st, now: float) -> list[str]:
+    """Every ask timer, and every held page, at `now`: the ask ids changed."""
+    listening: Listening = st.listening
+    changed = []
+    for ask in st.db.read(open_asks):
+
+        def act(c, ask_id=ask["ask_id"]) -> bool:
+            current = ask_of(c, ask_id)
+            if current is None or current["outcome"] is not None:
+                return False
+            due = _due(c, current, now, listening)
+            if due is None:
+                return False
+            what, outcome = due
+            if what == "deadline":
+                return hand_back(c, ask_id, "deadline")
+            handed = outcome if outcome in _HANDED_ON_CLOSE else None
+            return close_ask(c, ask_id, outcome, hand_back=handed)
+
+        if await st.db.write(act):
+            changed.append(ask["ask_id"])
+    _sweep_held(st, now)
+    return changed
+
+
+def _sweep_held(st, now: float) -> None:
+    """A held page whose gate went to an agent, or closed, is dropped: the
+    hand-back pages instead. One whose ask never opened goes out after
+    `HELD_GRACE_S`."""
+    notifier = getattr(st, "notifier", None)
+    if notifier is None:
+        return
+    for seq, ev in list(notifier.held.items()):
+        wid, gate = ev["work_item_id"], ev["payload"].get("gate")
+
+        def settled(c, wid=wid, gate=gate, seq=seq) -> bool:
+            asked = store.gate_request(c, wid, gate)
+            if asked is None or asked[1] != seq:
+                return True
+            return ask_since_request(events.read_after(c, seq - 1, wid), gate) is not None
+
+        if st.db.read(settled):
+            notifier.held.pop(seq, None)
+        elif now - _epoch(ev["created_at"]) >= HELD_GRACE_S:
+            notifier.release(seq)
+
+
+async def poller(app) -> None:
+    """`tick` on a fixed interval until cancelled."""
+    while True:
+        await asyncio.sleep(_INTERVAL_S)
+        try:
+            await tick(app.state, time.time())
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 -- a bad tick must not end the poller
+            logger.exception("agent ask tick failed")

@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from support.agent_asks import GATE, PLAN, grant_gate, listening_to, seed_gate
+from support.agent_asks import GATE, PLAN, Clock, grant_gate, listening_to, seed_gate
 from support.gate_review import POLICY, _chain2, _review_gates
 from support.roles import grant
 from support.store_fixtures import mk_item
@@ -18,14 +18,6 @@ from kraft.identity import AgentIdentity
 from kraft.vocab import AgentEvent
 
 ID = AgentIdentity("claude-code", "rev", "s1")
-
-
-class Clock:
-    def __init__(self, at: float = 0) -> None:
-        self.at = at
-
-    def __call__(self) -> float:
-        return self.at
 
 
 def _replay(lst: Listening, clock: Clock, calls) -> None:

@@ -32,3 +32,26 @@ def listening_to(holder=HOLDER, clock=None) -> Listening:
 
 async def grant_gate(database, **cols):
     return await grant(database, gates=[f"t:{GATE}"], **cols)
+
+
+class Clock:
+    def __init__(self, at: float = 0) -> None:
+        self.at = at
+
+    def __call__(self) -> float:
+        return self.at
+
+
+async def fixture_open_ask(database, run_dirs, clock: Clock, **grant_cols):
+    """An ask open on `w1`'s gate, its holder heard by a `Listening` on
+    `clock`: `(listening, ask)`."""
+    import time
+
+    from kraft import agent_asks
+
+    await seed_gate(database, run_dirs)
+    await grant_gate(database, **grant_cols)
+    clock.at = time.time() - 10
+    lst = listening_to(clock=clock)
+    ask_id = await agent_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
+    return lst, database.read(lambda c: agent_asks.ask_of(c, ask_id))

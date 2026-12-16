@@ -86,6 +86,7 @@ BACKGROUND_TASKS = (
     "addon_update_task",
     "when_free_task",
     "forge_probe_task",
+    "agent_asks_task",
 )
 
 
@@ -148,6 +149,8 @@ def start_background(app: FastAPI) -> None:
     app.state.when_free_task = asyncio.ensure_future(when_free.loop(app))
     # Always on: a token expires or is revoked while nobody runs a forge node.
     app.state.forge_probe_task = asyncio.ensure_future(forge_probe.loop(app))
+    # Always on: an agent's ask is handed back on a timer while nothing of the item runs.
+    app.state.agent_asks_task = asyncio.ensure_future(agent_asks.poller(app))
     credentials.set_token_context(partial(forge_probe.read_context, app.state))
     git_auth.set_reader(partial(git_auth.server_context, app.state))
     load_workers(app)
@@ -653,6 +656,7 @@ async def _lifespan(app: FastAPI):
             app.state.apply_task,
             app.state.when_free_task,
             app.state.forge_probe_task,
+            app.state.agent_asks_task,
         ):
             await _cancel(task)
         credentials.set_token_context(None)
