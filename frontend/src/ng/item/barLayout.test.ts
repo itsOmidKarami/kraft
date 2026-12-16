@@ -29,9 +29,10 @@ describe("layoutOf", () => {
     expect(L.pieces.every((p) => p.w >= MIN_PX - 1e-9)).toBe(true);
     expect(L.pieces.map((p) => p.x)).toEqual([...L.pieces.map((p) => p.x)].sort((a, b) => a - b));
   });
-  it("does not fold a short quiet stretch", () => {
-    const short = layoutOf({ ...tl, quiet: [{ ...tl.quiet[0], ...span(at(10), at(25), 2, 3), seconds: 900 }], visits: [visit("plan", 1, 1, 0, 10, 1, 2), visit("implementation", 1, 1, 25, null, 3, null)] }, frames.slice(0, 2), 600, ms(60));
-    expect(short.pieces.some((p) => p.folded)).toBe(false);
+  // The line is 30 minutes: 15 draws to scale, 45 folds (a threshold of 3 hours would keep the second to scale).
+  it.each([[15, false], [45, true]])("a quiet stretch of %i minutes folds: %s", (mins, folds) => {
+    const q = layoutOf({ ...tl, quiet: [{ ...tl.quiet[0], ...span(at(10), at(10 + mins), 2, 3), seconds: mins * 60 }], visits: [visit("plan", 1, 1, 0, 10, 1, 2), visit("implementation", 1, 1, 10 + mins, null, 3, null)] }, frames.slice(0, 2), 600, ms(10 + mins + 30));
+    expect(q.pieces.some((p) => p.folded)).toBe(folds);
   });
   it("draws the send-back, the tick, the inner mark and the idle piece at their times", () => {
     expect(L.sendBacks).toHaveLength(1);
