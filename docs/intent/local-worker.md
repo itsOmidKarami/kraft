@@ -86,8 +86,8 @@ enforced-by: tests/worker/test_reattach_local.py::test_an_adopted_local_session_
 origin: src/kraft/worker/reattach.py §_guarded_adopt
 
 ## REQ clean-stop-leaves-a-running-local-session-running
-WHEN the server stops cleanly, the system SHALL leave a local session of a worktree item that is still running, uncapped and not paused running, with its row `running`, its sandbox and its egress route open, for the next start to adopt through the worker.
-enforced-by: tests/adapters/test_subprocess_local.py::test_clean_stop_keep_rule[kept], tests/adapters/test_subprocess_local.py::test_a_kept_sandboxed_session_keeps_its_container[sandboxed], tests/worker/test_reattach_local.py::test_adopted_sandboxed_session_survives_a_second_stop[kept-by-a-clean-stop], tests/adapters/test_subprocess_in_place.py::test_a_running_session_cancelled_by_a_stopping_server[worktree-is-kept]
+WHEN the server stops cleanly, the system SHALL leave a local session of a worktree item that is still running, uncapped and not paused running, with its row `running`, its sandbox and its egress route open, for the next start to adopt through the worker, except an open agent's, which a stop kills with no grace.
+enforced-by: tests/adapters/test_subprocess_local.py::test_clean_stop_keep_rule[kept], tests/adapters/test_subprocess_local.py::test_clean_stop_keep_rule[open-agents-turn], tests/adapters/test_subprocess_local.py::test_clean_stop_keep_rule[open-agents-launch], tests/adapters/test_subprocess_local.py::test_a_kept_sandboxed_session_keeps_its_container[sandboxed], tests/worker/test_reattach_local.py::test_adopted_sandboxed_session_survives_a_second_stop[kept-by-a-clean-stop], tests/adapters/test_subprocess_in_place.py::test_a_running_session_cancelled_by_a_stopping_server[worktree-is-kept]
 origin: src/kraft/adapters/subprocess.py §kept_through_stop
 
 ## REQ clean-stop-still-stops-what-it-must
