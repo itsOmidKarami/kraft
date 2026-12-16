@@ -283,7 +283,7 @@ enforced-by: tests/acp/test_client_open.py::test_a_later_turns_log_opens_with_th
 origin: src/kraft/acp/client.py
 
 ## REQ acp-the-driver-kills-an-agent-that-speaks-unprompted
-WHILE the driver is ready and no turn is open, IF the agent writes any output, THEN the driver SHALL log `policy_violation` as the last line of the log, end the agent, send `gone{why:violation}` and exit 77; the output a turn's own check holds open is still the turn's.
+WHILE the driver is ready and no turn is open, IF the agent writes any output, THEN the driver SHALL log `policy_violation` as the last event of the log, end the agent, send `gone{why:violation}` and exit 77; the output a turn's own check holds open is still the turn's.
 enforced-by: tests/acp/test_client_open_policing.py::test_an_idle_kill_writes_no_result_of_its_own, tests/acp/test_log.py::test_a_finished_turns_status_does_not_change_when_the_agent_is_killed_idle[an-idle-violation-after-the-turn-ended], tests/acp/test_client_open_policing.py::test_an_agent_that_speaks_between_turns_is_ended_with_the_violation_last[a-notification], tests/acp/test_client_open_policing.py::test_an_agent_that_speaks_between_turns_is_ended_with_the_violation_last[a-stray-line], tests/acp/test_client_open_policing.py::test_an_agent_that_speaks_between_turns_is_ended_with_the_violation_last[an-answer], tests/acp/test_client_open_policing.py::test_output_while_a_check_is_in_flight_is_the_turns_and_the_check_ends_before_turn_end
 origin: src/kraft/acp/client.py
 

@@ -108,7 +108,9 @@ class Session:
 class LogSink:
     """Where the log lines go: the driver's stdout, which is the launch's log. An open driver
     repoints it at each turn's own file (`switch`), and holds what the agent writes between
-    turns (`hold`), so nothing follows a turn's `turn_end` line."""
+    turns (`hold`) for the next turn's log. When the driver ends between turns, what it
+    held goes into the last turn's log after its `turn_end`: notes only, never an event that
+    judges a turn."""
 
     HELD_MAX = 200  # the lines kept between turns; the oldest go first
 
