@@ -38,7 +38,10 @@ import { Badge } from "../ui/Badge";
 function decided(events: KraftEvent[], gate: string | null) {
   const e = gate ? [...events].reverse().find((x) => (x.type === "gate_approved" || x.type === "gate_rejected" || x.type === "gate_superseded") && (x.payload.gate ?? x.node_id) === gate) : null;
   if (!e) return "This item is not waiting at this gate.";
-  if (e.type === "gate_superseded") return "Closed by a retry. It comes up again when the retried work reaches it.";
+  if (e.type === "gate_superseded") {
+    if (e.payload.by === "takeover") return "Closed by a takeover that changed the branch. It comes up again when the retried work reaches it.";
+    return "Closed by a retry. It comes up again when the retried work reaches it.";
+  }
   return `${e.type === "gate_approved" ? "Approved" : "Changes requested"}${e.payload.by === "agent" ? " by the agent reviewer" : ""}.`;
 }
 

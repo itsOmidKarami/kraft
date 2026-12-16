@@ -9,7 +9,7 @@ from support.executor_gates import _no_review, _requested, _review, _reviewed
 from support.gates_feedback import _published_thread
 from support.harness import NO_SETUP_LAUNCH
 
-from kraft import store
+from kraft import events, store
 from kraft.executor import gates as gates_module
 
 _CHAIN = [
@@ -34,8 +34,11 @@ _CHAIN = [
         # A person has the session open (`kraft item takeover`): no agent goes
         # into the worktree beside them, not even the reply.
         (True, True, []),
+        # `held` released a stale lock whose takeover moved the branch, which closed the gate:
+        # nothing answers a gate that is no longer there.
+        (True, "closes-the-gate", [("review", "needs_human"), ("escalate", "needs_human")]),
     ],
-    ids=["at-a-gate", "stuck", "taken-over"],
+    ids=["at-a-gate", "stuck", "taken-over", "stale-lock-closes-the-gate"],
 )
 async def test_a_follow_up_runs_what_the_walk_runs_where_it_stopped(
     item_on, monkeypatch, at_gate, taken, calls
@@ -46,7 +49,17 @@ async def test_a_follow_up_runs_what_the_walk_runs_where_it_stopped(
     if at_gate:
         await it.database.write(lambda c: store.request_gate(c, it.id, "review", "review"))
         await _published_thread(it, gate="review", label="question")
-    if taken:
+    if taken == "closes-the-gate":
+
+        async def held(db, run_dirs, work_item_id):
+            await db.write(
+                lambda c: events.append(
+                    c, it.id, "gate_superseded", {"gate": "review", "by": "takeover"}
+                )
+            )
+
+        monkeypatch.setattr("kraft.takeover.held", held)
+    elif taken:
         await _taken_over(it)
     seen = []
 

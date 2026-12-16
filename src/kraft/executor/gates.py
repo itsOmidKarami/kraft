@@ -844,11 +844,14 @@ async def follow_up(
     from kraft import takeover
     from kraft.executor import walk
 
+    # A person has the item's session open: no reply agent or reviewer goes
+    # into the worktree beside them. Asked before the gate is read: a stale lock `held`
+    # releases may close the gate (a takeover at a gate whose branch moved), and a reply
+    # agent must not answer a gate that is no longer there.
+    taken = await takeover.held(db, run_dirs, work_item_id) is not None
     gate = pending_gate(db, work_item_id)
     status = "awaiting_gate" if gate is not None else "needs_human"
-    # A person has the item's session open: no reply agent or reviewer goes
-    # into the worktree beside them.
-    if await takeover.held(db, run_dirs, work_item_id) is not None:
+    if taken:
         return status
     if gate is not None:
         row = db.read(
