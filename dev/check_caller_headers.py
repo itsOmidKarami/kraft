@@ -30,7 +30,11 @@ ALLOWED = {
 
 
 def _header(node: ast.AST) -> str | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.lower() in HEADERS:
+    if (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.lower() in HEADERS
+    ):
         return node.value
     return None
 
@@ -49,7 +53,9 @@ def violations(src: Path) -> list[str]:
             elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
                 header = _header(node.slice)
             if header:
-                found.append(f"{path}:{node.lineno}: reads {header} directly; use deps.caller(request)")
+                found.append(
+                    f"{path}:{node.lineno}: reads {header} directly; use deps.caller(request)"
+                )
     return found
 
 
