@@ -40,3 +40,27 @@ def test_an_open_launch_runs_the_driver_only_where_the_harness_streams_its_input
     assert launched["protocol"] == "claude-stream-json" and launched["open"] is True
     assert argv[argv.index("--resume") + 1] == "cli-7"
     assert "--input-format" in argv and argv[argv.index("-p") + 1].startswith("--")  # no prompt
+
+
+_ERR = json.dumps({"type": "result", "is_error": True})
+_OK = json.dumps({"type": "result", "is_error": False})
+_TRAILER = json.dumps({"type": "system", "subtype": "ui_status"})
+
+
+@pytest.mark.parametrize(
+    ("log", "reader", "status"),
+    [
+        ([_ERR, _TRAILER, "not json"], "claude-stream-json", "failed"),
+        ([_ERR, _OK, _TRAILER], "claude-stream-json", "done"),
+        ([_TRAILER], "claude-stream-json", "done"),
+        ([json.dumps({"is_error": True})], "claude-stream-json", "failed"),  # no `result`: the last
+        ([_ERR, _TRAILER], "amp-stream-json", "done"),  # another reader's envelope is its last line
+    ],
+    ids=["error-then-trailers", "the-last-result", "no-result", "no-result-but-an-error", "other"],
+)
+def test_the_envelope_is_the_last_result_line_not_a_trailer_after_it(tmp_path, log, reader, status):
+    from kraft.adapters import agent
+
+    path = tmp_path / "s.log"
+    path.write_text("\n".join(log) + "\n")
+    assert agent._envelope_is_error("done", path, 0, reader) == status

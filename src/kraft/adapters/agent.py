@@ -553,6 +553,26 @@ def _profile_in(task: AgentTask, table: HarnessProfileTable, namespace: str) -> 
     return next(n for n in names if n is not None and n.startswith(f"{namespace}:"))
 
 
+def _last_envelope(lines: list[str], reader: str) -> object:
+    """The log's closing envelope: its last line, except that Claude's stream-json may end in
+    trailers after the `result` (an open agent's log: `kraft.acp.claude_driver.TRAILER_TYPES`),
+    so its last `result` line is the envelope, and the last line only when it has none."""
+
+    def parse(line: str) -> object:
+        try:
+            return json.loads(line)
+        except (json.JSONDecodeError, RecursionError):
+            return None
+
+    if reader == "claude-stream-json":
+        for line in reversed(lines):
+            if '"result"' in line:
+                obj = parse(line)
+                if isinstance(obj, dict) and obj.get("type") == "result":
+                    return obj
+    return parse(lines[-1])
+
+
 def _envelope_is_error(
     _base_status: str, log_path: Path, _returncode: int, reader: str | None
 ) -> str:
@@ -568,10 +588,7 @@ def _envelope_is_error(
         return _base_status
     if not lines:
         return _base_status
-    try:
-        envelope = json.loads(lines[-1])
-    except (json.JSONDecodeError, RecursionError):
-        return _base_status
+    envelope = _last_envelope(lines, reader)
     if isinstance(envelope, dict) and envelope.get("is_error") is True:
         return "failed"
     return _base_status
