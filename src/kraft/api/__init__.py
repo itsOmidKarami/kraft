@@ -17,14 +17,14 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 
 from kraft import config as config_mod
 from kraft import update
-from kraft.api import apidocs, item_ids, perimeter
+from kraft.api import apidocs, deps, item_ids, perimeter
 from kraft.api.startup import lifespan
 
 # The title and version are what `/docs`, `/redoc` and `/openapi.json` show,
@@ -48,7 +48,7 @@ app = FastAPI(
 #: SPA client-side route (e.g. GET /work-items/<id> the page vs. the same path
 #: as a JSON handler) — that collision used to make a browser render raw JSON
 #: on some deep links instead of the app shell.
-api_router = APIRouter(prefix="/api")
+api_router = APIRouter(prefix="/api", dependencies=[Depends(deps.check_caller)])
 
 #: The `type` of a body validator's error whose message is the whole answer:
 #: the 422's `detail` is that one sentence, not pydantic's list, which
