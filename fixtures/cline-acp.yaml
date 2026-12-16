@@ -45,6 +45,9 @@ tool_names:
 # history, a turn typed there went into the same session, and Kraft's next `session/load` saw it.
 # Cline has no fork, so the person continues the session in place. Measured both ways. The CLI
 # runs on the provider it last used, not the session's, and opens with auto-approve on.
+# No `system_prompt`. Measured on cline 3.0.76: `-s/--system` says "Override the default system
+# prompt", so it replaces Cline's own prompt and would degrade the agent. A gate takeover warns that
+# the session starts without the gate's notes.
 interactive:
   command: [cline]
   resume: { cli: ["--id", "{value}"] }

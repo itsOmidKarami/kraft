@@ -41,3 +41,8 @@ interactive:
   resume: { cli: ["--fork", "{value}"] }
   session_id: { cli: ["--session-id", "{value}"] }
   session_file: "~/.pi/agent/sessions/*/*_{value}.jsonl"
+  # A takeover at a review gate seeds the fresh session with the gate's notes. Measured on pi 1.8.0,
+  # 16 December 2026: `pi -p --session-id U --append-system-prompt "The secret word is PINEAPPLE"
+  # "What is the secret word?"` answered PINEAPPLE, so the flag works with the `--session-id` this
+  # entry binds. A gate takeover is never a resume, so `--fork` isn't combined with it.
+  system_prompt: { cli: ["--append-system-prompt", "{value}"] }

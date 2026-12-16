@@ -49,3 +49,8 @@ interactive:
   command: [goose, session]
   resume: { cli: ["--resume", "--session-id", "{value}"] }
   fork: false
+  # A takeover at a review gate seeds the fresh session with the gate's notes. From goose 1.63.0's
+  # `goose session --help`, not a measured turn (no provider was configured): `--system <TEXT>` is
+  # "additional system instructions", added to goose's prompt and not replacing it. A gate session
+  # passes no `--resume`, so the argv is `goose session --system TEXT`.
+  system_prompt: { cli: ["--system", "{value}"] }
