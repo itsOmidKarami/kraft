@@ -56,6 +56,14 @@ async def desk(database, request):
     made.close()
 
 
+async def test_an_older_launch_ending_leaves_the_newer_launchs_desk(database, desk):
+    # An open agent launched as s0 finishing after the item's next launch (s1) opened its desk.
+    asks_mod.close_desk("w1", "s0")
+    assert asks_mod._desks.get("w1") is desk and not desk.closed
+    asks_mod.close_desk("w1", "s1")
+    assert "w1" not in asks_mod._desks and desk.closed
+
+
 async def test_a_frame_is_recorded_once_announced_and_timed(database, desk):
     await desk.feed(ask_frame(ask_s=0.1))
     await desk.feed(ask_frame(ask_s=0.1))  # the driver re-sends until answered
