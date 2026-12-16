@@ -398,7 +398,7 @@ def plain_env(monkeypatch):
     """No KRAFT_CLIENT/KRAFT_SESSION_ID and none of the dropped variables, `CLAUDECODE` among
     them: an IDE's terminal sets it for a person. The autouse fixture in `support.agent_shell`
     clears it for every test too."""
-    for name in ("KRAFT_CLIENT", "KRAFT_SESSION_ID", *_DROPPED):
+    for name in ("KRAFT_CLIENT", "KRAFT_SESSION_ID", "KRAFT_AGENT", *_DROPPED):
         monkeypatch.delenv(name, raising=False)
     return monkeypatch
 
@@ -408,18 +408,24 @@ def plain_env(monkeypatch):
 )
 def test_agent_shell_environments_tag_the_call(plain_env, variable):
     plain_env.setenv(variable, "1")
-    assert client.transport.http().headers["X-Kraft-Client"] == "agent-shell"
+    headers = client.transport.http().headers
+    assert headers["X-Kraft-Client"] == "agent-shell"
+    assert headers["X-Kraft-Agent"] == "harness=claude-code"
 
 
 @pytest.mark.parametrize(("explicit", "sent"), [("cli", "cli"), ("mcp", "mcp")], ids=["cli", "mcp"])
 def test_an_explicit_kraft_client_outranks_shell_detection(plain_env, explicit, sent):
     plain_env.setenv("CLAUDE_CODE_CHILD_SESSION", "1")
     plain_env.setenv("KRAFT_CLIENT", explicit)
-    assert client.transport.http().headers["X-Kraft-Client"] == sent
+    headers = client.transport.http().headers
+    assert headers["X-Kraft-Client"] == sent
+    assert "X-Kraft-Agent" not in headers
 
 
 def test_a_plain_terminal_sends_no_client_header(plain_env):
-    assert "X-Kraft-Client" not in client.transport.http().headers
+    headers = client.transport.http().headers
+    assert "X-Kraft-Client" not in headers
+    assert "X-Kraft-Agent" not in headers
 
 
 @pytest.mark.parametrize("variable", _DROPPED)
@@ -434,3 +440,38 @@ def test_a_workers_session_id_is_sent_beside_shell_detection(plain_env):
     headers = client.transport.http().headers
     assert headers["X-Kraft-Session-Id"] == "w1/s1"
     assert headers["X-Kraft-Client"] == "agent-shell"
+
+
+@pytest.mark.parametrize(
+    ("extra", "sent_client"),
+    [({}, None), ({"KRAFT_CLIENT": "cli"}, "cli"), ({"CLAUDE_CODE_CHILD_SESSION": "1"}, "agent-shell")],
+    ids=["alone", "with-cli-client", "in-a-shell"],
+)
+def test_kraft_agent_is_sent_as_it_is(plain_env, extra, sent_client):
+    plain_env.setenv("KRAFT_AGENT", "harness=codex; name=rev-1")
+    for name, value in extra.items():
+        plain_env.setenv(name, value)
+    headers = client.transport.http().headers
+    assert headers["X-Kraft-Agent"] == "harness=codex; name=rev-1"
+    assert headers.get("X-Kraft-Client") == sent_client
+
+
+@pytest.mark.parametrize(
+    ("env", "sent"),
+    [
+        ({}, {}),
+        (
+            {"CLAUDE_CODE_CHILD_SESSION": "1"},
+            {"x-kraft-client": "agent-shell", "x-kraft-agent": "harness=claude-code"},
+        ),
+        ({"KRAFT_SESSION_ID": "w1/s1"}, {"x-kraft-session-id": "w1/s1"}),
+    ],
+    ids=["plain", "agent-shell", "worker"],
+)
+def test_a_remote_client_says_who_is_calling(remote_server, plain_env, env, sent):
+    for name, value in env.items():
+        plain_env.setenv(name, value)
+    headers = client.transport.http().headers
+    assert {k: v for k, v in headers.items() if k.startswith("x-kraft-")} == sent
+    assert "authorization" not in headers
+    assert headers["cookie"] == "kraft_session=tok-1"
