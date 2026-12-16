@@ -732,3 +732,44 @@ def revoke_asks(conn: sqlite3.Connection, gid: str) -> list[str]:
         for a in open_asks(conn)
         if a["grant_id"] == gid and close_ask(conn, a["ask_id"], "revoked", hand_back="revoked")
     ]
+
+
+def grant_refusal(conn: sqlite3.Connection, ask: dict, session: str | None) -> str | None:
+    """`revoked` when the ask's grant is gone or revoked, or is a session
+    grant held by another session than `session`."""
+    grant = store.get_grant(conn, ask["grant_id"])
+    if grant is None or grant["revoked_at"]:
+        return "revoked"
+    if grant["session"] is not None and grant["session"] != session:
+        return "revoked"
+    return None
+
+
+def verdict_guard(run_dirs, ask: dict, verdict: str) -> Callable[[sqlite3.Connection], str | None]:
+    """What an ask's verdict checks inside its write, beside the gate's own
+    request: the ask is still open and this request's, its grant still held
+    and naming the gate, and the document is the one the ask was about."""
+
+    def guard(conn: sqlite3.Connection) -> str | None:
+        current = ask_of(conn, ask["ask_id"])
+        if current is None or current["outcome"] is not None:
+            return "stale"
+        if store.gate_request(conn, ask["work_item_id"], ask["gate"]) != (
+            ask["round"],
+            ask["requested_seq"],
+        ):
+            return "stale"
+        if (why := grant_refusal(conn, ask, ask["agent"]["session"])) is not None:
+            return why
+        grant = store.get_grant(conn, ask["grant_id"])
+        row = _row(conn, ask["work_item_id"])
+        if not any(
+            store.gate_matches(p, row["chain_template"], ask["gate"]) for p in grant["gates"] or ()
+        ):
+            return "stale"
+        found = document_of(run_dirs, row, ask["gate"])
+        if (found[1] if found else None) != ask.get("document_sha256"):
+            return "stale"
+        return None
+
+    return guard

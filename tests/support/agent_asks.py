@@ -117,3 +117,31 @@ def seat_agent(client, wid, gate="plan_approval", **grant_cols) -> str:
     )
     assert ask_id is not None
     return ask_id
+
+
+def decides_gate(wid, gate="plan_approval") -> None:
+    """Set `gate` on `wid`'s frozen chain to `auto_review_mode: decides`,
+    where a deciding agent's approve clears it."""
+    import json
+
+    from support.api import _orchestrator_db
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("id") == gate and "auto_review_mode" in node:
+                node["auto_review_mode"] = "decides"
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    with _orchestrator_db() as c, c:
+        (text,) = c.execute(
+            "SELECT materialized_chain FROM work_items WHERE id = ?", (wid,)
+        ).fetchone()
+        chain = json.loads(text)
+        walk(chain)
+        c.execute(
+            "UPDATE work_items SET materialized_chain = ? WHERE id = ?", (json.dumps(chain), wid)
+        )

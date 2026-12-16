@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+import sqlite3
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -182,6 +183,7 @@ async def apply_rejection(
     expect_requested_seq: int | None = None,
     agent: dict | None = None,
     ask_id: str | None = None,
+    guard: Callable[[sqlite3.Connection], str | None] | None = None,
 ) -> int | str | None:
     """Record a gate rejection and return the node index the chain re-enters at,
     or None when the reject loop's cap breached and the item is now parked, or
@@ -258,6 +260,7 @@ async def apply_rejection(
                 expect_requested_seq=expect_requested_seq,
                 agent=agent,
                 ask_id=ask_id,
+                guard=guard,
             ),
         )
     )
@@ -294,6 +297,7 @@ async def apply_verdict(
     seen: str | None = None,
     agent: dict | None = None,
     ask_id: str | None = None,
+    guard: Callable[[sqlite3.Connection], str | None] | None = None,
 ) -> VerdictOutcome:
     """Apply a reviewer's verdict on `gate`'s request `(round, requested_seq)`,
     only while that request still stands (`store.verdict_refusal`). Checked
@@ -304,6 +308,9 @@ async def apply_verdict(
     approval's write, but whatever `on_approve` already wrote (a revised
     chain) stays.
 
+    `guard` (an outside agent's ask, `agent_asks.verdict_guard`) is checked
+    beside the request in each of those writes, its reason the refusal's.
+
     It starts no walk and holds no bracket: a caller that claims the item
     brackets this call and starts the walk from `start`.
     """
@@ -313,7 +320,10 @@ async def apply_verdict(
     nodes = store.effective_nodes(walk.chain_of(row), store.node_overrides_of(row))
     expect = {"expect_round": round, "expect_requested_seq": requested_seq}
     refusal = db.read(
-        lambda c: store.verdict_refusal(c, wid, gate, round=round, requested_seq=requested_seq)
+        lambda c: (
+            store.verdict_refusal(c, wid, gate, round=round, requested_seq=requested_seq)
+            or (guard(c) if guard else None)
+        )
     )
     if refusal is not None:
         return VerdictOutcome(False, refusal)
@@ -341,7 +351,7 @@ async def apply_verdict(
                     # outranks this refusal's stop as it does the approval.
                     if why := store.verdict_refusal(
                         c, wid, gate, round=round, requested_seq=requested_seq
-                    ):
+                    ) or (guard(c) if guard else None):
                         return why
                     store.mark_needs_human(c, wid, node, reason, kind=StopKind.CONFIG)
                     return "refused"
@@ -350,7 +360,15 @@ async def apply_verdict(
             # What a final gate's approval lets merge (`kraft.reviewed_head`).
             approval = await db.write(
                 lambda c: store.approve_gate(
-                    c, wid, gate, by=by, tips=tips, agent=agent, ask_id=ask_id, **expect
+                    c,
+                    wid,
+                    gate,
+                    by=by,
+                    tips=tips,
+                    agent=agent,
+                    ask_id=ask_id,
+                    guard=guard,
+                    **expect,
                 )
             )
             if isinstance(approval, str):
@@ -378,6 +396,7 @@ async def apply_verdict(
             verdict=verdict,
             agent=agent,
             ask_id=ask_id,
+            guard=guard,
             **expect,
         )
     except GateNotPending as exc:

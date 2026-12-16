@@ -583,6 +583,10 @@ def _queue_w1_behind_w2(c):
         pytest.param(
             [], [pause_w1], "approve", 0, False, None, id="no-expectation-writes-over-a-pause"
         ),
+        pytest.param(
+            [], [], "approve-guarded", 0, True, "revoked", id="guard-refuses-in-the-write"
+        ),
+        pytest.param([], [], "reject-guarded", 0, True, "revoked", id="guard-refuses-a-rejection"),
     ],
 )
 async def test_a_verdict_writes_only_over_its_own_request(
@@ -604,8 +608,12 @@ async def test_a_verdict_writes_only_over_its_own_request(
     )
     kw = {"expect_round": rnd + bump_round, "expect_requested_seq": seq} if expect else {}
 
+    if write.endswith("-guarded"):
+        # An outside agent's ask whose grant was revoked (`agent_asks.verdict_guard`).
+        kw["guard"] = lambda c: "revoked"
+
     def do_write(c):
-        if write == "approve":
+        if write.startswith("approve"):
             return store.approve_gate(c, "w1", "g", **kw)
         return store.reject_gate(c, "w1", "g", "n", reopen=True, node="g", **kw)
 

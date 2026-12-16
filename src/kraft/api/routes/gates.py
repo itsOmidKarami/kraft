@@ -1,9 +1,21 @@
 from __future__ import annotations
 
+from typing import Literal, NoReturn
+
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
-from kraft import events, executor, inplace, reviewed_head, slices, store, when_free
+from kraft import (
+    agent_asks,
+    events,
+    executor,
+    gate_review,
+    inplace,
+    reviewed_head,
+    slices,
+    store,
+    when_free,
+)
 from kraft.api import api_router, deps
 from kraft.api.routes import artifacts, board
 from kraft.api.routes.lifecycle import (
@@ -45,6 +57,9 @@ class GateReject(BaseModel):
     #: Where the chain re-enters. Defaults to the gate node's `reject_to`, and
     #: failing that to the gate node itself (Kraft-ko7j).
     node: str | None = None
+    #: The ask this rejection answers: an outside agent's verdict under its
+    #: grant (`_ask_verdict`).
+    ask_id: str | None = None
 
 
 class GateApprove(BaseModel):
@@ -54,6 +69,9 @@ class GateApprove(BaseModel):
     #: The head the person was shown at the final gate, as `kraft view show`
     #: printed it (`kraft.reviewed_head.token`). Other gates need none.
     head: str | None = None
+    #: The ask this approval answers: an outside agent's verdict under its
+    #: grant (`_ask_verdict`).
+    ask_id: str | None = None
 
 
 async def apply_approval(
@@ -297,6 +315,10 @@ async def approve_gate(wid: str, gate: str, request: Request, body: GateApprove 
     _gate_or_404(gate_nodes(st, row), gate)
     if held := held_refusal(row):
         raise HTTPException(409, held)
+    if body is not None and body.ask_id is not None:
+        return await _ask_verdict(
+            request, wid, gate, verdict="approve", note=None, ask_id=body.ask_id, digest=body.digest
+        )
     if board._pending_gate(st, wid) != gate:
         raise HTTPException(409, f"gate {gate!r} is not pending")
     blocking = st.db.read(lambda c: store.open_must_fix(c, wid))
@@ -449,7 +471,7 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
     _gate_or_404(nodes, gate)
     if held := held_refusal(row):
         raise HTTPException(409, held)
-    if board._pending_gate(st, wid) != gate:
+    if body.ask_id is None and board._pending_gate(st, wid) != gate:
         raise HTTPException(409, f"gate {gate!r} is not pending")
     if st.invalid_policy:
         # Same posture as intake (§9): a re-run we cannot bound is not started.
@@ -466,6 +488,10 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
         # so it must not be reached having already paused the item and killed
         # its review agent.
         raise HTTPException(400, str(exc)) from exc
+    if body.ask_id is not None:
+        return await _ask_verdict(
+            request, wid, gate, verdict="reject", note=body.note, ask_id=body.ask_id, digest=None
+        )
 
     # Same reasoning, and same ordering, as approve_gate above: the review
     # this decision outranks is stopped instead of locking the human out for
@@ -545,3 +571,146 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
         except deps.AlreadyRunning:
             raise HTTPException(409, "a walk is already running for this work item") from None
         return deps.work_item_answer(st, wid)
+
+
+#: The 409 an ask's refused verdict answers, by reason.
+_ASK_REFUSALS = {
+    "person_decided": "a person decided this gate first",
+    "stale": "the gate was asked again, or its document changed, since this ask",
+    "stopped": "the work item moved since the gate was asked",
+    "revoked": "the grant this ask came under was revoked",
+    "refused": "Kraft could not apply the approval; the gate is the person's",
+}
+
+
+async def _ask_verdict(
+    request: Request,
+    wid: str,
+    gate: str,
+    *,
+    verdict: Literal["approve", "reject"],
+    note: str | None,
+    ask_id: str,
+    digest: str | None,
+) -> dict:
+    """An outside agent's verdict on the ask Kraft gave it, recorded `by:
+    agent` with the agent and the ask. Every guard runs inside the write
+    (`agent_asks.verdict_guard`), and a refusal is the answer: nothing is
+    retried. An approve that can't clear the gate (an advising grant, a
+    `checks_first` gate, an open must-fix) is a recommendation, handed back
+    to the person."""
+    from kraft.api.routes.agents import _an_agent, _its_open_ask
+
+    st = request.app.state
+    who = _an_agent(request)
+    ask = _its_open_ask(st, ask_id, who)
+    if (ask["work_item_id"], ask.get("gate")) != (wid, gate):
+        raise HTTPException(409, f"{ask_id} is about {ask['work_item_id']}'s {ask.get('gate')}")
+    if verdict == "reject" and not (note or "").strip():
+        raise HTTPException(422, "note: a rejection says what must change")
+    row = deps._live_work_item_row(st, wid)
+    nodes = gate_nodes(st, row)
+    node = _gate_or_404(nodes, gate)
+    grant = st.db.read(lambda c: store.get_grant(c, ask["grant_id"])) or {}
+    guard = agent_asks.verdict_guard(st.run_dirs, ask, verdict)
+    request_of = {"round": ask["round"], "requested_seq": ask["requested_seq"]}
+    clears = grant.get("decides") and not gate_review.checks_first(node)
+    if verdict == "approve" and (not clears or st.db.read(lambda c: store.open_must_fix(c, wid))):
+
+        def recommend(c):
+            if why := store.verdict_refusal(c, wid, gate, **request_of) or guard(c):
+                return why
+            events.append(
+                c,
+                wid,
+                GateEvent.AUTO_REVIEW_SKIPPED,
+                {
+                    "gate": gate,
+                    "reason": "passed",
+                    **({"note": note} if note else {}),
+                    "agent": ask["agent"],
+                    "ask_id": ask_id,
+                },
+                node_id=gate,
+            )
+            agent_asks.close_ask(c, ask_id, "recommended", hand_back="recommended", note=note)
+            return None
+
+        if why := await st.db.write(recommend):
+            return await _ask_refused(st, ask_id, why)
+        return deps.work_item_answer(st, wid) | {
+            "ask": {"ask_id": ask_id, "outcome": "recommended"}
+        }
+    async with stops.claimed_or_stopped(
+        st.db,
+        wid,
+        row["current_node_id"],
+        reason="an agent's gate verdict cleared the gate but could not start a walk",
+        handed_off=lambda: deps.task_is_live(request.app, wid),
+    ):
+        outcome = await executor.apply_verdict(
+            st.db,
+            wid,
+            policy=st.policy,
+            on_approve=deps._on_approve(st),
+            gate=gate,
+            verdict=verdict,
+            note=note,
+            by="agent",
+            agent=ask["agent"],
+            ask_id=ask_id,
+            seen=digest,
+            tips=reviewed_head.pin_for(st.db, row, gate, inplace.item_folder(st.run_dirs, row)),
+            guard=guard,
+            **request_of,
+        )
+        if not outcome.applied:
+            return await _ask_refused(st, ask_id, outcome.reason)
+        done = "approved" if verdict == "approve" else "rejected"
+        await st.db.write(lambda c: agent_asks.close_ask(c, ask_id, done))
+        await _return_messages(st, wid, chat.DECIDED)
+        answer = {"ask": {"ask_id": ask_id, "outcome": done}}
+        if outcome.held_by is not None:
+            return held_answer(st, wid, outcome.held_by) | answer
+        if outcome.start is None:
+            # The reject loop's cap parked the item for the person.
+            return deps.work_item_answer(st, wid) | answer
+        if (
+            verdict == "approve"
+            and _before_any_push(nodes, gate)
+            and inplace.item_folder(st.run_dirs, row).is_dir()
+            and await _refresh_base_at_gate(request, wid, row, gate)
+        ):
+            return deps.work_item_answer(st, wid) | answer
+        try:
+            deps.spawn(
+                request.app,
+                wid,
+                deps.guard(
+                    st.db,
+                    wid,
+                    executor.run(
+                        st.db,
+                        st.run_dirs,
+                        work_item_id=wid,
+                        bd_cwd=deps.bd_cwd(),
+                        start_index=outcome.start,
+                        policy=st.policy,
+                        steer=note if verdict == "reject" else None,
+                        steer_source="outside_review" if verdict == "reject" else "human",
+                        launch=deps.launch(st, row["repo"]),
+                        on_approve=deps._on_approve(st),
+                    ),
+                ),
+            )
+        except deps.AlreadyRunning:
+            raise HTTPException(409, "a walk is already running for this work item") from None
+        return deps.work_item_answer(st, wid) | answer
+
+
+async def _ask_refused(st, ask_id: str, reason: str) -> NoReturn:
+    """Close the ask with the refusal's reason, page the person unless a
+    person or a stop already took the gate, and answer 409."""
+    handed = None if reason in ("person_decided", "stopped") else reason
+    await st.db.write(lambda c: agent_asks.close_ask(c, ask_id, reason, hand_back=handed))
+    raise HTTPException(409, f"{ask_id}: {_ASK_REFUSALS.get(reason, reason)}")

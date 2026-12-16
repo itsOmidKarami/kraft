@@ -1,0 +1,313 @@
+"""An outside agent answers its ask through the gate routes with `ask_id`:
+recorded `by: agent`, every guard inside the write, a refusal the answer."""
+
+from __future__ import annotations
+
+import pytest
+from support.agent_asks import AGENT, OTHER, WORKER, at_gate, decides_gate, seat_agent
+from support.api import _orchestrator_db
+
+from kraft import agent_asks, events, store
+
+
+def _read(client, fn):
+    return client.portal.call(lambda: client.app.state.db.read(fn))
+
+
+def _write(fn):
+    with _orchestrator_db() as c, c:
+        import sqlite3
+
+        c.row_factory = sqlite3.Row
+        fn(c)
+
+
+@pytest.fixture(autouse=True)
+def _no_walk(monkeypatch):
+    """The walk an applied verdict starts: recorded, never run."""
+    runs = []
+
+    async def run(*args, **kw):
+        runs.append(kw)
+        return "completed"
+
+    monkeypatch.setattr("kraft.executor.run", run)
+    return runs
+
+
+def deciding_grant_decides_gate(client, wid):
+    decides_gate(wid)
+    return seat_agent(client, wid, decides=1)
+
+
+def advising_grant(client, wid):
+    return seat_agent(client, wid)
+
+
+def deciding_grant_checks_first_gate(client, wid):
+    return seat_agent(client, wid, decides=1)
+
+
+def person_decided_first(client, wid):
+    ask_id = deciding_grant_decides_gate(client, wid)
+    _write(lambda c: store.approve_gate(c, wid, "plan_approval"))
+    return ask_id
+
+
+def run_boundary_meanwhile(client, wid):
+    ask_id = deciding_grant_decides_gate(client, wid)
+
+    def boundary(c):
+        events.append(c, wid, "work_item_resumed", {"steer": None, "by": "human"})
+        store.mark_needs_human(c, wid, "plan_approval", "stopped again", kind="failed")
+
+    _write(boundary)
+    return ask_id
+
+
+def revoked_meanwhile(client, wid):
+    ask_id = deciding_grant_decides_gate(client, wid)
+    _write(lambda c: store.revoke_grant(c, "gr_seeded"))
+    return ask_id
+
+
+def plan_edited_meanwhile(client, wid):
+    from kraft import item_paths
+
+    ask_id = deciding_grant_decides_gate(client, wid)
+    run_dirs = client.app.state.run_dirs
+    item_paths.path_of(run_dirs, wid, item_paths.document_name(wid, "plan")).write_text("edited")
+    return ask_id
+
+
+def closed_ask(client, wid):
+    ask_id = deciding_grant_decides_gate(client, wid)
+    _write(lambda c: agent_asks.close_ask(c, ask_id, "not_taken", hand_back="not_taken"))
+    return ask_id
+
+
+def deadline_handed(client, wid):
+    ask_id = deciding_grant_decides_gate(client, wid)
+    _write(lambda c: agent_asks.hand_back(c, ask_id, "deadline"))
+    return ask_id
+
+
+def invalid_policy(client, wid):
+    client.app.state.invalid_policy = ["policy.yaml: broken"]
+    return advising_grant(client, wid)
+
+
+def reject_cap_spent(client, wid):
+    ask_id = advising_grant(client, wid)
+    st = client.app.state
+    from kraft import policy as _policy
+
+    st.policy = _policy.Policy(loops={}, default=_policy.Cap(attempts=1, wall_clock_s=3600))
+    return ask_id
+
+
+def approve(client, wid, ask_id):
+    return client.post(
+        f"/api/work-items/{wid}/gates/plan_approval/approve", json={"ask_id": ask_id}, headers=AGENT
+    )
+
+
+def reject_with_note(client, wid, ask_id):
+    return client.post(
+        f"/api/work-items/{wid}/gates/plan_approval/reject",
+        json={"ask_id": ask_id, "note": "the migration is missing"},
+        headers=AGENT,
+    )
+
+
+def reject_blank(client, wid, ask_id):
+    return client.post(
+        f"/api/work-items/{wid}/gates/plan_approval/reject",
+        json={"ask_id": ask_id, "note": "  "},
+        headers=AGENT,
+    )
+
+
+def open_must_fix_then_approve(client, wid, ask_id):
+    _write(
+        lambda c: store.create_thread(
+            c, wid=wid, gate="plan_approval", anchor_sha="0" * 40, body="fix it", label="must_fix"
+        )
+    )
+    return approve(client, wid, ask_id)
+
+
+def approve_as_other_agent(client, wid, ask_id):
+    return client.post(
+        f"/api/work-items/{wid}/gates/plan_approval/approve", json={"ask_id": ask_id}, headers=OTHER
+    )
+
+
+def approve_as_worker(client, wid, ask_id):
+    return client.post(
+        f"/api/work-items/{wid}/gates/plan_approval/approve",
+        json={"ask_id": ask_id},
+        headers={**AGENT, **WORKER},
+    )
+
+
+def approve_other_gate(client, wid, ask_id):
+    return client.post(
+        f"/api/work-items/{wid}/gates/spec_approval/approve", json={"ask_id": ask_id}, headers=AGENT
+    )
+
+
+@pytest.mark.parametrize(
+    ("arrange", "call", "status", "outcome", "handed"),
+    [
+        pytest.param(
+            deciding_grant_decides_gate,
+            approve,
+            200,
+            "approved",
+            None,
+            id="deciding-approve-clears",
+        ),
+        pytest.param(
+            advising_grant,
+            approve,
+            200,
+            "recommended",
+            "recommended",
+            id="advising-approve-recommends",
+        ),
+        pytest.param(
+            deciding_grant_checks_first_gate,
+            approve,
+            200,
+            "recommended",
+            "recommended",
+            id="checks-first-approve-recommends",
+        ),
+        pytest.param(
+            deciding_grant_decides_gate,
+            open_must_fix_then_approve,
+            200,
+            "recommended",
+            "recommended",
+            id="must-fix-open-recommends",
+        ),
+        pytest.param(
+            advising_grant, reject_with_note, 200, "rejected", None, id="reject-sends-it-back"
+        ),
+        pytest.param(advising_grant, reject_blank, 422, None, None, id="reject-needs-a-note"),
+        pytest.param(
+            deciding_grant_decides_gate, approve_as_other_agent, 403, None, None, id="not-its-ask"
+        ),
+        pytest.param(
+            deciding_grant_decides_gate, approve_as_worker, 403, None, None, id="worker-refused"
+        ),
+        pytest.param(
+            deciding_grant_decides_gate,
+            approve_other_gate,
+            409,
+            None,
+            None,
+            id="ask-is-about-another-gate",
+        ),
+        pytest.param(
+            person_decided_first,
+            approve,
+            409,
+            "person_decided",
+            None,
+            id="a-person-decided-first",
+        ),
+        pytest.param(
+            run_boundary_meanwhile, approve, 409, "stopped", None, id="moved-since-the-request"
+        ),
+        pytest.param(revoked_meanwhile, approve, 409, "revoked", "revoked", id="revoked"),
+        pytest.param(plan_edited_meanwhile, approve, 409, "stale", "stale", id="document-changed"),
+        pytest.param(closed_ask, approve, 409, "not_taken", None, id="closed-ask"),
+        pytest.param(
+            deadline_handed, approve, 200, "approved", None, id="after-the-deadline-still-applies"
+        ),
+        pytest.param(invalid_policy, reject_with_note, 503, None, None, id="invalid-policy-reject"),
+        pytest.param(
+            reject_cap_spent,
+            reject_with_note,
+            200,
+            "rejected",
+            None,
+            id="reject-past-the-cap-parks",
+        ),
+    ],
+)
+def test_an_ask_verdict(client, repo, _no_walk, arrange, call, status, outcome, handed):
+    wid = at_gate(client, repo)
+    ask_id = arrange(client, wid)
+    handed_before = _handed(client, wid)
+    r = call(client, wid, ask_id)
+    assert r.status_code == status, r.text
+    ask = _read(client, lambda c: agent_asks.ask_of(c, ask_id))
+    assert ask["outcome"] == outcome
+    new = _handed(client, wid)[len(handed_before) :]
+    assert new == (
+        [{"ask_id": ask_id, "reason": handed, "gate": "plan_approval"}] if handed else []
+    )
+    evts = _read(client, lambda c: events.read_after(c, 0, wid))
+    decided = [e["payload"] for e in evts if e["type"] in ("gate_approved", "gate_rejected")]
+    by_agent = [p for p in decided if p.get("ask_id") == ask_id]
+    if outcome in ("approved", "rejected"):
+        (p,) = by_agent
+        assert (p["by"], p["agent"]["name"], p["ask_id"]) == ("agent", "reviewer", ask_id)
+    else:
+        assert by_agent == []
+    if outcome == "approved":
+        assert _no_walk and _no_walk[-1]["start_index"] is not None
+    if outcome == "recommended":
+        skipped = [
+            e["payload"]
+            for e in evts
+            if e["type"] == "gate_auto_review_skipped" and e["payload"].get("ask_id") == ask_id
+        ]
+        assert [(p["reason"], p["agent"]["name"]) for p in skipped] == [("passed", "reviewer")]
+        assert _status(client, wid) == "needs_human"
+    if status == 409 and outcome is not None:
+        assert ask_id in r.json()["detail"]
+
+
+def test_a_takeover_refuses_an_ask_verdict(client, repo, monkeypatch):
+    from kraft.api import deps
+
+    wid = at_gate(client, repo)
+    ask_id = deciding_grant_decides_gate(client, wid)
+
+    async def taken(st, wid):
+        from fastapi import HTTPException
+
+        raise HTTPException(409, "a person has the session open")
+
+    monkeypatch.setattr(deps, "refuse_if_taken_over", taken)
+    assert approve(client, wid, ask_id).status_code == 409
+    assert _read(client, lambda c: agent_asks.ask_of(c, ask_id))["outcome"] is None
+
+
+def _handed(client, wid):
+    return [
+        e["payload"]
+        for e in _read(client, lambda c: events.read_after(c, 0, wid))
+        if e["type"] == "agent_ask_handed_to_person"
+    ]
+
+
+def _status(client, wid):
+    return client.get(f"/api/work-items/{wid}").json()["status"]
+
+
+def test_without_ask_id_the_gate_routes_act_as_today(client, repo):
+    wid = at_gate(client, repo)
+    r = client.post(f"/api/work-items/{wid}/gates/plan_approval/approve", json={}, headers=AGENT)
+    assert r.status_code == 200, r.text
+    (p,) = [
+        e["payload"]
+        for e in _read(client, lambda c: events.read_after(c, 0, wid))
+        if e["type"] == "gate_approved"
+    ]
+    assert p["by"] == "assistant"
+    assert "ask_id" not in p

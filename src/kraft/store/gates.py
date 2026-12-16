@@ -3,7 +3,7 @@ from __future__ import annotations
 import itertools
 import json
 import sqlite3
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 
 from kraft import events
 from kraft.store import _now as _now  # test seam for wall-clock checks
@@ -94,16 +94,20 @@ def verdict_refusal(
     return None
 
 
-def _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq) -> None:
+def _refuse_unless_current(
+    conn, work_item_id, gate, expect_round, expect_requested_seq, guard=None
+) -> None:
     """Raise `GateNotPending` when the caller named the request it decided and
-    that request no longer stands. A caller naming none (a person's door) is
-    not checked here."""
-    if expect_round is None and expect_requested_seq is None:
-        return
-    reason = verdict_refusal(
-        conn, work_item_id, gate, round=expect_round, requested_seq=expect_requested_seq
-    )
-    if reason is not None:
+    that request no longer stands, or when its `guard` (an outside agent's
+    ask, `agent_asks.verdict_guard`) gives a reason. A caller naming none (a
+    person's door) is not checked here."""
+    if expect_round is not None or expect_requested_seq is not None:
+        reason = verdict_refusal(
+            conn, work_item_id, gate, round=expect_round, requested_seq=expect_requested_seq
+        )
+        if reason is not None:
+            raise GateNotPending(gate, reason)
+    if guard is not None and (reason := guard(conn)) is not None:
         raise GateNotPending(gate, reason)
 
 
@@ -126,6 +130,7 @@ def approve_gate(
     expect_requested_seq: int | None = None,
     agent: dict | None = None,
     ask_id: str | None = None,
+    guard: Callable[[sqlite3.Connection], str | None] | None = None,
 ) -> bool | str:
     """Clear the gate and set the item running again. True when it is running.
 
@@ -156,7 +161,7 @@ def approve_gate(
     about (`gate_request`): with them, a request that no longer stands raises
     `GateNotPending` before anything is written (`verdict_refusal`).
     """
-    _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq)
+    _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq, guard)
     holder = checkout_holder(conn, work_item_id)
     if not write_status(
         conn,
@@ -330,6 +335,7 @@ def reject_gate(
     expect_requested_seq: int | None = None,
     agent: dict | None = None,
     ask_id: str | None = None,
+    guard: Callable[[sqlite3.Connection], str | None] | None = None,
 ) -> str | None:
     """Record the rejection. `reopen` flips the item back to active for the
     backward-motion re-run (02 §7.2); a rejection that breached the gate's
@@ -364,7 +370,7 @@ def reject_gate(
 
     `expect_round` and `expect_requested_seq`: as `approve_gate`'s.
     """
-    _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq)
+    _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq, guard)
     holder = checkout_holder(conn, work_item_id) if reopen else None
     status = "status" if not reopen else "'active'" if holder is None else "'paused'"
     # What the row holds after the write, and where the cursor goes: a replay
