@@ -370,7 +370,23 @@ def caller_sessions(st, request) -> list:
         sql, args = f"{cols} WHERE id = ?", (sid,)
     else:
         sql, args = f"{cols} WHERE work_item_id = ? AND id = ?", (wid, sid)
-    return st.db.read(lambda c: c.execute(sql, args).fetchall())
+    rows = st.db.read(lambda c: c.execute(sql, args).fetchall())
+    if (
+        not rows
+        and wid is not None
+        and st.db.read(lambda c: store.agents.get_by_launch(c, wid, sid))
+    ):
+        # An open agent's calls carry its launch id, which has no row of its own: it is the
+        # escalation hook's, or `forbid_self_action(escalation_may=False)` would pass it.
+        return [
+            {
+                "work_item_id": wid,
+                "id": sid,
+                "node_id": None,
+                "hook_point": executor.ESCALATION_HOOK,
+            }
+        ]
+    return rows
 
 
 def forbid_self_action(st, request, wid: str, *, escalation_may: bool = True) -> None:

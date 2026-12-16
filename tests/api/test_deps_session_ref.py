@@ -174,3 +174,28 @@ def test_a_worker_session_cannot_act_on_its_own_item(client, method, path, body,
     assert (r.status_code == 403) is (refused or persons), r.text
     if refused or persons:
         assert ("person's to write" if persons else "own work item (w1)") in r.text
+
+
+@pytest.mark.parametrize("record", [True, False], ids=["open-agent", "no-record"])
+def test_an_open_agents_launch_id_has_no_row_yet_is_still_the_escalation_hook(client, record):
+    """The agent's calls carry its launch id, which has no session row: it is read as an
+    escalation turn, so a gate decision (a person's call) is refused. With no record the id
+    names nothing and the guard has no one to refuse."""
+    from support.escalate_api import _sql
+
+    permissions.seed_session(sid="s-x", wid=W1)
+    if record:
+        _sql(
+            "INSERT INTO open_agents (work_item_id, thread, job_ref, launch_session_id, "
+            "launch_key, policy_hash, harness, created_at) "
+            "VALUES (?, 1, 'j', 'launch1', '{}', 'h', 'claude', 't')",
+            W1,
+        )
+
+    r = client.post(
+        f"/api/work-items/{W1}/gates/review/approve",
+        json={},
+        headers={"X-Kraft-Session-Id": f"{W1}/launch1"},
+    )
+
+    assert (r.status_code == 403) is record, r.text
