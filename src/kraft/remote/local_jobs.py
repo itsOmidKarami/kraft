@@ -122,14 +122,16 @@ class LocalJobs:
         if self._group(key) is not None:
             # One session per key, whatever order frames from two connections arrive in.
             raise SpawnRefused(f"session {key} is already running")
-        ends: tuple[int, int, int, int] | None = None
+        ends: tuple[int, ...] = ()
         channel: Control | None = None
         pass_fds: tuple[int, ...] = ()
         try:
             if control:
-                in_r, in_w = os.pipe()
-                out_r, out_w = os.pipe()
-                ends = (in_r, in_w, out_r, out_w)
+                # Kept as each pipe is made, so a second pipe that can't be made (EMFILE) still
+                # closes the first.
+                ends = os.pipe()
+                ends += os.pipe()
+                in_r, in_w, out_r, out_w = ends
                 env = {**env, control_frames.ENV: f"{in_r},{out_w}"}
                 pass_fds = (in_r, out_w)
                 # Made before the child starts: if it cannot be, no session runs unwatched.
@@ -150,10 +152,10 @@ class LocalJobs:
                 missing = "working directory" if not os.path.exists(cwd) else None
                 raise SpawnRefused(str(exc), missing=missing) from exc
         except BaseException:
-            for fd in ends or ():
+            for fd in ends:
                 os.close(fd)
             raise
-        if ends is not None and channel is not None:
+        if ends and channel is not None:
             # The child holds its own copies. A parent copy left open would keep the driver from
             # ever seeing EOF on its in-pipe, and this worker from seeing EOF on the out-pipe.
             os.close(ends[0])

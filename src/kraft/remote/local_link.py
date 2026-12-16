@@ -436,6 +436,8 @@ class LocalLink(_Row):
             return
         kind = _ANSWERS.get(str(frame.get("t")))
         seq = frame.get("seq") if kind == "send" else None
+        if kind == "send" and not isinstance(seq, int):
+            return  # an answer no send of ours could have asked for
         waiting = self._pending.get((kind, str(frame.get("id")), seq)) if kind else None
         if waiting:
             future = waiting.pop(0)

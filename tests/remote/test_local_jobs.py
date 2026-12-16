@@ -200,11 +200,25 @@ def test_a_key_that_is_not_a_session_ref_never_becomes_a_path(tmp_path, key):
     assert list((tmp_path / "state" / "jobs").iterdir()) == []
 
 
-def test_a_control_that_cannot_be_made_starts_nothing_and_leaks_nothing(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fails", ["control", "second-pipe"])
+def test_a_control_that_cannot_be_made_starts_nothing_and_leaks_nothing(
+    tmp_path, monkeypatch, fails
+):
     def refuse(*_args):
         raise OSError("no more descriptors")
 
-    monkeypatch.setattr(local_jobs, "Control", refuse)
+    if fails == "control":
+        monkeypatch.setattr(local_jobs, "Control", refuse)
+    else:
+        real, made = os.pipe, []
+
+        def pipe():
+            if made:
+                refuse()
+            made.append(1)
+            return real()
+
+        monkeypatch.setattr(os, "pipe", pipe)
     jobs = LocalJobs(tmp_path / "state")
     before = open_fds()
     with pytest.raises(OSError, match="no more"):
