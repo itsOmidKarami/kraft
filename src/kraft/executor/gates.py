@@ -3,8 +3,10 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from kraft import builtins as _builtins
 from kraft import (
@@ -175,6 +177,10 @@ async def apply_rejection(
     by: str = "human",
     verdict: str | None = None,
     while_pending: bool = False,
+    expect_round: int | None = None,
+    expect_requested_seq: int | None = None,
+    agent: dict | None = None,
+    ask_id: str | None = None,
 ) -> int | str | None:
     """Record a gate rejection and return the node index the chain re-enters at,
     or None when the reject loop's cap breached and the item is now parked, or
@@ -194,7 +200,10 @@ async def apply_rejection(
     (the person's door) re-checks in it that `gate` still waits, and raises
     `GateNotPending`, writing nothing, when a retry that claimed the item since
     the door's check closed it: the rejection would land over the retry's
-    re-run and count against its cap.
+    re-run and count against its cap. `expect_round` and
+    `expect_requested_seq` (`apply_verdict`'s) go to `store.reject_gate`,
+    which raises `GateNotPending` in this same write, so a refused rejection
+    counts nothing either.
     """
     gate_index = gate_node_index(nodes, gate)
     target = reject_target(nodes, gate_index, node)
@@ -244,7 +253,142 @@ async def apply_rejection(
                 by=by,
                 verdict=verdict,
                 rerun=span,
+                expect_round=expect_round,
+                expect_requested_seq=expect_requested_seq,
+                agent=agent,
+                ask_id=ask_id,
             ),
+        )
+    )
+
+
+@dataclass(frozen=True)
+class VerdictOutcome:
+    """What `apply_verdict` did. `applied` False: nothing was written but a
+    refused approval's stop, and `reason` says why (`person_decided`, `stale`,
+    `stopped`, `declined`, `refused`). Applied: `start` is the node index the
+    walk goes on from, `held_by` the in-place item the decision is queued
+    behind, and both None when a rejection breached the reject cap and parked
+    the item."""
+
+    applied: bool
+    reason: str | None
+    start: int | None = None
+    held_by: str | None = None
+
+
+async def apply_verdict(
+    db,
+    wid: str,
+    *,
+    policy: _policy.Policy | None,
+    on_approve: OnApprove,
+    gate: str,
+    round: int,
+    requested_seq: int,
+    verdict: Literal["approve", "reject", "fixed", "decline"],
+    note: str | None,
+    by: str,
+    tips: dict | None = None,
+    seen: str | None = None,
+    agent: dict | None = None,
+    ask_id: str | None = None,
+) -> VerdictOutcome:
+    """Apply a reviewer's verdict on `gate`'s request `(round, requested_seq)`,
+    only while that request still stands (`store.verdict_refusal`): checked
+    before anything runs, so a stale approval never reaches `on_approve` (which
+    may revise the chain), and again inside the gate's own write.
+
+    It starts no walk and holds no bracket: a caller that claims the item
+    brackets this call and starts the walk from `start`.
+    """
+    from kraft.executor import walk
+
+    row = db.read(lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (wid,)).fetchone())
+    nodes = store.effective_nodes(walk.chain_of(row), store.node_overrides_of(row))
+    expect = {"expect_round": round, "expect_requested_seq": requested_seq}
+    refusal = db.read(
+        lambda c: store.verdict_refusal(c, wid, gate, round=round, requested_seq=requested_seq)
+    )
+    if refusal is not None:
+        return VerdictOutcome(False, refusal)
+    if verdict == "decline":
+        return VerdictOutcome(False, "declined")
+    try:
+        if verdict == "approve":
+            # An approval is not just a status change: `chain_finalized` splices
+            # the reviewed nodes in, and every artifact-carrying gate indexes its
+            # document, which nothing else durably keeps.
+            # `kraft.api.routes.gates.apply_approval` is that work, reached
+            # through `on_approve` because it needs the indexer this layer has
+            # no handle on.
+            try:
+                approved, reason = await on_approve(row, gate, seen=seen)
+            except revision.StaleRevision as exc:
+                # The same refusal a person's stale approval gets
+                # (`kraft.api.routes.gates.approve_gate`'s 409): the gate is
+                # left for a person, not retried.
+                approved, reason = None, str(exc)
+            if approved is None:
+                await db.write(
+                    lambda c, node=row["current_node_id"]: store.mark_needs_human(
+                        c, wid, node, reason, kind=StopKind.CONFIG
+                    )
+                )
+                return VerdictOutcome(False, "refused")
+            # What a final gate's approval lets merge (`kraft.reviewed_head`).
+            approval = await db.write(
+                lambda c: store.approve_gate(
+                    c, wid, gate, by=by, tips=tips, agent=agent, ask_id=ask_id, **expect
+                )
+            )
+            if isinstance(approval, str):
+                return VerdictOutcome(True, None, held_by=approval)
+            return VerdictOutcome(True, None, start=gate_node_index(approved, gate) + 1)
+        # `fixed` is a rejection that repaired something on its way out, so the
+        # repair is measured rather than trusted -- the Kraft-rv6i rule, applied
+        # at a gate. It re-enters at the **execution node before the gate**, not
+        # at the gate itself: a V1 gate has no execution shape, so "re-enter at
+        # the gate" would dispatch nothing and re-request the same gate (Ruling
+        # 54). `None` when the gate is first in the chain -- there is nothing to
+        # re-measure, and `reject_target`'s own fallback lands back on the gate.
+        # `reject` takes the chain's own `reject_to`. Both count against the
+        # same cap.
+        repaired = preceding_exec_node(nodes, gate_node_index(nodes, gate))
+        target = await apply_rejection(
+            db,
+            policy,
+            work_item_id=wid,
+            nodes=nodes,
+            gate=gate,
+            note=note or "",
+            node=nodes[repaired].id if verdict == "fixed" and repaired is not None else None,
+            by=by,
+            verdict=verdict,
+            agent=agent,
+            ask_id=ask_id,
+            **expect,
+        )
+    except GateNotPending as exc:
+        return VerdictOutcome(False, exc.reason)
+    if isinstance(target, str):
+        return VerdictOutcome(True, None, held_by=target)
+    return VerdictOutcome(True, None, start=target)
+
+
+#: How `gate_auto_review_discarded` names a refusal `store.verdict_refusal` gave.
+_DISCARDED = {"person_decided": "gate no longer pending"}
+
+
+async def _discard_verdict(db, wid: str, gate: str, verdict: str, reason: str) -> None:
+    """Record that Kraft's own reviewer's `verdict` on `gate` was not applied."""
+    await db.write(
+        lambda c: events.append(
+            c,
+            wid,
+            GateEvent.AUTO_REVIEW_DISCARDED,
+            {"gate": gate, "verdict": verdict, "reason": _DISCARDED.get(reason, reason)},
+            node_id=gate,
         )
     )
 
@@ -584,6 +728,11 @@ async def review_gates(
         # artifact edited, or shown to a person, between this line and the
         # approval below is exactly the race `seen` exists to catch.
         seen = _chain_revision_seen(run_dirs, row, gate, node, launch)
+        # The request this review answers: its verdict applies only while it stands.
+        asked = db.read(lambda c, gate=gate: store.gate_request(c, work_item_id, gate))
+        if asked is None:
+            return status
+        asked_round, asked_seq = asked
         # The head the reviewer reads, for the final gate (`kraft.reviewed_head`):
         # what its approval pins, never a head that moved while it worked. It
         # may commit, so a tip read after its verdict could be its own work.
@@ -619,20 +768,22 @@ async def review_gates(
             return status
 
         # The agent may have worked for minutes. A decision a person made in the
-        # meantime outranks a verdict computed against the state before it.
-        # Nor does a verdict outrank the reviewer's own after-check stopping it.
+        # meantime outranks a verdict computed against the state before it, and
+        # so does a pause, a resume or the gate asked for again: the verdict is
+        # about one request (`store.verdict_refusal`). Nor does a verdict outrank
+        # the reviewer's own after-check stopping it.
         checkout = inplace.stopped(db, work_item_id)
-        if checkout or pending_gate(db, work_item_id) != gate:
-            why = "checkout stop" if checkout else "gate no longer pending"
-            await db.write(
-                lambda c, gate=gate, verdict=verdict, why=why: events.append(
-                    c,
-                    work_item_id,
-                    GateEvent.AUTO_REVIEW_DISCARDED,
-                    {"gate": gate, "verdict": verdict, "reason": why},
-                    node_id=gate,
+        refusal = (
+            "checkout stop"
+            if checkout
+            else db.read(
+                lambda c, gate=gate, r=asked_round, q=asked_seq: store.verdict_refusal(
+                    c, work_item_id, gate, round=r, requested_seq=q
                 )
             )
+        )
+        if refusal is not None:
+            await _discard_verdict(db, work_item_id, gate, verdict, refusal)
             return status_of(db, work_item_id)
 
         # A checks-first reviewer never clears its gate, whatever `review()`
@@ -715,74 +866,35 @@ async def review_gates(
             row["current_node_id"],
             reason="gate review cleared or rejected the gate but could not start a walk",
         ):
-            if verdict == "approve":
-                # An approval is not just a status change: `chain_finalized` splices
-                # the reviewed nodes in, and every artifact-carrying gate indexes its
-                # document, which nothing else durably keeps.
-                # `kraft.api.routes.gates.apply_approval` is that work, reached
-                # through `on_approve` because it needs the
-                # indexer this layer has no handle on. Without the callback the
-                # effects cannot run, so the gate is left for a person rather than
-                # cleared with half of them (Kraft-zr3s).
-                if on_approve is None:
-                    return status
-                try:
-                    approved, reason = await on_approve(row, gate, seen=seen)
-                except revision.StaleRevision as exc:
-                    # The same refusal a person's stale approval gets
-                    # (`kraft.api.routes.gates.approve_gate`'s 409), applied
-                    # the same way an ordinary refused approval already is
-                    # here: the gate is left for a person, not retried.
-                    approved, reason = None, str(exc)
-                if approved is None:
-                    await db.write(
-                        lambda c, reason=reason, node=row["current_node_id"]: (
-                            store.mark_needs_human(
-                                c, work_item_id, node, reason, kind=StopKind.CONFIG
-                            )
-                        )
-                    )
+            # Without `on_approve` an approval's effects cannot run, so the gate
+            # is left for a person rather than cleared with half of them
+            # (Kraft-zr3s).
+            if verdict == "approve" and on_approve is None:
+                return status
+            outcome = await apply_verdict(
+                db,
+                work_item_id,
+                policy=policy,
+                on_approve=on_approve,
+                gate=gate,
+                round=asked_round,
+                requested_seq=asked_seq,
+                verdict=verdict,
+                note=note,
+                by="agent",
+                tips=read_tips,
+                seen=seen,
+            )
+            if not outcome.applied:
+                if outcome.reason == "refused":
                     return "needs_human"
-                # What a final gate's approval lets merge (`kraft.reviewed_head`).
-                # The tips it read, unmoved since (above).
-                approval = await db.write(
-                    lambda c, gate=gate, tips=read_tips: store.approve_gate(
-                        c, work_item_id, gate, by="agent", tips=tips
-                    )
-                )
-                if isinstance(approval, str):
-                    return status_of(db, work_item_id)  # approved, queued for the checkout
-                start, steer = gate_node_index(approved, gate) + 1, None
-            else:
-                # `fixed` is a rejection that repaired something on its way out, so
-                # the repair is measured rather than trusted -- the Kraft-rv6i rule,
-                # applied at a gate. It re-enters at the **execution node before the
-                # gate**, not at the gate itself: a V1 gate has no execution shape,
-                # so "re-enter at the gate" would dispatch nothing and re-request
-                # the same gate (Ruling 54). `None` when the gate is first in the
-                # chain -- there is nothing to re-measure, and `reject_target`'s own
-                # fallback lands back on the gate. `reject` takes the chain's own
-                # `reject_to`. Both count against the same cap.
-                repaired = preceding_exec_node(nodes, gate_index)
-                target = await apply_rejection(
-                    db,
-                    policy,
-                    work_item_id=work_item_id,
-                    nodes=nodes,
-                    gate=gate,
-                    note=note,
-                    node=nodes[repaired].id
-                    if verdict == "fixed" and repaired is not None
-                    else None,
-                    by="agent",
-                    verdict=verdict,
-                )
-                if target is None:
-                    return "needs_human"
-                if isinstance(target, str):
-                    return status_of(db, work_item_id)  # rejected, queued for the checkout
-                start, steer = target, note
-
+                await _discard_verdict(db, work_item_id, gate, verdict, outcome.reason)
+                return status_of(db, work_item_id)
+            if outcome.held_by is not None:
+                return status_of(db, work_item_id)  # decided, queued for the checkout
+            if outcome.start is None:
+                return "needs_human"  # the reject cap breached: parked
+            start, steer = outcome.start, None if verdict == "approve" else note
             status = await walk.run_once(
                 db,
                 run_dirs,

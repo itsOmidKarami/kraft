@@ -1,7 +1,7 @@
 """Helpers from `tests/executor/test_gates.py`, shared with the
 test files that import them."""
 
-from kraft import events, executor
+from kraft import executor, store
 from kraft import policy as _policy
 from kraft.executor import gates as gates_module
 from support.harness import NO_SETUP_LAUNCH
@@ -45,9 +45,8 @@ def _cap(attempts):
 
 
 async def _requested(it, gate="spec_approval"):
-    await it.database.write(
-        lambda c: events.append(c, it.id, "gate_requested", {"gate": gate, "node_id": gate})
-    )
+    # As a walk asks: the item stops `needs_human` with the request.
+    await it.database.write(lambda c: store.request_gate(c, it.id, gate, gate))
 
 
 def _review(it, **kwargs):
