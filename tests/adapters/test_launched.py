@@ -11,8 +11,9 @@ from types import SimpleNamespace
 import psutil
 import pytest
 from support.fake_backend import Remote
+from support.worktree import make_item
 
-from kraft import ids
+from kraft import ids, store
 from kraft.adapters import subprocess as sp
 from kraft.adapters.launched import Launched
 from kraft.worker import refstore
@@ -149,3 +150,29 @@ async def test_a_launch_is_alive_by_its_backend_or_else_its_process_group(
 
     assert await launch.alive() is alive
     assert fake.touched == (["alive"] if how.startswith("sandboxed") else [])
+
+
+async def test_a_stop_on_a_later_turn_reads_the_turn_row_not_the_launch_row(database, tmp_path):
+    """An open agent's turn 2 has its own row: a Stop writes that row `paused`, so
+    `finish_turn` must read it there, and not the launch row, which still reads running."""
+    await make_item(database, "/r")
+    for sid in ("s1", "s2"):
+        await database.write(
+            lambda c, sid=sid: store.create_session(
+                c,
+                id=sid,
+                work_item_id="w1",
+                node_id="n1",
+                hook_point="work",
+                log_path=str(tmp_path / f"{sid}.log"),
+                result_path=str(tmp_path / f"{sid}.json"),
+            )
+        )
+    await database.write(lambda c: store.stop_escalation_session(c, "w1", "s2"))
+    launch = _launched(tmp_path, None, ())
+    launch.db = database
+    (tmp_path / "log").write_text("")
+
+    status = await launch.finish_turn("s2", tmp_path / "log", returncode=0)
+
+    assert status == "paused"

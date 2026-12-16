@@ -71,10 +71,13 @@ class Launched:
         self.stop.set()
         self.watcher.join(timeout=2)
 
-    async def teardown(self, *, cancelled: bool = False) -> None:
+    async def teardown(self, *, cancelled: bool = False, turn_sid: str | None = None) -> None:
         """Every way out of the poll loop ends with this, past stopping the watcher.
-        `cancelled`: the poll loop was cancelled (a pause, a skip, a stop)."""
+        `cancelled`: the poll loop was cancelled (a pause, a skip, a stop). `turn_sid`: the
+        row of the turn the session ended on, when it is not the launch's own (an open agent's
+        later turn): the pause it reads and the usage it keeps are that turn's."""
         db, session_id, work_item_id = self.db, self.session_id, self.work_item_id
+        turn_sid = turn_sid or session_id
         proc, backend, run = self.proc, self.backend, self.run
         # A paused row means a human interrupted this session and `_terminate`
         # SIGINT'd it rather than SIGTERM'ing it, so the agent CLI would flush
@@ -92,7 +95,7 @@ class Launched:
         # snapshot may predate the pause -- which would skip the flush wait
         # and lose exactly the cost this fix exists to keep.
         paused = (
-            await db.write(lambda c: store.session_status(c, session_id, work_item_id=work_item_id))
+            await db.write(lambda c: store.session_status(c, turn_sid, work_item_id=work_item_id))
             == SessionStatus.PAUSED
         )
         # A clean stop leaves a running local session of a worktree item running, as a crash
@@ -158,7 +161,7 @@ class Launched:
             await db.write(
                 lambda c: store.record_pause_usage(
                     c,
-                    session_id,
+                    turn_sid,
                     _usage.read(self.log_path, self.result_path, self.reader),
                     self.reader,
                     work_item_id=work_item_id,
@@ -193,7 +196,8 @@ class Launched:
         """The session's status once it has been torn down: a time cap's `capped_out`, or the
         result file and exit code read through every adjustment below, written to the row
         `turn_sid` names. `log` is the log this turn wrote; `returncode` how its process
-        exited."""
+        exited. Every read of a row (a pause, the abandoned jobs) is `turn_sid`'s; what names
+        the launch (its sandbox, the mount record) stays `self.session_id`."""
         db, session_id, work_item_id = self.db, self.session_id, self.work_item_id
         run, backend, run_dirs = self.run, self.backend, self.run_dirs
         node_id, hook_point = self.node_id, self.hook_point
@@ -206,7 +210,9 @@ class Launched:
         if run is not None and run.capped and not self.capped:
             # the machine's own cap fired first
             self.capped, self.hit = True, caps.Hit(**run.capped)
+        # `capped` and `hit` are one turn's: the next turn of an open agent starts clear.
         capped, hit = self.capped, self.hit
+        self.capped, self.hit = False, None
         if capped:
             assert hit is not None
 
@@ -267,7 +273,7 @@ class Launched:
             status = "failed"
         if require_result_file:
             status = await _sp.fail_abandoned_jobs(
-                db, session_id, log, status, reader, work_item_id=work_item_id
+                db, turn_sid, log, status, reader, work_item_id=work_item_id
             )
         rate_limit = _sp._rate_limit_rejection(log, reader=reader)
         if rate_limit is not None:
@@ -288,7 +294,7 @@ class Launched:
         # A human pausing the item SIGTERMs this child, so a non-zero rc here may mean
         # "stopped on purpose" rather than "failed". The row is the authority.
         if (
-            await db.write(lambda c: store.session_status(c, session_id, work_item_id=work_item_id))
+            await db.write(lambda c: store.session_status(c, turn_sid, work_item_id=work_item_id))
             == SessionStatus.PAUSED
         ):
             return "paused"
