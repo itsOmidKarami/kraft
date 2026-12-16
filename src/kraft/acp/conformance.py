@@ -146,8 +146,10 @@ def analyze(lines: Iterable[str], h, *, exit_code: int = 0) -> Report:
                 f"{what}'s input changed between its ask and its run: a person's allow is bound "
                 "to the input they saw, so every allow would end the turn; "
             )
-            if entry.asks:
+            if entry.asks and asks.ENABLED:
                 mismatches.append(drift + "set `asks: false` on the entry")
+            elif entry.asks:
+                notes.append(drift + "asking the person is not on yet, so nothing is asked")
             else:
                 notes.append(drift + "the entry's `asks: false` keeps asks off")
         settles = bool(c.kraft) and all(n in entry.settles_itself for n in c.kraft)
