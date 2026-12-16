@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_323e79e8bb4dca6e_control_frames_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-16 10:47 +0000
+            created at 2026-12-16 11:20 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -764,7 +764,7 @@
     <p class="run"><span class="n"><a id="t682" href="#t682">682</a></span><span class="t">            <span class="nam">note</span> <span class="op">=</span> <span class="fst">f&quot;</span><span class="fst">: </span><span class="op">{</span><span class="nam">_cut</span><span class="op">(</span><span class="nam">_s</span><span class="op">(</span><span class="nam">p</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&#x27;note&#x27;</span><span class="op">)</span><span class="op">)</span><span class="op">,</span> <span class="num">50</span><span class="op">)</span><span class="op">}</span><span class="fst">&quot;</span> <span class="key">if</span> <span class="nam">p</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&quot;note&quot;</span><span class="op">)</span> <span class="key">else</span> <span class="str">&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t683" href="#t683">683</a></span><span class="t">            <span class="key">return</span> <span class="fst">f&quot;</span><span class="op">{</span><span class="nam">gate</span><span class="op">}</span><span class="fst"> &#183; rejected</span><span class="op">{</span><span class="nam">note</span><span class="op">}</span><span class="fst">&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t684" href="#t684">684</a></span><span class="t">        <span class="key">case</span> <span class="str">&quot;gate_superseded&quot;</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t685" href="#t685">685</a></span><span class="t">            <span class="key">return</span> <span class="fst">f&quot;</span><span class="op">{</span><span class="nam">gate</span><span class="op">}</span><span class="fst"> &#183; closed by a retry</span><span class="fst">&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t685" href="#t685">685</a></span><span class="t">            <span class="key">return</span> <span class="fst">f&quot;</span><span class="op">{</span><span class="nam">gate</span><span class="op">}</span><span class="fst"> &#183; closed by a </span><span class="op">{</span><span class="str">&#x27;takeover&#x27;</span> <span class="key">if</span> <span class="nam">p</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&#x27;by&#x27;</span><span class="op">)</span> <span class="op">==</span> <span class="str">&#x27;takeover&#x27;</span> <span class="key">else</span> <span class="str">&#x27;retry&#x27;</span><span class="op">}</span><span class="fst">&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t686" href="#t686">686</a></span><span class="t">        <span class="key">case</span> <span class="str">&quot;gate_reopened&quot;</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t687" href="#t687">687</a></span><span class="t">            <span class="nam">reason</span> <span class="op">=</span> <span class="nam">p</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&quot;reason&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t688" href="#t688">688</a></span><span class="t">            <span class="nam">why</span> <span class="op">=</span> <span class="op">{</span>&nbsp;</span><span class="r"></span></p>
@@ -888,7 +888,7 @@
             <a class="nav" href="z_323e79e8bb4dca6e_control_frames_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-16 10:47 +0000
+            created at 2026-12-16 11:20 +0000
         </p>
     </div>
 </footer>
