@@ -146,6 +146,13 @@ HANDBACK = answers.TAKEOVER_HANDBACK_STEER
             [_TAKEOVER_MOVED, _WALK_ENTERS_VERIFICATION], {}, "verification", None, id="spent"
         ),
         pytest.param(
+            [_TAKEOVER_MOVED, ("node_started", {"node_id": "implementation"})],
+            {},
+            "verification",
+            None,
+            id="another-node-started-and-stopped-spends-it",
+        ),
+        pytest.param(
             [_TAKEOVER_MOVED],
             {"path": "verification"},
             "verification",

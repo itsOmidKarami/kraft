@@ -493,9 +493,12 @@ def pending_rewind(conn, wid) -> dict | None:
 
 def pending_handback(conn, wid) -> dict | None:
     """Where a retry with no path goes after a takeover at a review gate that moved the
-    branch: `{seq, path, node}` from the newest such `takeover_ended`, unspent until a
-    `node_started` of its node, as a rewind is. A sibling of `pending_rewind`: a takeover
-    has no review to name, and its steer is not a note to prepend."""
+    branch: `{seq, path, node}` from the newest such `takeover_ended`, unspent until the
+    first `node_started` of any node after it. The walk going anywhere (the hand-back retry
+    itself, or any other retry, skip or rewind) spends it, so a hand-back the person never
+    used can't beat the item's real stop later. A sibling of `pending_rewind`, which only its
+    target's start spends: a takeover has no review to name, and its steer is not a note to
+    prepend."""
     evs = events.read_after(conn, 0, wid)
     last = next(
         (
@@ -509,13 +512,9 @@ def pending_handback(conn, wid) -> dict | None:
     if last is None:
         return None
     p = evs[last]["payload"]
-    node = p.get("handback_node")
-    if any(
-        e["type"] == ChainEvent.NODE_STARTED and e["payload"].get("node_id") == node
-        for e in evs[last + 1 :]
-    ):
+    if any(e["type"] == ChainEvent.NODE_STARTED for e in evs[last + 1 :]):
         return None
-    return {"seq": evs[last]["seq"], "path": p["handback"], "node": node}
+    return {"seq": evs[last]["seq"], "path": p["handback"], "node": p.get("handback_node")}
 
 
 def render_note(threads: list[dict], summary: str | None) -> str:

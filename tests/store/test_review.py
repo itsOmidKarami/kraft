@@ -97,8 +97,13 @@ async def _replay(database, steps):
         ),
         pytest.param(
             [("moved", "a.second", "a"), ("start", "b")],
+            None,
+            id="an-unrelated-node-starting-spends-it",
+        ),
+        pytest.param(
+            [("start", "b"), ("moved", "a.second", "a")],
             "a.second",
-            id="another-nodes-start-doesnt-spend-it",
+            id="a-start-before-the-takeover-doesnt-spend-it",
         ),
         pytest.param([("unchanged",)], None, id="unchanged-outcome"),
         pytest.param(

@@ -14,6 +14,7 @@ import psutil
 import pytest
 from starlette.requests import Request
 from support.api import _cancel_task, _create_escalation_session, _in_state
+from support.harness import git
 from support.sessions import _adopted
 
 from kraft import ids, store
@@ -22,6 +23,14 @@ from kraft.api.routes import lifecycle
 DOORS = json.loads((Path(__file__).parent / "lifecycle_doors.json").read_text())
 #: An item a takeover takes: stopped with its agent task's session, its worktree on disk.
 STATE = DOORS["states"]["failed_agent"]
+#: An item waiting at the default chain's `local_review` gate, which sends its work back to
+#: `implementation`, in a worktree on its branch.
+GATE_STATE = {
+    "status": "needs_human",
+    "node": "local_review",
+    "gate": "local_review",
+    "worktree": True,
+}
 #: A CLI that is gone (pid 1 never has this start time), and one that is running: this test.
 GONE = {"pid": 1, "pid_start_time": 0}
 RUNNING = {"pid": os.getpid(), "pid_start_time": psutil.Process().create_time()}
@@ -104,6 +113,29 @@ def test_post_then_delete_round_trips_the_lock(client, repo):
         "outcome": None,
         "handback": None,
     }
+    assert _lock(client, wid) is None
+
+
+def test_a_takeover_at_a_review_gate_answers_the_gate_and_its_hand_back(client, repo):
+    """The routes carry what `prepare` and `release` decided; the CLI tests fake the client,
+    so only this one sees a route drop `gate`, `handback` or `outcome`."""
+    wid = _in_state(client, repo, GATE_STATE)
+    _create_escalation_session(
+        wid, "s-impl", "implementation", hook_point="implementation.main.implement", status="done"
+    )
+
+    taken = _take(client, wid)
+
+    assert (taken["gate"], taken["handback"]) == ("local_review", "verification")
+    assert taken["resumed_from"] is None  # a fresh session, never the stood-in one
+
+    worktree = Path(os.environ["KRAFT_RUN_DIR"]) / "worktrees" / wid
+    git(worktree, "commit", "-q", "--allow-empty", "-m", "the person's fix")
+    r = client.delete(f"/api/work-items/{wid}/takeover")
+
+    assert r.status_code == 200, r.text
+    assert (r.json()["outcome"], r.json()["handback"]) == ("moved", "verification")
+    assert r.json()["status"] == "needs_human"
     assert _lock(client, wid) is None
 
 
