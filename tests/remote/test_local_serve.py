@@ -7,7 +7,7 @@ import os
 
 import psutil
 import pytest
-from support.local_worker import INSTALL, RunningWorker, connect, kill_group, request
+from support.local_worker import INSTALL, Inbox, RunningWorker, connect, kill_group, request
 from support.remote import until
 
 from kraft.remote import local_serve
@@ -238,3 +238,85 @@ async def test_two_workers_reaping_one_record_do_not_fail(tmp_path):
     assert old.reap() == ["w/s"]
     assert new.reap() == ["w/s"]
     assert not list((state / "jobs").glob("*.json"))
+
+
+#: A stand-in driver: says hello, echoes the one frame it is sent, then stays up.
+_DRIVER = (
+    "trap '' PIPE; "  # as the real driver does: a worker that went away is not an error
+    "IN=${KRAFT_CONTROL_FDS%,*}; OUT=${KRAFT_CONTROL_FDS#*,}; "
+    'echo \'{"t":"hello","v":1}\' >&$OUT; read x <&$IN; echo "$x" >&$OUT; sleep 30'
+)
+
+
+def _driver(tmp_path, key="w/s", control=True):
+    log = tmp_path / "log"
+    log.write_bytes(b"")
+    return _spawn(key, ["/bin/sh", "-c", _DRIVER], tmp_path, log, control=control)
+
+
+async def test_spawn_send_out_frames(worker, tmp_path):
+    _, t = worker
+    inbox = Inbox(t)
+    spawned = await inbox.ask(_driver(tmp_path), answer="spawned")
+    try:
+        assert spawned["control"] is True
+        sent = await inbox.ask(
+            {"t": "send", "id": "w/s", "seq": 7, "body": {"t": "ping"}}, answer="sent"
+        )
+        assert (sent["ok"], sent["seq"]) == (True, 7)
+        outs = await inbox.got("out", id="w/s", count=2)
+        assert [(f["seq"], f["body"]) for f in outs] == [
+            (1, {"t": "hello", "v": 1}),
+            (2, {"t": "ping"}),
+        ]
+        nobody = await inbox.ask({"t": "send", "id": "w/none", "seq": 1, "body": {}}, answer="sent")
+        assert (nobody["ok"], nobody["why"]) == (False, "no control")
+    finally:
+        kill_group(spawned["pid"])
+        inbox.close()
+
+
+async def test_a_worker_restart_reports_no_control(tmp_path):
+    run = tmp_path / "run"
+    first = RunningWorker(run, idle_exit_s=60)
+    await first.ready()
+    t = await connect(run)
+    inbox = Inbox(t)
+    spawned = await inbox.ask(_driver(tmp_path), answer="spawned")
+    held = await inbox.ask(
+        {
+            "t": "hold",
+            "id": "w/s",
+            "pid": spawned["pid"],
+            "pid_start_time": spawned["pid_start_time"],
+        },
+        answer="held",
+    )
+    assert held["control"] is True
+    inbox.close()
+    await t.close()
+    await first.close()  # the worker goes; the session runs on
+    second = RunningWorker(run, idle_exit_s=60)
+    await second.ready()
+    t = await connect(run)
+    inbox = Inbox(t)
+    try:
+        held = await inbox.ask(
+            {
+                "t": "hold",
+                "id": "w/s",
+                "pid": spawned["pid"],
+                "pid_start_time": spawned["pid_start_time"],
+            },
+            answer="held",
+        )
+        assert (held["running"], held["control"]) == (True, False)
+        sent = await inbox.ask(
+            {"t": "send", "id": "w/s", "seq": 1, "body": {"t": "x"}}, answer="sent"
+        )
+        assert (sent["ok"], sent["why"]) == (False, "no control")
+    finally:
+        kill_group(spawned["pid"])
+        inbox.close()
+        await t.close()
+        await second.close()

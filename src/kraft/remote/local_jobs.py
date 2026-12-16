@@ -72,6 +72,11 @@ class LocalJobs:
         control = self._controls.get(key)
         return control is not None and control.alive
 
+    def close_controls(self) -> None:
+        """Release every control pipe, for a worker that is shutting down."""
+        for key in list(self._controls):
+            self._controls.pop(key).close()
+
     def _record_path(self, key: str) -> Path:
         if not _valid(key):
             raise ValueError(f"not a session key: {key!r}")

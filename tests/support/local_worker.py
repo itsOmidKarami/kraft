@@ -143,3 +143,37 @@ def bare_env() -> dict[str, str]:
 def open_fds() -> int:
     """How many descriptors this process holds (`/dev/fd` lists them on macOS and Linux)."""
     return len(os.listdir("/dev/fd"))
+
+
+class Inbox:
+    """Every frame the worker sends on `t`, kept in order, so a test can ask for the ones it
+    wants (`out` frames arrive between answers) without losing the rest."""
+
+    def __init__(self, t: StreamTransport) -> None:
+        self.t, self.frames = t, []
+        self._task = asyncio.create_task(self._pump())
+
+    async def _pump(self) -> None:
+        with contextlib.suppress(protocol.Closed, asyncio.CancelledError):
+            while True:
+                self.frames.append(await self.t.recv())
+
+    async def got(self, kind: str, *, id: str | None = None, count: int = 1) -> list[dict]:
+        """The first `count` frames of `kind` (for `id`), waiting for them."""
+        async with asyncio.timeout(5):
+            while True:
+                found = [f for f in self.frames if f.get("t") == kind and id in (None, f.get("id"))]
+                if len(found) >= count:
+                    return found[:count]
+                await asyncio.sleep(0.01)
+
+    async def ask(self, frame: dict, *, answer: str) -> dict:
+        n = len(self.got_all(answer, frame["id"]))
+        await self.t.send(frame)
+        return (await self.got(answer, id=frame["id"], count=n + 1))[n]
+
+    def got_all(self, kind: str, id: str) -> list[dict]:
+        return [f for f in self.frames if f.get("t") == kind and f.get("id") == id]
+
+    def close(self) -> None:
+        self._task.cancel()
