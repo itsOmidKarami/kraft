@@ -569,7 +569,7 @@ describe("the time bar", () => {
       return this.classList.contains("timebar-track") ? 600 : (own.get!.call(this) as number);
     });
     onTestFinished(() => spy.mockRestore());
-    mount("/work-items/w1?sel=verification", { ...running, worker_sessions: [{ id: "s1", work_item_id: "w1", node_id: "verification", hook_point: "verification.checks.lint", status: "running", attempt: 1, thread: 1, round: 0, pass: 1, created_at: at(90), started_at: at(90), exited_at: null }] });
+    mount("/work-items/w1?sel=verification", { ...running, worker_sessions: [{ id: "s1", work_item_id: "w1", node_id: "verification", hook_point: "verification.checks.lint", status: "running", attempt: 1, thread: 1, round: 0, pass: 1, created_at: at(90), started_at: at(90), exited_at: null }] } as never);
     const bar = await screen.findByRole("slider", { name: "Time bar" });
     bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 20, right: 600, bottom: 20, x: 0, y: 0, toJSON() {} });
     await waitFor(() => expect(screen.queryAllByRole("button", { name: /^Pause$/ }).length).toBeGreaterThan(0));
