@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
+import json
 import os
 from pathlib import Path
 
@@ -553,8 +555,18 @@ def turn_refusal(
     h = harnesses.valid.get(inv.harness)
     if h is None or h.kind != "acp":
         return None
+    return acp_refusal(reader, row, h, inv.model, budget)
+
+
+def acp_refusal(reader, row, h, model: str | None, budget) -> Refusal | None:
+    """The pre-turn check's ACP half: why a turn on ACP harness `h` and `model` may not start,
+    or None. Spend it cannot count under the caps in effect, or under the daily cap, ACP
+    launches today that reported no cost. Split from `turn_refusal` so a delivery, which has
+    the agent's harness and thread model on its record and needs no resolution, runs the same
+    two checks inside its write (`reader` is a `db` or `_On(conn)`)."""
+    wid, node = row["id"], row["current_node_id"]
     spend = _agent._spend_caps(reader, row, node, budget)
-    if why := _acp.cap_refusal(h, spend, inv.model):
+    if why := _acp.cap_refusal(h, spend, model):
         return Refusal(
             why,
             {
@@ -1113,10 +1125,58 @@ def reader_of(h) -> str | None:
     return "acp" if h.kind == "acp" else _agent.log_reader(h)
 
 
+def stays_open(row, launch, h) -> bool:
+    """Whether the item's escalation agent is kept open between messages. False for every row
+    until the harnesses' drivers exist (parts 3 and 4): no production path opens an agent, and
+    a test that needs one patches this or starts it through the `open_agent` fixture."""
+    return False
+
+
+def policy_hash(db, row, launch) -> str | None:
+    """A digest of what the item's open agent was launched under, which a message delivered to
+    it is checked against (an agent runs under the rules it started with). It covers the policy
+    as resolved for the escalation turn (denied and allowed tools, grants, steering texts), the
+    item's sandbox, the repository's `env` and the names of its `env_passthrough`, and the
+    bytes of the harness profile's file (its `repr` when it has none).
+
+    It leaves out what a thread fixes by itself (`_RUNTIME`: command, harness, model, effort,
+    permission mode) and every cap (budget, tokens, time): a raised cap changes no rule the
+    agent is running under, so "Raise cap" never closes it. None when the policy cannot be
+    resolved, which counts as changed: an agent is only kept under rules that can be read."""
+    policy = _node_policy(row) if row["current_node_id"] else None
+    if policy is None:
+        return None
+    resolved = _turn_runtime(db, row, launch, policy, new_thread=False)
+    if resolved is None:
+        return None
+    inv, harnesses = resolved
+    try:
+        sandbox = executor.item_sandbox(row, launch)
+    except executor.SandboxUnresolved:
+        return None
+    h = harnesses.valid.get(inv.harness)
+    try:
+        harness = h.path.read_bytes().hex() if h is not None and h.path is not None else repr(h)
+    except OSError:
+        return None
+    entry = launch.repo_entry
+    facts = {
+        "deny_tools": list(inv.deny_tools),
+        "allowed_tools": None if inv.allowed_tools is None else list(inv.allowed_tools),
+        "grants": list(inv.grants),
+        "steering": list(inv.steering_texts),
+        "sandbox": sandbox,
+        "env": dict(entry.env) if entry is not None else {},
+        "env_passthrough": sorted(entry.env_passthrough) if entry is not None else [],
+        "harness": harness,
+    }
+    return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def chat_agent(db, row, launch) -> dict:
     """Which agent the item's chat talks to, as the chat introduces it: the
     thread's own runtime once one exists, else the node's `escalation_harness`.
-    `stays_open` is False in every case today, and `why_not_open` says why
+    `stays_open` is False in every case today (`escalate.stays_open`), and `why_not_open` says why
     when there is a reason beyond that (a remote machine, an in-place item, an
     agent that is not kept open), else None."""
     policy = _node_policy(row) if row["current_node_id"] else None
@@ -1154,6 +1214,6 @@ def chat_agent(db, row, launch) -> dict:
         "streams": reader in STREAMING_READERS,
         # Gemini's `--resume` takes no session id: each message stands alone.
         "remembers": acp or h is None or "resume" in h.capabilities,
-        "stays_open": False,
+        "stays_open": stays_open(row, launch, h),
         "why_not_open": why,
     }
