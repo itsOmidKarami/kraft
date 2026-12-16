@@ -15,7 +15,7 @@ import psutil
 import yaml
 
 from kraft import answers, client, render
-from kraft.cli import common
+from kraft.cli import common, takeover_exit
 from kraft.vocab import DiffSide, ReplyClaim, ReviewOutcome, ThreadLabel, WorkItemStatus
 
 _POLICY_HELP = (
@@ -191,7 +191,13 @@ def _after_takeover(wid: str, ended: dict) -> str:
     """What to do now: the exit's warnings, then the verbs that hand the item
     back, by the status it was left in."""
     lines = [f"warning: {w}" for w in ended.get("warnings", [])]
-    if ended.get("status") == WorkItemStatus.PAUSED:
+    if ended.get("outcome") == "moved":
+        # A takeover at a review gate whose branch moved: the stop names this retry.
+        lines.append(
+            f"kraft item retry {wid} --path {ended.get('handback')}   verifies your commits "
+            "from the step after the one you stood in for."
+        )
+    elif ended.get("status") == WorkItemStatus.PAUSED:
         if ended.get("recorded") and ended.get("in_place"):
             carried = "you continued the worker's own conversation, so it carries on from there"
         elif ended.get("recorded"):
@@ -218,6 +224,84 @@ def _after_takeover(wid: str, ended: dict) -> str:
 _UNRECORDED_IN_PLACE = (
     ": the session won't be recorded, so the next resume carries no takeover note"
 )
+
+
+def _ask_before_leaving_a_gate(wid: str, cwd: str) -> dict:
+    """The exit questions of a takeover at a review gate, asked before the lock is released
+    so the commit they may make is in the branch the release looks at: open must-fix
+    threads (`waited`), then the files the person left (`kept`, `note`). A person who
+    isn't there to answer leaves everything as it is."""
+    out = {"waited": False, "kept": False, "notes": []}
+    must = [
+        t
+        for t in asyncio.run(client.threads(wid, open_only=True))
+        if t["label"] == ThreadLabel.MUST_FIX
+    ]
+    if must:
+        print(f"{len(must)} must-fix thread(s) are still open: " + ", ".join(t["id"] for t in must))
+        print("Handing back now reruns the work with them unanswered, and the gate rejects again.")
+        answer = takeover_exit.ask(
+            "hand back now, or wait to answer them first? [h]and back/[w]ait", "hw", "w"
+        )
+        if answer == "w":
+            out["waited"] = True
+            out["notes"] = [
+                "nothing was handed back: answer or resolve " + ", ".join(t["id"] for t in must)
+            ]
+            return out
+    files = takeover_exit.dirty_files(cwd)
+    if not files:
+        return out
+    shown = ", ".join(files[:10]) + (f" and {len(files) - 10} more" if len(files) > 10 else "")
+    print(f"uncommitted changes: {shown}")
+    answer = takeover_exit.ask(
+        "[c]ommit them, [s]tash them to refs/kraft/takeover/<id>, or [k]eep them here "
+        "(nothing is handed back)?",
+        "csk",
+        "k",
+    )
+    try:
+        if answer == "c":
+            takeover_exit.commit_all(cwd, wid)
+        elif answer == "s":
+            ref = takeover_exit.stash_to_ref(cwd, wid)
+            out["notes"].append(
+                f"your uncommitted changes are kept at {ref}; they aren't handed back"
+            )
+    except ValueError as exc:
+        print(f"kraft: {exc}", file=sys.stderr)
+        answer = "k"
+    if answer == "k":
+        out["kept"] = True
+    return out
+
+
+def _after_a_gate_takeover(wid: str, began: dict, ended: dict, exit_: dict) -> None:
+    """The end of a takeover at a review gate: hand the commits back as the person's own
+    retry from the hand-back path, only after a clean exit with the branch moved (caps
+    reset for a person, never for a crash), and say what happened to them."""
+    gate = began["gate"]
+    handback = ended.get("handback") or began.get("handback")
+    for warning in ended.get("warnings", []):
+        print(f"warning: {warning}")
+    for note in exit_["notes"]:
+        print(note)
+    if ended.get("outcome") != "moved":
+        print(f"nothing was handed back: the branch didn't move, so {gate} still waits")
+    elif exit_["kept"]:
+        print("you kept uncommitted changes, so nothing was handed back")
+        print(f"when you are ready: kraft item retry {wid} --path {handback}")
+    elif exit_["waited"]:
+        print(f"when you are ready: kraft item retry {wid} --path {handback}")
+    else:
+        try:
+            asyncio.run(client.retry(answers.TAKEOVER_HANDBACK_STEER, wid, path=handback))
+        except Exception as exc:  # noqa: BLE001 -- the stop still says what to run
+            print(f"kraft: the hand-back retry was refused: {exc}", file=sys.stderr)
+            print(f"the item still says what to run: `kraft item retry {wid} --path {handback}`")
+        else:
+            print(f"handed back: your commits are being verified from {handback}")
+    print(f"read the head again (`kraft view show {wid}`) before `approve --head`")
 
 
 def _cmd_takeover(ns: argparse.Namespace) -> None:
@@ -250,6 +334,7 @@ def _cmd_takeover(ns: argparse.Namespace) -> None:
     env.update(began.get("env") or {})
     # Ctrl-C belongs to the agent in front of the person, not to this wrapper.
     previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    exit_ = None
     try:
         # Marked first: a CLI killed between here and the pid write leaves a lock the
         # dead-lock sweep keeps, because the agent may be running.
@@ -278,6 +363,9 @@ def _cmd_takeover(ns: argparse.Namespace) -> None:
                     file=sys.stderr,
                 )
         child.wait()
+        # Back to the CLI's own before any question: Ctrl-C at a prompt answers it.
+        signal.signal(signal.SIGINT, previous)
+        exit_ = _ask_before_leaving_a_gate(wid, began["cwd"]) if began.get("gate") else None
     finally:
         signal.signal(signal.SIGINT, previous)
         try:
@@ -289,7 +377,10 @@ def _cmd_takeover(ns: argparse.Namespace) -> None:
                 file=sys.stderr,
             )
         else:
-            print(_after_takeover(wid, ended))
+            if exit_ is None:
+                print(_after_takeover(wid, ended))
+            else:
+                _after_a_gate_takeover(wid, began, ended, exit_)
 
 
 def _cmd_unblock(ns: argparse.Namespace) -> None:

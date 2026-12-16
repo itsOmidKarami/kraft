@@ -276,3 +276,12 @@ reviewer SHALL NOT act on it, and the hand-back stop SHALL NOT be auto-escalated
 offer raise-budget.
 enforced-by: tests/executor/test_gates_follow_up.py::test_a_follow_up_runs_what_the_walk_runs_where_it_stopped[stale-lock-closes-the-gate], tests/executor/test_gates_autoreview.py::test_a_gate_review_starts_no_reviewer_on_a_gate_a_release_closed, tests/executor/test_stuck_escalation.py::test_a_takeover_hand_back_stop_is_not_escalated, tests/api/test_lifecycle_doors.py::test_a_door_takes_only_the_states_this_table_lists[retry], tests/api/test_lifecycle_doors.py::test_a_door_takes_only_the_states_this_table_lists[budget_raise], tests/api/test_lifecycle_actions.py::test_actions_are_the_doors_this_table_lists[takeover_stop]
 origin: src/kraft/executor/gates.py §follow_up
+
+## REQ takeover-at-a-gate-hands-back-only-on-a-clean-exit
+
+WHEN the person's agent exits after a takeover at a review gate, the CLI SHALL ask about
+open must-fix threads and uncommitted changes before releasing, SHALL retry as the person
+from the hand-back path with the hand-back steer only when the branch moved and nothing was
+kept or waited on, and SHALL NOT retry otherwise.
+enforced-by: tests/cli/test_item_takeover.py::test_exit_at_a_gate[clean-moved], tests/cli/test_item_takeover.py::test_exit_at_a_gate[commit], tests/cli/test_item_takeover.py::test_exit_at_a_gate[stash], tests/cli/test_item_takeover.py::test_exit_at_a_gate[keep], tests/cli/test_item_takeover.py::test_exit_at_a_gate[unchanged], tests/cli/test_item_takeover.py::test_exit_at_a_gate[must-fix-wait], tests/cli/test_item_takeover.py::test_exit_at_a_gate[must-fix-hand-back-anyway], tests/cli/test_item_takeover.py::test_exit_at_a_gate[no-terminal], tests/cli/test_item_takeover.py::test_exit_at_a_gate[no-terminal-with-files], tests/cli/test_item_takeover.py::test_exit_at_a_gate[commit-refused], tests/cli/test_item_takeover.py::test_a_refused_hand_back_retry_leaves_the_stop, tests/cli/test_item_takeover.py::test_exit_at_a_gate_on_ctrl_c_takes_the_defaults, tests/cli/test_item_takeover.py::test_the_sigint_handler_is_back_before_the_exit_questions, tests/cli/test_item_takeover.py::test_an_exit_not_at_a_gate_asks_nothing, tests/cli/test_item_takeover.py::test_release_flag_names_the_hand_back_retry, tests/cli/test_takeover_exit.py::test_stash_to_ref_keeps_the_changes_off_the_branch, tests/cli/test_takeover_exit.py::test_commit_all_moves_the_tip
+origin: src/kraft/cli/item.py §_cmd_takeover
