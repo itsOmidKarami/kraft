@@ -680,7 +680,7 @@ def test_get_notify_defaults_before_the_file_exists(client):
         "enabled": False,
         "url_set": False,
         "base_url": None,
-        "events": ["gate_requested", "work_item_needs_human"],
+        "events": ["gate_requested", "work_item_needs_human", "agent_role_requested"],
         "last_test": None,
     }
 
