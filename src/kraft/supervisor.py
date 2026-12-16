@@ -311,6 +311,7 @@ class Supervisor:
             turn.done.set_result("failed")
         if _registry.get(self.wid) is self:
             del _registry[self.wid]
+        _asks.close_desk(self.wid, self.launch.session_id)  # its timers end with its run
         self.link.forget(self.ref)
         if self._pump_task is not None:
             self._pump_task.cancel()

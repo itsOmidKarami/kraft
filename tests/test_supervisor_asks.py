@@ -3,8 +3,10 @@ else with them."""
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
-from support.asks import asked, asks_desk  # noqa: F401 -- the fixture
+from support.asks import asked, asks_desk, person_turn  # noqa: F401 -- asks_desk is the fixture
 from support.open_agent import fixture_open_agent  # noqa: F401 -- the fixture
 from support.remote import until
 
@@ -30,6 +32,7 @@ pytestmark = pytest.mark.usefixtures("asks_desk")
 
 
 async def test_an_open_agents_ask_frame_reaches_its_items_desk(open_agent, database):
+    await person_turn(database)
     sup = await open_agent([{"frames": [_ASK], "sleep": 0.3}], asks=True)
     await until(lambda: asked(database))
     [row] = asked(database)
@@ -53,3 +56,14 @@ async def test_while_asking_is_off_the_frame_is_dropped_whoever_reads_it(
     sup = await open_agent([{"frames": [_ASK], "sleep": 0.2}], asks=True)
     assert await sup.first == "done"
     assert asked(database) == [] and asks_mod.desk_for("w1") is None
+
+
+async def test_the_desk_goes_when_its_agent_does(open_agent, database):
+    await person_turn(database)
+    sup = await open_agent([{"frames": [_ASK], "sleep": 0.1}], asks=True)
+    await until(lambda: asked(database))
+    assert await sup.first == "done"
+    assert "w1" in asks_mod._desks  # the agent stays open, idle, with its desk
+    sup.request_close("test")
+    await asyncio.wait_for(sup.closed.wait(), 10)
+    assert "w1" not in asks_mod._desks

@@ -4,7 +4,13 @@
 from __future__ import annotations
 
 import pytest
-from support.asks import ask_frame, asked, asks_desk, decisions  # noqa: F401 -- the fixture
+from support.asks import (  # noqa: F401 -- asks_desk is the fixture
+    ask_frame,
+    asked,
+    asks_desk,
+    decisions,
+    person_turn,
+)
 from support.remote import until
 from support.sessions import _session
 from support.store_fixtures import mk_item
@@ -44,6 +50,7 @@ async def desk(database, request):
     request.getfixturevalue("asks_desk")
     await mk_item(database)
     await _session(database, "s1", node_id="verify", hook_point="escalation")
+    await person_turn(database)
     made = asks_mod.open_desk(database, Link(database), "w1", "s1")
     yield made
     made.close()
@@ -115,6 +122,68 @@ async def test_a_frame_for_a_turn_that_is_not_running_is_refused(database, desk)
     await database.write(lambda c: c.execute("UPDATE worker_sessions SET status = 'done'"))
     await desk.feed(ask_frame())
     assert asked(database) == [] and desk.link.sent[0]["by"] == "policy"
+
+
+def _idle_open_agent(c):
+    c.execute(
+        "INSERT INTO open_agents (work_item_id, thread, job_ref, launch_session_id, launch_key, "
+        "policy_hash, harness, created_at) VALUES ('w1', 1, 'j', 's1', '{}', 'h', 'fake', 'now')"
+    )
+
+
+def _automatic(c):
+    c.execute("UPDATE events SET payload = json_set(payload, '$.auto', json('true'))")
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        pytest.param(_idle_open_agent, id="an-idle-open-agent-has-no-turn"),
+        pytest.param(_automatic, id="an-automatic-turn-is-not-a-persons"),
+    ],
+)
+async def test_a_frame_with_no_person_turn_to_ask_in_is_refused(database, desk, setup):
+    await database.write(setup)
+    await desk.feed(ask_frame())
+    assert asked(database) == [] and desk.link.sent[0]["by"] == "policy"
+
+
+async def test_the_turn_is_the_launch_only_while_no_open_agent_holds_it(database, desk):
+    assert desk.turn() == "s1"  # a one-shot turn is its own
+    await database.write(_idle_open_agent)
+    assert desk.turn() is None
+    await database.write(lambda c: c.execute("UPDATE open_agents SET current_turn_sid = 's2'"))
+    assert desk.turn() == "s2"
+
+
+async def test_a_desk_closed_after_the_row_was_written_starts_no_clock(database, desk):
+    class Closing:
+        """The database, but the launch ends right after the ask's write."""
+
+        read = staticmethod(database.read)
+
+        async def write(self, fn):
+            got = await database.write(fn)
+            desk.close()
+            return got
+
+    desk.db = Closing()
+    await desk.feed(ask_frame())
+    assert len(asked(database)) == 1 and desk._timers == {}
+
+
+async def test_an_answer_that_lost_to_the_clock_tells_the_driver_it_timed_out(database, desk):
+    await desk.feed(ask_frame())  # its own clock is 300 s away
+    [row] = asked(database)
+    await database.write(lambda c: c.execute("UPDATE agent_asks SET expires_at = '2000-01-01'"))
+    got = await desk.answer(row["id"], allow=True, device_id="dev-12345", device_agent=None)
+    assert got == asks_mod.Answered(False, "expired")
+    assert desk.link.sent == [
+        {"t": "answer", "id": "ask-1", "allow": False, "sha": row["input_sha"], "by": "timeout"}
+    ]
+    assert desk._timers == {}
+    [row] = asked(database)
+    assert (row["state"], row["decided_by"]) == ("expired", "timeout")
 
 
 async def test_while_asking_is_off_a_frame_records_and_answers_nothing(database, desk, monkeypatch):

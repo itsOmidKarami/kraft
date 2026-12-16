@@ -16,6 +16,7 @@ from support.permissions import (
     PATH,
     ask,
     events_of,
+    seed_message,
     seed_session,
     templates_dir,  # noqa: F401 -- the fixture
 )
@@ -53,10 +54,21 @@ def _world(
     status="pending",
     node="implementation",
     desk="ok",
+    turn="person",
+    agent="one_shot",
 ):
     """An escalation turn `s1` of `w1` that an ACP driver is running, as far as each limit
-    of an ask goes; a keyword breaks that one limit."""
+    of an ask goes; a keyword breaks that one limit. `turn`: who began it (`person`, `auto`);
+    `agent`: `idle` makes it an open agent between turns, the launch's own row the only one."""
     seed_session(hook_point=hook_point, policy=policy)
+    if turn != "none":
+        seed_message(auto=turn == "auto")
+    if agent == "idle":
+        _db(
+            "INSERT INTO open_agents (work_item_id, thread, job_ref, launch_session_id, "
+            "launch_key, policy_hash, harness, created_at) "
+            "VALUES ('w1', 1, 'j', 's1', '{}', 'h', 'fake', datetime('now'))"
+        )
     _db(
         "UPDATE worker_sessions SET acp = ?, runner = ?, status = ?, node_id = ? WHERE id = 's1'",
         acp,
@@ -122,6 +134,9 @@ def test_a_call_that_is_several_tools_is_askable_when_none_is_denied(client, mon
         pytest.param({"desk": "none"}, {}, id="no-desk"),
         pytest.param({"desk": "no_control"}, {}, id="no-control-pipes"),
         pytest.param({"desk": "other_turn"}, {}, id="the-desk-serves-another-turn"),
+        pytest.param({"agent": "idle"}, {}, id="an-idle-open-agent-has-no-turn-to-ask-in"),
+        pytest.param({"turn": "auto"}, {}, id="an-automatic-turn-is-nobodys-to-ask"),
+        pytest.param({"turn": "none"}, {}, id="a-launch-no-message-began"),
         pytest.param({}, {"input": {}}, id="empty-arguments"),
         pytest.param({}, {"input": {"x": "y" * driver_asks.INPUT_MAX}}, id="arguments-too-big"),
         pytest.param({}, {"tool": "Bash(git *)"}, id="a-rule-not-a-tool-name"),
@@ -140,6 +155,7 @@ def test_the_server_ships_dark(client, monkeypatch):
     is answered as it was before asks existed."""
     assert driver_asks.ENABLED is False
     seed_session(hook_point="escalation", policy=_ALLOW_READ)
+    seed_message()
     _db("UPDATE worker_sessions SET acp = 1 WHERE id = 's1'")
     asks_mod.open_desk(client.app.state.db, _Link(), "w1", "s1")
     body = _asked(client)

@@ -8,7 +8,7 @@ import json
 import shlex
 
 import pytest
-from support.asks import asked, asks_desk  # noqa: F401 -- the fixture
+from support.asks import asked, asks_desk, person_turn  # noqa: F401 -- asks_desk is the fixture
 from support.local_worker import driver_argv
 from support.remote import until
 from support.worktree import make_item
@@ -63,6 +63,7 @@ async def test_a_one_shot_turn_has_its_ask_recorded_and_its_answer_delivered(
     database, run_dirs, tmp_path
 ):
     await make_item(database, "/r")
+    await person_turn(database)
     run = _launch(
         database, run_dirs, tmp_path, _say(_FRAME) + 'read x <&$IN; echo "got $x"', asks=True
     )
@@ -105,6 +106,7 @@ async def test_a_turn_not_marked_for_asks_has_no_desk_and_records_none(
 
 async def test_the_desk_and_the_asks_of_a_launch_end_with_it(database, run_dirs, tmp_path):
     await make_item(database, "/r")
+    await person_turn(database)
     run = _launch(database, run_dirs, tmp_path, _say(_FRAME) + "sleep 0.3", asks=True)
     await until(lambda: asked(database))
     assert asks_mod.desk_for("w1") is not None
@@ -124,3 +126,9 @@ async def test_while_asking_is_off_a_turn_gets_no_desk_whatever_its_driver_says(
     assert asks_mod.desk_for("w1") is None and asked(database) == []
     await asyncio.wait_for(run, 10)
     assert asked(database) == []
+
+
+async def test_an_open_agents_desk_has_no_reader_to_wait_for(database, run_dirs):
+    desk = asks_mod.open_desk(database, None, "w1", "s1")
+    await sp._end_desk(desk, None)
+    assert desk.closed and "w1" not in asks_mod._desks

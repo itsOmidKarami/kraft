@@ -71,6 +71,14 @@ def open_desk(db, link, wid: str, session_id: str) -> Desk:
     return desk
 
 
+def close_desk(wid: str, session_id: str) -> None:
+    """The open agent launched as `session_id` is over: its desk goes, unless a later launch of
+    the item has already replaced it."""
+    desk = _desks.get(wid)
+    if desk is not None and desk.session_id == session_id:
+        desk.close()
+
+
 def desk_for(wid: str) -> Desk | None:
     """The item's desk, while its driver can still be told an answer."""
     desk = _desks.get(wid)
@@ -105,9 +113,16 @@ class Desk:
     def can_answer(self) -> bool:
         return not self.closed and self.link.has_control(self.ref)
 
-    def turn(self) -> str:
-        """The session row of the turn this launch is running."""
-        return self.db.read(lambda c: store.agents.turn_of(c, self.wid, self.session_id))
+    def turn(self) -> str | None:
+        """The session row of the turn this launch is running, or None when none is: an open
+        agent that is idle has the launch's row, but no turn to ask for. A launch with no agent
+        record is a one-shot turn, and is its own."""
+
+        def read(c) -> str | None:
+            rec = store.agents.get_by_launch(c, self.wid, self.session_id)
+            return self.session_id if rec is None else rec.current_turn_sid
+
+        return self.db.read(read)
 
     # -- frames in ------------------------------------------------------------------------
     async def pump(self, sub) -> None:
@@ -144,8 +159,9 @@ class Desk:
         sid = self.turn()
         refusal = await self._refusal(sid, names, text, sha)
         if refusal is not None:
-            await self._refuse(frame_id, sha, sid, names[0], refusal)
+            await self._refuse(frame_id, sha, sid or self.session_id, names[0], refusal)
             return
+        assert sid is not None
         title, why = body.get("title"), body.get("why")
         ask_s = driver.window(body.get("ask_s"))
         row = await self.db.write(
@@ -164,19 +180,28 @@ class Desk:
                 ask_s=ask_s,
             )
         )
-        if row is not None:  # a re-sent frame is the same ask
+        # None: a re-sent frame is the same ask, or the turn ended since `_refusal` looked.
+        # A desk closed meanwhile has no clock to keep; the row ended with its turn.
+        if row is not None and not self.closed:
             self._timers[row] = asyncio.get_running_loop().create_task(self._lapse(row, ask_s))
 
-    async def _refusal(self, sid: str, names: list[str], text: str, sha: str) -> str | None:
+    async def _refusal(self, sid: str | None, names: list[str], text: str, sha: str) -> str | None:
         """Why this frame is not asked about, or None."""
-        live = self.db.read(
-            lambda c: c.execute(
-                "SELECT status FROM worker_sessions WHERE work_item_id = ? AND id = ?",
-                (self.wid, sid),
-            ).fetchone()
-        )
-        if live is None or live[0] not in LIVE:
+        if sid is None:
             return "its turn is not running"
+        live = self.db.read(
+            lambda c: (
+                c.execute(
+                    "SELECT status FROM worker_sessions WHERE work_item_id = ? AND id = ?",
+                    (self.wid, sid),
+                ).fetchone(),
+                rows.person_turn(c, self.wid, sid),
+            )
+        )
+        if live[0] is None or live[0][0] not in LIVE:
+            return "its turn is not running"
+        if not live[1]:
+            return "its turn was not started by a person"
         try:
             raw = json.loads(text)
         except ValueError:
@@ -238,6 +263,13 @@ class Desk:
                 c, self.wid, ask_id, allow=allow, device_id=device_id, device_agent=device_agent
             )
         )
+        if got == rows.LAPSED:
+            # The answer lost to the clock, and the clock's own timer has not run: the driver
+            # is told the ask timed out, as `_lapse` would have.
+            self._cancel_timer(ask_id)
+            ask = self.db.read(lambda c: rows.get(c, self.wid, ask_id))
+            await self._tell(_answer_frame(ask, False, "timeout"))
+            return Answered(False, rows.EXPIRED)
         if isinstance(got, str):
             return Answered(False, got)
         self._cancel_timer(ask_id)

@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from kraft import asks as asks_mod
-from kraft import events
+from kraft import escalate, events
 from kraft.acp import asks as driver
 
 
@@ -55,3 +55,12 @@ def decisions(database, wid="w1") -> list[dict]:
         for e in database.read(lambda c: events.read_after(c, 0, wid))
         if e["type"] == "permission_decision"
     ]
+
+
+def person_turn(database, sid="s1", wid="w1", *, auto=False):
+    """The `escalation_message` that says turn `sid` began, from a person (`auto=False`) or from
+    Kraft's own automatic escalation. A desk asks for the first kind only."""
+    payload = escalate.message_payload(sid, "go", auto, 1, 1, None)
+    return database.write(
+        lambda c: events.append(c, wid, "escalation_message", payload, node_id="verify")
+    )

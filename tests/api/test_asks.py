@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from support.permissions import (
     events_of,
+    seed_message,
     seed_session,
     templates_dir,  # noqa: F401 -- the fixture
 )
@@ -39,6 +40,7 @@ class _Link:
 def pending(client):
     """Item `w1` with an escalation turn `s1`, one ask in it, and a desk to carry the answer."""
     seed_session(hook_point="escalation")
+    seed_message()
     link = _Link()
     asks_mod.open_desk(client.app.state.db, link, "w1", "s1")
 
@@ -136,7 +138,8 @@ def test_a_late_answer_is_refused_as_expired(client, pending):
     got = _answer(client, ask_id)
     assert got.status_code == 409 and "expired" in got.json()["detail"]
     assert (_row(ask_id)["state"], _row(ask_id)["decided_by"]) == ("expired", "timeout")
-    assert link.sent == []
+    # The answer lost to the clock, and no timer ran: the driver is told, as `_lapse` would.
+    assert [(f["allow"], f["by"]) for f in link.sent] == [(False, "timeout")]
 
 
 def test_an_ask_of_another_item_or_no_ask_is_not_found(client, pending):

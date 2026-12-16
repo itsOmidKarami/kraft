@@ -203,6 +203,8 @@ def turns(db, run_dirs, row) -> list[dict]:
                 # A person's Stop ended it (`escalate/stop`), Kraft's own turn's included.
                 "stopped_by_you": p.get("session_id") in stopped,
                 # Only a turn the agent asked in has the key: no ask, no change to the shape.
+                # The frontend's `ChatState` `asking` and the turn's `asks` type come with 5-3,
+                # which is also what turns asking on: nothing asks before then.
                 **({"asks": asked[p["session_id"]]} if p.get("session_id") in asked else {}),
             }
         )

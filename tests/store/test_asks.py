@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
+from support.asks import asked as asked_rows
 from support.asks import decisions
 from support.sessions import _exit, _session
 from support.store_fixtures import mk_item
@@ -60,6 +63,39 @@ async def test_an_ask_is_recorded_once_with_agent_asking_and_no_arguments(databa
     assert _row(database, first)["state"] == "pending"
 
 
+async def test_an_ask_for_a_session_that_has_ended_is_not_recorded(database):
+    """The turn ended between the desk's look and the write: its ends have already run, so a
+    row now would be pending for ever, with a card nobody can answer."""
+    await _exit(database, "s1", "done")
+    assert await _make(database) is None
+    assert asked_rows(database) == []
+    assert not [
+        e
+        for e in database.read(lambda c: events.read_after(c, 0, "w1"))
+        if e["type"] == "agent_asking"
+    ]
+
+
+async def test_only_a_repeated_frame_is_swallowed_not_any_constraint(database):
+    with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
+        await database.write(
+            lambda c: asks.create(
+                c,
+                "w1",
+                session_id="s1",
+                node_id="verify",
+                frame_id="f",
+                call_id="c",
+                tools=["Bash"],
+                title=None,
+                text="{}",
+                sha="s",
+                why="w",
+                ask_s=300,
+            )
+        )
+
+
 async def test_an_agent_that_reuses_a_call_id_for_a_later_ask_gets_a_card_for_it(database):
     first = await _make(database, call="c1", frame="ask-1")
     again = await _make(database, call="c1", frame="ask-2")  # a continuation, the same call id
@@ -101,7 +137,7 @@ async def test_an_answer_for_another_item_or_an_unknown_id_is_unknown(database):
 
 async def test_a_late_answer_is_refused_and_ends_the_ask_as_a_timeout(database):
     ask_id = await _make(database, ask_s=-1.0)  # its time was up before anyone saw it
-    assert await _answer(database, ask_id) == "expired"
+    assert await _answer(database, ask_id) == asks.LAPSED  # this answer ended it: say so
     row = _row(database, ask_id)
     assert (row["state"], row["decided_by"]) == ("expired", "timeout")
     assert [d["decided_by"] for d in decisions(database)] == ["timeout"]
@@ -145,6 +181,22 @@ def _ended_by(how):
         "pause": (lambda c: store.pause_work_item(c, "w1", ["s1"]), "stop"),
         "unknown": (lambda c: store.session_unknown(c, "s1", work_item_id="w1"), "restart"),
         "sweep": (lambda c: asks.expire_all(c), "restart"),
+        "skip-node": (
+            lambda c: store.skip_node(c, "w1", "verify", None, None, session_ids=["s1"]),
+            "stop",
+        ),
+        "skip-scope": (
+            lambda c: store.skip_scope(c, "w1", "verify", None, session_ids=["s1"]),
+            "stop",
+        ),
+        "cancel": (
+            lambda c: store.end_work_item(c, "w1", "cancel", "r", session_ids=["s1"]),
+            "stop",
+        ),
+        "complete": (
+            lambda c: store.end_work_item(c, "w1", "complete", "r", session_ids=["s1"]),
+            "stop",
+        ),
         "capped": (
             lambda c: store.mark_sessions_capped_out(c, "w1", "verify", ["escalation"]),
             "turn",
@@ -153,7 +205,21 @@ def _ended_by(how):
 
 
 @pytest.mark.parametrize(
-    "how", ["done", "failed", "restart", "stop", "pause", "unknown", "sweep", "capped"]
+    "how",
+    [
+        "done",
+        "failed",
+        "restart",
+        "stop",
+        "pause",
+        "unknown",
+        "sweep",
+        "capped",
+        "skip-node",
+        "skip-scope",
+        "cancel",
+        "complete",
+    ],
 )
 async def test_every_way_a_turn_ends_expires_its_asks_once(database, how):
     ask_id = await _make(database)
@@ -174,7 +240,8 @@ async def test_a_decided_ask_is_not_expired_by_its_turns_end(database):
     assert len(decisions(database)) == 1
 
 
-async def test_a_decided_ask_shows_only_the_start_of_a_long_input(database):
+@pytest.mark.parametrize("decide", ["answer", "settle"])
+async def test_a_decided_ask_keeps_only_the_start_of_a_long_input(database, decide):
     ask_id = await database.write(
         lambda c: asks.create(
             c,
@@ -191,8 +258,13 @@ async def test_a_decided_ask_shows_only_the_start_of_a_long_input(database):
             ask_s=300,
         )
     )
-    full = database.read(lambda c: asks.for_item(c, "w1"))[0]["input"]
-    assert len(full) == 5000  # pending: all of it
-    await _answer(database, ask_id, allow=False)
+    assert len(_row(database, ask_id)["input"]) == 5000  # pending: all of it
+    if decide == "answer":
+        await _answer(database, ask_id, allow=False)
+    else:
+        await database.write(lambda c: asks.settle(c, "w1", ask_id, asks.TIMEOUT))
+    stored = _row(database, ask_id)
+    assert len(stored["input"]) == asks.DECIDED_INPUT  # the row, not only what a read shows
+    assert stored["input_sha"] == "s"  # the digest stays whole
     shown = database.read(lambda c: asks.for_item(c, "w1"))[0]["input"]
     assert len(shown) == asks.DECIDED_INPUT

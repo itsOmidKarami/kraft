@@ -1845,17 +1845,19 @@ async def _run_task(
                 await uncancellable(launch.teardown(cancelled=cancelled))
             if sub is not None:
                 await sub.aclose()
-            if desk is not None and desk_pump is not None:
+            if desk is not None:
                 await uncancellable(_end_desk(desk, desk_pump))
     return await launch.finish_turn(session_id, log_path, returncode=proc.returncode)
 
 
 async def _end_desk(desk, pump) -> None:
-    """The launch is over: its subscription is closed, so its desk's reader ends; the desk's
-    own timers go with it. The asks it still held ended with their turn (`store.asks`)."""
-    with contextlib.suppress(asyncio.CancelledError, Exception):
-        await asyncio.wait_for(pump, 1.0)
-    pump.cancel()
+    """The launch is over: its subscription is closed, so its desk's reader ends (an open
+    agent has none: its supervisor feeds the desk); the desk's own timers go with it. The asks
+    it still held ended with their turn (`store.asks`)."""
+    if pump is not None:
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await asyncio.wait_for(pump, 1.0)
+        pump.cancel()
     desk.close()
 
 

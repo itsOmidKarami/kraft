@@ -368,18 +368,23 @@ def _decide(st, row, body: PermissionAsk) -> _Decision:
 def _may_ask(st, row, body: PermissionAsk) -> bool:
     """Could a person decide this call, and answer in time? The call was denied only for not
     being on the allowlist (`_Decision.missing`); then every limit of the spec: asks are on, the
-    caller is an ACP driver of a local escalation turn that is running, a desk reads its frames
+    caller is an ACP driver of a local escalation turn that is running and that a person's
+    message started (not an idle open agent, not Kraft's automatic turn), a desk reads its frames
     and can send the answer, and the arguments can be shown in full."""
     if not (driver_asks.ENABLED and body.ask):
         return False
-    live = st.db.read(
-        lambda c: c.execute(
-            "SELECT status, acp, runner FROM worker_sessions WHERE work_item_id = ? AND id = ?",
-            (row["work_item_id"], row["id"]),
-        ).fetchone()
+    live, by_person = st.db.read(
+        lambda c: (
+            c.execute(
+                "SELECT status, acp, runner FROM worker_sessions WHERE work_item_id = ? AND id = ?",
+                (row["work_item_id"], row["id"]),
+            ).fetchone(),
+            store.asks.person_turn(c, row["work_item_id"], row["id"]),
+        )
     )
     if (
-        live is None
+        not by_person
+        or live is None
         or live["status"] not in LIVE
         or row["hook_point"] != ESCALATION_HOOK
         or not live["acp"]

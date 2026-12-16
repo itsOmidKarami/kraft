@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 
 from kraft import events
 from kraft.store._common import _now
-from kraft.vocab import EscalationEvent, SessionEvent
+from kraft.vocab import LIVE, EscalationEvent, SessionEvent
 
 PENDING, ALLOWED, DENIED, EXPIRED = "pending", "allowed", "denied", "expired"
 
@@ -46,8 +46,12 @@ _WHY = {
     LOST: "Kraft could not reach the agent with your answer",
 }
 
-#: How much of a decided ask's arguments the chat keeps showing.
+#: How much of a decided ask's arguments is kept, and shown: the digest (`input_sha`) stays
+#: whole. Past it only a pending ask holds the full text, which a person is answering.
 DECIDED_INPUT = 1024
+
+#: What `answer` returns when it ended the ask as a timeout itself: nobody has told the driver.
+LAPSED = "lapsed"
 
 
 def _later(seconds: float) -> str:
@@ -59,6 +63,21 @@ def node_of(conn: sqlite3.Connection, wid: str, sid: str) -> str | None:
         "SELECT node_id FROM worker_sessions WHERE work_item_id = ? AND id = ?", (wid, sid)
     ).fetchone()
     return row[0] if row is not None else None
+
+
+def person_turn(conn: sqlite3.Connection, wid: str, sid: str) -> bool:
+    """Was turn `sid` started by a person's message? Its `escalation_message` says so, before
+    the turn runs (`auto: false`); Kraft's own automatic turn says `auto: true`, and a launch
+    with no such event is nobody's turn. The same event `caps.for_session` reads."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM events WHERE work_item_id = ? AND type = ? "
+            "AND json_extract(payload, '$.session_id') = ? "
+            "AND json_extract(payload, '$.auto') = 0",
+            (wid, EscalationEvent.ESCALATION_MESSAGE, sid),
+        ).fetchone()
+        is not None
+    )
 
 
 def _decision(conn: sqlite3.Connection, ask, allow: bool, by: str, reason: str) -> None:
@@ -103,29 +122,39 @@ def create(
     ask_s: float,
 ) -> str | None:
     """Record an ask and append `agent_asking`, in one write. The new id, or None when this
-    turn already holds an ask for the call (a re-sent frame): nothing changes."""
+    turn already holds an ask for the call (a re-sent frame), or its session is no longer
+    live (it ended after the desk looked, and its ends have already run): nothing changes."""
+    live = conn.execute(
+        "SELECT status FROM worker_sessions WHERE work_item_id = ? AND id = ?",
+        (wid, session_id),
+    ).fetchone()
+    if live is None or live[0] not in LIVE:
+        return None
     ask_id = uuid.uuid4().hex[:12]
-    cur = conn.execute(
-        "INSERT OR IGNORE INTO agent_asks (id, work_item_id, session_id, frame_id, call_id, "
-        "tools, title, input, input_sha, why, state, created_at, expires_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            ask_id,
-            wid,
-            session_id,
-            frame_id,
-            call_id,
-            json.dumps(tools),
-            title,
-            text,
-            sha,
-            why,
-            PENDING,
-            _now(),
-            _later(ask_s),
-        ),
-    )
-    if cur.rowcount != 1:
+    try:
+        conn.execute(
+            "INSERT INTO agent_asks (id, work_item_id, session_id, frame_id, call_id, "
+            "tools, title, input, input_sha, why, state, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                ask_id,
+                wid,
+                session_id,
+                frame_id,
+                call_id,
+                json.dumps(tools),
+                title,
+                text,
+                sha,
+                why,
+                PENDING,
+                _now(),
+                _later(ask_s),
+            ),
+        )
+    except sqlite3.IntegrityError as exc:
+        if "UNIQUE" not in str(exc):  # only the re-sent frame; any other constraint is a bug
+            raise
         return None
     events.append(
         conn,
@@ -146,9 +175,9 @@ def settle(
         return False
     why = reason or _WHY[by]
     cur = conn.execute(
-        "UPDATE agent_asks SET state = ?, decided_by = ?, reason = ?, decided_at = ? "
-        "WHERE work_item_id = ? AND id = ? AND state = ?",
-        (EXPIRED, by, why, _now(), wid, ask_id, PENDING),
+        "UPDATE agent_asks SET state = ?, decided_by = ?, reason = ?, decided_at = ?, "
+        "input = substr(input, 1, ?) WHERE work_item_id = ? AND id = ? AND state = ?",
+        (EXPIRED, by, why, _now(), DECIDED_INPUT, wid, ask_id, PENDING),
     )
     if cur.rowcount != 1:
         return False
@@ -185,13 +214,15 @@ def answer(
 ):
     """A person's answer. The ask's row when this call decided it; otherwise its state, as
     a string (`"unknown"` for an id this item does not have): the first answer wins, and a
-    late one is refused. An ask past its time is ended as a timeout first."""
+    late one is refused. An ask past its time is ended as a timeout here, and `LAPSED` says
+    so: the caller tells the agent, as the clock would have."""
     ask = _get(conn, wid, ask_id)
     if ask is None:
         return "unknown"
     cur = conn.execute(
         "UPDATE agent_asks SET state = ?, decided_by = ?, reason = ?, device_id = ?, "
-        "device_agent = ?, decided_at = ? WHERE work_item_id = ? AND id = ? AND state = ? "
+        "device_agent = ?, decided_at = ?, input = substr(input, 1, ?) "
+        "WHERE work_item_id = ? AND id = ? AND state = ? "
         "AND julianday(expires_at) > julianday(?)",
         (
             ALLOWED if allow else DENIED,
@@ -200,6 +231,7 @@ def answer(
             device_id,
             device_agent,
             _now(),
+            DECIDED_INPUT,
             wid,
             ask_id,
             PENDING,
@@ -207,7 +239,9 @@ def answer(
         ),
     )
     if cur.rowcount != 1:
-        settle(conn, wid, ask_id, TIMEOUT)  # past its time, and no desk timer ran
+        # Past its time, and no desk timer ran. Ended here, so the caller says who lost.
+        if settle(conn, wid, ask_id, TIMEOUT):
+            return LAPSED
         return _get(conn, wid, ask_id)["state"]
     done = _get(conn, wid, ask_id)
     _decision(conn, done, allow, PERSON, done["reason"])
