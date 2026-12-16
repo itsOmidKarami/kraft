@@ -181,6 +181,7 @@ async def apply_rejection(
     by: str = "human",
     verdict: str | None = None,
     while_pending: bool = False,
+    agent: dict | None = None,
 ) -> int | str | None:
     """Record a gate rejection and return the node index the chain re-enters at,
     or None when the reject loop's cap breached and the item is now parked, or
@@ -250,6 +251,7 @@ async def apply_rejection(
                 by=by,
                 verdict=verdict,
                 rerun=span,
+                agent=agent,
             ),
         )
     )
@@ -1092,9 +1094,9 @@ def stuck_stop(evts) -> bool:
 # unattended stuckness, not a new one. Counting it as a boundary reads
 # the count as 0 on every cycle and the escalate -> self-retry -> re-stop
 # loop never hits the cap (Kraft code-review finding 2). The same reason
-# the scan skips a `work_item_retried` tagged `{"escalated": true}` and a
-# `gate_approved`/`gate_rejected` decided `by: "agent"`: those are the
-# machinery unblocking itself, not a person looking at the item. `by:
+# the scan skips a `work_item_retried` tagged `{"escalated": true}`, and a
+# `gate_approved`/`gate_rejected` or a `work_item_resumed` recorded
+# `by: "agent"`: those are the machinery unblocking itself, not a person looking at the item. `by:
 # "assistant"` (Kraft-s7c04.43) is deliberately NOT skipped alongside
 # "agent": a person told the assistant to clear the gate, so a person was
 # paged and the run really did end.
@@ -1103,7 +1105,8 @@ def stuck_stop(evts) -> bool:
 #
 #   - work_item_retried / work_item_resumed -- a human answered
 #     `kraft item retry` / `kraft item resume` (an `{"escalated": true}`
-#     retry is skipped, see above).
+#     retry and a `by: "agent"` resume are skipped, see above; a resume
+#     recorded before `by` was is a person's).
 #   - work_item_created -- defensive: a freshly created item has no prior
 #     run to inherit a count from.
 #   - pause_requested -- a human paused the item.
@@ -1140,12 +1143,12 @@ def _auto_dispatch_count(evts) -> int:
     other event type -- including `work_item_needs_human` itself, all
     chain movement, and any non-auto `escalation_message` -- is ignored
     and the scan continues past it; only an `escalation_message` tagged
-    `{"auto": true}` increments the count. Two `RUN_BOUNDARY` types are
+    `{"auto": true}` increments the count. Some `RUN_BOUNDARY` events are
     skipped rather than treated as a boundary -- see the comment above this
     function -- because they are the machinery acting, not a human: a
     `work_item_retried` tagged `{"escalated": true}` (the escalated agent
-    retrying itself) and a `gate_approved`/`gate_rejected` decided
-    `by: "agent"` (gate auto-review).
+    retrying itself), and a `gate_approved`/`gate_rejected` or
+    `work_item_resumed` recorded `by: "agent"` (gate auto-review, a worker).
     """
     count = 0
     for e in reversed(evts):
@@ -1156,7 +1159,7 @@ def _auto_dispatch_count(evts) -> int:
         # machinery unblocking itself; an assistant clearing a gate is a person
         # looking at the item, and this run of stuckness really did end.
         if (
-            e["type"] in (GateEvent.APPROVED, GateEvent.REJECTED)
+            e["type"] in (GateEvent.APPROVED, GateEvent.REJECTED, WorkItemEvent.RESUMED)
             and e["payload"].get("by") == "agent"
         ):
             continue

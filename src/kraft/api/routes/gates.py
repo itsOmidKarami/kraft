@@ -290,6 +290,7 @@ async def approve_gate(wid: str, gate: str, request: Request, body: GateApprove 
     pass `head` to approve exactly that revision."""
     when_free.refuse_if_claimed()
     st = request.app.state
+    who = deps.caller(request)
     deps.forbid_self_action(st, request, wid, escalation_may=False)
     await deps.refuse_if_taken_over(st, wid)
     row = deps._live_work_item_row(st, wid)
@@ -381,7 +382,9 @@ async def approve_gate(wid: str, gate: str, request: Request, body: GateApprove 
             # door's check closed the gate, and the approval would land over its re-run.
             if store.gate_waiting(c, wid) != gate:
                 return None
-            return store.approve_gate(c, wid, gate, by=_decided_by(request), tips=tips)
+            return store.approve_gate(
+                c, wid, gate, by=who.by, tips=tips, agent=who.agent_payload()
+            )
 
         approval = await st.db.write(approve)
         if approval is None:
@@ -440,6 +443,7 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
     """
     when_free.refuse_if_claimed()
     st = request.app.state
+    who = deps.caller(request)
     deps.forbid_self_action(st, request, wid, escalation_may=False)
     await deps.refuse_if_taken_over(st, wid)
     row = deps._live_work_item_row(st, wid)
@@ -500,7 +504,8 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
                 gate=gate,
                 note=body.note,
                 node=body.node,
-                by=_decided_by(request),
+                by=who.by,
+                agent=who.agent_payload(),
                 # A person only ever rejects; `fixed` is a gate-reviewer verdict and
                 # has no door here (Kraft-s7c04.16).
                 verdict="reject",

@@ -5,9 +5,9 @@ agent's shell) or a Kraft worker.
 
 ## REQ shell-agent-gate-decision-is-the-assistants
 
-WHEN a gate is decided by a `kraft` call made from a coding agent's shell, the system SHALL record the decision as made by an assistant.
-enforced-by: tests/api/test_gates.py::test_a_gate_decision_records_its_caller[agent-shell-approve], tests/api/test_gates.py::test_a_gate_decision_records_its_caller[agent-shell-reject], tests/client/test_transport.py::test_agent_shell_environments_tag_the_call[claude-code-child-session]
-origin: src/kraft/api/routes/gates.py §_decided_by
+WHEN a gate is decided by a `kraft` call made from a coding agent's shell, the system SHALL record the decision as made by an assistant, with the harness the call names.
+enforced-by: tests/api/test_gates.py::test_a_gate_decision_records_its_caller[agent-shell-approve], tests/api/test_gates.py::test_a_gate_decision_records_its_caller[agent-shell-reject], tests/client/test_transport.py::test_agent_shell_environments_tag_the_call[claude-code-child-session], tests/api/test_caller_recorded.py::test_a_gate_decision_records_the_callers_agent[agent-header-approve]
+origin: src/kraft/api/deps.py §caller
 
 ## REQ explicit-client-outranks-shell-detection
 
@@ -44,3 +44,27 @@ origin: src/kraft/client/transport.py §_caller_headers
 WHEN an MCP client calls a Kraft tool and `KRAFT_AGENT` is unset, the MCP server SHALL set `KRAFT_AGENT` to the slug of the client's `clientInfo.name`, on both protocol eras.
 enforced-by: tests/test_mcp_identity.py::test_a_tool_call_names_the_clients_harness[claude-code-2025-initialize], tests/test_mcp_identity.py::test_a_tool_call_names_the_clients_harness[claude-code-2026-meta], tests/test_mcp_identity.py::test_a_tool_call_names_the_clients_harness[hostile-name-2025-initialize], tests/test_mcp_identity.py::test_a_tool_call_names_the_clients_harness[hostile-name-2026-meta]
 origin: src/kraft/mcp.py §_learns_the_harness
+
+## REQ worker-session-outranks-agent-header
+
+IF a call carries `X-Kraft-Session-Id`, THEN the system SHALL record it as `by: agent` with no `agent`, whatever `X-Kraft-Agent` it carries.
+enforced-by: tests/api/test_deps_caller.py::test_the_caller_is_read_from_its_headers[worker-with-agent], tests/api/test_deps_caller.py::test_the_caller_is_read_from_its_headers[worker-with-malformed-agent], tests/api/test_caller_recorded.py::test_a_gate_decision_records_the_callers_agent[worker-with-agent-header-approve]
+origin: src/kraft/api/deps.py §caller
+
+## REQ malformed-agent-header-is-refused
+
+IF `X-Kraft-Agent` is malformed and no worker session is named, THEN the system SHALL answer 400 and record nothing.
+enforced-by: tests/api/test_deps_caller.py::test_a_malformed_agent_header_is_refused, tests/api/test_deps_caller.py::test_a_malformed_agent_header_is_refused_before_the_door_acts[approve], tests/api/test_deps_caller.py::test_a_malformed_agent_header_is_refused_before_the_door_acts[resume], tests/api/test_deps_caller.py::test_a_malformed_agent_header_is_refused_before_the_door_acts[new-thread]
+origin: src/kraft/api/deps.py §check_caller
+
+## REQ resume-records-its-caller
+
+WHEN a work item is resumed, the system SHALL record `by` on `work_item_resumed`, and `agent` when the caller named one.
+enforced-by: tests/api/test_caller_recorded.py::test_a_resume_records_its_caller[agent-header], tests/api/test_caller_recorded.py::test_a_resume_records_its_caller[worker], tests/api/test_caller_recorded.py::test_a_resume_records_its_caller[bare]
+origin: src/kraft/store/work_items.py §resume_work_item
+
+## REQ agents-resume-is-no-human-touch
+
+WHEN a `work_item_resumed` is recorded `by: agent`, the auto-escalation count and the unplanned-touches metric SHALL treat it as the machinery acting, not a person.
+enforced-by: tests/executor/test_escalation.py::test_auto_dispatch_count_resets_only_when_a_human_acts[resumed-by-an-agent], tests/test_analytics.py::test_who_cleared_a_gate_decides_whether_it_was_a_human_touch[an-agents-resume-is-not]
+origin: src/kraft/analytics.py §_resolved_without_human

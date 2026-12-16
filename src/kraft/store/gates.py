@@ -47,7 +47,13 @@ def gate_waiting(conn: sqlite3.Connection, work_item_id) -> str | None:
 
 
 def approve_gate(
-    conn: sqlite3.Connection, work_item_id, gate, *, by: str = "human", tips: dict | None = None
+    conn: sqlite3.Connection,
+    work_item_id,
+    gate,
+    *,
+    by: str = "human",
+    tips: dict | None = None,
+    agent: dict | None = None,
 ) -> bool | str:
     """Clear the gate and set the item running again. True when it is running.
 
@@ -83,7 +89,12 @@ def approve_gate(
         (_now(), work_item_id),
     ):
         return False
-    payload = {"gate": gate, "by": by, **({"tips": tips} if tips is not None else {})}
+    payload = {
+        "gate": gate,
+        "by": by,
+        **({"tips": tips} if tips is not None else {}),
+        **({"agent": agent} if agent else {}),
+    }
     events.append(conn, work_item_id, GateEvent.APPROVED, payload, node_id=gate)
     chain.complete_node(conn, work_item_id, gate)
     if holder is None:
@@ -238,6 +249,7 @@ def reject_gate(
     by: str = "human",
     verdict: str | None = None,
     rerun: Sequence[str] = (),
+    agent: dict | None = None,
 ) -> str | None:
     """Record the rejection. `reopen` flips the item back to active for the
     backward-motion re-run (02 §7.2); a rejection that breached the gate's
@@ -259,7 +271,7 @@ def reject_gate(
 
     `by` records who decided (Kraft-zr3s) -- a gate cleared by an agent and a
     gate cleared by a person have to be tellable apart in the timeline forever
-    after.
+    after. `agent` is the coding agent the caller names (`api.deps.Caller`).
 
     `verdict` records *what* was decided, for the same reason and one level
     down: `by: agent` alone cannot tell a reviewer that rejected from one that
@@ -299,6 +311,7 @@ def reject_gate(
             "verdict": verdict,
             "to": to,
             "cursor": cursor,
+            **({"agent": agent} if agent else {}),
         },
     )
     if reopen:

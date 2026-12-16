@@ -1506,12 +1506,30 @@ def claim_for_run(
     return True
 
 
-def resume_work_item(conn: sqlite3.Connection, work_item_id: str, steer: str | None) -> None:
+def resume_work_item(
+    conn: sqlite3.Connection,
+    work_item_id: str,
+    steer: str | None,
+    *,
+    by: str = "human",
+    agent: dict | None = None,
+    ask_id: str | None = None,
+) -> None:
     """Record the resume. The status flip is `claim_for_run`'s now, called by
     the route before the worktree rebase (Kraft-11e0) -- this only narrates it.
     Deliberately does NOT touch retry_counters: a human-initiated interruption
-    is not a plugin failure."""
-    events.append(conn, work_item_id, WorkItemEvent.RESUMED, {"steer": steer})
+    is not a plugin failure.
+
+    `by` is who resumed (`api.deps.Caller`): a `by: agent` resume is the
+    machinery acting, not a person's touch (`executor.gates._auto_dispatch_count`,
+    `analytics._resolved_without_human`)."""
+    payload = {
+        "steer": steer,
+        "by": by,
+        **({"agent": agent} if agent else {}),
+        **({"ask_id": ask_id} if ask_id else {}),
+    }
+    events.append(conn, work_item_id, WorkItemEvent.RESUMED, payload)
 
 
 def recent_auto_pickups(conn: sqlite3.Connection, limit: int = 10) -> list[dict]:

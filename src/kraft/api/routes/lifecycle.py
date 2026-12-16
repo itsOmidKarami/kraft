@@ -1752,7 +1752,12 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
                 )
             )
             await st.db.write(lambda c: store.set_base_ref(c, wid, new_base))
-        await st.db.write(lambda c: store.resume_work_item(c, wid, steer))
+        who = deps.caller(request)
+        await st.db.write(
+            lambda c: store.resume_work_item(
+                c, wid, steer, by=who.by, agent=who.agent_payload()
+            )
+        )
         # Every paused agent task gets the steer, or its own; a steer left
         # through `/steer` stands in for the one this request did not type.
         targets = {p: t or steer for p, t in (steer_to or {}).items()}

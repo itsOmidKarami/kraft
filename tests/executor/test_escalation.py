@@ -343,6 +343,9 @@ async def test_auto_escalate_stuck_consumes_a_self_retry_after_the_session_exits
         ({"type": "gate_requested", "payload": {"gate": "plan_approval"}}, 2),
         ({"type": "gate_approved", "payload": {"gate": "plan_approval", "by": "agent"}}, 2),
         ({"type": "gate_approved", "payload": {"gate": "plan_approval", "by": "human"}}, 1),
+        ({"type": "work_item_resumed", "payload": {"steer": None, "by": "agent"}}, 2),
+        ({"type": "work_item_resumed", "payload": {"steer": None, "by": "human"}}, 1),
+        ({"type": "work_item_resumed", "payload": {"steer": None}}, 1),
     ],
     ids=[
         "escalations-own-retry",
@@ -352,6 +355,9 @@ async def test_auto_escalate_stuck_consumes_a_self_retry_after_the_session_exits
         "gate-re-reached",
         "gate-decided-by-an-agent",
         "gate-decided-by-a-human",
+        "resumed-by-an-agent",
+        "resumed-by-a-person",
+        "resumed-before-by-was-recorded",
     ],
 )
 def test_auto_dispatch_count_resets_only_when_a_human_acts(between, expected):
