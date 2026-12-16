@@ -1084,9 +1084,15 @@ async def _run_task(
     #: that keeps the agent running between turns, and this call returns the status of the first
     #: turn, not of the agent. Local launches with a log reader only. Nothing ships with it yet.
     open_agent: OpenSpec | None = None,
+    #: The driver's launch spec, when the driver is not an ACP client (`reader` is then the
+    #: agent's log reader, not "acp"): the sandbox wraps the agent's argv inside it and the
+    #: driver runs outside. Local launches only.
+    driver_spec: Path | None = None,
 ) -> str:
     if open_agent is not None and (runner not in (None, "local") or reader is None):
         raise ValueError("an open agent runs on the local worker and needs a log reader")
+    if driver_spec is not None and (runner not in (None, "local") or not driver):
+        raise ValueError("a driver spec belongs to a local launch that runs Kraft's driver")
     held = held if held is not None else _Held()
     runner = None if runner == "local" else runner
     idle_s = IDLE_MINUTES * 60 if idle_limit and IDLE_MINUTES else None
@@ -1157,11 +1163,12 @@ async def _run_task(
     backend = _backends.for_sandbox(sandbox) if sandbox else None
     network = backend is not None and bool(sandbox.get("network"))
     #: An ACP launch: the backend wraps the agent's argv inside the spec, never the client `cmd`.
-    acp_spec = Path(cmd[-1]) if reader == "acp" else None
+    acp_spec = driver_spec or (Path(cmd[-1]) if reader == "acp" else None)
     agent = _acp.read_spec(acp_spec) if acp_spec is not None else None
     #: The launch runs Kraft's driver (the ACP client): the sandbox keeps its stdin attached, and
     #: the local worker gives it control pipes. Today only an ACP launch does; a launch that
-    #: runs something else on the driver's seam keys on this, never on `reader`.
+    #: runs something else on the driver's seam keys on this, never on `reader`; its spec is
+    #: `driver_spec` then, and the spec file is what the sandbox wrap and the probe key on.
     runs_driver = acp_spec is not None or driver or open_agent is not None
     # What the agent is, never what an earlier wrap of this same spec left in the file.
     agent_argv = (agent.logged_agent_argv or agent.agent_argv) if agent else []
