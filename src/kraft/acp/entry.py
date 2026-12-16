@@ -67,6 +67,10 @@ class AcpEntry:
     options: dict[str, str]
     #: Where a call with no `name` is named from: `{"meta": path}` or `{"title_before": sep}`.
     tool_name: dict[str, str] | None = None
+    #: May the person be asked about a call the task does not list (agent chat part 5)? False for
+    #: an agent that rewrites a call's input between the ask and the run (`acp-probe` shows it):
+    #: an allow would then end the turn.
+    asks: bool = True
 
 
 def build(
@@ -77,6 +81,7 @@ def build(
     options: dict[str, OptionInput],
     tool_name: ToolNameInput | None = None,
     *,
+    person_asks: bool = True,
     where: str,
 ) -> AcpEntry:
     """Validate the entry-only fields (already shape-checked by pydantic) and
@@ -118,6 +123,7 @@ def build(
         settles_itself=tuple(settles_itself),
         options={k: v.config for k, v in options.items()},
         tool_name=source,
+        asks=person_asks,
     )
 
 

@@ -152,3 +152,10 @@ async def test_a_close_read_while_the_agent_spawns_ends_it_before_its_prompt(tmp
     assert code == TERMINATED_EXIT
     assert client.proc is not None and client.proc.returncode is not None
     assert not any(m.get("method") == "session/prompt" for m in recorded(tmp_path))
+
+
+def test_asking_the_person_ships_dark():
+    """No launch asks until the cards that answer an ask ship: the cards' change flips this."""
+    from kraft.acp import asks
+
+    assert asks.ENABLED is False

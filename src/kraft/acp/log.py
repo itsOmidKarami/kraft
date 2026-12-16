@@ -34,9 +34,9 @@ def message(direction: str, msg: dict, *, replay: bool = False) -> str:
 def event(name: str, **fields) -> str:
     """A client event: `starting`, `session`, `prompting`, `ask`, `stop`, `config_error`,
     `error`, `stderr`, `line_too_long`, `cancel_timeout`, `interrupted`, `ask_withdrawn`,
-    `heartbeat`, `unasked_call`, `policy_violation`, `asks_everything`, `continuing`,
-    `rejection_limit`, `control_ignored`, and `TURN_END` (`turn_end`: the open-mode driver's
-    last line of a turn, written when it will not prompt again)."""
+    `heartbeat`, `asking_person`, `unasked_call`, `policy_violation`, `asks_everything`,
+    `continuing`, `rejection_limit`, `control_ignored`, and `TURN_END` (`turn_end`: the open-mode
+    driver's last line of a turn, written when it will not prompt again)."""
     return _line("client", event=name, **fields)
 
 

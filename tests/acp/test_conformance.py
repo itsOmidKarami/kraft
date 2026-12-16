@@ -442,3 +442,41 @@ def test_the_probe_asks_for_an_addon_entrys_command_line(tmp_path):
     with pytest.raises(conformance.ProbeError, match="pass --executable"):
         conformance.require_command(entry, None)
     conformance.require_command(entry, "opencode acp")
+
+
+DRIFT = {"path": "probe-out.txt", "mode": "0644"}  # a default the agent added on the way
+
+
+@pytest.mark.parametrize(
+    ("ran", "entry", "enabled", "stable", "mismatch", "note"),
+    [
+        (None, {}, True, True, False, None),
+        (DRIFT, {}, True, False, True, None),
+        (DRIFT, {"asks": False}, True, False, False, "keeps asks off"),
+        (DRIFT, {}, False, False, False, "not on yet"),  # dark: a drift fails no nightly
+    ],
+    ids=[
+        "stable",
+        "drifts-and-asks-are-on",
+        "drifts-and-the-entry-keeps-asks-off",
+        "drifts-while-asking-is-dark",
+    ],
+)
+def test_the_probe_reports_whether_rawinput_survives_from_the_ask_to_the_run(
+    monkeypatch, ran, entry, enabled, stable, mismatch, note
+):
+    from kraft.acp import asks
+
+    monkeypatch.setattr(asks, "ENABLED", enabled)
+    calls = [PROBE_CALLS[0], {**PROBE_CALLS[1], **({"ran_input": ran} if ran else {})}]
+    got = probe(monkeypatch, [*calls, PROBE_CALLS[2]], entry=entry)
+
+    assert [c.input_stable for c in got.calls] == [True, stable, True]
+    assert any("set `asks: false`" in m for m in got.mismatches) is mismatch
+    assert [n for n in got.notes if "input changed" in n and note and note in n] == (
+        [n for n in got.notes if "input changed" in n] if note else []
+    )
+    assert got.ok is not mismatch
+    assert f"rawInput stable between ask and run: {'yes' if stable else 'NO'}" in (
+        conformance.render(got)
+    )

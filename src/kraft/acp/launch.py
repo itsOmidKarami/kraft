@@ -151,6 +151,7 @@ def spec_for(
         settles_itself=list(entry.settles_itself),
         policy=allowed_tools is not None or bool(deny_tools) or bool(entry.always_deny),
         allowlist=allowed_tools is not None,
+        asks=entry.asks,
     )
 
 

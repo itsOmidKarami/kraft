@@ -207,6 +207,22 @@ def settle_call(sid: str, c: dict, resp: dict | None) -> str | None:
     outcome = ((resp or {}).get("result") or {}).get("outcome") or {}
     if outcome.get("optionId") == "once" or c.get("run_anyway"):
         late = {"name": c["late_name"]} if c.get("late_name") else {}
+        if c.get("ran_input") is not None:  # the input it ran with, not the one it was allowed on
+            ran = {"rawInput": c["ran_input"]}
+            if c.get("ran_at") == "in_progress":
+                update(
+                    sid,
+                    {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": c["id"],
+                        "status": "in_progress",
+                        **ran,
+                    },
+                )
+                if c.get("ran_revert"):  # ...and its end shows the input it was asked with again
+                    late = {**late, "rawInput": c.get("input", {})}
+            else:
+                late = {**late, **ran}
         update(
             sid,
             {
@@ -250,11 +266,15 @@ def run_calls(sid: str, calls: list) -> str | None:
     ask. `end: "declined"`: queued, it fails "declined" when a rejection ends the turn (reported
     `in_progress` first with `started`). `announce: false`: no `tool_call` first, only the end
     (a late update of a call an earlier turn announced).
-    `wait: false`: go on without the answer. `meta`: the `_meta` sent on the announcing
+    `wait: false`: go on without the answer. `abandon`: the turn ends `cancelled` with the ask
+    unanswered. `meta`: the `_meta` sent on the announcing
     `tool_call` only, never on the ask (Goose names its tools there); `retitle`: a new title sent
     while its ask waits. `late_meta`: another
-    `_meta` on an unasked call's end (Goose's `toolNotification`). Returns "cancelled" when
-    a rejection ends the turn (flag `end_on_reject`)."""
+    `_meta` on an unasked call's end (Goose's `toolNotification`). `ran_input`: once allowed, the
+    call runs with this `rawInput`, on its completing update or (`ran_at: "in_progress"`) on a
+    new `in_progress` one first (an agent that rewrites a call's input), `ran_revert` then ending
+    it with the asked input again. `hold_input`: a `rawInput` sent while the ask is out. Returns
+    "cancelled" when a rejection ends the turn (flag `end_on_reject`)."""
     waiting, queued = [], []
     for i, c in enumerate(calls):
         cid = c["id"]
@@ -323,10 +343,22 @@ def run_calls(sid: str, calls: list) -> str | None:
                 },
             }
         )
+        if c.get("abandon"):  # the turn ends with the ask unanswered
+            LEFT["calls"] = calls[i + 1 :]
+            return "cancelled"
         if c.get("retitle"):  # the title changes while the ask is out
             update(
                 sid,
                 {"sessionUpdate": "tool_call_update", "toolCallId": cid, "title": c["retitle"]},
+            )
+        if c.get("hold_input") is not None:  # the input changes while the ask is out
+            update(
+                sid,
+                {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": cid,
+                    "rawInput": c["hold_input"],
+                },
             )
         if c.get("withdraw"):
             send(

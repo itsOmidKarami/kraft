@@ -187,10 +187,12 @@ def recorded(tmp_path: Path) -> list[dict]:
     return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
 
 
-def fake_gate(decisions=None, seen=None, *, default="allow", delay=0.0, message=None):
+def fake_gate(decisions=None, seen=None, *, default="allow", delay=0.0, message=None, ask_s=300.0):
     """Stands in for `reads.permission_request`: `decisions` maps a Kraft tool name to allow/deny; a
-    tool it does not list gets `default`. `message` overrides the answer's text. `ask.peak` is the
-    most calls that were inside the gate at once: a serial client leaves it at 1."""
+    tool it does not list gets `default`. A decision `askable` is a denial the person could
+    overrule (`ask_s` seconds), said only to a caller that passes `ask=True`. `message` overrides
+    the answer's text. `ask.peak` is the most calls that were inside the gate at once: a serial
+    client leaves it at 1."""
     import asyncio
 
     inside = 0
@@ -208,10 +210,13 @@ def fake_gate(decisions=None, seen=None, *, default="allow", delay=0.0, message=
         # As the real gate does: denied when any name the call is (`also`) is denied.
         names = (tool, *kw.get("also", ()))
         denied = any((decisions or {}).get(n) == "deny" for n in names)
-        return {
-            "behavior": "deny" if denied else (decisions or {}).get(tool, default),
-            "message": message or f"{tool}: decided",
-        }
+        verdict = "deny" if denied else (decisions or {}).get(tool, default)
+        if verdict == "askable":  # only when the caller said it can ask, as the real gate does
+            verdict = "deny"
+            extra = {"askable": True, "ask_s": ask_s} if kw.get("ask") else {}
+        else:
+            extra = {}
+        return {"behavior": verdict, "message": message or f"{tool}: decided", **extra}
 
     ask.peak = 0
     return ask
@@ -261,9 +266,20 @@ class FakeControl:
 
         self.queue: asyncio.Queue = asyncio.Queue()
         self.sent: list[dict] = []
+        self.dead = False  # as `DriverChannel.dead`: the worker stopped reading
+        #: Answers each `ask` frame at once: `allow` True or False, None to leave it unanswered.
+        self.allow: bool | None = None
 
     def emit(self, frame: dict) -> None:
         self.sent.append(frame)
+        if frame["t"] == "ask" and self.allow is not None:
+            self.answer(frame, self.allow)
+
+    def answer(self, ask: dict, allow: bool = True, **over) -> None:
+        """The person's `answer` to an `ask` frame (fields in `over` replace the true ones)."""
+        self.send(
+            {"t": "answer", "id": ask["id"], "allow": allow, "sha": ask["sha"], "by": "t", **over}
+        )
 
     async def frames(self):
         while (frame := await self.queue.get()) is not None:
@@ -282,6 +298,23 @@ class FakeControl:
         async with asyncio.timeout(timeout):
             while sum(f["t"] == kind for f in self.sent) < n:
                 await asyncio.sleep(0.01)
+
+
+def client_inprocess(tmp_path, monkeypatch, flags="", *, ask=None, calls=None, env=None, **fields):
+    """A one-shot driver in this process against the fake agent, its worker a `FakeControl`:
+    `(client, control, out, task)`, the task being `client.run()`, started. `calls` script the
+    agent's tool calls (`KRAFT_FAKE_ACP_CALLS`)."""
+    import asyncio
+    import io
+
+    from kraft.acp.client import Client
+    from kraft.acp.spec import LaunchSpec
+
+    _fake_env(tmp_path, monkeypatch, flags, calls, env)
+    out, control = io.StringIO(), FakeControl()
+    launch = LaunchSpec.model_validate_json(spec(tmp_path, **fields).read_text())
+    client = Client(launch, out, ask=ask, control=control)
+    return client, control, out, asyncio.ensure_future(client.run())
 
 
 def message(turn: int, prompt: str = "go", log_path: Path | None = None) -> dict:
@@ -393,3 +426,30 @@ def chains_on_an_addon_entry(client, tmp_path: Path, files: dict[str, str]) -> N
     plain = {"nodes": [{"id": "n", "kind": "exec", "tasks": [task]}]}
     write_yaml(st.templates_dir / "chains" / "plain.yaml", plain)
     deps._reload_templates(st)
+
+
+#: A call the fake agent asks about, with the Kraft tool names its entry maps it to.
+ASK_TOOLS = {"execute": ["Bash"], "shell": ["Bash"]}
+ASK_INPUT = {"command": "ls -la", "cwd": "/tmp"}
+ASK_CALL = {"id": "c1", "name": "shell", "kind": "execute", "input": ASK_INPUT}
+
+
+async def play_asks(
+    tmp_path, monkeypatch, *, calls=(ASK_CALL,), flags="ask_all", gate=None, allow=None, **fields
+):
+    """A one-shot driver to its end, its worker answering each ask `allow` (None: never):
+    `(code, records, control)`. The gate says `askable` for Bash unless `gate` is given."""
+    import asyncio
+
+    fields = {"policy": True, "allowlist": True, "tool_names": ASK_TOOLS, **fields}
+    _, control, out, task = client_inprocess(
+        tmp_path,
+        monkeypatch,
+        flags,
+        ask=gate or fake_gate({"Bash": "askable"}, []),
+        calls=list(calls),
+        **fields,
+    )
+    control.allow = allow
+    code = await asyncio.wait_for(task, 30)
+    return code, list(log.records(out.getvalue().splitlines())), control

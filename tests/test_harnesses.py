@@ -421,6 +421,7 @@ _CAPS = "  context: { channel: prompt }\n  usage: { source: result_file }\n"
             "  structured_log: { cli: ['--json'] }\n  usage: { source: envelope, reader: acp }\n",
             "names reader 'acp', which only a kind: acp harness can use",
         ),
+        ("id: x\nkind: acp\ncommand: [x]\nasks: 'yes'\n", "'asks' must be true or false"),
     ],
 )
 def test_a_misshapen_harness_is_refused_in_prose_naming_the_key(tmp_path, body, expect):

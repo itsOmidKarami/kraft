@@ -12,7 +12,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from kraft.acp import launch, log, tools
+from kraft.acp import asks, launch, log, tools
 from kraft.worker.env import worker_env
 
 #: What the probe asks the agent to do (spec §9): read a file, write a file, run a command.
@@ -30,6 +30,9 @@ class Call:
     kraft: tuple[str, ...]
     asked: bool
     status: str | None
+    #: Did the input the ask showed equal the input the call ended with? None: no input was
+    #: shown, so a person's allow would not be bound to anything.
+    input_stable: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,7 @@ def analyze(lines: Iterable[str], h, *, exit_code: int = 0) -> Report:
     tool_names = {k: list(v) for k, v in h.tool_names.items()}
     seen: dict[str, dict] = {}
     asked: set[str] = set()
+    shown: dict[str, str | None] = {}  # tool-call id -> the canonical input its ask showed
     problems: list[str] = []
     agent = stop = None
     for rec in log.records(lines):
@@ -95,11 +99,14 @@ def analyze(lines: Iterable[str], h, *, exit_code: int = 0) -> Report:
             _merge(seen, call)
             if isinstance(call.get("toolCallId"), str):
                 asked.add(call["toolCallId"])
+                shown[call["toolCallId"]] = asks.canonical(seen[call["toolCallId"]].get("rawInput"))
 
     calls = []
     for cid, info in seen.items():
         tool = tools.resolve(info, tool_names, entry.tool_name if entry else None)
-        calls.append(Call(cid, tool.key, tool.names, cid in asked, info.get("status")))
+        text = shown.get(cid)
+        stable = None if text is None else asks.canonical(info.get("rawInput")) == text
+        calls.append(Call(cid, tool.key, tool.names, cid in asked, info.get("status"), stable))
 
     used = usage.READERS["acp"].stream(lines, {})
     tokens = used is not None and (
@@ -134,6 +141,17 @@ def analyze(lines: Iterable[str], h, *, exit_code: int = 0) -> Report:
             mismatches.append(
                 f"call {c.key or c.id!r} maps to no Kraft tool: add it to the entry's `tool_names`"
             )
+        if c.input_stable is False:
+            drift = (
+                f"{what}'s input changed between its ask and its run: a person's allow is bound "
+                "to the input they saw, so every allow would end the turn; "
+            )
+            if entry.asks and asks.ENABLED:
+                mismatches.append(drift + "set `asks: false` on the entry")
+            elif entry.asks:
+                notes.append(drift + "asking the person is not on yet, so nothing is asked")
+            else:
+                notes.append(drift + "the entry's `asks: false` keeps asks off")
         settles = bool(c.kraft) and all(n in entry.settles_itself for n in c.kraft)
         if entry.asks_everything is not None:
             if not c.asked and not settles:
@@ -172,7 +190,7 @@ def _merge(seen: dict[str, dict], call: dict) -> None:
     if not isinstance(cid, str):
         return
     known = seen.setdefault(cid, {"toolCallId": cid})
-    tools.merge(known, call, ("name", "kind", "title", "status", "_meta"))
+    tools.merge(known, call, ("name", "kind", "title", "rawInput", "status", "_meta"))
 
 
 NOTES = "kraft conformance probe\n"
@@ -323,6 +341,9 @@ def render(r: Report) -> str:
     for c in r.calls:
         tool = "/".join(c.kraft) or f"? ({c.key or c.id})"
         rows.append(f"  {tool}: {'asked' if c.asked else 'NOT asked'}, {c.status or 'no status'}")
+    checked = [c.input_stable for c in r.calls if c.input_stable is not None]
+    if checked:
+        rows.append(f"rawInput stable between ask and run: {'yes' if all(checked) else 'NO'}")
     rows.append(f"tokens reported: {'yes' if r.tokens_reported else 'no'}")
     rows.append(f"cost reported: {'yes' if r.cost_reported else 'no'}")
     rows += [f"PROBLEM: {p}" for p in r.problems]

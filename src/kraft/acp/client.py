@@ -18,7 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
-from kraft.acp import log, tools, wire
+from kraft.acp import asks, log, tools, wire
+from kraft.acp.asks import Asks
 from kraft.acp.control import DriverChannel, open_from_env
 from kraft.acp.spec import LaunchSpec
 
@@ -67,6 +68,8 @@ class TurnState:
     #: Calls a cancelled or cut-off turn took with it, never reported running: a later
     #: `completed` says they ran after all, and is checked.
     waved: dict[str, None] = field(default_factory=dict)
+    #: What the turn has put to the person, and what they allowed (`kraft.acp.asks`).
+    asks: Asks = field(default_factory=Asks)
 
     def reset(self) -> None:
         """A turn ended: forget it. `waved` stays, capped at `CARRY_CAP`, and so does `ran` for
@@ -86,6 +89,7 @@ class TurnState:
         self.continuations = 0
         self.checked.clear()
         self.last_stop = None
+        self.asks.reset()
 
 
 @dataclass(frozen=True)
@@ -391,6 +395,12 @@ class Client:
             for carried in (self.ts.waved, self.ts.ran, self.ts.calls):
                 carried.pop(cid, None)
         self.remember(update)
+        if isinstance(cid, str) and self.ts.asks.changed(cid, self.ts.calls[cid].get("rawInput")):
+            self.ts.asks.release(cid)
+            what = self.names(cid) or (self.tool(self.ts.calls[cid]).key or "an unnamed tool",)
+            self.violate(f"{what[0]} ran with input the person did not allow")
+        elif status in ("completed", "failed") and isinstance(cid, str):
+            self.ts.asks.release(cid)  # an allow is once
         if (
             not self.spec.policy
             or status not in ("completed", "failed")  # a call that ran can still end failed
@@ -569,10 +579,17 @@ class Client:
             self.ts.decided_on[cid] = names
 
     async def decide(self, call: dict) -> tuple[bool, str]:
-        """Allow this tool call? Never raises (a gate failure is a denial: fail-closed)."""
+        """Allow this tool call? Never raises (a gate failure is a denial: fail-closed). Never
+        asks the person: the backstop decides with this."""
+        allow, why, _ = await self._decide(call)
+        return allow, why
+
+    async def _decide(self, call: dict, *, ask: bool = False) -> tuple[bool, str, dict]:
+        """`decide`, and the gate's answer (`{}` when the gate was not asked). With `ask` the
+        gate may answer that the person could decide (`askable`)."""
         spec = self.spec
         if not spec.policy:
-            return True, "the launch holds no tool policy"
+            return True, "the launch holds no tool policy", {}
         tool = self.tool(call)
         what = tool.key or "this call"
         if not tool.names:
@@ -581,10 +598,11 @@ class Client:
                     False,
                     f"cannot tell which of Kraft's tools {what!r} is, and the task holds "
                     "an allowlist",
+                    {},
                 )
-            return True, f"{what!r} maps to no Kraft tool and the task holds no allowlist"
+            return True, f"{what!r} maps to no Kraft tool and the task holds no allowlist", {}
         if hit := next((n for n in tool.names if n in spec.always_deny), None):
-            return False, f"{hit} is always denied on this harness"
+            return False, f"{hit} is always denied on this harness", {}
         raw, cid = call.get("rawInput"), call.get("toolCallId")
         try:
             got = await asyncio.wait_for(
@@ -597,19 +615,99 @@ class Client:
                     harness=spec.harness_id or None,
                     cli_tool=tool.key,
                     fail_closed=True,
+                    **({"ask": True} if ask else {}),
                 ),
                 GATE_S,
             )
             behavior, message = got.get("behavior"), str(got.get("message") or "")
         except TimeoutError:
-            behavior, message = "unavailable", f"no answer in {GATE_S:g} s"
+            got, behavior, message = {}, "unavailable", f"no answer in {GATE_S:g} s"
         except Exception as exc:  # noqa: BLE001 -- whatever broke, the answer is a denial
-            behavior, message = "unavailable", str(exc)
+            got, behavior, message = {}, "unavailable", str(exc)
         if behavior in ("allow", "no_opinion"):
-            return True, message or "the gate allows it"
+            return True, message or "the gate allows it", got
         if behavior == "deny":
-            return False, message
-        return False, f"Kraft's permission gate is {behavior}: {message}"
+            return False, message, got
+        return False, f"Kraft's permission gate is {behavior}: {message}", {}
+
+    def may_ask(self, call: dict, options: list) -> bool:
+        """Could a person be asked, and answer? The switch is on, the entry allows it, the control
+        channel is there and still read, the call has an id to bind the answer to, and the agent
+        offers an `allow_once` to answer with."""
+        control = self.control
+        return bool(
+            asks.ENABLED
+            and self.spec.asks
+            and control is not None
+            and not getattr(control, "dead", False)
+            and self.ts.asks.listening
+            and not self.closed
+            and isinstance(call.get("toolCallId"), str)
+            and wire.select_option(options, ("allow_once",)) is not None
+        )
+
+    async def decide_ask(self, call: dict, options: list, rid) -> tuple[bool, str]:
+        """`decide`, except a call the gate calls askable goes to the person (never the
+        backstop's: it has no ask to put)."""
+        text = asks.canonical(call.get("rawInput")) if self.may_ask(call, options) else None
+        if text is None:
+            return await self.decide(call)
+        allow, why, got = await self._decide(call, ask=True)
+        if allow or got.get("askable") is not True:
+            return allow, why
+        return await self._ask_person(call, text, why, asks.window(got.get("ask_s")), rid)
+
+    async def _ask_person(
+        self, call: dict, text: str, why: str, ask_s: float, rid
+    ) -> tuple[bool, str]:
+        """Put the call to the person: the `ask` frame, again every `RESEND_S`, and the answer
+        or, `GRACE_S` past the time they have, a denial. Frames can be lost, so nothing else
+        ends the wait but this deadline, an answer, or the ask being ended."""
+        control, state = self.control, self.ts.asks
+        assert control is not None
+        tool = self.tool(call)
+        held = state.hold(
+            cid=call["toolCallId"],
+            rid=rid,
+            tool=tool.names[0] if tool.names else tool.key,
+            names=tool.names,
+            title=call.get("title"),
+            text=text,
+            why=why,
+            ask_s=ask_s,
+        )
+        ending = "ended"
+        try:
+            deadline = asyncio.get_running_loop().time() + ask_s + asks.GRACE_S
+            while not held.future.done():
+                left = deadline - asyncio.get_running_loop().time()
+                if left <= 0:
+                    ending = "timeout"
+                    return False, "nobody answered in time"
+                control.emit(held.frame())
+                if getattr(control, "dead", False):
+                    return False, "Kraft's worker could not be reached to ask the person"
+                self.emit(log.event("asking_person", id=held.id, tool=held.tool, ask_s=ask_s))
+                await asyncio.wait({held.future}, timeout=min(asks.RESEND_S, left))
+            return held.future.result()
+        finally:
+            self.end_ask(held.id, ending)
+
+    def end_ask(self, aid: str, why: str) -> None:
+        """An ask ended unanswered (`why`: withdrawn, cancelled, timeout or ended): the worker is
+        told, once."""
+        if (held := self.ts.asks.end(aid)) is not None and self.control is not None:
+            self.control.emit({"t": "ask_end", "id": held.id, "why": why})
+
+    async def end_asks(self, why: str) -> None:
+        """Every ask still out ends, and its request is answered `cancelled` (as a pause does):
+        the answers are sent before this returns."""
+        waiting = [self._asks[h.rid] for h in self.ts.asks.held.values() if h.rid in self._asks]
+        for held in list(self.ts.asks.held.values()):
+            self.end_ask(held.id, why)
+            self._withdraw(held.rid)
+        if waiting:
+            await asyncio.wait(waiting, timeout=GATE_S)
 
     async def heartbeat(self, call: dict) -> None:
         """While an ask waits, the log must not go quiet: `idle_s` kills a session whose log
@@ -628,7 +726,7 @@ class Client:
         # Raced, not awaited, against the agent's withdrawal: cancelling the task instead would
         # skip every handler of a task that has not yet started, and no `cancelled` would be sent.
         beat = asyncio.ensure_future(self.heartbeat(call))
-        decision = asyncio.ensure_future(self.decide(info))
+        decision = asyncio.ensure_future(self.decide_ask(info, params.get("options") or [], rid))
         withdrawn = self._withdrawn.get(rid)
         try:
             await asyncio.wait(
@@ -640,7 +738,11 @@ class Client:
             if not decision.done():
                 decision.cancel()  # withdrawn, or the client is ending
         if withdrawn is not None and withdrawn.done():  # withdrawn wins even if the gate answered
+            for held in self.ts.asks.of_request(rid):  # (a pause or the turn's end ended it first)
+                self.end_ask(held.id, "withdrawn")
             self.emit(log.event("ask_withdrawn", tool=call.get("title") or call.get("kind")))
+            if isinstance(cid, str):
+                self.ts.asks.discard(cid)
             self.verdict(cid, "deny")  # a call that then runs anyway is a violation
             await self.send(wire.result(rid, {"outcome": {"outcome": "cancelled"}}))
             return
@@ -650,6 +752,13 @@ class Client:
         if allow and option is None:  # only an *_always on offer: never take it
             allow, why = False, "the agent offered no allow_once option"
             option = wire.select_option(options, ("reject_once",))
+        if isinstance(cid, str):
+            now = (self.ts.calls.get(cid) or {}).get("rawInput")
+            if allow and not self.ts.asks.accept(cid, now):  # it changed while the person decided
+                allow, why = False, "the call's input changed while the person decided"
+                option = wire.select_option(options, ("reject_once",))
+            if not allow:
+                self.ts.asks.discard(cid)
         tool = self.tool(info)
         self.verdict(cid, "allow" if allow else "deny", tool.names)
         if option and not allow:
@@ -833,6 +942,7 @@ class Client:
             got = await self.turn(sid, text)
             if isinstance(got, int):
                 return got
+            await self.end_asks("ended")  # the turn is over: nobody can use an answer now
             reason = got.get("stopReason")
             ts.last_stop = reason if isinstance(reason, str) else None
             self.emit(log.event("stop", stop_reason=reason))
@@ -1015,6 +1125,7 @@ class Client:
     async def cancel(self, sid: str, prompt) -> int:
         """A pause: `session/cancel`, then the turn's answer (its usage) if it comes in time."""
         await self.notify("session/cancel", {"sessionId": sid})
+        await self.end_asks("cancelled")
         # ACP: after `session/cancel` the client answers every pending ask `cancelled`, or an
         # agent that waits on them never ends the turn and its usage never lands.
         for fut in self._withdrawn.values():
@@ -1125,6 +1236,7 @@ class Client:
                 self.note(log.event("control_ignored", frame=str(kind)))
             elif await handler(frame):
                 return
+        self.ts.asks.deafen()  # nobody reads our asks now: those in flight are denied
         if self.spec.open:
             await self._close(control)
 
@@ -1150,7 +1262,16 @@ class Client:
                 self._messages.put_nowait(frame)
             return False
 
-        return {"close": close, **({"message": message} if self._open else {})}
+        async def answer(frame: dict) -> bool:
+            if self.ts.asks.answer(frame) is None:  # late, repeated or not ours
+                self.note(log.event("control_ignored", frame="answer"))
+            return False
+
+        return {
+            "close": close,
+            "answer": answer,
+            **({"message": message} if self._open else {}),
+        }
 
     async def _close(self, control: DriverChannel) -> None:
         self.closed = self.terminated = True
@@ -1208,6 +1329,7 @@ class Client:
         except Exception as exc:  # noqa: BLE001 -- a bug here is still a failed result file
             code = self.fail(f"the client failed: {exc!r}")
         finally:
+            await self.end_asks("ended")
             for task in list(self._asks.values()):
                 task.cancel()
             self.resolve_turn(None)  # a turn that never answered: what it left running is checked

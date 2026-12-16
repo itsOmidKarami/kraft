@@ -71,6 +71,9 @@ class LaunchSpec(BaseModel):
     #: its turn `cancelled` right after a rejected ask (OpenCode does; spec §10). Past it the
     #: launch ends as a failure naming the tool and the limit.
     max_continuations: int = Field(3, ge=0)
+    #: May the person be asked about a call the task's tools do not list (agent chat part 5)? The
+    #: entry's `asks`: false when the agent rewrites a call's input between its ask and its run.
+    asks: bool = True
 
     def started_marker_exists(self) -> bool:
         return bool(self.started_marker) and Path(self.started_marker).exists()
