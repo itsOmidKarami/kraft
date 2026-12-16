@@ -49,15 +49,20 @@ def test_opencode_acp_answers_one_turn_with_usage(tmp_path):
     assert session["session_id"]
 
 
-def _last_cost(recs) -> float:
-    """The session's last reported USD cost in a turn's log."""
-    costs = [
+def _costs(recs) -> list[float]:
+    """The session's reported USD costs in a turn's log, in order."""
+    return [
         u["cost"]["amount"]
         for r in recs
         if r["dir"] == "from_agent"
         for u in [(r["msg"].get("params") or {}).get("update") or {}]
         if u.get("sessionUpdate") == "usage_update" and u.get("cost", {}).get("currency") == "USD"
     ]
+
+
+def _last_cost(recs) -> float:
+    """The session's last reported USD cost in a turn's log."""
+    costs = _costs(recs)
     assert costs, "the agent reported no cost"
     return costs[-1]
 
@@ -85,7 +90,13 @@ def test_opencode_cost_is_cumulative_across_prompts_on_one_session(tmp_path):
         ends.read(timeout=30)
         proc.wait(60)
     first, second = (log_records(tmp_path / f"t{n}") for n in (1, 2))
-    assert _last_cost(second) >= _last_cost(first) > 0
+    if _last_cost(first) == 0:
+        pytest.skip(
+            "the configured model is free, so its cost proves nothing (the nightly pins one)"
+        )
+    # a per-prompt cost would open prompt 2 below where prompt 1 ended
+    assert _costs(second)[0] >= _last_cost(first)
+    assert _last_cost(second) >= _last_cost(first)
     assert events(second, "session")[0]["cost_before"] == pytest.approx(_last_cost(first))
 
 
