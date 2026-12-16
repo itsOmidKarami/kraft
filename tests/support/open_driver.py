@@ -6,13 +6,16 @@ is sent (the first message is turn 1).
 On `message{turn, log, prompt}` it appends to `log` (fds 1 and 2), writes the agent's session
 line first (Claude's `system/init`), runs the entry, writes the turn's result file and end
 (Claude's `result` line), and emits `turn_end`. On `close`, or EOF, it says `gone{why: "close"}`
-and exits. A `message` while a turn runs is ignored and noted in the log.
+and exits. A `message` while a turn runs is ignored and noted in the log; a `cancel` is noted in
+it too (`control_seen`), and ends a turn whose entry says `on_cancel: end`.
 
 An entry's keys (all optional):
   lines    JSON objects (or strings) written before the end
   sleep    seconds to wait after `lines`, before the end
   no_session  write no session line (the message "was lost": the turn never begins)
-  hang     never end the turn
+  hang     never end the turn, unless `on_cancel` says a `cancel` frame ends it
+  on_cancel  "end": a `cancel` frame for the turn ends it as a turn that ran to its end
+  usage    the `input_tokens` the turn's result line reports
   no_result  end the turn in the log but write no result file
   frame    "drop" (no `turn_end` frame) or "lie" (the frame, with no end in the log)
   exit     exit the process with this code once the turn has ended
@@ -28,6 +31,7 @@ import sys
 from kraft.acp.control import open_from_env
 
 SCRIPT = json.loads(sys.argv[1] if len(sys.argv) > 1 else "[]")
+CANCELLED = asyncio.Event()  # a `cancel` frame arrived for the turn running
 
 
 def say(obj) -> None:
@@ -57,7 +61,9 @@ async def run_turn(ch, frame: dict, entry: dict) -> None:
     if "die" in entry:
         os._exit(entry["die"])
     if entry.get("hang"):
-        await asyncio.sleep(3600)
+        if entry.get("on_cancel") != "end":
+            await asyncio.sleep(3600)
+        await CANCELLED.wait()
     sent = {"t": "turn_end", "turn": frame.get("turn"), "stop": "end_turn", "code": 0}
     await asyncio.sleep(float(entry.get("sleep", 0)))
     if entry.get("frame") == "lie":
@@ -65,7 +71,15 @@ async def run_turn(ch, frame: dict, entry: dict) -> None:
         await asyncio.sleep(3600)
     if not entry.get("no_result"):
         write_result()  # the result file first: the log's end is what Kraft acts on
-    say({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
+    say(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": "ok",
+            **({"usage": {"input_tokens": entry["usage"]}} if "usage" in entry else {}),
+        }
+    )
     if entry.get("frame") != "drop":
         ch.emit(sent)
     if "exit" in entry:
@@ -83,6 +97,10 @@ async def main() -> None:
         kind = frame.get("t")
         if kind == "close":
             break
+        if kind == "cancel" and turn is not None and not turn.done():
+            say({"type": "system", "subtype": "control_seen", "frame": kind})
+            CANCELLED.set()
+            continue
         if kind != "message":
             continue
         if turn is not None and not turn.done():
@@ -90,6 +108,7 @@ async def main() -> None:
             continue
         entry = SCRIPT[n] if n < len(SCRIPT) else {}
         n += 1
+        CANCELLED.clear()
         turn = asyncio.ensure_future(run_turn(ch, frame, entry))
     ch.emit({"t": "gone", "why": "close"})
     await ch.aclose()

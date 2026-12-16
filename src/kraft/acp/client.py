@@ -229,6 +229,18 @@ class Client:
         # One float, not a map: an open process serves exactly one session (`serve_open(session)`),
         # so a process with two sessions would need a per-session baseline.
         self._cost_base: float | None = None
+        #: Cancelling a turn from the worker (`cancel{turn}`), and what it must outlast. A prompt
+        #: is in flight (`_prompting`) from its request to its answer; `_cancel_req` is a cancel
+        #: accepted for it; `_cancel_out` is set whenever no cancel is in flight, so a `close` or
+        #: SIGTERM that arrives mid-cancel waits for the agent's answer (and its usage).
+        self._turn_n = 0
+        self._prompting = False
+        self._cancel_req = asyncio.Event()
+        self._cancel_out = asyncio.Event()
+        self._cancel_out.set()
+        self._frame_cancelled = False  # the turn ends `cancelled` by the worker's word
+        self._turning = False  # `run_turn` is running: a cancel between its prompts is latched
+        self._term_after_cancel: asyncio.Future | None = None
 
     # -- output ------------------------------------------------------------------------
     def emit(self, line: str) -> None:
@@ -894,6 +906,7 @@ class Client:
         exits with it."""
         assert self.control is not None
         n, spec = frame["turn"], self.spec
+        self._turn_n, self._frame_cancelled = n, False
         path = frame.get("log")
         try:
             fresh = self.sink.switch(path) if isinstance(path, str) else False
@@ -930,6 +943,7 @@ class Client:
         self.control.emit({"t": "turn_end", "turn": n, "stop": stop, "code": 0})
         self._cost_base = self._costs.get(session.sid, self._cost_base)
         self.ts.reset()
+        self._frame_cancelled = False
         self._turn_open = False
         return None
 
@@ -937,6 +951,13 @@ class Client:
         """One turn: the prompt, and the prompts that continue it after a rejection. The turn
         ended with the agent's answer (`Ended`, its calls resolved), or the driver must exit
         with the code."""
+        self._turning = True
+        try:
+            return await self._run_turn(sid, text)
+        finally:
+            self._turning = False
+
+    async def _run_turn(self, sid: str, text: str) -> Ended | int:
         spec, ts = self.spec, self.ts
         while True:
             got = await self.turn(sid, text)
@@ -948,10 +969,13 @@ class Client:
             self.emit(log.event("stop", stop_reason=reason))
             if self.closed:  # ended by `close`: what the agent made of it is not the result
                 return TERMINATED_EXIT
+            if self._frame_cancelled:  # the worker's cancel: whatever the agent answered, it is
+                reason = "cancelled"
             self.resolve_turn(reason if isinstance(reason, str) else "")
             # OpenCode ends the turn `cancelled` once Kraft rejects a tool (spec §10): the task is
-            # not over, so the same session is prompted again, naming what is not available.
-            if reason != "cancelled" or not ts.turn_rejects:
+            # not over, so the same session is prompted again, naming what is not available. Not
+            # when the worker cancelled it: that `cancelled` is the person's.
+            if reason != "cancelled" or not ts.turn_rejects or self._frame_cancelled:
                 return Ended(reason)
             await self.settle()
             if self.violation:  # `run` turns it into the stop
@@ -960,6 +984,8 @@ class Client:
                 return TERMINATED_EXIT
             if self.interrupted.is_set():  # a pause is never continued past
                 return INTERRUPTED_EXIT
+            if self._frame_cancelled:  # a cancel arrived while the continuation was prepared
+                return Ended("cancelled")
             if ts.continuations >= spec.max_continuations:
                 return self.stop_after_rejections()
             ts.continuations += 1
@@ -976,15 +1002,30 @@ class Client:
         """One `session/prompt`: the agent's answer, or the exit code of a turn that ended
         otherwise (a pause, a violation, the agent gone)."""
         self.ts.turn_rejects = []
+        self._cancel_out.clear()
+        self._prompting = True
+        try:
+            return await self._prompt(sid, text)
+        finally:
+            self._prompting = False
+            self._cancel_req.clear()
+            self._cancel_out.set()
+
+    async def _prompt(self, sid: str, text: str) -> dict | int:
         prompt = asyncio.ensure_future(
             self.request("session/prompt", {"sessionId": sid, "prompt": wire.prompt_blocks(text)})
         )
         interrupted = asyncio.ensure_future(self.interrupted.wait())
         violated = asyncio.ensure_future(self.violated.wait())
-        await asyncio.wait({prompt, interrupted, violated}, return_when=asyncio.FIRST_COMPLETED)
-        interrupted.cancel()
-        violated.cancel()
+        cancelled = asyncio.ensure_future(self._cancel_req.wait())
+        await asyncio.wait(
+            {prompt, interrupted, violated, cancelled}, return_when=asyncio.FIRST_COMPLETED
+        )
+        for wait in (interrupted, violated, cancelled):
+            wait.cancel()
         if not prompt.done():  # SIGINT: a pause; a violation: the turn is cancelled, usage lands
+            if self._cancel_req.is_set() and not (self.interrupted.is_set() or self.violation):
+                return await self.cancel_by_frame(sid, prompt)
             code = await self.cancel(sid, prompt)
             return (
                 POLICY_VIOLATION_EXIT if self.violation and not self.interrupted.is_set() else code
@@ -1122,8 +1163,9 @@ class Client:
                 )
             )
 
-    async def cancel(self, sid: str, prompt) -> int:
-        """A pause: `session/cancel`, then the turn's answer (its usage) if it comes in time."""
+    async def ask_to_cancel(self, sid: str, prompt) -> dict | None:
+        """`session/cancel`, then the turn's answer (its usage) if it comes in time: None when
+        it does not (`cancel_timeout` is logged), or when the agent is gone."""
         await self.notify("session/cancel", {"sessionId": sid})
         await self.end_asks("cancelled")
         # ACP: after `session/cancel` the client answers every pending ask `cancelled`, or an
@@ -1132,14 +1174,42 @@ class Client:
             if not fut.done():
                 fut.set_result(True)
         try:
-            result = await asyncio.wait_for(prompt, self.spec.cancel_wait_s)
+            return await asyncio.wait_for(prompt, self.spec.cancel_wait_s)
         except TimeoutError:
             self.emit(log.event("cancel_timeout", waited_s=self.spec.cancel_wait_s))
-            return INTERRUPTED_EXIT
         except (AgentGone, RpcError):
-            return INTERRUPTED_EXIT
-        self.emit(log.event("stop", stop_reason=result.get("stopReason")))
+            pass
+        return None
+
+    async def cancel(self, sid: str, prompt) -> int:
+        """A pause: the turn is cancelled and the driver exits."""
+        result = await self.ask_to_cancel(sid, prompt)
+        if result is not None:
+            self.emit(log.event("stop", stop_reason=result.get("stopReason")))
         return INTERRUPTED_EXIT
+
+    async def cancel_by_frame(self, sid: str, prompt) -> dict | int:
+        """The worker cancelled the turn (`cancel{turn}`): the agent's answer, as the turn's own,
+        and it stays open (`run_turn` ends the turn `cancelled`). An agent that does not answer in
+        time is ended, as a pause ends it: closing is the plain answer to a turn that will not
+        stop, and a late answer after it would be idle output."""
+        result = await self.ask_to_cancel(sid, prompt)
+        if result is not None:
+            self._frame_cancelled = True
+            return result
+        if self.gone:  # it went rather than answered: the one-shot's reading of that
+            return await self.agent_exit()
+        return INTERRUPTED_EXIT
+
+    async def cancel_in_flight(self) -> None:
+        """A `close` or SIGTERM arriving while a cancel is out waits for the agent's answer, so the
+        turn's usage lands before the agent is ended; bounded, as the answer's own wait is.
+        The extra second is the slack past `ask_to_cancel`'s own `cancel_wait_s` wait, which the
+        prompt's end (clearing `_cancel_out`) follows by a moment: a shorter bound would give up
+        on an answer that is already coming."""
+        if self._prompting and (self._cancel_req.is_set() or self.interrupted.is_set()):
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._cancel_out.wait(), self.spec.cancel_wait_s + 1.0)
 
     async def agent_exit(self) -> int:
         assert self.proc
@@ -1262,6 +1332,24 @@ class Client:
                 self._messages.put_nowait(frame)
             return False
 
+        async def cancel(frame: dict) -> bool:
+            turn = frame.get("turn")
+            live = (
+                self._turn_open
+                and isinstance(turn, int)
+                and not isinstance(turn, bool)
+                and turn == self._turn_n
+            )
+            if live and self._prompting:
+                self._cancel_req.set()
+            elif live and self._turning:
+                # between a turn's prompts (a rejection's continuation is next): the cancel is
+                # latched, and `run_turn` ends the turn `cancelled` instead of prompting again
+                self._frame_cancelled = True
+            else:  # not the live turn, or no prompt of it is left: nothing to cancel
+                self.note(log.event("control_ignored", frame="cancel"))
+            return False
+
         async def answer(frame: dict) -> bool:
             if self.ts.asks.answer(frame) is None:  # late, repeated or not ours
                 self.note(log.event("control_ignored", frame="answer"))
@@ -1270,11 +1358,12 @@ class Client:
         return {
             "close": close,
             "answer": answer,
-            **({"message": message} if self._open else {}),
+            **({"message": message, "cancel": cancel} if self._open else {}),
         }
 
     async def _close(self, control: DriverChannel) -> None:
         self.closed = self.terminated = True
+        await self.cancel_in_flight()
         self._halt.set()
         control.emit({"t": "gone", "why": "close"})
         self._gone_sent = True
@@ -1353,6 +1442,22 @@ class Client:
     def on_term(self) -> None:
         """SIGTERM is forwarded; the conversation then sees the agent go and exits with its code."""
         self.terminated = True
+        if self.proc is not None and self.proc.returncode is None:
+            if (
+                self._open
+                and self._prompting
+                and (self._cancel_req.is_set() or self.interrupted.is_set())
+            ):
+                # a cancel is out on an open agent: its answer carries the turn's usage, so the
+                # agent is terminated once it is in, or when the wait for it is over. A one-shot
+                # launch terminates at once, as it always did.
+                self._term_after_cancel = asyncio.ensure_future(self._terminate_after_cancel())
+            else:
+                with suppress(ProcessLookupError):
+                    self.proc.terminate()
+
+    async def _terminate_after_cancel(self) -> None:
+        await self.cancel_in_flight()
         if self.proc is not None and self.proc.returncode is None:
             with suppress(ProcessLookupError):
                 self.proc.terminate()

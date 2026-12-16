@@ -6,10 +6,10 @@ with fixed usage and cost, and misbehaves on request. `KRAFT_FAKE_ACP` is a comm
 of flags (see `tests/acp/test_client.py` and `tests/support/acp.py`):
 
   ask fs stray long replay no_cost no_usage no_resume no_load no_system_prompt slow term die
-  refuse_config noresult auth die_after_init hang deaf die_on_int exit_on_int kill noisy late
-  slow_init mute badreq die_stderr ask_all only_always end_on_reject mode_option refuse_mode
-  slow_continue outlive mute_new exit_on_eof slow_on=N unprompted=MS[:KIND] stray_response[=KIND]
-  cost_grows replay_cost bool_cost
+  refuse_config noresult auth die_after_init hang deaf die_on_int exit_on_int kill noisy late[=S]
+  cancel_end_turn slow_init mute badreq die_stderr ask_all only_always end_on_reject mode_option
+  refuse_mode slow_continue outlive mute_new exit_on_eof slow_on=N unprompted=MS[:KIND]
+  stray_response[=KIND] cost_grows replay_cost bool_cost
 
 `ask_all`: the agent asks before every scripted tool call (as if `asks_everything` had been
 applied); the same switch is `FAKE_ACP_ASK_ALL=1` in the environment. `only_always`: an ask
@@ -26,6 +26,8 @@ stdin closes the agent exits 0 at once, answering nothing, as an agent ended by 
 first prompt only. `KRAFT_FAKE_ACP_PROMPTS` is a JSON list with one entry per prompt that is not
 the continuation of a rejection (an open agent's turns): `{"calls": [...], "stop": "cancelled"}`,
 both optional; a prompt with no entry runs the default call `tc-1` (the id every prompt reuses).
+`late[=S]`: the cancel is answered S seconds late (default 1). `cancel_end_turn` (with `slow`):
+the cancel is answered `end_turn`, as an agent that finished its work first does.
 `slow_on=N`: the N-th prompt waits for `session/cancel` as `slow` does. `unprompted=MS[:KIND]`:
 MS after the first reply a timer writes output no prompt started: KIND `chunk` (default, a
 `session/update`), `cost` (a `usage_update` of $1.00), `stderr`, `stray` (a line that is not JSON)
@@ -541,9 +543,10 @@ def prompt(id_, params: dict) -> None:
             if "outlive" in FLAGS:  # stdin closed: the client is gone, and this agent stays
                 signal.signal(signal.SIGTERM, signal.SIG_IGN)
                 time.sleep(120)
-        if "late" in FLAGS:  # answers the cancel after the client has stopped waiting
-            time.sleep(1.0)
-        stop = "cancelled"
+        late = flag_arg("late")  # answers the cancel after the client has stopped waiting
+        if late is not None:
+            time.sleep(float(late or 1.0))
+        stop = "end_turn" if "cancel_end_turn" in FLAGS else "cancelled"
     if ended != "cancelled":
         write_result()
     result = {"stopReason": stop}

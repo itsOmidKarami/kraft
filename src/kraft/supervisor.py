@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 
 from kraft import caps, events, open_agents, store
 from kraft import usage as _usage
+from kraft.acp.spec import LaunchSpec
 from kraft.adapters import subprocess as _sp
 from kraft.remote import protocol
 from kraft.vocab import LIVE, EscalationEvent, SessionStatus
@@ -57,6 +58,12 @@ CLOSE_SEND_S = 1.0
 WATCHER_JOIN_S = 2.0
 #: How long a `close` frame is given to end the agent before its group is signalled.
 CLOSE_FRAME_S = 2.0
+#: How long the driver gives an agent to answer `session/cancel` (`LaunchSpec.cancel_wait_s`),
+#: and the slack `cancel_turn` adds for the log to show the turn's end after it. The supervisor
+#: holds no launch spec, so this is the class default: a launch built with another `cancel_wait_s`
+#: must change this in step, or `cancel_turn` closes the agent before the driver gives up.
+CANCEL_WAIT_S = LaunchSpec.model_fields["cancel_wait_s"].default
+CANCEL_SLACK_S = 2.0
 
 STARTING, TURN, IDLE, CLOSING, CLOSED = "starting", "turn", "idle", "closing", "closed"
 
@@ -226,6 +233,27 @@ class Supervisor:
             if not sent.ok:
                 self._fail(turn, f"the message was not accepted ({sent.why})", "send")
         return turn
+
+    async def cancel_turn(self) -> bool:
+        """End the live turn and keep the agent: a `cancel` frame, then the turn's end in its log
+        (the loop settles it as any turn). Whether the agent is still open afterwards. A driver
+        that does not end the turn in `CANCEL_WAIT_S` plus the slack is closed (`cancel_timeout`),
+        as is one the frame could not be sent to. Never signals the group: the driver cancels the
+        turn itself, and a signal would end the agent as a Pause does."""
+        turn = self.turn
+        if turn is None or self.state != TURN:
+            return False
+        frame = {"t": "cancel", "turn": self.turns}
+        try:
+            sent = await self.link.send(self.ref, frame, timeout=CLOSE_SEND_S)
+            ok = sent.ok
+        except (protocol.Closed, OSError):
+            ok = False
+        if ok:
+            await asyncio.wait({turn.done}, timeout=CANCEL_WAIT_S + CANCEL_SLACK_S)
+        if not turn.done.done():
+            self.request_close("cancel_timeout")
+        return turn.done.done() and self.state == IDLE
 
     def _fail(self, turn: Turn, why: str, reason: str) -> None:
         with_log = f"\nkraft: failed: {why}\n"
@@ -412,7 +440,11 @@ class Supervisor:
         await self.db.write(lambda c: store.agents.mark_closing(c, self.wid))
         await self._ask_to_leave()
         await asyncio.to_thread(launch.stop_watcher)
-        await launch.teardown(cancelled=False, turn_sid=turn.sid if turn else None)
+        await launch.teardown(
+            cancelled=False,
+            turn_sid=turn.sid if turn else None,
+            turn_log=turn.log if turn else None,
+        )
         if _sp.server_is_stopping():
             return self._leave_for_stop()
         if turn is not None:
