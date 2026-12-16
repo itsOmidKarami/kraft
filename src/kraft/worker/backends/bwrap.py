@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from kraft import ids, item_paths
+from kraft import ids, item_paths, proc_identity
 from kraft.paths import RunDirs, kraft_home
 from kraft.worker import channel as _channel
 from kraft.worker import host_view, os_init, os_seccomp, shim
@@ -42,6 +42,7 @@ from kraft.worker.sandbox import (
 )
 
 if TYPE_CHECKING:
+    from kraft.worker.backends import LaunchKey
     from kraft.worker.backends.seatbelt import SessionFiles
 
 TMP_BYTES = 2147483648
@@ -549,7 +550,7 @@ class OsBackend:
         return any(markers.glob(f"{glob.escape(work_item_id)}-*"))
 
     def code_out(
-        self, refs: Sequence[RefStore], session_id: str, *, work_item_id: str
+        self, refs: Sequence[RefStore], session_id: str | None, *, work_item_id: str
     ) -> list[str]:
         if sys.platform == "darwin":
             base = _run_dirs().base
@@ -559,8 +560,13 @@ class OsBackend:
                 if (p := _refstore.check_direct(base, store, item_live=self._item_live))
             ]
             # `close` swept first; a marker left is a sweep that could not end the session.
-            marker = _seatbelt().markers_dir(base) / ids.qualified(work_item_id, session_id)
-            if marker.exists():
+            # None: the session goes on, so its marker is meant to be there.
+            marker = (
+                None
+                if session_id is None
+                else _seatbelt().markers_dir(base) / ids.qualified(work_item_id, session_id)
+            )
+            if marker is not None and marker.exists():
                 problems.append(
                     f"processes of session {marker.name} outlived it (marker {marker} still exists)"
                 )
@@ -574,6 +580,21 @@ class OsBackend:
 
     async def collect(self, session_id: str, result_path: Path, *, work_item_id: str) -> None:
         pass
+
+    async def alive(self, key: LaunchKey) -> bool:
+        if sys.platform == "darwin":
+            files = _seatbelt().session_files(_run_dirs().base, key.qualified)
+            # No `stop=`: a scan that stopped what it found would freeze the session it asks about.
+            return bool(
+                await asyncio.to_thread(os_init.session_pids, str(files.marker), str(files.control))
+            )
+        if key.pgid is None:
+            return True  # nothing to ask: cannot tell, and a wrong "gone" is the unsafe answer
+        # The launcher's group is the session: launch mode has no `--new-session`, bwrap
+        # is in it, and `--die-with-parent` plus an init that exits with its child end the
+        # pid namespace when bwrap does. A member that `setsid`s stays in that namespace,
+        # so while bwrap is in the group, the group existing covers the namespace existing.
+        return proc_identity.group_alive(key.pgid, key.pid_start_time)
 
     async def oom_killed(self, session_id: str, *, work_item_id: str) -> OomKill | None:
         return None

@@ -52,3 +52,19 @@ def test_identity_ok(pid, start_offset, expected):
 
 def test_pid_alive_is_false_for_a_dead_pid():
     assert proc_identity.pid_alive(2_000_000_000) is False
+
+
+@pytest.mark.parametrize(
+    ("raises", "alive"),
+    [(None, True), (ProcessLookupError, False), (PermissionError, False)],
+    ids=["member", "no-group", "permission-error-reads-as-gone"],
+)
+def test_group_alive_is_false_for_a_group_with_no_live_member(monkeypatch, raises, alive):
+    """macOS answers a zombie-only group `PermissionError`; that, like no group, is gone."""
+
+    def killpg(pgid, sig):
+        if raises is not None:
+            raise raises
+
+    monkeypatch.setattr(proc_identity.os, "killpg", killpg)
+    assert proc_identity.group_alive(4242) is alive

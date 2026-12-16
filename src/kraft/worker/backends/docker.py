@@ -19,6 +19,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -54,6 +55,7 @@ from kraft.worker.sandbox import (
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from kraft.worker.backends import LaunchKey
     from kraft.worker.refstore import RefStore
 
 
@@ -1307,6 +1309,10 @@ async def docker_call(
     return None if answer is None else answer[:2]
 
 
+#: What `docker inspect` (and podman's) say of a name nothing holds.
+_NO_SUCH_CONTAINER = re.compile(r"no such (object|container)", re.IGNORECASE)
+
+
 async def docker_ask(
     *args: str, timeout: float | None = None, limit: int | None = None
 ) -> tuple[int, str, str] | None:
@@ -1674,7 +1680,7 @@ class DockerBackend:
         return launch_failed(cidfile, returncode)
 
     def code_out(
-        self, refs: Sequence[RefStore], session_id: str, *, work_item_id: str
+        self, refs: Sequence[RefStore], session_id: str | None, *, work_item_id: str
     ) -> list[str]:
         return _refstore.sync_all(refs, session_id)
 
@@ -1689,6 +1695,18 @@ class DockerBackend:
         path = client_dir(ids.qualified(work_item_id, session_id))
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    async def alive(self, key: LaunchKey) -> bool:
+        # The container existing is alive: an exited one still holds its name and volumes
+        # until `close` removes it. Only docker saying there is no such container is gone:
+        # a daemon that is down, a timeout or any other failure cannot tell, and a wrong
+        # "gone" lets a second process into the worktree.
+        got = await docker_ask(
+            "inspect", "--format", "{{.State.Status}}", _container(key.qualified)
+        )
+        if got is None or got[0] == 0:
+            return True
+        return not _NO_SUCH_CONTAINER.search(got[2])
 
     async def oom_killed(self, session_id: str, *, work_item_id: str) -> OomKill | None:
         return await oom_killed(ids.qualified(work_item_id, session_id))

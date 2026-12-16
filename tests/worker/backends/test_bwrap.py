@@ -5,15 +5,17 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import stat
 from pathlib import Path
 from types import SimpleNamespace
 
+import psutil
 import pytest
 
 from kraft.paths import RunDirs, kraft_home
 from kraft.worker import host_view, mounts, refstore, shim
-from kraft.worker.backends import bwrap
+from kraft.worker.backends import LaunchKey, bwrap
 from kraft.worker.backends.docker import _ONESHOT_SH, ONESHOT_HOME_RO
 from kraft.worker.sandbox import FORWARDED_ENV, SandboxNotReady, SandboxRefused
 
@@ -666,3 +668,31 @@ def test_system_args_never_bind_lib32(monkeypatch):
     monkeypatch.setattr(bwrap.os.path, "isdir", lambda p: True)
     monkeypatch.setattr(bwrap.os.path, "islink", lambda p: False)
     assert not [a for a in bwrap.system_args() if a in ("/lib32", "/libx32")]
+
+
+@pytest.mark.parametrize(
+    ("stage", "start_shift", "alive"),
+    [
+        ("running", 0.0, True),
+        ("killed", 0.0, False),
+        ("other-start-time", -3600.0, False),
+    ],
+    ids=["running", "killed", "pid-reused"],
+)
+async def test_a_bubblewrap_session_is_alive_while_its_process_group_is(
+    leader, stage, start_shift, alive
+):
+    """Off macOS the launcher's group is the session; a pid that started at another time
+    than the one recorded is someone else's."""
+    key = LaunchKey("w1-s1", leader.pid, psutil.Process(leader.pid).create_time() + start_shift)
+    if stage == "killed":
+        os.killpg(leader.pid, signal.SIGKILL)
+        leader.wait()
+    assert await bwrap.OsBackend().alive(key) is alive
+
+
+async def test_a_bubblewrap_session_with_no_group_to_ask_is_alive(monkeypatch):
+    """Nothing to ask is not nothing there: a wrong "gone" lets a second process into the
+    worktree, a wrong "alive" only makes the door wait."""
+    monkeypatch.setattr(bwrap.sys, "platform", "linux")
+    assert await bwrap.OsBackend().alive(LaunchKey("w1-s1")) is True

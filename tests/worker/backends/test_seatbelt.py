@@ -19,7 +19,7 @@ import pytest
 from support.harness import git
 
 from kraft.worker import host_view, refstore
-from kraft.worker.backends import seatbelt
+from kraft.worker.backends import LaunchKey, bwrap, seatbelt
 from kraft.worker.mounts import Mount, session_mounts
 from kraft.worker.sandbox import SandboxRefused
 
@@ -497,3 +497,24 @@ def test_only_a_file_the_worker_may_write_can_be_hard_linked_into_its_tree(tmp_p
     )
     assert (run.returncode == 0) == (source == "own"), run.stderr
     assert (tree / "link").exists() == (source == "own")
+
+
+@pytest.mark.parametrize(("pids", "alive"), [([], False), ([7], True)], ids=["none", "some"])
+async def test_a_seatbelt_session_is_alive_while_a_process_still_reads_its_marker(
+    run_dirs, monkeypatch, pids, alive
+):
+    """Asked of the marker and control paths, and never with `stop=True`: a scan
+    that SIGSTOPped what it found would freeze the session it asks about."""
+    asked = []
+
+    def session_pids(marker, control, **kw):
+        asked.append((marker, control, kw))
+        return pids
+
+    monkeypatch.setattr(bwrap.sys, "platform", "darwin")
+    monkeypatch.setattr(bwrap.os_init, "session_pids", session_pids)
+    got = await bwrap.OsBackend().alive(LaunchKey("w1-s1"))
+
+    files = seatbelt.session_files(bwrap._run_dirs().base, "w1-s1")
+    assert got is alive
+    assert asked == [(str(files.marker), str(files.control), {})]

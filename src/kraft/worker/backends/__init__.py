@@ -23,6 +23,7 @@ ids by its bare id, as it started.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -31,6 +32,29 @@ from kraft.worker.backends.docker import DockerBackend, OomKill
 
 if TYPE_CHECKING:
     from kraft.worker.refstore import RefStore
+
+
+@dataclass(frozen=True)
+class LaunchKey:
+    """What finds a launched session again: `alive` takes it, and it round-trips JSON so
+    a later change can persist it. `qualified` is `ids.qualified(work_item_id, session_id)`;
+    `pgid` and `pid_start_time` are the session leader's process group and start time, None
+    where there is none to name."""
+
+    qualified: str
+    pgid: int | None = None
+    pid_start_time: float | None = None
+
+    def to_json(self) -> dict:
+        return {
+            "qualified": self.qualified,
+            "pgid": self.pgid,
+            "pid_start_time": self.pid_start_time,
+        }
+
+    @classmethod
+    def from_json(cls, data: Mapping) -> LaunchKey:
+        return cls(data["qualified"], data.get("pgid"), data.get("pid_start_time"))
 
 
 class SandboxBackend(Protocol):
@@ -109,10 +133,12 @@ class SandboxBackend(Protocol):
         what it exited with."""
 
     def code_out(
-        self, refs: Sequence[RefStore], session_id: str, *, work_item_id: str
+        self, refs: Sequence[RefStore], session_id: str | None, *, work_item_id: str
     ) -> list[str]:
         """Publish what the session committed, in every repository of the
-        checkout; why not, per repository that could not."""
+        checkout; why not, per repository that could not. `session_id` None
+        publishes at the end of a turn of a session that goes on: it forgets no
+        mount record, and a Seatbelt marker still standing is no problem."""
 
     def code_out_item(self, run_base: Path, work_item_id: str) -> list[str]:
         """`code_out` for every session of the item no launch is left to
@@ -121,6 +147,11 @@ class SandboxBackend(Protocol):
     async def collect(self, session_id: str, result_path: Path, *, work_item_id: str) -> None:
         """Bring the session's result file back to `result_path`. A no-op
         for a session this backend never ran."""
+
+    async def alive(self, key: LaunchKey) -> bool:
+        """Whether the session still has a member: a container that exists (an exited one
+        is not torn down until `close`, and still holds its name and volumes), a process
+        group, or a Seatbelt marker's processes. Asked of a session this backend ran."""
 
     async def oom_killed(self, session_id: str, *, work_item_id: str) -> OomKill | None:
         """Whether the session's sandbox was killed under its memory limit,

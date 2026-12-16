@@ -14,14 +14,6 @@ BRANCH = "kraft/item-1"
 
 
 @pytest.fixture
-def worktree(repo, tmp_path):
-    """A Kraft-shaped linked worktree of the cached `repo` on its own branch."""
-    wt = tmp_path / "wt"
-    git(repo, "worktree", "add", "-q", "-b", BRANCH, str(wt))
-    return wt
-
-
-@pytest.fixture
 def prepare(worktree, tmp_path):
     """`prepare(session, live=())` for the worktree's item branch."""
 

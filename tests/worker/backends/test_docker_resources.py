@@ -7,7 +7,7 @@ import os
 import pytest
 from support.harness import fake_docker_bin
 
-from kraft.worker.backends import docker
+from kraft.worker.backends import LaunchKey, docker
 
 ALL = {"cpu": 2, "memory": "512m", "pids": 100}
 IMAGE = {"kind": "docker", "image": "img"}
@@ -268,3 +268,40 @@ async def test_a_sigkilled_limited_container_gets_a_moment_for_its_oom_flag(
     assert await docker.oom_killed("w1-s1") == oom
     if asked is not None:
         assert len(calls) == asked
+
+
+@pytest.mark.parametrize(
+    ("answer", "alive"),
+    [
+        ("running\n", True),
+        ("exited\n", True),
+        (None, False),
+        ("daemon-down", True),
+        ("timeout", True),
+    ],
+    ids=["running", "exited-but-present", "absent", "daemon-down", "no-answer"],
+)
+async def test_a_container_that_exists_is_alive_until_it_is_torn_down(
+    inspect, monkeypatch, answer, alive
+):
+    """An exited container still holds its name and volumes: membership is
+    existence, not `running` (the controller's override of the plan). Only docker's own
+    "no such object" is gone: when it cannot tell, the answer is alive, since a wrong
+    "gone" lets a second process into the worktree."""
+    refused = {
+        "daemon-down": (1, "", "Cannot connect to the Docker daemon at unix:///x.sock"),
+        "timeout": None,
+    }
+    if answer in refused:
+
+        async def ask(*args, **kwargs):
+            return refused[answer]
+
+        monkeypatch.setattr(docker, "docker_ask", ask)
+    elif answer is not None:
+        inspect(answer)
+    else:
+        inspect("")  # puts the fake docker on PATH
+        os.remove(os.environ["FAKE_DOCKER_INSPECT"])
+    key = LaunchKey("w1-s1")
+    assert await docker.DockerBackend().alive(key) is alive

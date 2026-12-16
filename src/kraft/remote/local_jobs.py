@@ -18,19 +18,10 @@ from pathlib import Path
 
 import psutil
 
-from kraft.proc_identity import identity_ok, kill_group
+from kraft.proc_identity import group_alive, identity_ok, kill_group
 
 GRACE_S = 10.0
 _GONE_S = 2.0  # after SIGKILL, how long a stop waits for the kernel to clear the group
-
-
-def _members(pgid: int) -> bool:
-    """Whether the group has a member left; macOS answers a zombie-only group `PermissionError`."""
-    try:
-        os.killpg(pgid, 0)
-    except (ProcessLookupError, PermissionError):
-        return False
-    return True
 
 
 @dataclass(frozen=True)
@@ -200,7 +191,7 @@ class LocalJobs:
         await kill_group(pgid, grace, reap=child.poll if child is not None else None)
         # `kill_group` returns as it sends SIGKILL; the answer waits for the group to go.
         deadline = time.monotonic() + _GONE_S
-        while self._group(key) is not None or _members(pgid):
+        while self._group(key) is not None or group_alive(pgid):
             if time.monotonic() >= deadline:
                 break
             await asyncio.sleep(0.02)

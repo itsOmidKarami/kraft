@@ -17,7 +17,8 @@ def fake_docker_bin(tmp_path: Path) -> Path:
     `docker ps` prints `$FAKE_DOCKER_PS` (container names) when set; `docker
     rm -f NAME` -- `docker.teardown` -- appends `NAME` to `$FAKE_DOCKER_RM_LOG`
     when set, and deletes `$FAKE_DOCKER_INSPECT`, which `docker inspect`
-    prints until then (`true 33554432`: a 32m limit OOM-killed it).
+    prints until then (`true 33554432`: a 32m limit OOM-killed it); with none,
+    `inspect` fails as docker does for a name nothing holds.
     `docker manifest inspect REF` prints `$FAKE_DOCKER_MANIFESTS/<REF with
     / : @ as _>.json`, or fails on stderr when there is none, or hangs when
     `$FAKE_DOCKER_HANG` is set, or lingers after answering when
@@ -46,7 +47,11 @@ def fake_docker_bin(tmp_path: Path) -> Path:
         "fi\n"
         '[ "$1" = ps ] && { [ -z "${FAKE_DOCKER_PS:-}" ] || cat "$FAKE_DOCKER_PS"; exit 0; }\n'
         '[ "$1" = info ] && exit 0\n'
-        '[ "$1" = inspect ] && { cat "${FAKE_DOCKER_INSPECT:-/nonexistent}"; exit; }\n'
+        '[ "$1" = inspect ] && {\n'
+        '  [ -f "${FAKE_DOCKER_INSPECT:-/nonexistent}" ] ||\n'
+        '    { echo "Error: No such object: $4" >&2; exit 1; }\n'
+        '  cat "$FAKE_DOCKER_INSPECT"; exit\n'
+        "}\n"
         'if [ "$1" = "rm" ]; then\n'
         "  shift\n"
         '  [ -z "${FAKE_DOCKER_INSPECT:-}" ] || rm -f "$FAKE_DOCKER_INSPECT"\n'
