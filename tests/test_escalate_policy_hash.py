@@ -44,9 +44,13 @@ def _launch(**entry):
         ("a-cap-in-the-launch-budget", False),
         ("the-threads-runtime", False),
         ("a-grant", True),
+        ("a-denied-tool", True),
+        ("an-allowed-tool", True),
+        ("a-steering-text", True),
         ("the-sandbox", True),
         ("an-env-value", True),
         ("an-env-passthrough-name", True),
+        ("a-repos-yaml-name-added-after-filing", False),
         ("the-harness-file", True),
         ("an-unresolvable-sandbox", None),
         ("no-policy", None),
@@ -75,6 +79,16 @@ async def test_the_policy_hash_covers_the_rules_and_not_the_runtime_or_a_cap(
             harness.HarnessSet(valid={"claude": h}, invalid={}),
         )
         monkeypatch.setattr(escalate, "_turn_runtime", lambda *a, **k: resolved)
+    inv = SimpleNamespace(
+        harness="claude",
+        deny_tools=("Bash",),
+        allowed_tools=("Read",),
+        grants=(),
+        steering_texts=("a",),
+    )
+    if change in ("a-denied-tool", "an-allowed-tool", "a-steering-text"):
+        resolved = (inv, harness.load(None, addons=False))
+        monkeypatch.setattr(escalate, "_turn_runtime", lambda *a, **k: resolved)
     before = escalate.policy_hash(database, row(), _launch(**entry))
     assert before is not None
     launch = _launch(**entry)
@@ -91,6 +105,12 @@ async def test_the_policy_hash_covers_the_rules_and_not_the_runtime_or_a_cap(
             database, "w1", "s1", "m", False, 1, 1, {"model": "haiku", "effort": "low"}
         )
         await database.write(lambda c: store.set_escalation_session(c, "w1", "cli-1"))
+    elif change == "a-denied-tool":
+        inv.deny_tools = ("Bash", "Write")
+    elif change == "an-allowed-tool":
+        inv.allowed_tools = ("Read", "Grep")
+    elif change == "a-steering-text":
+        inv.steering_texts = ("a", "b")
     elif change == "a-grant":
         await database.write(
             lambda c: c.execute(
@@ -104,6 +124,14 @@ async def test_the_policy_hash_covers_the_rules_and_not_the_runtime_or_a_cap(
         launch = _launch(**{**entry, "env": {"A": "2"}})
     elif change == "an-env-passthrough-name":
         launch = _launch(**{**entry, "env_passthrough": ["HOME", "PATH"]})
+    elif change == "a-repos-yaml-name-added-after-filing":
+        # Filed sandboxed with these names: the worker is given no others.
+        filed = dataclasses.replace(_chain(run_dirs), repository_env_names={"/repo": ("A", "HOME")})
+        await database.write(
+            lambda c: c.execute("UPDATE work_items SET materialized_chain = ?", (filed.to_json(),))
+        )
+        before = escalate.policy_hash(database, row(), _launch(**entry))
+        launch = _launch(**{**entry, "env": {"A": "1", "B": "2"}, "env_passthrough": ["HOME", "X"]})
     elif change == "the-harness-file":
         file.write_text("kind: cli\ncommand: [other]\n")
     elif change == "an-unresolvable-sandbox":

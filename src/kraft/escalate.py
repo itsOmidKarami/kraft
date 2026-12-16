@@ -1222,7 +1222,9 @@ def policy_hash(db, row, launch) -> str | None:
         harness = h.path.read_bytes().hex() if h is not None and h.path is not None else repr(h)
     except OSError:
         return None
-    entry = launch.repo_entry
+    # What the item's worker is given: a sandboxed item's env is cut to the names it was filed
+    # with, so a repos.yaml name added since changes nothing the agent runs under.
+    entry = executor.frozen_repo_entry(row, launch.repo_entry)
     facts = {
         "deny_tools": list(inv.deny_tools),
         "allowed_tools": None if inv.allowed_tools is None else list(inv.allowed_tools),
