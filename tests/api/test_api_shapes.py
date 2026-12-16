@@ -60,6 +60,8 @@ def _merge(shapes: list[object]) -> object:
 #: first worker session's, `$DOC` its first document's, `$REPO` its repo.
 PROBES: dict[str, dict[str, str]] = {
     "GET /api/access": {},
+    "GET /api/agents/grants": {},
+    "GET /api/agents/role-requests": {},
     "GET /api/analytics": {},
     "GET /api/beads/search": {"q": "failing"},
     "GET /api/apply": {},
@@ -140,6 +142,7 @@ _FORGE_READ = "a live forge read, and the SPA never calls it (`kraft view`)"
 #: Every other GET route, and why it has no shape here.
 SKIPS: dict[str, str] = {
     "GET /{path}": "the SPA's own pages, HTML rather than JSON",
+    "GET /api/agents/role-requests/{rid}": "a fresh server holds no role request to read",
     "GET /api/harnesses/profiles/{pid}": "the SPA never calls it: it reads the list",
     "GET /api/harnesses/providers/{hid}": "the SPA never calls it: it reads the list",
     "GET /api/intake/checks": "empty on a fresh server, where no intake check has run",

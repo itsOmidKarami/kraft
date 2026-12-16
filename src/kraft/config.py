@@ -685,6 +685,13 @@ class RepoEntry(BaseModel):
         refuses both), or None: `false` sets none."""
         return self.sandbox or (self.policy.sandbox if self.policy is not None else None)
 
+    @property
+    def unsandboxed(self) -> bool:
+        """No sandbox, or one with unrestricted network: a worker here can
+        reach Kraft's API and drop its worker header (Agents in Kraft)."""
+        sandbox = self.effective_sandbox
+        return sandbox is None or sandbox.unrestricted_network
+
     @model_validator(mode="after")
     def _no_unrecognised_key_passes_silently(self, info: ValidationInfo) -> RepoEntry:
         """`extra="allow"` keeps keys Kraft writes but does not type, and a

@@ -72,6 +72,7 @@ app.middleware("http")(perimeter._frame_guard)
 # Each of these decorates `api_router` (imported above) with its own routes.
 from kraft.api.routes import (  # noqa: E402,F401
     admin,
+    agents,
     artifacts,
     auth,
     board,
@@ -118,6 +119,7 @@ _TAGS = (
     (r"\w+ /(policy|theme|intake|access|notify|update/settings)", ("settings",)),
     (r"\w+ /(search|beads|documents|editors|analytics|index)", ("search and analytics",)),
     (r"\w+ /(login|logout|sessions)", ("auth",)),
+    (r"\w+ /agents", ("agents",)),
     (r".*", ("server",)),
 )
 for _route in api_router.routes:

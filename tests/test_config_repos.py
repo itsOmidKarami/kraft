@@ -772,3 +772,18 @@ def test_default_chain_template_is_read_as_default_chain_and_saved_under_the_new
     text = (tmp_path / "repos.yaml").read_text()
     assert "default_chain_template" not in text
     assert "default_chain: quick" in text
+
+
+@pytest.mark.parametrize(
+    ("sandbox", "unsandboxed"),
+    [
+        (None, True),
+        (False, True),
+        (_SANDBOX | {"network": {"runtime": {}}}, False),
+        (_SANDBOX | {"unrestricted_network": True}, True),
+    ],
+    ids=["absent", "false", "network", "unrestricted"],
+)
+def test_a_repo_runs_unsandboxed(sandbox, unsandboxed):
+    entry = config.RepoEntry(path="/r", **({} if sandbox is None else {"sandbox": sandbox}))
+    assert entry.unsandboxed is unsandboxed
