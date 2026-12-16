@@ -589,7 +589,11 @@ class OsBackend:
                 await asyncio.to_thread(os_init.session_pids, str(files.marker), str(files.control))
             )
         if key.pgid is None:
-            return False
+            return True  # nothing to ask: cannot tell, and a wrong "gone" is the unsafe answer
+        # The launcher's group is the session: launch mode has no `--new-session`, bwrap
+        # is in it, and `--die-with-parent` plus an init that exits with its child end the
+        # pid namespace when bwrap does. A member that `setsid`s stays in that namespace,
+        # so while bwrap is in the group, the group existing covers the namespace existing.
         return proc_identity.group_alive(key.pgid, key.pid_start_time)
 
     async def oom_killed(self, session_id: str, *, work_item_id: str) -> OomKill | None:

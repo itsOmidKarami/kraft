@@ -689,3 +689,10 @@ async def test_a_bubblewrap_session_is_alive_while_its_process_group_is(
         os.killpg(leader.pid, signal.SIGKILL)
         leader.wait()
     assert await bwrap.OsBackend().alive(key) is alive
+
+
+async def test_a_bubblewrap_session_with_no_group_to_ask_is_alive(monkeypatch):
+    """Nothing to ask is not nothing there: a wrong "gone" lets a second process into the
+    worktree, a wrong "alive" only makes the door wait."""
+    monkeypatch.setattr(bwrap.sys, "platform", "linux")
+    assert await bwrap.OsBackend().alive(LaunchKey("w1-s1")) is True

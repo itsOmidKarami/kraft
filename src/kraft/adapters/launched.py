@@ -33,6 +33,8 @@ class Launched:
     session_id: str
     work_item_id: str
     proc: object
+    #: The leader's process group as the int a kill needs; `key.pgid` is the same number,
+    #: optional, for what finds the session again.
     pgid: int
     #: What finds the session again: its qualified id, process group and start time.
     key: _backends.LaunchKey
@@ -165,8 +167,10 @@ class Launched:
 
     async def alive(self) -> bool:
         """Whether the session still has a member: the backend's word for a sandboxed one,
-        else whether its process group has one. A remote launch has no local group to ask."""
-        assert self.run is None, "a remote launch has no local group to ask"
+        else whether its process group has one. A remote launch has no local group to ask.
+        Nothing in production calls it yet (2c/2d do)."""
+        if self.run is not None:
+            raise RuntimeError("a remote launch has no local group to ask")
         if self.backend is not None:
             return await self.backend.alive(self.key)
         return proc_identity.group_alive(self.key.pgid, self.key.pid_start_time)
@@ -175,14 +179,15 @@ class Launched:
         """What a turn leaves, brought and published while the session goes on: the result
         file back from its sandbox, and the item branch out of it. Unlike `teardown` it
         closes nothing and forgets no mount record. Nothing in production calls it yet."""
-        if self.backend is None or not self.refs:
+        if self.backend is None:
             return
         await self.backend.collect(
             self.session_id, self.result_path, work_item_id=self.work_item_id
         )
-        await _sp._sync_refs(
-            self.db, self.backend, self.refs, self.work_item_id, self.session_id, final=False
-        )
+        if self.refs:
+            await _sp._sync_refs(
+                self.db, self.backend, self.refs, self.work_item_id, self.session_id, final=False
+            )
 
     async def finish_turn(self, turn_sid: str, log: Path, *, returncode: int) -> str:
         """The session's status once it has been torn down: a time cap's `capped_out`, or the

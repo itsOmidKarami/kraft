@@ -24,9 +24,6 @@ GRACE_S = 10.0
 _GONE_S = 2.0  # after SIGKILL, how long a stop waits for the kernel to clear the group
 
 
-_members = group_alive  # kept for its callers and tests
-
-
 @dataclass(frozen=True)
 class Spawned:
     pid: int
@@ -194,7 +191,7 @@ class LocalJobs:
         await kill_group(pgid, grace, reap=child.poll if child is not None else None)
         # `kill_group` returns as it sends SIGKILL; the answer waits for the group to go.
         deadline = time.monotonic() + _GONE_S
-        while self._group(key) is not None or _members(pgid):
+        while self._group(key) is not None or group_alive(pgid):
             if time.monotonic() >= deadline:
                 break
             await asyncio.sleep(0.02)

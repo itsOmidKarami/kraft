@@ -58,9 +58,9 @@ def _launched(tmp_path, backend, refs, *, pgid=0, start=None, run=None) -> Launc
     [
         (True, (SimpleNamespace(branch=BRANCH),), ["collect", "code_out"]),
         (False, (SimpleNamespace(branch=BRANCH),), []),
-        (True, (), []),
+        (True, (), ["collect"]),
     ],
-    ids=["collects-then-publishes-for-no-session", "no-backend", "no-refs"],
+    ids=["collects-then-publishes-for-no-session", "no-backend", "no-refs-still-collects"],
 )
 async def test_turn_end_sync_collects_then_publishes_without_naming_the_session(
     tmp_path, backend, refs, touched
@@ -69,7 +69,7 @@ async def test_turn_end_sync_collects_then_publishes_without_naming_the_session(
     await _launched(tmp_path, fake if backend else None, refs).turn_end_sync()
 
     assert fake.touched == touched
-    assert fake.code_out_ids == ([None] if touched else [])
+    assert fake.code_out_ids == ([None] if "code_out" in touched else [])
 
 
 @pytest.mark.parametrize("final", [False, True], ids=["turn-keeps-the-mount-record", "final"])
@@ -143,7 +143,7 @@ async def test_a_launch_is_alive_by_its_backend_or_else_its_process_group(
         os.killpg(leader.pid, signal.SIGKILL)
         leader.wait()
     if how == "remote":
-        with pytest.raises(AssertionError):
+        with pytest.raises(RuntimeError):
             await launch.alive()
         return
 

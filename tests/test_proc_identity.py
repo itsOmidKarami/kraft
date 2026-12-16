@@ -57,11 +57,10 @@ def test_pid_alive_is_false_for_a_dead_pid():
 @pytest.mark.parametrize(
     ("raises", "alive"),
     [(None, True), (ProcessLookupError, False), (PermissionError, False)],
-    ids=["member", "no-group", "zombie-only-on-macos"],
+    ids=["member", "no-group", "permission-error-reads-as-gone"],
 )
 def test_group_alive_is_false_for_a_group_with_no_live_member(monkeypatch, raises, alive):
-    """macOS answers a zombie-only group `PermissionError`: a session whose leader is
-    unreaped is gone, not alive."""
+    """macOS answers a zombie-only group `PermissionError`; that, like no group, is gone."""
 
     def killpg(pgid, sig):
         if raises is not None:

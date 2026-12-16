@@ -35,8 +35,10 @@ def identity_ok(pid: int, pid_start_time) -> bool:
 
 
 def group_alive(pgid: int, start: float | None = None) -> bool:
-    """Whether the process group has a member left; macOS answers a zombie-only group
-    `PermissionError`, which reads as gone. With `start`, a leader that is alive but
+    """Whether the process group has a member left. On macOS a zombie-only group answers
+    `PermissionError`, which reads as gone; on Linux `killpg(pgid, 0)` succeeds for one
+    until it is reaped, which is safe in practice because the session's `proc.poll()`
+    reaps the leader. With `start`, a leader that is alive but
     started at another time is a reused pid, not the session's group: gone too."""
     if start is not None and pid_alive(pgid) and not identity_ok(pgid, start):
         return False
