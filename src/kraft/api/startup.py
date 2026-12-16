@@ -5,6 +5,7 @@ import logging
 import os
 import threading
 import time
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
@@ -504,6 +505,8 @@ async def _lifespan(app: FastAPI):
         resume_walks()
 
     app.state.db = database
+    # One per start of the app: a module-global cache would hand a test another's body.
+    app.state.timeline_cache = OrderedDict()
     app.state.run_dirs = run_dirs
     app.state.library = library
     app.state.invalid_library = invalid_library
