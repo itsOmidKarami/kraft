@@ -10,6 +10,7 @@ and exits. A `message` while a turn runs is ignored and noted in the log.
 
 An entry's keys (all optional):
   lines    JSON objects (or strings) written before the end
+  frames   control frames sent to the worker before the end (an `ask`, say)
   sleep    seconds to wait after `lines`, before the end
   no_session  write no session line (the message "was lost": the turn never begins)
   hang     never end the turn
@@ -54,6 +55,8 @@ async def run_turn(ch, frame: dict, entry: dict) -> None:
         say({"type": "system", "subtype": "init", "session_id": "fake-cli-session"})
     for line in entry.get("lines", ()):
         say(line)
+    for out in entry.get("frames", ()):
+        ch.emit(out)
     if "die" in entry:
         os._exit(entry["die"])
     if entry.get("hang"):

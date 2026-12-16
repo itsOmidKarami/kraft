@@ -54,7 +54,7 @@ def _later(seconds: float) -> str:
     return (datetime.fromisoformat(_now()) + timedelta(seconds=seconds)).isoformat()
 
 
-def _node_of(conn: sqlite3.Connection, wid: str, sid: str) -> str | None:
+def node_of(conn: sqlite3.Connection, wid: str, sid: str) -> str | None:
     row = conn.execute(
         "SELECT node_id FROM worker_sessions WHERE work_item_id = ? AND id = ?", (wid, sid)
     ).fetchone()
@@ -69,7 +69,7 @@ def _decision(conn: sqlite3.Connection, ask, allow: bool, by: str, reason: str) 
         SessionEvent.PERMISSION_DECISION,
         {
             "session_id": ask["session_id"],
-            "node_id": _node_of(conn, ask["work_item_id"], ask["session_id"]),
+            "node_id": node_of(conn, ask["work_item_id"], ask["session_id"]),
             "tool": tools[0] if tools else "",
             "decision": "allow" if allow else "deny",
             "reason": reason,
@@ -231,26 +231,24 @@ def lose(conn: sqlite3.Connection, wid: str, ask_id: str) -> bool:
     return True
 
 
-def lapse(conn: sqlite3.Connection, wid: str) -> None:
-    """Asks whose time is past, whether or not a desk timer ran: ended as timeouts."""
-    rows = conn.execute(
-        "SELECT id FROM agent_asks WHERE work_item_id = ? AND state = ? "
-        "AND julianday(expires_at) <= julianday(?)",
-        (wid, PENDING, _now()),
-    ).fetchall()
-    for (ask_id,) in rows:
-        settle(conn, wid, ask_id, TIMEOUT)
+def _lapsed(ask: dict) -> bool:
+    return ask["state"] == PENDING and datetime.fromisoformat(
+        ask["expires_at"]
+    ) <= datetime.fromisoformat(_now())
 
 
 def for_item(conn: sqlite3.Connection, wid: str) -> list[dict]:
-    """The item's asks, oldest first, a pending one past its time already ended."""
-    lapse(conn, wid)
+    """The item's asks, oldest first. A read: a pending ask past its time (no desk timer ran,
+    or the server was down) reads as expired by timeout, and is written so when someone acts
+    on it (`answer`) or the server starts (`expire_all`)."""
     out = []
     for r in conn.execute(
         "SELECT * FROM agent_asks WHERE work_item_id = ? ORDER BY rowid", (wid,)
     ).fetchall():
         d = dict(r)
         d["tools"] = json.loads(d["tools"])
+        if _lapsed(d):
+            d |= {"state": EXPIRED, "decided_by": TIMEOUT, "reason": _WHY[TIMEOUT]}
         if d["state"] != PENDING and len(d["input"]) > DECIDED_INPUT:
             d["input"] = d["input"][:DECIDED_INPUT]
         out.append(d)
@@ -258,12 +256,53 @@ def for_item(conn: sqlite3.Connection, wid: str) -> list[dict]:
 
 
 def pending(conn: sqlite3.Connection, wid: str) -> bool:
-    """Does the item have an ask still waiting for its person?"""
-    lapse(conn, wid)
-    return (
-        conn.execute(
-            "SELECT 1 FROM agent_asks WHERE work_item_id = ? AND state = ? LIMIT 1",
-            (wid, PENDING),
-        ).fetchone()
-        is not None
+    """Does the item have an ask still waiting for its person, and still in time?"""
+    return wid in pending_items(conn, wid)
+
+
+def by_frame(conn: sqlite3.Connection, wid: str, frame_id: str) -> str | None:
+    """The id of the pending ask the driver calls `frame_id`, for the item."""
+    row = conn.execute(
+        "SELECT id FROM agent_asks WHERE work_item_id = ? AND frame_id = ? AND state = ? "
+        "ORDER BY rowid DESC",
+        (wid, frame_id, PENDING),
+    ).fetchone()
+    return row[0] if row is not None else None
+
+
+def refused(conn: sqlite3.Connection, wid: str, sid: str, tool: str, reason: str) -> None:
+    """The policy refused to ask about a frame the driver sent (it holds no row): one
+    `permission_decision`, so the refusal is on the record."""
+    events.append(
+        conn,
+        wid,
+        SessionEvent.PERMISSION_DECISION,
+        {
+            "session_id": sid,
+            "node_id": node_of(conn, wid, sid),
+            "tool": tool,
+            "decision": "deny",
+            "reason": reason,
+            "harness": None,
+            "cli_tool": None,
+            "grant": None,
+            "decided_by": POLICY,
+        },
     )
+
+
+def get(conn: sqlite3.Connection, wid: str, ask_id: str):
+    return _get(conn, wid, ask_id)
+
+
+def pending_items(conn: sqlite3.Connection, wid: str | None = None) -> set[str]:
+    """The items with an ask still waiting for a person and still in time (`wid`: just that
+    one): one read for the board's list."""
+    return {
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT work_item_id FROM agent_asks WHERE state = ? "
+            "AND julianday(expires_at) > julianday(?) AND (? IS NULL OR work_item_id = ?)",
+            (PENDING, _now(), wid, wid),
+        )
+    }

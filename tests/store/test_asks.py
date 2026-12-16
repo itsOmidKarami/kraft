@@ -107,11 +107,14 @@ async def test_a_late_answer_is_refused_and_ends_the_ask_as_a_timeout(database):
     assert [d["decided_by"] for d in _decisions(database)] == ["timeout"]
 
 
-async def test_a_pending_ask_past_its_time_reads_as_expired(database):
-    await _make(database, ask_s=-1.0)
-    shown = await database.write(lambda c: asks.for_item(c, "w1"))
+async def test_a_pending_ask_past_its_time_reads_as_expired_without_a_write(database):
+    ask_id = await _make(database, ask_s=-1.0)
+    shown = database.read(lambda c: asks.for_item(c, "w1"))
     assert [(a["state"], a["decided_by"]) for a in shown] == [("expired", "timeout")]
-    assert not await database.write(lambda c: asks.pending(c, "w1"))
+    assert not database.read(lambda c: asks.pending(c, "w1"))
+    assert _row(database, ask_id)["state"] == "pending"  # a read changes nothing
+    await database.write(lambda c: asks.expire_all(c))  # the next start writes it
+    assert _row(database, ask_id)["decided_by"] == "restart"
 
 
 async def test_an_allow_the_agent_never_got_is_rewritten_as_lost(database):
@@ -154,7 +157,7 @@ async def test_every_way_a_turn_ends_expires_its_asks_once(database, how):
     row = _row(database, ask_id)
     assert (row["state"], row["decided_by"]) == ("expired", by)
     assert [d["decided_by"] for d in _decisions(database)] == [by]
-    assert not await database.write(lambda c: asks.pending(c, "w1"))
+    assert not database.read(lambda c: asks.pending(c, "w1"))
 
 
 async def test_a_decided_ask_is_not_expired_by_its_turns_end(database):
@@ -182,8 +185,8 @@ async def test_a_decided_ask_shows_only_the_start_of_a_long_input(database):
             ask_s=300,
         )
     )
-    full = (await database.write(lambda c: asks.for_item(c, "w1")))[0]["input"]
+    full = database.read(lambda c: asks.for_item(c, "w1"))[0]["input"]
     assert len(full) == 5000  # pending: all of it
     await _answer(database, ask_id, allow=False)
-    shown = (await database.write(lambda c: asks.for_item(c, "w1")))[0]["input"]
+    shown = database.read(lambda c: asks.for_item(c, "w1"))[0]["input"]
     assert len(shown) == asks.DECIDED_INPUT

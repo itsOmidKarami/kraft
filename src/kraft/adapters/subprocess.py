@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import json
 import logging
@@ -1088,6 +1089,10 @@ async def _run_task(
     #: agent's log reader, not "acp"): the sandbox wraps the agent's argv inside it and the
     #: driver runs outside. Local launches only.
     driver_spec: Path | None = None,
+    #: A person's escalation turn: its ACP driver may put a tool call to the person
+    #: (`kraft.asks`). A desk reads the driver's `ask` frames, which needs a subscription made
+    #: before the spawn. Ignored for any launch that is not local or runs no driver.
+    asks: bool = False,
 ) -> str:
     if open_agent is not None and (runner not in (None, "local") or reader is None):
         raise ValueError("an open agent runs on the local worker and needs a log reader")
@@ -1406,10 +1411,14 @@ async def _run_task(
     # an early return, an exception, a cancel -- closes a route it opened;
     # once launched, the poll loop's `finally` below owns that.
     spawned = False
+    #: The desk that reads a person's ACP turn's ask frames, and the task that feeds it.
+    desk = desk_pump = None
     #: An open agent's subscription to its driver's frames, made before it is spawned; the
     #: supervisor takes it over, or this call closes it.
     sub = None
-    if open_agent is not None:
+    desk_wanted = asks and runner is None and runs_driver
+    if open_agent is not None or desk_wanted:
+        from kraft import asks as asks_mod
         from kraft.remote import local_link
     try:
         if backend is not None:
@@ -1602,7 +1611,9 @@ async def _run_task(
                         stdin=subprocess.DEVNULL,
                     )
                 else:
-                    if open_agent is not None and (link := local_link.current()) is not None:
+                    if (open_agent is not None or desk_wanted) and (
+                        link := local_link.current()
+                    ) is not None:
                         # Before the spawn, or the driver's `hello` can be missed.
                         sub = link.subscribe(ids.session_ref(work_item_id, session_id))
                     proc, time_cap = await _start_locally(
@@ -1739,6 +1750,12 @@ async def _run_task(
             # pause to signal. The `finally` below stops the child just
             # launched, as it does for a pause that cancels the poll loop.
             return SessionStatus.PAUSED
+        if desk_wanted and sub is not None and (link := local_link.current()) is not None:
+            # An open agent's supervisor forwards the ask frames it reads; a one-shot launch
+            # has no supervisor, so its desk reads the subscription itself.
+            desk = asks_mod.open_desk(db, link, work_item_id, session_id)
+            if open_agent is None:
+                desk_pump = asyncio.ensure_future(desk.pump(sub))
         if open_agent is not None:
             return await _open_the_agent(
                 launch,
@@ -1825,7 +1842,18 @@ async def _run_task(
                 await uncancellable(launch.teardown(cancelled=cancelled))
             if sub is not None:
                 await sub.aclose()
+            if desk is not None and desk_pump is not None:
+                await uncancellable(_end_desk(desk, desk_pump))
     return await launch.finish_turn(session_id, log_path, returncode=proc.returncode)
+
+
+async def _end_desk(desk, pump) -> None:
+    """The launch is over: its subscription is closed, so its desk's reader ends; the desk's
+    own timers go with it. The asks it still held ended with their turn (`store.asks`)."""
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        await asyncio.wait_for(pump, 1.0)
+    pump.cancel()
+    desk.close()
 
 
 async def _open_the_agent(

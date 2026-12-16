@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hmac
 import json
 import logging
@@ -12,10 +13,13 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
+from kraft import asks as asks_mod
 from kraft import auth as auth_mod
 from kraft import escalate, events, inplace, permission_hooks, store
 from kraft import harness as harness_mod
 from kraft import logs as logs_mod
+from kraft import policy as policy_mod
+from kraft.acp import asks as driver_asks
 from kraft.adapters import agent as _agent
 from kraft.adapters import hook_install
 from kraft.api import api_router, deps, perimeter
@@ -200,6 +204,9 @@ class PermissionAsk(BaseModel):
     #: Kraft tool names this call also is (Cursor's `Write` edits too): denied
     #: if any is denied, allowed under an allowlist only if all are listed.
     also: list[str] = []
+    #: The caller is an ACP driver holding a control channel to the person: a call that is only
+    #: missing from the allowlist may be answered `askable` instead of denied.
+    ask: bool = False
 
 
 def _resolved_tools(st, row) -> tuple[tuple[str, ...] | None, tuple[str, ...], tuple[str, ...]]:
@@ -297,13 +304,23 @@ async def permission_request_flat(sid: str, body: PermissionAsk, request: Reques
     return await _permission(request.app.state, _flat_session_row(request.app.state, sid), body)
 
 
-async def _permission(st, row, body: PermissionAsk) -> dict:
-    sid = row["id"]
+@dataclasses.dataclass
+class _Decision:
+    """What the policy says of one call. `reply` is set for an answer that is no decision (an
+    enforce hook's `no_opinion` and `unresolved`): nothing is logged for it. `missing` is set
+    only when the call is denied for no other reason than that it is not on the allowlist, the
+    one denial a person could overrule."""
+
+    decision: str = ""
+    reason: str = ""
+    grant: str | None = None
+    detail: str | None = None
+    reply: dict | None = None
+    missing: str | None = None
+
+
+def _decide(st, row, body: PermissionAsk) -> _Decision:
     task = row["hook_point"]
-    grant = None
-    # The exception behind an unresolvable policy: for the log and the
-    # timeline only, never the reply the worker reads.
-    detail = None
     try:
         allowed, denied, grants = _resolved_tools(st, row)
     except Exception as exc:  # noqa: BLE001 -- fail closed on any resolution failure
@@ -311,36 +328,111 @@ async def _permission(st, row, body: PermissionAsk) -> dict:
         if body.mode == "enforce" and not body.fail_closed:
             # A fail-open hook renders this as no opinion: not a decision,
             # so not logged.
-            return {"behavior": "unresolved", "message": f"cannot resolve {task}'s policy"}
-        decision, reason = "deny", f"cannot resolve {task}'s policy"
-        detail = f"cannot resolve {task}'s allowed_tools: {exc}"
-    else:
-        names = (body.tool_name, *body.also)
-        item = st.db.read(
-            lambda c: c.execute(
-                "SELECT * FROM work_items WHERE id = ?", (row["work_item_id"],)
-            ).fetchone()
-        )
-        grant = matching(grants, body.tool_name, body.input, store.branch_for(item))
-        worktree = inplace.item_folder(st.run_dirs, item)
-        if body.harness == "cursor" and hook_install.touches_hook_file(names, body.input, worktree):
-            decision, reason = "deny", hook_install.HOOK_FILE_REASON
-        elif hit := next((n for n in names if n in denied), None):
-            decision, reason = "deny", f"{hit} is in {task}'s deny_tools"
-        elif grant is not None:
-            decision, reason = "allow", f"{task} holds the {grant} grant"
-        elif allowed is None:
-            if body.mode == "enforce":
-                return {"behavior": "no_opinion"}
-            decision, reason = "allow", f"no layer of {task}'s policy sets allowed_tools"
-        elif all(n in allowed for n in names):
-            decision, reason = "allow", f"{'/'.join(names)} is in {task}'s allowed_tools"
-        else:
-            missing = next(n for n in names if n not in allowed)
-            decision, reason = (
-                "deny",
-                f"{missing} is not in {task}'s allowed_tools ({', '.join(allowed)})",
+            return _Decision(
+                reply={"behavior": "unresolved", "message": f"cannot resolve {task}'s policy"}
             )
+        return _Decision(
+            "deny",
+            f"cannot resolve {task}'s policy",
+            detail=f"cannot resolve {task}'s allowed_tools: {exc}",
+        )
+    names = (body.tool_name, *body.also)
+    item = st.db.read(
+        lambda c: c.execute(
+            "SELECT * FROM work_items WHERE id = ?", (row["work_item_id"],)
+        ).fetchone()
+    )
+    grant = matching(grants, body.tool_name, body.input, store.branch_for(item))
+    worktree = inplace.item_folder(st.run_dirs, item)
+    if body.harness == "cursor" and hook_install.touches_hook_file(names, body.input, worktree):
+        return _Decision("deny", hook_install.HOOK_FILE_REASON, grant)
+    if hit := next((n for n in names if n in denied), None):
+        return _Decision("deny", f"{hit} is in {task}'s deny_tools", grant)
+    if grant is not None:
+        return _Decision("allow", f"{task} holds the {grant} grant", grant)
+    if allowed is None:
+        if body.mode == "enforce":
+            return _Decision(reply={"behavior": "no_opinion"})
+        return _Decision("allow", f"no layer of {task}'s policy sets allowed_tools", grant)
+    if all(n in allowed for n in names):
+        return _Decision("allow", f"{'/'.join(names)} is in {task}'s allowed_tools", grant)
+    missing = next(n for n in names if n not in allowed)
+    return _Decision(
+        "deny",
+        f"{missing} is not in {task}'s allowed_tools ({', '.join(allowed)})",
+        grant,
+        missing=missing,
+    )
+
+
+def _may_ask(st, row, body: PermissionAsk) -> bool:
+    """Could a person decide this call, and answer in time? The call was denied only for not
+    being on the allowlist (`_Decision.missing`); then every limit of the spec: asks are on, the
+    caller is an ACP driver of a local escalation turn that is running, a desk reads its frames
+    and can send the answer, and the arguments can be shown in full."""
+    if not (driver_asks.ENABLED and body.ask):
+        return False
+    live = st.db.read(
+        lambda c: c.execute(
+            "SELECT status, acp, runner FROM worker_sessions WHERE work_item_id = ? AND id = ?",
+            (row["work_item_id"], row["id"]),
+        ).fetchone()
+    )
+    if (
+        live is None
+        or live["status"] not in LIVE
+        or row["hook_point"] != ESCALATION_HOOK
+        or not live["acp"]
+        or live["runner"] is not None
+    ):
+        return False
+    desk = asks_mod.desk_for(row["work_item_id"])
+    if desk is None or desk.turn() != row["id"]:
+        return False
+    names = (body.tool_name, *body.also)
+    return (
+        bool(body.input)
+        and driver_asks.canonical(body.input) is not None
+        and policy_mod.tool_name_refusal("allowed_tools", names) is None
+    )
+
+
+async def classify_ask(st, wid: str, sid: str, tool: str, also: list[str], raw: dict) -> bool:
+    """The desk's second look at a driver's `ask` frame: would the gate itself call this call
+    askable, whoever says so?"""
+    try:
+        row = _session_row(st, wid, sid)
+    except HTTPException:
+        return False
+    body = PermissionAsk(
+        tool_name=tool, input=raw, also=also, mode="enforce", fail_closed=True, ask=True
+    )
+    decided = _decide(st, row, body)
+    return decided.missing is not None and (
+        policy_mod.tool_name_refusal("allowed_tools", (tool, *also)) is None
+    )
+
+
+async def _permission(st, row, body: PermissionAsk) -> dict:
+    sid = row["id"]
+    decided = _decide(st, row, body)
+    if decided.reply is not None:
+        return decided.reply
+    if decided.missing is not None and _may_ask(st, row, body):
+        # No event and no row: the driver's `ask` frame is what records an ask, so an agent
+        # that calls this route raises none of its own.
+        return {
+            "behavior": "deny",
+            "message": decided.reason,
+            "askable": True,
+            "ask_s": driver_asks.ASK_S,
+        }
+    decision, reason, grant, detail = (
+        decided.decision,
+        decided.reason,
+        decided.grant,
+        decided.detail,
+    )
     await st.db.write(
         lambda c: events.append(
             c,

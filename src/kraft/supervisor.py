@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from kraft import asks as _asks
 from kraft import caps, events, open_agents, store
 from kraft import usage as _usage
 from kraft.adapters import subprocess as _sp
@@ -181,6 +182,8 @@ class Supervisor:
                 self.pid = body["pid"]
             elif kind == "gone":
                 self.gone_why = str(body.get("why") or "gone")
+            elif kind in ("ask", "ask_end"):
+                await _asks.feed(self.wid, body)  # the item's desk, if it has one
             self.wake.set()  # whatever it said, and a gap in `seq` too: the poll does the rest
 
     # -- turns --------------------------------------------------------------------------

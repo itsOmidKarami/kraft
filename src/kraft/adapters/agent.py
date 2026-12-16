@@ -1246,6 +1246,9 @@ async def _run_agent_task(
     #: a local launch of a harness that declares `stream_input` is kept open; any other
     #: launch ignores it and runs once, as ever.
     open_agent: OpenSpec | None = None,
+    #: A person's escalation turn: an ACP agent on it may put a tool call to the person
+    #: (`kraft.asks`). Any other launch ignores it.
+    asks: bool = False,
 ) -> str:
     runner = None if runner == "local" else runner
     # An update holds the moment: no session starts until the server restarts.
@@ -1800,6 +1803,7 @@ async def _run_agent_task(
             if driver_spec
             else {}
         ),
+        **({"asks": True} if asks and h.kind == "acp" else {}),
     )
     if borrows:
         await inplace.check_task(db, run_dirs, item_row, Path(cwd), node_id, hook_point)
