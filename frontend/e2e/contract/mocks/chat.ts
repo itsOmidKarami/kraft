@@ -196,6 +196,13 @@ export const latestThread = (b: ItemBundle): number | null => {
   return threads.length ? Math.max(...threads) : null;
 };
 
+/** `escalate.chat_agent`: Claude Code, Kraft's default escalation agent; it keeps nothing open yet, and says why only
+ *  where there is a reason beyond that. Only an ACP agent asks the person, so a bundle holding asks has one. */
+const agentOf = (b: ItemBundle, inPlace: boolean | undefined): ItemChat["agent"] =>
+  b.asks?.length
+    ? { harness: "opencode-acp", label: "OpenCode (ACP)", acp: true, streams: false, remembers: true, stays_open: false, why_not_open: null }
+    : { harness: "claude", label: "Claude Code", acp: false, streams: true, remembers: true, stays_open: false, why_not_open: inPlace ? "the item runs in place" : null };
+
 /** `chat_view.payload`: the detail's `chat`. */
 export function chatOf(b: ItemBundle): ItemChat {
   const it = b.item;
@@ -224,9 +231,7 @@ export function chatOf(b: ItemBundle): ItemChat {
     closing_since: b.agent?.closing_at ?? null,
     closing_wait_s: b.agent?.closing_at ? STOPPED_EXIT_S : null,
     thread: latestThread(b) ?? 1,
-    // `escalate.chat_agent`: Claude Code, Kraft's default escalation agent; it keeps nothing open yet, and says why only
-    // where there is a reason beyond that.
-    agent: { harness: "claude", label: "Claude Code", acp: false, streams: true, remembers: true, stays_open: false, why_not_open: it.in_place ? "the item runs in place" : null },
+    agent: agentOf(b, it.in_place),
     spend_warning: null,
     records: records.map((r) => ({ ...r })),
     turns,

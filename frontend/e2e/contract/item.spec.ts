@@ -193,6 +193,8 @@ const ROWS: Row[] = [
       const seen = live.feed(S, id);
       const card = chat.getByRole("article", { name: "Request to use Bash" });
       await expect(card).toContainText("The agent asks to use Bash");
+      // Only an ACP agent asks the person, so the chat names one.
+      await expect(chat.locator(".chat-who")).toContainText("OpenCode (ACP)");
       await expect(card.getByLabel("Arguments")).toContainText("just test tests/search");
       // Asking: the draft is kept and Send is off. The chat is open, so no toast covers it.
       await chat.getByLabel("Message to the agent").fill("while I wait");
