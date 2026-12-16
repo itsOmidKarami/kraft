@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_b5a89f03f870f995_join_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-16 11:33 +0000
+            created at 2026-12-16 11:52 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -1543,7 +1543,7 @@
     <p class="run"><span class="n"><a id="t1461" href="#t1461">1461</a></span><span class="t">    <span class="nam">new_evts</span> <span class="op">=</span> <span class="nam">db</span><span class="op">.</span><span class="nam">read</span><span class="op">(</span><span class="key">lambda</span> <span class="nam">c</span><span class="op">:</span> <span class="nam">events</span><span class="op">.</span><span class="nam">read_after</span><span class="op">(</span><span class="nam">c</span><span class="op">,</span> <span class="nam">cursor</span><span class="op">,</span> <span class="nam">work_item_id</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t1462" href="#t1462">1462</a></span><span class="t">    <span class="com"># A turn on a merge node that committed is never merged in place: the</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t1463" href="#t1463">1463</a></span><span class="t">    <span class="com"># item is held at the node&#x27;s `restart_from`, before anything else here.</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t1464" href="#t1464">1464</a></span><span class="t">    <span class="nam">held_at</span> <span class="op">=</span> <span class="key">await</span> <span class="nam">walk</span><span class="op">.</span><span class="nam">hold_after_escalation</span><span class="op">(</span><span class="nam">db</span><span class="op">,</span> <span class="nam">run_dirs</span><span class="op">,</span> <span class="nam">work_item_id</span><span class="op">,</span> <span class="nam">new_evts</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t1464" href="#t1464">1464</a></span><span class="t">    <span class="nam">held_at</span> <span class="op">=</span> <span class="key">await</span> <span class="nam">walk</span><span class="op">.</span><span class="nam">hold_after_escalation</span><span class="op">(</span><span class="nam">db</span><span class="op">,</span> <span class="nam">run_dirs</span><span class="op">,</span> <span class="nam">work_item_id</span><span class="op">,</span> <span class="nam">new_evts</span><span class="op">,</span> <span class="nam">launch</span><span class="op">=</span><span class="nam">launch</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1465" href="#t1465">1465</a></span><span class="t">    <span class="nam">request_evt</span> <span class="op">=</span> <span class="nam">next</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t1466" href="#t1466">1466</a></span><span class="t">        <span class="op">(</span><span class="nam">e</span> <span class="key">for</span> <span class="nam">e</span> <span class="key">in</span> <span class="nam">new_evts</span> <span class="key">if</span> <span class="nam">e</span><span class="op">[</span><span class="str">&quot;type&quot;</span><span class="op">]</span> <span class="op">==</span> <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">WORK_ITEM_SELF_RETRY_REQUESTED</span><span class="op">)</span><span class="op">,</span> <span class="key">None</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t1467" href="#t1467">1467</a></span><span class="t">    <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
@@ -1761,7 +1761,7 @@
             <a class="nav" href="z_b5a89f03f870f995_join_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-16 11:33 +0000
+            created at 2026-12-16 11:52 +0000
         </p>
     </div>
 </footer>
