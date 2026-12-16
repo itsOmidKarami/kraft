@@ -71,6 +71,7 @@ def test_the_local_worker_is_listed_first_and_cannot_be_removed(client):
         "online": True,
         "reason": None,
         "slots_used": 0,
+        "ends_at_stop": 0,
         "capacity": None,
         "configured_capacity": None,
         "enabled": True,
@@ -92,6 +93,11 @@ def test_the_local_worker_is_listed_first_and_cannot_be_removed(client):
 def test_the_local_workers_running_count_comes_from_the_session_rows(client, monkeypatch):
     monkeypatch.setattr(store, "running_local_sessions", lambda conn: 3)
     assert client.get("/api/workers").json()["workers"][0]["slots_used"] == 3
+
+
+def test_the_local_workers_ends_at_stop_counts_the_open_agents_mid_turn(client, monkeypatch):
+    monkeypatch.setattr(store.agents, "turns_running", lambda conn: 2)
+    assert client.get("/api/workers").json()["workers"][0]["ends_at_stop"] == 2
 
 
 def test_a_machine_added_without_a_capacity_writes_none_and_its_row_says_who_sets_the_limit(client):

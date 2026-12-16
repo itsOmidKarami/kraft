@@ -842,7 +842,11 @@ async def kept_through_stop(db, work_item_id: str, session_id: str, *, alive: bo
     def _read(c):
         status = store.session_status(c, session_id, work_item_id=work_item_id)
         row = c.execute("SELECT * FROM work_items WHERE id = ?", (work_item_id,)).fetchone()
-        return status == SessionStatus.RUNNING and not store.is_in_place(row)
+        agent = store.agents.get(c, work_item_id)
+        # An open agent's launch and its turn end with a stop, whatever its row says: it is
+        # killed by its launch key, and nothing adopts it afterwards.
+        ends = agent is not None and session_id in (agent.launch_session_id, agent.current_turn_sid)
+        return status == SessionStatus.RUNNING and not store.is_in_place(row) and not ends
 
     return await db.write(_read)
 

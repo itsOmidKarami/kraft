@@ -1411,12 +1411,12 @@ def _confirm_running_agents(
 
 
 def _kept_local_steps() -> int:
-    """How many local steps a clean stop leaves running: the `local` row's `slots_used`. 0 when
-    the server does not say."""
+    """How many local steps a clean stop leaves running: the `local` row's `slots_used`, less the
+    open agents' turns a stop ends (`ends_at_stop`). 0 when the server does not say."""
     try:
         workers = asyncio.run(asyncio.wait_for(client.list_workers(), timeout=_LIST_TIMEOUT))
         local = next(w for w in workers["workers"] if w["name"] == "local")
-        return int(local.get("slots_used") or 0)
+        return max(0, int(local.get("slots_used") or 0) - int(local.get("ends_at_stop") or 0))
     except Exception:  # noqa: BLE001 -- a count that cannot be had is not worth stopping for
         return 0
 

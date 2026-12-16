@@ -22,6 +22,7 @@ import logging
 import os
 import signal
 import time
+from pathlib import Path
 from typing import Protocol
 
 from kraft import proc_identity, store
@@ -190,3 +191,102 @@ async def close(db, wid: str, *, idle_only: bool = False, timeout: float) -> boo
     if db.read(lambda c: store.agents.get(c, wid)) is not None:
         raise AgentCloseTimeout("Couldn't stop the agent")
     return True
+
+
+#: How long a stop spends closing open agents' sandboxes, after their groups are killed.
+#: Shorter than the stop's own wait (`cli.admin._STOP_WAIT_S`); the next start finishes the rest.
+STOP_KILL_BUDGET_S = 3.0
+RESTARTED = "Kraft restarted"
+
+
+async def _settle_turn(db, rec: AgentRecord) -> None:
+    """The turn that was running when the server went down is over: failed, with usage read
+    from its log where there is one."""
+    from kraft.vocab import SessionStatus
+    from kraft.worker import reattach
+
+    sid, wid = rec.current_turn_sid, rec.work_item_id
+    if sid is None:
+        return
+    row = db.read(
+        lambda c: c.execute(
+            "SELECT log_path, result_path, harness FROM worker_sessions "
+            "WHERE work_item_id = ? AND id = ?",
+            (wid, sid),
+        ).fetchone()
+    )
+    if row is None:
+        return
+    reader = reattach._reader_of(row)
+    usage = None
+    try:
+        from kraft import usage as _usage
+
+        usage = _usage.read(Path(row["log_path"]), Path(row["result_path"]), reader)
+    except Exception:  # a log that cannot be read costs the figure, not the settling
+        logger.exception("open agent %s: could not read the usage of turn %s", wid, sid)
+    await db.write(
+        lambda c: store.session_exited(
+            c,
+            sid,
+            SessionStatus.FAILED,
+            usage=usage,
+            reader=reader,
+            work_item_id=wid,
+            reason=RESTARTED,
+        )
+    )
+
+
+async def _kill_at_startup(db, run_dirs, rec: AgentRecord) -> None:
+    try:
+        await kill_by_key(rec, db=db, run_dirs=run_dirs)
+    except Exception:
+        # A kill that failed leaves the record `closing`: the next door closes it again.
+        logger.exception("open agent %s: could not be killed at startup", rec.work_item_id)
+        await db.write(lambda c: store.agents.mark_closing(c, rec.work_item_id))
+        await _settle_turn(db, rec)
+        return
+    await _settle_turn(db, rec)
+    await db.write(lambda c: store.agents.delete(c, rec.work_item_id))
+
+
+async def kill_all_at_startup(db, run_dirs) -> list[str]:
+    """At startup, before `reap_stopped` and `reattach`: kill every open agent through its
+    launch key (they run in parallel), settle each running turn as failed because Kraft restarted,
+    and delete the record. Before them, so `hold()` never records a second job for a process
+    that is still going, and a turn row that reads `running` is not adopted. Never refuses the
+    boot. The item ids it handled."""
+    recs = db.read(store.agents.all)
+    await asyncio.gather(*(_kill_at_startup(db, run_dirs, r) for r in recs), return_exceptions=True)
+    return [r.work_item_id for r in recs]
+
+
+async def kill_at_stop(db, run_dirs, *, budget: float = STOP_KILL_BUDGET_S) -> None:
+    """At a stop: kill every open agent with no TERM grace (group SIGKILLs first, which are
+    instant), then close the sandboxes within `budget`. The records stay: the next start settles
+    their turns and deletes them, so a crash and a clean stop end the same way."""
+    from kraft.worker import reattach
+
+    recs = db.read(store.agents.all)
+    for rec in recs:
+        key = _backends.LaunchKey.from_json(rec.launch_key)
+        if key.pgid is not None and reattach.launched_group(key.pgid, key.pid_start_time):
+            try:
+                os.killpg(key.pgid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    async def close(rec: AgentRecord) -> None:
+        await reattach._close_sandbox(
+            rec.sandbox, rec.work_item_id, rec.launch_session_id, egress=rec.egress
+        )
+
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(*(close(r) for r in recs), return_exceptions=True), timeout=budget
+        )
+    except TimeoutError:
+        logger.warning(
+            "open agents: sandboxes still closing after %ss; the next start ends them", budget
+        )

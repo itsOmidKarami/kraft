@@ -1340,6 +1340,7 @@
       "capacity_source": "_",
       "configured_capacity": "_",
       "enabled": "_",
+      "ends_at_stop": "_",
       "give_up_after": "_",
       "groups": [],
       "holders": [],
