@@ -223,3 +223,142 @@ def test_a_node_skipped_after_a_session_marks_it_skipped_and_a_fork_clears_the_m
         ),
     ]
     assert full(forked)[-1]["skipped_paths"] == []
+
+
+def starts(*nodes, extra=()):
+    """Resume, then `node_started` for each node, a minute apart, then `extra`."""
+    evs = [CREATED, ev(2, "work_item_resumed")]
+    for n, node in enumerate(nodes):
+        evs.append(ev(10 + n, "node_started", {"node_id": node}, at=100 + 60 * n))
+    return [*evs, *extra]
+
+
+def test_restarts_of_one_node_while_it_waits_merge_into_one_visit():
+    evs = starts(
+        "build",
+        extra=[
+            ev(20, "work_item_waiting", {"node_id": "build", "retry_at": "2999-01-01"}, at=200),
+            ev(21, "node_started", {"node_id": "build"}, at=300),
+        ],
+    )
+    visits = build(evs)["visits"]
+    assert [(v["node_id"], [s["kind"] for s in v["segments"]]) for v in visits] == [
+        ("build", ["working", "waiting", "working"])
+    ]
+    assert visits[0]["open"] is True and visits[0]["end"] is None
+
+
+def test_a_node_visited_again_after_a_later_one_ran_is_a_send_back():
+    visits = build(starts("plan", "build", "review", "build", "review"))["visits"]
+    assert [(v["node_id"], v["number"], v["of"], v["send_back"]) for v in visits] == [
+        ("plan", 1, 1, False),
+        ("build", 1, 2, False),
+        ("review", 1, 2, False),
+        ("build", 2, 2, True),
+        ("review", 2, 2, False),
+    ]
+
+
+def _state(seq, node):
+    return {
+        "seq": seq,
+        "at": ev(seq, "x", at=seq * 10)["created_at"],
+        "status": "active",
+        "active_node_id": node,
+        "display_status": "running",
+    }
+
+
+def test_the_send_back_rule_asks_the_rank_it_is_given_for_the_node_and_the_event():
+    """PR 3 passes the chain as it stood at `seq`; the fold must not read a fixed order."""
+    states = [_state(1, "a"), _state(2, "b"), _state(3, "a")]
+    seen = []
+
+    def forward(node, seq):
+        seen.append((node, seq))
+        return {"a": 0, "b": 1}[node]
+
+    visits, _ = timeline._spans(states, forward)
+    assert [v["send_back"] for v in visits] == [False, False, True]
+    assert ("a", 3) in seen
+    visits, _ = timeline._spans(states, lambda node, seq: {"a": 1, "b": 0}[node])
+    assert [v["send_back"] for v in visits] == [False, False, False]
+
+
+def test_nodes_entered_within_one_write_still_make_a_visit_each():
+    """A skip chain enters nodes microseconds apart. The 50 ms rule folds them into one
+    frame, but each node was visited: visits read the state after every event."""
+    evs = [
+        CREATED,
+        ev(2, "work_item_resumed", at=20),
+        ev(3, "node_started", {"node_id": "plan"}, at=100),
+        ev(4, "node_skipped", {"node_id": "plan", "gate": None, "note": None}, at=100.001),
+        ev(5, "node_started", {"node_id": "build"}, at=100.002),
+        ev(6, "node_skipped", {"node_id": "build", "gate": None, "note": None}, at=100.003),
+        ev(7, "node_started", {"node_id": "review"}, at=100.004),
+    ]
+    body = build(evs)
+    assert [f["seq"] for f in body["frames"] if f["seq"] > 2] == [7]  # one frame for the chain
+    assert [v["node_id"] for v in body["visits"]] == ["plan", "build", "review"]
+
+
+def test_a_stretch_with_no_node_running_is_quiet_and_has_a_length():
+    evs = starts(
+        "build",
+        extra=[
+            ev(30, "pause_requested", {"sessions": []}, at=400),
+            ev(31, "work_item_resumed", at=400 + 6 * 3600 + 28 * 60),
+        ],
+    )
+    quiet = build(evs)["quiet"]
+    assert [q["kind"] for q in quiet] == ["paused", "paused"]  # the filing, then the pause
+    assert quiet[-1]["seconds"] == 6 * 3600 + 28 * 60
+    assert quiet[0]["start_seq"] == 1 and quiet[0]["end_seq"] == 2
+
+
+def test_a_plan_task_start_is_a_tick():
+    evs = starts(
+        "build",
+        extra=[
+            ev(
+                40, "plan_progress", {"node_id": "build", "task": 2, "total": 5, "title": "Wire it"}
+            ),
+        ],
+    )
+    assert build(evs)["ticks"] == [
+        {
+            "seq": 40,
+            "at": ev(40, "x")["created_at"],
+            "node_id": "build",
+            "task": 2,
+            "total": 5,
+            "title": "Wire it",
+        }
+    ]
+
+
+def test_unknown_event_types_are_skipped_and_never_an_error():
+    """Real logs from before 27 September carry these; they change nothing."""
+    base = starts("build", "review")
+    noisy = [
+        *base,
+        ev(50, "chain_spliced", {}, at=500),
+        ev(51, "loop_counters_reset", {}, at=510),
+        ev(52, "task_recovery_started", {}, at=520),
+        ev(53, "a_type_from_the_future", {"x": 1}, at=530),
+    ]
+    assert build(noisy)["frames"] == build(base)["frames"]
+    assert build(noisy)["visits"][0]["node_id"] == "build"
+
+
+def test_a_quiet_stretch_goes_on_when_a_node_is_entered_while_the_item_stays_paused():
+    """An item filed paused has its chain loaded and its first node entered before anyone
+    resumes it: one stretch of quiet, not one for each node it stood at."""
+    evs = [
+        CREATED,
+        ev(2, "node_started", {"node_id": "plan"}, at=20),
+        ev(3, "node_started", {"node_id": "build"}, at=30),
+        ev(4, "work_item_resumed", at=40),
+    ]
+    (stretch,) = build(evs)["quiet"]
+    assert (stretch["kind"], stretch["start_seq"], stretch["end_seq"]) == ("paused", 1, 4)

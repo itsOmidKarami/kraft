@@ -7,7 +7,7 @@ rules."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
@@ -19,6 +19,7 @@ from kraft.vocab import (
     GATE_CLOSED,
     STOPPED,
     ChainEvent,
+    DisplayStatus,
     EscalationEvent,
     GateEvent,
     SessionEvent,
@@ -396,15 +397,112 @@ def build(events: Sequence[Mapping], *, chain: dict, now: datetime) -> dict:
             continue
         full_frames.append(frame)
         previous = frame
+    place = {n: i for i, n in enumerate(fold.order)}  # PR 3: the chain as it stood at `seq`
+    visits, quiet = _spans(states, lambda node, seq: place.get(node, len(place)))
     return {
         "last_seq": evs[-1]["seq"] if evs else 0,
         "events_total": len(evs),
         "clock_sensitive": bool(evs) and fold.clock_sensitive(),
-        "visits": [],
-        "quiet": [],
-        "ticks": [],
+        "visits": visits,
+        "quiet": quiet,
+        "ticks": _ticks(evs),
         "frames": _compact(full_frames),
     }
+
+
+_QUIET = (WorkItemStatus.PAUSED, WorkItemStatus.QUEUED, WorkItemStatus.BLOCKED)
+_SEGMENT = {
+    DisplayStatus.RUNNING: "working",
+    DisplayStatus.WAITING: "waiting",
+    DisplayStatus.NEEDS_YOU: "you",
+    DisplayStatus.ESCALATED: "you",
+    DisplayStatus.TAKEN_OVER: "you",
+    DisplayStatus.FAILED: "failed",
+}
+
+
+def _ticks(evs: Sequence[Mapping]) -> list[dict]:
+    return [
+        {
+            "seq": e["seq"],
+            "at": e["created_at"],
+            "node_id": e["payload"].get("node_id"),
+            "task": e["payload"].get("task"),
+            "total": e["payload"].get("total"),
+            "title": e["payload"].get("title"),
+        }
+        for e in evs
+        if e["type"] == WorkItemEvent.PLAN_PROGRESS
+    ]
+
+
+def _seconds(start: str, end: str | None) -> int | None:
+    if end is None:
+        return None
+    return int((datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds())
+
+
+def _label(s: Mapping) -> tuple | None:
+    """What a state is part of: a quiet stretch of its status, a segment of its node and
+    kind, or nothing (ended, no node yet, a status with no kind)."""
+    if s["status"] in _QUIET:
+        return ("quiet", s["status"])
+    node, kind = s["active_node_id"], _SEGMENT.get(s["display_status"])
+    if s["status"] in ENDED or node is None or kind is None:
+        return None
+    return ("segment", node, kind)
+
+
+def _spans(
+    states: Sequence[Mapping], rank: Callable[[str, int], int]
+) -> tuple[list[dict], list[dict]]:
+    """(visits, quiet) from the per-event `states`: each state holds until the next event.
+    `rank(node, seq)` is the node's place in the chain as it stood at event `seq`."""
+    runs: list[list] = []  # [label, first index, last index] of consecutive equal labels
+    for i, s in enumerate(states):
+        label = _label(s)
+        if runs and runs[-1][0] == label:
+            runs[-1][2] = i
+        else:
+            runs.append([label, i, i])
+    visits: list[dict] = []
+    quiet: list[dict] = []
+    for label, first, last in runs:
+        if label is None:
+            continue
+        a = states[first]
+        b = states[last + 1] if last + 1 < len(states) else None
+        end, end_seq = (b["at"], b["seq"]) if b else (None, None)
+        span = {"start": a["at"], "end": end, "start_seq": a["seq"], "end_seq": end_seq}
+        if label[0] == "quiet":
+            quiet.append({"kind": label[1], **span, "seconds": _seconds(a["at"], end)})
+            continue
+        _, node, kind = label
+        if not visits or visits[-1]["node_id"] != node:
+            earlier = [j for j, v in enumerate(visits) if v["node_id"] == node]
+            back = bool(earlier) and any(
+                rank(v["node_id"], a["seq"]) > rank(node, a["seq"])
+                for v in visits[earlier[-1] + 1 :]
+            )
+            visits.append({"node_id": node, "send_back": back, "segments": []})
+        visits[-1]["segments"].append({"kind": kind, **span})
+    totals: dict[str, int] = {}
+    for v in visits:
+        totals[v["node_id"]] = totals.get(v["node_id"], 0) + 1
+    seen: dict[str, int] = {}
+    for v in visits:
+        seen[v["node_id"]] = seen.get(v["node_id"], 0) + 1
+        first, lastseg = v["segments"][0], v["segments"][-1]
+        v.update(
+            number=seen[v["node_id"]],
+            of=totals[v["node_id"]],
+            start=first["start"],
+            end=lastseg["end"],
+            start_seq=first["start_seq"],
+            end_seq=lastseg["end_seq"],
+            open=lastseg["end"] is None,
+        )
+    return visits, quiet
 
 
 def _content(frame: dict) -> dict:
