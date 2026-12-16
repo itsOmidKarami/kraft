@@ -1346,6 +1346,73 @@
     }
    ]
   },
+  "GET /api/work-items/{wid}/timeline": {
+   "params": {
+    "wid": "$ITEM"
+   },
+   "shape": {
+    "changes": [],
+    "children_events_total": "_",
+    "events_total": "_",
+    "frames": [
+     {
+      "active_node_id": "_",
+      "agent_overrides": "_",
+      "archived_at": "_",
+      "at": "_",
+      "chain": "_",
+      "current_node_id": "_",
+      "display_status": "_",
+      "gate_rounds": "_",
+      "index": "_",
+      "node_overrides": "_",
+      "node_passes": "_",
+      "paused_by_parent": "_",
+      "pending_gate": "_",
+      "policy_override": "_",
+      "queued": "_",
+      "retry_at": "_",
+      "seq": "_",
+      "skipped_paths": [],
+      "status": "_",
+      "stop": "_",
+      "stop_kind": "_",
+      "summary": "_",
+      "takeover": "_",
+      "type": "_",
+      "worker_sessions": [
+       "_"
+      ]
+     }
+    ],
+    "gaps": [],
+    "last_seq": "_",
+    "quiet": [],
+    "ticks": [],
+    "visits": [
+     {
+      "end": "_",
+      "end_index": "_",
+      "end_seq": "_",
+      "idle": [],
+      "marks": [
+       "_"
+      ],
+      "node_id": "_",
+      "number": "_",
+      "of": "_",
+      "open": "_",
+      "segments": [
+       "_"
+      ],
+      "send_back": "_",
+      "start": "_",
+      "start_index": "_",
+      "start_seq": "_"
+     }
+    ]
+   }
+  },
   "GET /api/workers": {
    "params": {},
    "shape": {

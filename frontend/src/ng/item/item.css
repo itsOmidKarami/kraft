@@ -354,7 +354,9 @@ summary.ip-subagent-head:focus-visible { outline: 2px solid var(--focus); outlin
 .tb-handle::before { content: ""; position: absolute; top: -8px; left: -5px; width: 12px; height: 12px; border-radius: 50%; background: var(--text); }
 .timebar-legend { display: flex; flex-wrap: nowrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; height: 14px; overflow: hidden; white-space: nowrap; font-size: var(--fs-label); line-height: 14px; color: var(--text-muted); }
 .timebar-legend li { display: inline-flex; align-items: center; gap: 5px; }
-.tb-key { display: inline-block; width: 12px; height: 8px; border-radius: 2px; font-style: normal; font-size: var(--fs-label); line-height: 8px; text-align: center; overflow: visible; }
+.tb-key { position: relative; display: inline-block; width: 12px; height: 8px; border-radius: 2px; font-style: normal; font-size: var(--fs-label); line-height: 8px; text-align: center; overflow: visible; }
+/* The waiting swatch carries the block's stripes on a ::before that fills it: it clips them, and a glyph key does not clip its glyph. */
+.tb-key.tb-waiting { overflow: hidden; }
 .tb-key.tb-working { background: color-mix(in srgb, var(--run) 50%, var(--bg)); }
 :root[data-mode="dark"] .tb-key.tb-working { background: color-mix(in srgb, var(--run) 40%, var(--bg)); }
 .tb-key-back, .tb-key-fold { background: none; color: var(--bad); }

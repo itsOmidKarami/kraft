@@ -172,6 +172,15 @@ test("item: the same item's page, its gate selected", async ({ page }) => {
   await shoot(page, "item");
 });
 
+test("time-bar: the item page at a past moment, with no actions and the folded stretch", async ({ page }) => {
+  const id = await gateItem(page);
+  await page.goto(`./work-items/${id}`);
+  await page.getByRole("slider", { name: "Time bar" }).focus();
+  await page.keyboard.press("Home");
+  await expect(page.getByText("You're looking at the past, so there are no actions here.")).toBeVisible();
+  await shoot(page, "time-bar");
+});
+
 test("review: a must-fix comment being written on a changed line", async ({ page }) => {
   const id = await gateItem(page);
   await page.goto(`./work-items/${id}/review`);
@@ -236,6 +245,14 @@ test.describe("phone", () => {
     await page.goto("./");
     await page.waitForTimeout(1500);
     await shoot(page, "mobile");
+  });
+
+  // The phone has its own item screen, which has no time bar: this is the proof that it did not change.
+  test("mobile-item: an item's page in the phone layout", async ({ page }) => {
+    const id = await gateItem(page);
+    await page.goto(`./work-items/${id}`);
+    await page.waitForTimeout(1500);
+    await shoot(page, "mobile-item");
   });
 });
 
