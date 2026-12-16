@@ -69,6 +69,10 @@ def _send_back(d):
     d.write(lambda c, w: store.request_gate(c, w, "review", "review"))
     d.write(lambda c, w: store.approve_gate(c, w, "review"))
     yield
+    # a completed gate node is a gate passed (`summary.gates_passed`: its `gate_after` is its id)
+    d.write(lambda c, w: store.complete_node(c, w, "review"))
+    d.write(lambda c, w: store.enter_node(c, w, "ship"))
+    yield
 
 
 def _needs_you(d):

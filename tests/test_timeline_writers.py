@@ -33,8 +33,9 @@ def _stored(it) -> dict:
         "archived": row["archived_at"] is not None,
         "paused_by_parent": bool(row["paused_by_parent"]),
         "takeover": row["takeover_started_at"] is not None,
+        # kept while `queued` or `blocked` (`work_item_unblocked` queues a blocked item with it)
         "queued": (store.queued_request_of(row) or {}).get("verb")
-        if row["status"] == "queued"
+        if row["status"] in ("queued", "blocked")
         else None,
     }
 
@@ -49,7 +50,7 @@ def _folded(it) -> dict:
         "archived": row.archived_at is not None,
         "paused_by_parent": row.paused_by_parent,
         "takeover": row.takeover is not None,
-        "queued": (row.queued or {}).get("verb") if row.status == "queued" else None,
+        "queued": (row.queued or {}).get("verb"),
     }
 
 
@@ -175,6 +176,26 @@ ROWS = {
         lambda c, w: store.mark_completed(c, w),
         lambda c, w: store.end_work_item(c, w, "cancel", "too late"),
     ],
+    "cancel-then-complete": [
+        lambda c, w: store.end_work_item(c, w, "cancel", "dropped"),
+        lambda c, w: store.end_work_item(c, w, "complete", "it was done"),
+    ],
+    "complete-by-hand-then-cancel": [
+        lambda c, w: store.end_work_item(c, w, "complete", "done by hand"),
+        lambda c, w: store.end_work_item(c, w, "cancel", "too late"),
+    ],
+    "abandon-then-complete": [
+        lambda c, w: store.abandon_work_item(c, w, "dropped"),
+        lambda c, w: store.mark_completed(c, w),
+    ],
+    "resume-after-complete": [
+        lambda c, w: store.mark_completed(c, w),
+        lambda c, w: store.resume_work_item(c, w, None),
+    ],
+    "stop-then-pause": [
+        lambda c, w: store.mark_needs_human(c, w, "build", "boom", kind="failed"),
+        lambda c, w: store.pause_work_item(c, w, []),
+    ],
     "cancel": [lambda c, w: store.end_work_item(c, w, "cancel", "no longer needed")],
     "complete-by-hand": [lambda c, w: store.end_work_item(c, w, "complete", "done by hand")],
     "abandon": [lambda c, w: store.abandon_work_item(c, w, "dropped")],
@@ -239,3 +260,34 @@ def test_a_dequeue_names_the_status_the_item_went_back_to(to):
     ]
     assert timeline.fold_row(log[:2]).status == "queued"
     assert timeline.fold_row(log).status == to
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "status"),
+    [
+        pytest.param("work_item_completed", "work_item_abandoned", "abandoned", id="abandoned"),
+        pytest.param("work_item_abandoned", "work_item_completed", "completed", id="completed"),
+        pytest.param(
+            "work_item_abandoned", "work_item_manually_completed", "completed", id="by-hand"
+        ),
+        pytest.param("work_item_completed", "work_item_cancelled", "abandoned", id="cancelled"),
+        pytest.param(
+            "work_item_completed", "work_item_resumed", "completed", id="later-write-refused"
+        ),
+    ],
+)
+def test_each_ending_event_alone_ends_an_item_that_ended_and_a_later_write_does_not(
+    first, then, status
+):
+    """`end_work_item` appends its audit event and then the ordinary one, which names the same
+    status, so the store's rows can't tell the four endings apart: each one is checked on its
+    own, as the second event of a log that already ended. Anything else after an ending is
+    refused (`write_status`), and its event changes no status."""
+    at = "2026-12-01T09:00:0{}+00:00"
+    log = [
+        {"seq": n, "type": t, "payload": p, "created_at": at.format(n)}
+        for n, (t, p) in enumerate(
+            [("work_item_created", {"status": "paused"}), (first, {}), (then, {})], 1
+        )
+    ]
+    assert timeline.fold_row(log).status == status

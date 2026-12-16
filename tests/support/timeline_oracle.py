@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 
 from kraft import timeline
+from kraft.api.schemas import Timeline
 
 _CONTENTS = ("review", "threads", "first_threads")
 
@@ -78,12 +79,15 @@ def project_frame(f: dict) -> dict:
 
 def settled(client, wid: str, tries: int = 50) -> tuple[dict, dict]:
     """(detail, last full frame) read with no event landing between them: the timeline is read
-    before and after the detail and must name the same last event."""
+    before and after the detail and must name the same last event. The body is validated
+    against `Timeline`: the oracle's scenarios hold sessions, gate rounds, stops and passes,
+    which a bare paused item does not."""
     for _ in range(tries):
         before = client.get(f"/api/work-items/{wid}/timeline").json()
         detail = client.get(f"/api/work-items/{wid}").json()
         after = client.get(f"/api/work-items/{wid}/timeline").json()
         if before["last_seq"] == after["last_seq"]:
+            Timeline.model_validate(after)  # the documented response model, on a rich body
             return detail, timeline.expand(after["frames"])[-1]
         time.sleep(0.1)
     raise AssertionError("the item kept writing events while the oracle read it")

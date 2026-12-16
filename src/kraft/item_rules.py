@@ -116,7 +116,7 @@ def pending_gate_in(evts: Sequence[Mapping], upto: int | None = None) -> str | N
     gate-closing event after it, over `evts[:upto]` (None: all of it)."""
     for e in _newest_first(evts, upto):
         if e["type"] in GATE_CLOSED or e["type"] == GateEvent.REQUESTED:
-            return e["payload"]["gate"] if e["type"] == GateEvent.REQUESTED else None
+            return e["payload"].get("gate") if e["type"] == GateEvent.REQUESTED else None
     return None
 
 
@@ -282,7 +282,7 @@ def stop_core(row, sessions, pending_gate: str | None, stop_payload_: dict | Non
         "task": task,
         "attempt": attempt,
         "resume_at": row["retry_at"],
-        "reason": stop_payload_["reason"] if stop_payload_ else None,
+        "reason": stop_payload_.get("reason") if stop_payload_ else None,
         "scope": scope,
     }
 

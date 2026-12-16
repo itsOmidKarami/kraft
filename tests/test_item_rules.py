@@ -101,3 +101,22 @@ def test_cut_short_marks_the_newest_session_of_a_skipped_path_unless_it_finished
     assert item_rules.cut_short_ids(sessions, frozenset({"build.main.work"}), {}) == {"b"}
     sessions[1]["status"] = "done"
     assert item_rules.cut_short_ids(sessions, frozenset({"build.main.work"}), {}) == set()
+
+
+@pytest.mark.parametrize(
+    ("waiting", "stop_reason"),
+    [
+        pytest.param({"reason": "waiting for gpu-box"}, "waiting for gpu-box", id="says-why"),
+        pytest.param({"retry_at": "2999-01-01T00:00:00+00:00"}, None, id="external-wait"),
+    ],
+)
+def test_a_waiting_event_ends_the_stop_before_it_and_is_one_itself_when_it_says_why(
+    waiting, stop_reason
+):
+    """A `work_item_waiting` is a boundary: the stop it follows is over, so the earlier stop's
+    reason must not show while the item waits. With a reason it is the stop; without one (an
+    external wait) there is none."""
+    evs = [_stop(), ev(2, WorkItemEvent.WAITING, waiting)]
+    stop, escalated = item_rules.stop_episode(evs, "waiting", lambda sid: None, T0)
+    assert (stop or {}).get("reason") == stop_reason
+    assert escalated is False

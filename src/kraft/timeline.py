@@ -60,29 +60,46 @@ def _active() -> dict:
     return {"status": _S.ACTIVE.value, "retry_at": None}
 
 
+def _status(value) -> str | None:
+    """`value` as a status this build knows, else None. A payload names the status a writer
+    meant; a log can hold one a later build renamed or never wrote."""
+    try:
+        return WorkItemStatus(value).value
+    except (ValueError, TypeError):
+        return None
+
+
 def advance(row: Row, e: Mapping) -> Row:
     """`row` after event `e`. An event type this table does not name changes nothing."""
     t, p, at = e["type"], e["payload"], e["created_at"]
+    # The fold never fails on history: a key an old event lacks reads as absent, and an event
+    # whose payload is its status (a state record, a dequeue's `to`) is skipped, like an
+    # unknown type, when that status is not one this build knows.
     ch: dict = {}
     if t == WorkItemEvent.CREATED:
-        ch = {"status": p.get("status") or _S.PAUSED.value}
+        ch = {"status": _status(p.get("status")) or _S.PAUSED.value}
     elif t == WorkItemEvent.STATE_RECORDED:
-        ch = {
-            "status": p["status"],
-            "stop_kind": p.get("stop_kind"),
-            "current_node_id": p.get("node_id"),
-            "retry_at": p.get("retry_at"),
-        }
+        if (status := _status(p.get("status"))) is not None:
+            ch = {
+                "status": status,
+                "stop_kind": p.get("stop_kind"),
+                "current_node_id": p.get("node_id"),
+                "retry_at": p.get("retry_at"),
+            }
     elif t == ChainEvent.NODE_STARTED:
-        ch = {"current_node_id": p["node_id"], "active_node_id": p["node_id"]}
-        if row.status in (_S.WAITING, _S.RATE_LIMITED):
-            ch |= _active()  # `mark_reentered` wrote no event before this one (old items)
+        if node := p.get("node_id"):
+            ch = {"current_node_id": node, "active_node_id": node}
+            if row.status in (_S.WAITING, _S.RATE_LIMITED):
+                ch |= _active()  # `mark_reentered` wrote no event before this one (old items)
     elif t in (WorkItemEvent.RESUMED, WorkItemEvent.RETRIED, ChainEvent.NODE_SKIPPED):
         ch = _active()
     elif t == GateEvent.APPROVED:
         ch = {"status": _S.ACTIVE.value}
     elif t == GateEvent.REJECTED:
-        ch = {"status": p.get("to") or _S.ACTIVE.value}
+        # A rejection is one whatever `to` says, and it closes the gate and ends its round in
+        # every other rule; an unreadable `to` reads as an absent one (what every rejection
+        # before `to` was recorded did): the item is active again.
+        ch = {"status": _status(p.get("to")) or _S.ACTIVE.value}
         if p.get("cursor"):
             ch["current_node_id"] = p["cursor"]
     elif t == GateEvent.REQUESTED:
@@ -120,8 +137,8 @@ def advance(row: Row, e: Mapping) -> Row:
     elif t == WorkItemEvent.UNBLOCKED:
         ch = {"status": _S.QUEUED.value}
     elif t == WorkItemEvent.DEQUEUED:
-        if p.get("to"):
-            ch = {"status": p["to"]}
+        if to := _status(p.get("to")):
+            ch = {"status": to}
     elif t == WorkItemEvent.MANUALLY_COMPLETED:
         ch = {"status": _S.COMPLETED.value, "retry_at": None}
     elif t == WorkItemEvent.CANCELLED:
@@ -229,11 +246,13 @@ class _Fold:
             self.boundaries.append({"type": t, "payload": p, "created_at": e["created_at"]})
             self.dirty["sessions"] = True
         if t == ChainEvent.SCOPE_SKIPPED:
-            self.skipped_paths.add(p["path"])
-            self.dirty["sessions"] = True
+            if p.get("path"):
+                self.skipped_paths.add(p["path"])
+                self.dirty["sessions"] = True
         elif t == ChainEvent.NODE_SKIPPED:
-            self.skipped_nodes[p["node_id"]] = e["created_at"]
-            self.dirty["sessions"] = True
+            if p.get("node_id"):
+                self.skipped_nodes[p["node_id"]] = e["created_at"]
+                self.dirty["sessions"] = True
         elif t == ChainEvent.RUN_FORKED:  # a fork starts with none skipped
             self.skipped_paths.clear()
             self.skipped_nodes.clear()
@@ -254,19 +273,25 @@ class _Fold:
         t, p = e["type"], e["payload"]
         sid = p.get("session_id")
         if t == SessionEvent.WORKER_SESSION_CREATED:
+            if sid is None:
+                return
+            # What the `worker_sessions` columns hold for a session an older build made:
+            # `round` 0 and `attempt` 1 (the schema's defaults). Neither was always logged.
             self.sessions[sid] = {
                 "id": sid,
-                "node_id": p["node_id"],
-                "hook_point": p["hook_point"],
-                "round": p["round"],
-                "attempt": p["attempt"],
+                "node_id": p.get("node_id") or "",
+                "hook_point": p.get("hook_point") or "",
+                "round": p.get("round", 0),
+                "attempt": p.get("attempt", 1),
                 "status": "pending",
                 "repository": None,
                 "created_at": e["created_at"],
             }
         elif sid in self.sessions:
             self.sessions[sid]["status"] = (
-                p["status"] if t == SessionEvent.WORKER_SESSION_EXITED else _SESSION_STATUS[t]
+                p.get("status") or "unknown"
+                if t == SessionEvent.WORKER_SESSION_EXITED
+                else _SESSION_STATUS[t]
             )
         self.dirty["sessions"] = True
 
@@ -301,6 +326,7 @@ class _Fold:
         )
         return {
             "seq": e["seq"],
+            "index": i + 1,
             "at": e["created_at"],
             "type": e["type"],
             "status": row.status,
@@ -333,6 +359,7 @@ class _Fold:
             core.pop("scope")
         return {
             "seq": st["seq"],
+            "index": st["index"],
             "at": st["at"],
             "type": st["type"],
             "status": row.status,
@@ -425,13 +452,14 @@ def _ticks(evs: Sequence[Mapping]) -> list[dict]:
     return [
         {
             "seq": e["seq"],
+            "index": i,
             "at": e["created_at"],
             "node_id": e["payload"].get("node_id"),
             "task": e["payload"].get("task"),
             "total": e["payload"].get("total"),
             "title": e["payload"].get("title"),
         }
-        for e in evs
+        for i, e in enumerate(evs, 1)
         if e["type"] == WorkItemEvent.PLAN_PROGRESS
     ]
 
@@ -472,8 +500,15 @@ def _spans(
             continue
         a = states[first]
         b = states[last + 1] if last + 1 < len(states) else None
-        end, end_seq = (b["at"], b["seq"]) if b else (None, None)
-        span = {"start": a["at"], "end": end, "start_seq": a["seq"], "end_seq": end_seq}
+        end, end_seq, end_index = (b["at"], b["seq"], b["index"]) if b else (None, None, None)
+        span = {
+            "start": a["at"],
+            "end": end,
+            "start_seq": a["seq"],
+            "end_seq": end_seq,
+            "start_index": a["index"],
+            "end_index": end_index,
+        }
         if label[0] == "quiet":
             quiet.append({"kind": label[1], **span, "seconds": _seconds(a["at"], end)})
             continue
@@ -500,13 +535,15 @@ def _spans(
             end=lastseg["end"],
             start_seq=first["start_seq"],
             end_seq=lastseg["end_seq"],
+            start_index=first["start_index"],
+            end_index=lastseg["end_index"],
             open=lastseg["end"] is None,
         )
     return visits, quiet
 
 
 def _content(frame: dict) -> dict:
-    return {k: v for k, v in frame.items() if k not in ("seq", "at", "type")}
+    return {k: v for k, v in frame.items() if k not in ("seq", "index", "at", "type")}
 
 
 def _compact(frames: list[dict]) -> list[dict]:

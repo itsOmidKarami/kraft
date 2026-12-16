@@ -86,12 +86,16 @@ def test_a_gate_is_pending_until_it_is_decided_and_its_round_is_recorded():
         *START,
         ev(4, "gate_requested", {"gate": "review", "node_id": "review"}),
         ev(5, "gate_approved", {"gate": "review", "by": "human"}),
+        ev(6, "node_completed", {"node_id": "review"}),
     ]
     frames = full(evs)
-    assert (frames[-2]["pending_gate"], frames[-2]["display_status"]) == ("review", "needs_you")
+    assert (frames[-3]["pending_gate"], frames[-3]["display_status"]) == ("review", "needs_you")
     assert frames[-1]["pending_gate"] is None
     assert frames[-1]["gate_rounds"]["review"][0]["outcome"] == "approved"
     assert frames[-1]["status"] == "active"
+    # the summary counts a completed node that has a gate (`gate_after`); `build` has none
+    assert (frames[-2]["summary"]["nodes_done"], frames[-2]["summary"]["gates_passed"]) == (0, 0)
+    assert (frames[-1]["summary"]["nodes_done"], frames[-1]["summary"]["gates_passed"]) == (1, 1)
 
 
 def test_a_frames_gate_rounds_carry_no_review_or_thread_defaults():
@@ -262,6 +266,7 @@ def test_a_node_visited_again_after_a_later_one_ran_is_a_send_back():
 def _state(seq, node):
     return {
         "seq": seq,
+        "index": seq,
         "at": ev(seq, "x", at=seq * 10)["created_at"],
         "status": "active",
         "active_node_id": node,
@@ -328,6 +333,7 @@ def test_a_plan_task_start_is_a_tick():
     assert build(evs)["ticks"] == [
         {
             "seq": 40,
+            "index": 4,  # the fourth event of this item: `seq` counts every item's events
             "at": ev(40, "x")["created_at"],
             "node_id": "build",
             "task": 2,
@@ -450,6 +456,28 @@ OLD_ITEMS = {
         {"status": "active", "current_node_id": "build"},
         {"status": "active", "current_node_id": None},
     ),
+    # a payload the fold cannot read is skipped; the rest of the log still folds
+    "session-created-with-only-its-ids": (
+        [
+            *START,
+            ev(
+                4,
+                "worker_session_created",
+                {"session_id": "s1", "node_id": "build", "hook_point": "build.main.work"},
+            ),
+        ],
+        _at_build("active"),
+        _at_build("active"),
+    ),
+    "rejection-to-a-status-that-does-not-exist": (
+        [
+            *START,
+            ev(4, "gate_requested", {"gate": "review", "node_id": "review"}),
+            ev(5, "gate_rejected", {"gate": "review", "note": "n", "node": "build", "to": "gone"}),
+        ],
+        _at_build("active"),  # read as no `to`, as every rejection before it was recorded
+        _at_build("active"),
+    ),
     # where the new fields carry the answer: an old item shows the earlier state till the next event
     "take-queued-put-back-to-paused": (
         [
@@ -507,3 +535,178 @@ OLD_ITEMS = {
 def test_without_the_new_fields_the_fold_shows_what_an_old_item_shows(evs, now_, old):
     assert _shown(evs) == now_
     assert _shown(_without_the_new_fields(evs)) == old
+
+
+def _probe(last: dict) -> dict:
+    """The fields of a frame the legacy rows below name."""
+    stop = last["stop"] or {}
+    return {
+        "status": last["status"],
+        "current_node_id": last["current_node_id"],
+        "stop_kind": last["stop_kind"],
+        "stop": (stop.get("kind"), stop.get("reason")) if stop else None,
+        "display_status": last["display_status"],
+        "pending_gate": last["pending_gate"],
+        "skipped_paths": last["skipped_paths"],
+        "sessions": [(s["status"], s["round"], s["attempt"]) for s in last["worker_sessions"]],
+    }
+
+
+_S1 = {"session_id": "s1", "node_id": "build", "hook_point": "build.main.work"}
+_NH = {"node_id": "build", "reason": "boom"}
+
+
+def _stop_with(**payload):
+    return [*START, ev(4, "work_item_needs_human", {**_NH, **payload})]
+
+
+# id: (events, the fields of the last frame the row pins). Real logs hold these: 224
+# `worker_session_created` events from September 2026 carry no `attempt`.
+LEGACY_PAYLOADS = {
+    "session-without-round-or-attempt": (
+        [*START, ev(4, "worker_session_created", _S1)],
+        {"sessions": [("pending", 0, 1)]},  # the columns' defaults
+    ),
+    "session-exit-without-a-status": (
+        [*START, ev(4, "worker_session_created", _S1), ev(5, "worker_session_exited", _S1)],
+        {"sessions": [("unknown", 0, 1)]},
+    ),
+    "session-without-an-id": (
+        [*START, ev(4, "worker_session_created", {"node_id": "build"})],
+        {"sessions": []},
+    ),
+    "scope-skipped-without-a-path": (
+        [*START, ev(4, "scope_skipped", {"note": None})],
+        {"skipped_paths": []},
+    ),
+    "node-skipped-without-a-node": (
+        [*START, ev(4, "node_skipped", {"gate": None})],
+        {"status": "active", "current_node_id": "build"},
+    ),
+    "node-started-without-a-node": (
+        [*START, ev(4, "node_started", {})],
+        {"current_node_id": "build"},
+    ),
+    "gate-requested-without-a-gate": (
+        [*START, ev(4, "gate_requested", {"node_id": "review"})],
+        {"pending_gate": None, "status": "needs_human"},
+    ),
+    "state-recorded-without-a-status": (
+        [*START, ev(4, "work_item_state_recorded", {"node_id": "plan", "by": "x"})],
+        {"status": "active", "current_node_id": "build"},
+    ),
+    "state-recorded-with-a-status-that-does-not-exist": (
+        [*START, _recorded(4, "gone", "plan")],
+        {"status": "active", "current_node_id": "build"},
+    ),
+    "rejection-to-a-status-that-does-not-exist": (
+        [
+            *START,
+            ev(4, "gate_requested", {"gate": "review", "node_id": "review"}),
+            ev(5, "gate_rejected", {"gate": "review", "to": "gone", "node": "build"}),
+        ],
+        {"status": "active", "pending_gate": None, "stop": None, "display_status": "running"},
+    ),
+    "created-with-a-status-that-does-not-exist": (
+        [ev(1, "work_item_created", {"status": "gone"})],
+        {"status": "paused"},
+    ),
+    "dequeued-to-a-status-that-does-not-exist": (
+        [
+            *START,
+            ev(4, "work_item_queued", {"verb": "resume", "from": "paused"}),
+            ev(5, "work_item_dequeued", {"why": "paused", "to": "gone"}),
+        ],
+        {"status": "queued"},
+    ),
+    "stop-without-a-reason": (
+        [*START, ev(4, "work_item_needs_human", {"node_id": "build"})],
+        {"stop": ("failed", None), "display_status": "failed"},
+    ),
+    # a `needs_human` row from before migration 45 has no `stop_kind`: the event names the kind
+    "stop-without-a-kind-is-a-failure": (
+        _stop_with(),
+        {"stop_kind": None, "stop": ("failed", "boom"), "display_status": "failed"},
+    ),
+    "stop-without-a-kind-asking-a-question": (
+        _stop_with(reason="needs_context: which one?"),
+        {"stop": ("question", "needs_context: which one?"), "display_status": "needs_you"},
+    ),
+    "stop-without-a-kind-over-budget": (
+        _stop_with(budget={"scope": "work_item"}),
+        {"stop": ("budget", "boom")},
+    ),
+    "stop-without-a-kind-at-a-cap": (_stop_with(capped=3), {"stop": ("cap", "boom")}),
+    # no `work_item_state_recorded` to clear the kind: the trigger's rule does
+    "stop-over-when-the-item-resumes": (
+        [*_stop_with(kind="failed"), ev(5, "work_item_resumed")],
+        {"status": "active", "stop_kind": None, "stop": None},
+    ),
+    "gate-requested-over-a-stop-keeps-its-kind": (
+        [*_stop_with(kind="failed"), ev(5, "gate_requested", {"gate": "review"})],
+        {"status": "needs_human", "stop_kind": "failed", "pending_gate": "review"},
+    ),
+}
+
+
+@pytest.mark.parametrize(("evs", "shown"), LEGACY_PAYLOADS.values(), ids=LEGACY_PAYLOADS)
+def test_an_event_that_lacks_a_key_or_names_a_status_that_does_not_exist_never_fails_the_fold(
+    evs, shown
+):
+    """The fold must not fail on history: one bad old event must not take down the whole
+    timeline. A missing key reads as absent (a session's `round` and `attempt` as the columns'
+    defaults); a status this build does not know skips the event, like an unknown type."""
+    probe = _probe(full(evs)[-1])
+    assert {k: probe[k] for k in shown} == shown
+    build(evs)  # and the visits, quiet stretches and ticks fold too
+
+
+def test_a_frame_that_changes_none_of_the_heavy_keys_sends_none_of_them():
+    """On the wire, not after `expand`, which restores every key: the heavy keys are sent only
+    where they changed, the first frame carrying all of them."""
+    evs = [*START, session(4, "s1", "build", "build.main.work"), ev(5, "pause_requested", {})]
+    first, *_, created, paused = build(evs)["frames"]
+    heavy = {"gate_rounds", "node_passes", "skipped_paths", "worker_sessions"}
+    assert heavy <= set(first)
+    assert "worker_sessions" in created and not heavy & set(paused)
+    assert paused["status"] == "paused"  # a frame, not a dropped repeat
+
+
+def test_each_frame_names_its_ordinal_among_the_items_events_whatever_the_seqs_and_the_frames():
+    """PR 4 says "event 14 of 63": `index` is the 1-based place of the frame's closing event in
+    this item's events. `seq` counts every item's events, a merged write is one frame (its last
+    event closes it) and a repeat is dropped, so neither gives it."""
+    evs = [
+        ev(100, "work_item_created", {"status": "paused"}, at=10),
+        ev(101, "work_item_resumed", at=20),
+        ev(105, "node_started", {"node_id": "build"}, at=30),
+        ev(110, "plan_progress", {"node_id": "build", "task": 1, "total": 2, "title": "a"}, at=40),
+        ev(111, "gate_requested", {"gate": "review", "node_id": "review"}, at=50),
+        ev(112, "gate_approved", {"gate": "review", "by": "human"}, at=60),
+        ev(113, "work_item_queued", {"verb": "continue", "why": "checkout"}, at=60.001),
+        ev(120, "steer_context_set", {}, at=70),
+    ]
+    body = build(evs)
+    assert [(f["seq"], f["index"]) for f in body["frames"]] == [
+        (100, 1),
+        (101, 2),
+        (105, 3),
+        (111, 5),  # `plan_progress` (4) repeated the frame before it: dropped
+        (113, 7),  # `gate_approved` (6) and `work_item_queued` (7) are one write
+    ]  # and `steer_context_set` (8) repeated it
+    assert body["events_total"] == 8
+    assert [(t["seq"], t["index"]) for t in body["ticks"]] == [(110, 4)]
+    (visit,) = body["visits"]
+    assert (visit["start_seq"], visit["start_index"], visit["end_seq"], visit["end_index"]) == (
+        105,
+        3,
+        113,
+        7,
+    )
+    assert [(s["start_index"], s["end_index"]) for s in visit["segments"]] == [
+        (3, 5),
+        (5, 6),
+        (6, 7),
+    ]
+    # spans read the state after every event: the queued stretch starts at event 7, a frame's
+    assert [(q["start_index"], q["end_index"]) for q in body["quiet"]] == [(1, 2), (7, None)]

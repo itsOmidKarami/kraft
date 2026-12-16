@@ -109,6 +109,8 @@ class TimelineSegment(_Shape):
     end: str | None = None
     start_seq: int
     end_seq: int | None = None
+    start_index: int
+    end_index: int | None = None
 
 
 class TimelineVisit(_Shape):
@@ -120,6 +122,8 @@ class TimelineVisit(_Shape):
     end: str | None = None
     start_seq: int
     end_seq: int | None = None
+    start_index: int
+    end_index: int | None = None
     open: bool
     segments: list[TimelineSegment]
 
@@ -130,11 +134,14 @@ class TimelineQuiet(_Shape):
     end: str | None = None
     start_seq: int
     end_seq: int | None = None
+    start_index: int
+    end_index: int | None = None
     seconds: int | None = None
 
 
 class TimelineTick(_Shape):
     seq: int
+    index: int
     at: str
     node_id: str | None = None
     task: int | None = None
@@ -143,11 +150,13 @@ class TimelineTick(_Shape):
 
 
 class TimelineFrame(_Shape):
-    """The item's state after one write, closed by the event `seq` / `type`. `gate_rounds`,
+    """The item's state after one write, closed by the event `seq` / `type`. `index` is that
+    event's 1-based place among the item's events (`seq` counts every item's). `gate_rounds`,
     `node_passes` and `skipped_paths` appear only when they changed since the previous frame;
     `worker_sessions` holds the sessions new or changed since then."""
 
     seq: int
+    index: int
     at: str
     type: str
     status: str
@@ -171,7 +180,8 @@ class TimelineFrame(_Shape):
 
 class Timeline(_Shape):
     """`GET /api/work-items/{wid}/timeline`. `events_total` is how many events were folded:
-    a frame is cut per write and dropped when it repeats, so it is not the frame count."""
+    a frame is cut per write and dropped when it repeats, so it is not the frame count. A frame's
+    `index` is at most this."""
 
     last_seq: int
     events_total: int
