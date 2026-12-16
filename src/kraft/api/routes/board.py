@@ -15,6 +15,7 @@ from kraft import (
     events,
     executor,
     inplace,
+    item_rules,
     reviewed_head,
     storage,
     store,
@@ -29,17 +30,18 @@ from kraft.api import api_router, deps
 from kraft.api.schemas import WorkItemDetail, WorkItemList
 from kraft.cap_levels import SCOPE_CAP_FIELDS
 from kraft.executor import stops
+from kraft.item_rules import (
+    display_status as display_status,  # re-export: lifecycle and tests import it
+)
 from kraft.slices import SliceSplit, parse_slices
 from kraft.store import chat as store_chat
 from kraft.templates.forks import ChainPath
 from kraft.vocab import (
     COMMANDS_MAY_START,
     ENDED,
-    FAILURE_KINDS,
     GATE_CLOSED,
     LIVE,
     STOPPED,
-    TRAITS,
     ChainEvent,
     DisplayStatus,
     DoorFacts,
@@ -111,51 +113,19 @@ def _reject_default(st, row, gate: str | None) -> str | None:
     return target["node"] if target else None
 
 
-#: The event types that bound a `work_item_needs_human` stop, newest wins —
-#: the same shape of boundary `_pending_gate` models. A stop needs one because
-#: `store.request_gate` also sets status 'needs_human' while appending no
-#: `work_item_needs_human`: without this set a first-match scan reads an
-#: answered-and-resumed stop, or a pending gate, as a live one forever. A
-#: `work_item_waiting` is one too, and is itself a stop when it has a reason.
-_STOP_BOUNDARY = (
-    WorkItemEvent.NEEDS_HUMAN,
-    GateEvent.REQUESTED,
-    GateEvent.REJECTED,
-    WorkItemEvent.RESUMED,
-    WorkItemEvent.RETRIED,
-    WorkItemEvent.COMPLETED,
-    WorkItemEvent.RATE_LIMITED,
-    WorkItemEvent.WAITING,
-)
-
-
-def _stop_payload(event_type: str, payload: dict, status: str | None) -> dict | None:
-    """A boundary event's payload when it is a stop: a `work_item_needs_human`,
-    or, while the item still waits, a `work_item_waiting` that says why (a step
-    waiting for its machine, `store.mark_waiting`). The scheduler's re-entry
-    writes no event, so `status` is what ends the wait. An external wait's
-    says nothing: no stop reason."""
-    if event_type == WorkItemEvent.NEEDS_HUMAN:
-        return payload
-    waits = event_type == WorkItemEvent.WAITING and status == WorkItemStatus.WAITING
-    return payload if waits and "reason" in payload else None
-
-
-#: How long an `escalation_message` with no session row yet still reads as a
-#: turn that is starting: the message is recorded before the turn launches, and
-#: a launch that fails writes its own (failed) session row.
-_LAUNCH_WINDOW_S = 60.0
+#: The event types that bound a `work_item_needs_human` stop, newest wins
+#: (`item_rules.STOP_BOUNDARY` says why).
+_STOP_BOUNDARY = item_rules.STOP_BOUNDARY
+_stop_payload = item_rules.stop_payload
+_legacy_needs_human_kind = item_rules.legacy_needs_human_kind
+_stop_kind = item_rules.stop_kind
+_stop_task_and_attempt = item_rules.stop_task_and_attempt
+_step_of = item_rules.step_of
 
 
 def _turn_live(session_status: str | None, message_at: str) -> bool:
-    """Whether the escalation turn an `escalation_message` announced is still
-    working: its session is pending or running, or has no row yet and the
-    message is new. A turn that exited (failed, done, asked a question) is
-    not live: the item is back with the person."""
-    if session_status is not None:
-        return session_status in LIVE
-    age = datetime.fromisoformat(store._now()) - datetime.fromisoformat(message_at)
-    return age.total_seconds() < _LAUNCH_WINDOW_S
+    """`item_rules.turn_live` at the wall clock."""
+    return item_rules.turn_live(session_status, message_at, datetime.fromisoformat(store._now()))
 
 
 def _stop_episode(st, wid: str) -> tuple[dict | None, bool]:
@@ -167,83 +137,28 @@ def _stop_episode(st, wid: str) -> tuple[dict | None, bool]:
     event scan for both, so `display_status` costs the detail route nothing
     beyond what `_current_stop` already read."""
     evs = st.db.read(lambda c: events.read_after(c, 0, wid))
-    boundary = None
-    for e in reversed(evs):
-        if e["type"] in _STOP_BOUNDARY:
-            boundary = e
-            break
-    stop = None
-    if boundary is not None:
-        row = st.db.read(
-            lambda c: c.execute("SELECT status FROM work_items WHERE id = ?", (wid,)).fetchone()
-        )
-        stop = _stop_payload(boundary["type"], boundary["payload"], row and row["status"])
-    last = next((e for e in reversed(evs) if e["type"] == EscalationEvent.ESCALATION_MESSAGE), None)
-    escalated = False
-    if boundary is not None and last is not None and last["seq"] > boundary["seq"]:
-        session = st.db.read(
+    row = st.db.read(
+        lambda c: c.execute("SELECT status FROM work_items WHERE id = ?", (wid,)).fetchone()
+    )
+
+    def session_status_of(session_id):
+        found = st.db.read(
             lambda c: c.execute(
                 "SELECT status FROM worker_sessions WHERE work_item_id = ? AND id = ?",
-                (wid, last["payload"].get("session_id")),
+                (wid, session_id),
             ).fetchone()
         )
-        escalated = _turn_live(session["status"] if session else None, last["created_at"])
-    return stop, escalated
+        return found["status"] if found else None
+
+    return item_rules.stop_episode(
+        evs, row and row["status"], session_status_of, datetime.fromisoformat(store._now())
+    )
 
 
 def _current_stop(st, wid: str) -> dict | None:
     """The `work_item_needs_human` payload of the stop the item is *currently*
     sitting on, or None if anything in `_STOP_BOUNDARY` superseded it."""
     return _stop_episode(st, wid)[0]
-
-
-def display_status(
-    row,
-    stop_kind: str | None,
-    escalated: bool,
-    pending_gate: str | None,
-    slices: dict | None = None,
-    *,
-    taken_over: bool = False,
-) -> DisplayStatus:
-    """The design vocabulary's status badge (Kraft Design Decisions §1, §14):
-    exactly one of `archived`, `done`, `cancelled`, `paused`, `running`,
-    `waiting`, `needs_you`, `escalated`, `failed`, `taken_over`. The stored `status` column
-    (`kraft.store.work_items`) is unchanged by this -- `display_status` is a
-    read-side view over it, `stop_kind`, whether an escalation is live, and
-    whether a gate is pending.
-
-    `infra` shows as `failed`, not `needs_you`: a daemon restart
-    that lost a session, a git refresh that failed, or a forge that 403'd
-    three times in a row (Decisions §14's own example) are all stops where no
-    handler applies and no timer will change that -- auto-escalation did not
-    or cannot run for them (Item States requirement 1). A `stuck` stop still
-    counts as `needs_you` until its escalation turn actually starts, at which
-    point `escalated` takes over.
-
-    `slices` is the parent's `slices_summary`: a slice that needs a person
-    puts its parent under Needs you, whatever the parent's own status. The
-    list and the detail both pass it, so they show the same badge.
-
-    `taken_over` is `takeover.lock_live(row)`: a person holds the item's
-    agent session, whatever it stopped on.
-    """
-    if row["archived_at"] is not None:
-        return DisplayStatus.ARCHIVED
-    if taken_over:
-        return DisplayStatus.TAKEN_OVER
-    if slices and slices["needs_you"]:
-        return DisplayStatus.NEEDS_YOU
-    shown = TRAITS[WorkItemStatus(row["status"])].display
-    if shown is not None:
-        return shown
-    # needs_human: the badge depends on the stop. An unrecognised stored kind
-    # (a downgrade, a future kind) is simply not a failure.
-    if pending_gate:
-        return DisplayStatus.NEEDS_YOU
-    if escalated:
-        return DisplayStatus.ESCALATED
-    return DisplayStatus.FAILED if stop_kind in FAILURE_KINDS else DisplayStatus.NEEDS_YOU
 
 
 def _ended_reason(st, row) -> str | None:
@@ -977,11 +892,7 @@ def _board_progress(st, row, folder, in_place: bool) -> dict | None:
 
 
 def _completed_nodes(st, wid: str) -> set[str]:
-    return {
-        e["payload"].get("node_id")
-        for e in st.db.read(lambda c: events.read_after(c, 0, wid))
-        if e["type"] == ChainEvent.NODE_COMPLETED
-    }
+    return item_rules.completed_nodes(st.db.read(lambda c: events.read_after(c, 0, wid)))
 
 
 def _deferred_findings(st, wid: str) -> list[dict]:
@@ -1246,93 +1157,13 @@ def _rate_limit_retries(st, row) -> dict | None:
     return {"count": counter["count"] if counter else 0, "cap": cap}
 
 
-def _legacy_needs_human_kind(payload: dict | None) -> str:
-    """The kind of a `needs_human` row from before migration 45, which has no
-    `stop_kind`: what its `work_item_needs_human` event still says (the
-    `needs_context:` reason, a `budget` or `capped` figure), else `failed`: a
-    stop nobody can name is one a person has to look at, and `failed` is the
-    kind that offers Retry."""
-    payload = payload or {}
-    if payload.get("kind"):
-        return payload["kind"]
-    if str(payload.get("reason") or "").startswith("needs_context:"):
-        return "question"
-    if "budget" in payload:
-        return "budget"
-    if "capped" in payload:
-        return "cap"
-    return "failed"
-
-
-def _stop_kind(
-    stop_kind: str | None, status: str, pending_gate: str | None, payload: dict | None = None
-) -> str | None:
-    """`stop.kind` (B.3): the stored `stop_kind`, unless a gate is pending
-    (`gate` -- a gate stop writes no `stop_kind`, it is `gate_requested`), or
-    the row predates migration 45 and carries none. Then the status says
-    whether it was a wait or a rate limit, and a `needs_human` row is read off
-    its stop event (`payload`): never called a rate limit. None off the
-    stopped statuses."""
-    if pending_gate:
-        return StopKind.GATE
-    if stop_kind is not None:
-        return stop_kind
-    status = WorkItemStatus(status)
-    implied = TRAITS[status].implied_stop_kind
-    if implied is not None:
-        return implied
-    if status is WorkItemStatus.NEEDS_HUMAN:
-        return _legacy_needs_human_kind(payload)
-    return None
-
-
-def _stop_task_and_attempt(sessions, node_id: str | None) -> tuple[str | None, int | None]:
-    """The `hook_point`/`attempt` of `node_id`'s latest session that is not an
-    escalation turn -- `sessions` ordered oldest first, as `get_work_item`
-    already loads them, so the latest match scanning backward is the one."""
-    for s in reversed(sessions):
-        if s["node_id"] == node_id and s["hook_point"] != "escalation":
-            return s["hook_point"], s["attempt"]
-    return None, None
-
-
-def _step_of(row, chain: dict, task: str | None, *, with_task: bool = False) -> dict | None:
-    """The current node's step (1-based) out of its steps, when it declares
-    more than one and `task` (a `node.step.task` path) is in one of them;
-    `with_task` adds the step's id and the task's, which the list row draws
-    as `step › task` (the detail's `summary.step` does not)."""
-    node = next((n for n in chain.get("nodes") or [] if n["id"] == row["current_node_id"]), None)
-    steps = node.get("steps") if node else None
-    if not steps or len(steps) < 2:
-        return None
-    index = next((i for i, group in enumerate(steps) if task in group), None)
-    if index is None:
-        return None
-    step = {"index": index + 1, "count": len(steps)}
-    if not with_task:
-        return step
-    parts = task.split(".", 2)
-    # A path with no step or task segment (a hand-written chain) names neither.
-    return {**step, "name": parts[1], "task": parts[2]} if len(parts) == 3 else step
-
-
 def _summary(st, wid: str, row, chain: dict, sessions) -> dict:
     """`summary` on the detail response (H.4): a run's progress at a glance --
     nodes done out of the frozen chain's total, how many of those were gates,
     and the current node's step (1-based) out of its steps when it declares
     more than one.
     """
-    nodes = chain.get("nodes") or []
-    completed = _completed_nodes(st, wid)
-    gates_passed = sum(1 for n in nodes if n["id"] in completed and n.get("gate_after") is not None)
-    task, _attempt = _stop_task_and_attempt(sessions, row["current_node_id"])
-    step = _step_of(row, chain, task)
-    return {
-        "nodes_done": len(completed),
-        "nodes_total": len(nodes),
-        "gates_passed": gates_passed,
-        "step": step,
-    }
+    return item_rules.summary(chain, _completed_nodes(st, wid), row, sessions)
 
 
 def _rate_limit_facts(st, row, task_path: str | None) -> dict:
@@ -1457,28 +1288,16 @@ def _scope_runs(st, row, passes) -> list[dict]:
 def _stop(st, row, sessions, pending_gate: str | None, stop_payload: dict | None) -> dict | None:
     """`stop` on the detail response (B.3): `None` unless the item is
     currently `needs_human`, `waiting` or `rate_limited`."""
-    status = row["status"]
-    if status not in STOPPED:
+    core = item_rules.stop_core(row, sessions, pending_gate, stop_payload)
+    if core is None:
         return None
-    node = row["current_node_id"]
-    task, attempt = _stop_task_and_attempt(sessions, node)
-    kind = _stop_kind(row["stop_kind"], status, pending_gate, stop_payload)
+    scope = core.pop("scope")
     facts = dict(stop_payload.get("facts") or {}) if stop_payload else {}
-    if kind == StopKind.RATE_LIMIT:
-        facts.update(_rate_limit_facts(st, row, task))
+    if core["kind"] == StopKind.RATE_LIMIT:
+        facts.update(_rate_limit_facts(st, row, core["task"]))
     limit = _stop_limit(row, stop_payload)
-    # Which cap stopped a budget stop (`caps.Breach.scope`): `work_item`, the
-    # item's own, is the one `/budget/raise` takes; it refuses the rest.
-    scope = (
-        ((stop_payload or {}).get("budget") or {}).get("scope") if kind == StopKind.BUDGET else None
-    )
     return {
-        "kind": kind,
-        "node": node,
-        "task": task,
-        "attempt": attempt,
-        "resume_at": row["retry_at"],
-        "reason": stop_payload["reason"] if stop_payload else None,
+        **core,
         "facts": facts,
         **({"limit": limit} if limit else {}),
         **({"scope": scope} if scope else {}),
@@ -1609,28 +1428,12 @@ def _sessions_out(
     an escalation turn is no task of the node: a node skip does not mark it.
     `unreachable` says since when a machine is out of reach: a live session on
     one carries that as `runner_unreachable_since`."""
-    newest = {(s["hook_point"], s["repository"]): s["id"] for s in sessions}
-
-    def cut_short(s) -> bool:
-        hook = s["hook_point"]
-        return (
-            newest[hook, s["repository"]] == s["id"]
-            and not s["status"].startswith("done")
-            and (
-                any(hook == p or hook.startswith(p + ".") for p in skipped)
-                or (
-                    hook.startswith(s["node_id"] + ".")
-                    and not hook.endswith(".escalation")
-                    and s["created_at"] < nodes.get(s["node_id"], "")
-                )
-            )
-        )
-
+    cut = item_rules.cut_short_ids(sessions, skipped, nodes)
     return [
         {
             # `acp` is the caps' own bookkeeping (`worker_sessions.acp`), not part of the answer
             **{k: s[k] for k in s.keys() if k != "acp"},
-            "skipped": cut_short(s),
+            "skipped": s["id"] in cut,
             "runner_unreachable_since": (
                 unreachable(s["runner"]) if s["runner"] and s["status"] in _ON_A_MACHINE else None
             ),
