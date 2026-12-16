@@ -149,10 +149,17 @@ def test_summary(obj, known, expected, fields):
     assert len(got.get("agent_label", "")) <= LABEL_MAX
 
 
-def test_unknown_kind_falls_back_to_bare_type_not_raw_json():
-    obj = {"type": "stream_event", "event": {"index": 0, "delta": {}}}
-    line = json.dumps(obj)
-    assert summary(obj, line) == "stream_event"
+@pytest.mark.parametrize(
+    "obj",
+    [
+        {"type": "stream_event", "event": {"index": 0, "delta": {}}},
+        # the Claude driver's own line (`kraft.acp.claude_driver.note`): a stderr line of the agent
+        {"type": "kraft", "event": "stderr", "text": '{"type": "result"}'},
+    ],
+    ids=["stream-event", "a-driver-note"],
+)
+def test_unknown_kind_falls_back_to_bare_type_not_raw_json(obj):
+    assert summary(obj, json.dumps(obj)) == obj["type"]
 
 
 def test_non_json_line_falls_back_to_the_line_itself():
