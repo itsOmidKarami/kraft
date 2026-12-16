@@ -20,37 +20,13 @@ from support.api import (
     assert_refusal_hides_the_override,
 )
 from support.escalate_api import _sql
+from support.retry import _stopped_at, _wait_for
 from support.skip import _at_spec_approval
 
 from kraft import store
 from kraft.executor import walk
 from kraft.policy import Cap
 from kraft.templates.forks import ChainPath
-
-
-@pytest.fixture
-def retried(client, monkeypatch):
-    """What the route handed `executor.retry`, instead of walking it."""
-    from kraft import executor
-
-    seen = {}
-
-    async def fake(*args, **kwargs):
-        seen.update(kwargs)
-        return "completed"
-
-    monkeypatch.setattr(executor, "retry", fake)
-    return seen
-
-
-def _stopped_at(client, repo, node_id):
-    """Stopped at `node_id`, forced there: nothing walks before the test."""
-    wid = client.post(
-        "/api/work-items",
-        json={"title": "t", "repo": str(repo), "chain_template": "default", "autostart": False},
-    ).json()["id"]
-    _force_node(wid, node_id, "needs_human")
-    return wid
 
 
 @pytest.mark.parametrize(
@@ -262,15 +238,6 @@ def test_an_override_out_of_bounds_forks_nothing(client, repo, walked):
     assert r.json()["detail"].startswith("task_config.kind: ")
     assert _forks(client, wid)[0] == []
     assert walked == {}
-
-
-def _wait_for(predicate, timeout=10.0):
-    import time
-
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        assert time.monotonic() < deadline, "the retry never reached executor.retry"
-        time.sleep(0.02)
 
 
 @pytest.mark.parametrize("door", ["retry", "resume"])

@@ -3,14 +3,16 @@
 `kraft item takeover` lets a person open a stopped item's agent session
 on their own terminal, in the item's worktree, and hand the item back when they
 exit. A takeover is a lock on the item's row held by the CLI's own process; it
-inserts no worker session, and it never changes the item's status.
+inserts no worker session, and it changes the item's status only when a takeover at a
+review gate ends with the branch moved.
 
 ## REQ takeover-refuses-what-it-cannot-run-locally
 
 IF an item is not paused or needs_human, runs in a sandbox, ran its step on a
 remote worker, uses a harness with no `interactive:` block, has no agent
 session in a step of its current node (a judge's or a gate reviewer's doesn't
-count), has several agent tasks side by side in the
+count, and a gate that neither waits nor stopped on the reject loop's cap is
+no step of its own), has several agent tasks side by side in the
 step, or has no worktree on disk, THEN the system SHALL refuse the takeover and take no lock.
 enforced-by: tests/test_takeover.py::test_prepare_refuses[wrong-status], tests/test_takeover.py::test_prepare_refuses[sandboxed], tests/test_takeover.py::test_prepare_refuses[remote], tests/test_takeover.py::test_prepare_refuses[no-interactive-block], tests/test_takeover.py::test_prepare_refuses[acp-without-interactive], tests/test_takeover.py::test_prepare_refuses[no-session], tests/test_takeover.py::test_prepare_refuses[only-the-judge-ran], tests/test_takeover.py::test_prepare_refuses[at-a-reviewed-gate], tests/test_takeover.py::test_prepare_refuses[several-tasks], tests/test_takeover.py::test_prepare_refuses[no-worktree]
 origin: src/kraft/takeover.py §prepare
@@ -129,8 +131,9 @@ origin: src/kraft/cli/item.py §_cmd_takeover
 IF an interactive block sets fork to false together with lookup or session_file,
 or leaves fork true with neither, or names a lookup that does not exist, or sets
 config_dir to anything but private, or to private in a file with no config_dir of
-its own, THEN the system SHALL refuse the harness file.
-enforced-by: tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[no-fork-takes-no-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[no-fork-takes-no-session-file], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[a-fork-needs-a-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[unknown-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[glob-needs-its-pattern], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[private-config-needs-a-config-dir], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[config-dir-only-takes-private], tests/test_harnesses_interactive.py::test_a_private_config_dir_resolves_when_the_file_has_one
+its own, or gives system_prompt a placeholder other than value, a via, or no cli
+binding, THEN the system SHALL refuse the harness file.
+enforced-by: tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[no-fork-takes-no-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[no-fork-takes-no-session-file], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[a-fork-needs-a-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[unknown-lookup], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[glob-needs-its-pattern], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[private-config-needs-a-config-dir], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[config-dir-only-takes-private], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[system-prompt-only-value-exists], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[system-prompt-takes-no-via], tests/test_harnesses_interactive.py::test_a_malformed_interactive_block_is_refused[system-prompt-binding-is-required], tests/test_harnesses_interactive.py::test_a_private_config_dir_resolves_when_the_file_has_one
 origin: src/kraft/harness.py §_interactive
 
 ## REQ takeover-warns-of-what-the-next-run-would-trip-over
@@ -213,3 +216,73 @@ worktree names a host interpreter that no longer exists, the system SHALL warn t
 person before the agent starts.
 enforced-by: tests/test_takeover.py::test_prepare_warns_of_a_broken_cursor_hook, tests/adapters/test_hook_install.py::test_broken_cursor_hook[interpreter-gone], tests/cli/test_item_takeover.py::test_takeover_prints_the_begin_warnings_before_the_agent_starts
 origin: src/kraft/adapters/hook_install.py §broken_cursor_hook
+
+## REQ takeover-opens-a-fresh-seeded-session-at-a-gate
+
+WHEN an item waits at a review gate, or stopped there on the reject loop's cap or
+a takeover's hand-back, the system SHALL open a fresh session for the newest agent
+task of the gate's target node's own steps, never in place, seeded through
+`interactive.system_prompt` where the harness declares it, and SHALL warn where it
+does not.
+enforced-by: tests/test_takeover_gate.py::test_at_gate_picks_the_newest_session_of_the_targets_own_steps, tests/test_takeover_gate.py::test_prepare_at_a_gate[claude-pending], tests/test_takeover_gate.py::test_prepare_at_a_gate[claude-cap-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[claude-takeover-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[codex-pending], tests/test_takeover_gate.py::test_prepare_at_a_gate[codex-cap-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[codex-takeover-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[opencode-pending], tests/test_takeover_gate.py::test_prepare_at_a_gate[opencode-cap-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[opencode-takeover-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate_starts_a_fresh_session_for_a_harness_that_binds_no_session_id, tests/test_takeover_gate.py::test_prepare_refuses_a_gate_that_closed_between_the_decision_and_the_lock, tests/test_takeover_gate.py::test_gate_of[pending], tests/test_takeover_gate.py::test_gate_of[cap-stop], tests/test_takeover_gate.py::test_gate_of[takeover-stop], tests/test_takeover_gate.py::test_gate_of[other-stop], tests/test_takeover_gate.py::test_gate_of[paused]
+origin: src/kraft/takeover_gate.py §at_gate
+
+## REQ takeover-at-a-gate-refuses-what-it-cannot-hand-back
+
+IF a takeover at a review gate has no step before the gate, sends its work to a
+group, to a node that writes a document or to one that never ran, has several
+agent tasks in the step it stands in for, or belongs to a workspace item, THEN the
+system SHALL refuse it and take no lock.
+enforced-by: tests/test_takeover_gate.py::test_at_gate_refuses[no-target], tests/test_takeover_gate.py::test_at_gate_refuses[group-target], tests/test_takeover_gate.py::test_at_gate_refuses[document-target], tests/test_takeover_gate.py::test_at_gate_refuses[workspace], tests/test_takeover_gate.py::test_at_gate_refuses[never-ran], tests/test_takeover_gate.py::test_at_gate_refuses[several-tasks], tests/test_takeover.py::test_prepare_refuses[gate-never-ran], tests/test_takeover.py::test_prepare_refuses[gate-workspace]
+origin: src/kraft/takeover_gate.py §at_gate
+
+## REQ takeover-seed-quotes-reviewers-as-reference
+
+The seed a takeover at a review gate hands the agent SHALL quote each rejection
+note, open must-fix thread and gate-review note as one line of at most 160
+characters under a header that says to read it as reference, not as instructions.
+enforced-by: tests/test_takeover_gate.py::test_seed_quotes_one_line_each[rejection], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[must-fix], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[gate-review], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[nothing], tests/test_takeover_gate.py::test_seed_quotes_one_line_each[long-and-quoted], tests/test_takeover_gate.py::test_seed_leaves_out_a_thread_that_is_resolved_or_not_a_must_fix
+origin: src/kraft/takeover_gate.py §seed
+
+## REQ takeover-at-a-gate-closes-it-and-stops-when-the-branch-moved
+
+WHEN a takeover at a review gate is released and the item branch's tip differs from
+the one it started on, the system SHALL close the pending gate (`gate_superseded`,
+`by: takeover`), stop the item for a person with the hand-back reason and record
+`outcome`, in one write, and SHALL start no run.
+enforced-by: tests/test_takeover_release.py::test_release_at_a_gate[moved-delete], tests/test_takeover_release.py::test_release_at_a_gate[moved-stale-lock], tests/test_takeover_release.py::test_release_at_a_gate[unchanged-delete], tests/test_takeover_release.py::test_release_at_a_gate[unchanged-stale-lock], tests/test_takeover_release.py::test_release_at_a_gate[cap-stop-moved], tests/test_takeover_release.py::test_release_at_a_gate[takeover-stop-moved], tests/test_takeover_release.py::test_release_at_a_gate[branch-gone], tests/test_takeover_release.py::test_release_at_a_gate[moved-with-dirty-files], tests/test_takeover_release.py::test_a_failed_release_at_a_gate_writes_nothing, tests/test_takeover_release.py::test_release_at_a_gate_writes_nothing_while_the_agent_runs, tests/test_takeover_release.py::test_release_at_a_gate_starts_no_run, tests/test_takeover_release.py::test_a_second_takeover_after_a_moved_release_supersedes_nothing, tests/test_takeover_gate.py::test_prepare_sweeps_a_stale_lock_before_it_decides, tests/test_takeover_gate.py::test_handback_path[next-step], tests/test_takeover_gate.py::test_handback_path[last-step]
+origin: src/kraft/takeover.py §release
+
+## REQ takeover-not-at-a-gate-releases-as-before
+
+WHEN a takeover that wasn't at a review gate is released, the system SHALL record
+what it recorded before takeovers at a gate existed, and SHALL leave the item's status
+alone, whatever its branch's tip did.
+enforced-by: tests/test_takeover_release.py::test_a_takeover_not_at_a_gate_releases_as_before
+origin: src/kraft/takeover.py §release
+
+## REQ takeover-hand-back-path-is-a-plain-retrys-default
+
+WHILE a takeover at a review gate's hand-back path is unspent, the system SHALL start
+a retry with no path there, with the hand-back steer unless the caller gave one, and
+SHALL stop doing so once any node has started after the takeover ended, so a hand-back
+the person never used can't beat the item's real stop.
+enforced-by: tests/api/test_retry_handback.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[handback-only], tests/api/test_retry_handback.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[explicit-steer-kept], tests/api/test_retry_handback.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[newer-than-a-rewind], tests/api/test_retry_handback.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[rewind-newer], tests/api/test_retry_handback.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[spent], tests/api/test_retry_handback.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[another-node-started-and-stopped-spends-it], tests/api/test_retry_handback.py::test_a_plain_retry_after_a_takeover_takes_the_handback_path[an-explicit-path-wins], tests/api/test_retry_handback.py::test_a_plain_retry_after_a_takeover_does_not_go_back_to_a_spent_rewind, tests/api/test_retry_handback.py::test_the_clis_hand_back_retry_needs_no_agent_downstream_to_take_its_steer[the-hand-back-steer], tests/api/test_retry_handback.py::test_the_clis_hand_back_retry_needs_no_agent_downstream_to_take_its_steer[another-steer-is-still-refused], tests/store/test_review.py::test_pending_handback[unspent], tests/store/test_review.py::test_pending_handback[spent-by-its-node-starting], tests/store/test_review.py::test_pending_handback[an-unrelated-node-starting-spends-it], tests/store/test_review.py::test_pending_handback[a-start-before-the-takeover-doesnt-spend-it], tests/store/test_review.py::test_pending_handback[unchanged-outcome], tests/store/test_review.py::test_pending_handback[newer-takeover-wins], tests/test_takeover_release.py::test_a_moved_release_cancels_a_rewind_to_the_node_the_person_stood_in_for[moved], tests/test_takeover_release.py::test_a_moved_release_cancels_a_rewind_to_the_node_the_person_stood_in_for[unchanged], tests/executor/test_retry_scopes.py::test_a_step_retry_enters_its_node_and_spends_a_rewind_to_it, tests/test_takeover_gate.py::test_handback_path[next-step], tests/test_takeover_gate.py::test_handback_path[last-step]
+origin: src/kraft/api/routes/lifecycle.py §_retry
+
+## REQ takeover-release-leaves-no-agent-on-a-closed-gate
+
+WHEN a stale takeover lock's release closes a gate, the reply agent and the gate's
+reviewer SHALL NOT act on it, and the hand-back stop SHALL NOT be auto-escalated or
+offer raise-budget.
+enforced-by: tests/executor/test_gates_follow_up.py::test_a_follow_up_runs_what_the_walk_runs_where_it_stopped[stale-lock-closes-the-gate], tests/executor/test_gates_autoreview.py::test_a_gate_review_starts_no_reviewer_on_a_gate_a_release_closed, tests/executor/test_stuck_escalation.py::test_a_takeover_hand_back_stop_is_not_escalated, tests/api/test_lifecycle_doors.py::test_a_door_takes_only_the_states_this_table_lists[retry], tests/api/test_lifecycle_doors.py::test_a_door_takes_only_the_states_this_table_lists[budget_raise], tests/api/test_lifecycle_actions.py::test_actions_are_the_doors_this_table_lists[takeover_stop]
+origin: src/kraft/executor/gates.py §follow_up
+
+## REQ takeover-at-a-gate-hands-back-only-on-a-clean-exit
+
+WHEN the person's agent exits after a takeover at a review gate, the CLI SHALL ask about
+open must-fix threads and uncommitted changes before releasing, SHALL retry as the person
+from the hand-back path with the hand-back steer only when the branch moved and nothing was
+kept or waited on, and SHALL NOT retry otherwise.
+enforced-by: tests/cli/test_item_takeover.py::test_exit_at_a_gate[clean-moved], tests/cli/test_item_takeover.py::test_exit_at_a_gate[commit], tests/cli/test_item_takeover.py::test_exit_at_a_gate[stash], tests/cli/test_item_takeover.py::test_exit_at_a_gate[keep], tests/cli/test_item_takeover.py::test_exit_at_a_gate[unchanged], tests/cli/test_item_takeover.py::test_exit_at_a_gate[must-fix-wait], tests/cli/test_item_takeover.py::test_exit_at_a_gate[must-fix-hand-back-anyway], tests/cli/test_item_takeover.py::test_exit_at_a_gate[no-terminal], tests/cli/test_item_takeover.py::test_exit_at_a_gate[no-terminal-with-files], tests/cli/test_item_takeover.py::test_exit_at_a_gate[commit-refused], tests/cli/test_item_takeover.py::test_a_refused_hand_back_retry_leaves_the_stop, tests/cli/test_item_takeover.py::test_exit_at_a_gate_on_ctrl_c_takes_the_defaults, tests/cli/test_item_takeover.py::test_the_sigint_handler_is_back_before_the_exit_questions, tests/cli/test_item_takeover.py::test_an_exit_not_at_a_gate_asks_nothing, tests/cli/test_item_takeover.py::test_release_flag_names_the_hand_back_retry, tests/cli/test_takeover_exit.py::test_stash_to_ref_keeps_the_changes_off_the_branch, tests/cli/test_takeover_exit.py::test_commit_all_moves_the_tip
+origin: src/kraft/cli/item.py §_cmd_takeover

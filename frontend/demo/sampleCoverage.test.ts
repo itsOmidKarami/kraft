@@ -8,6 +8,7 @@ import { DISPLAY_STATUSES, STOP_KINDS, type StopKind } from "../src/types/vocab.
 const UNSAMPLED_STOPS: Partial<Record<StopKind, string>> = {
   config: "a broken chain or repo config stops an item before a visitor could care; the failed sample shows the failure card it shares",
   slices: "a parent waiting on its slices needs child items the demo's board does not carry; the page words it from the slices summary, which StateCard.test.tsx covers",
+  takeover: "it follows a person's takeover at a review gate, which needs the terminal the demo has none of; the row and page word it from the stop's own reason",
   infra: "the machine itself failing (disk, git, the harness binary) is rare; the failed sample shows the failure card it shares",
 };
 

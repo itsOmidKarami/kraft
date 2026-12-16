@@ -65,7 +65,7 @@ export function eventLine(e: KraftEvent, nodes?: Nodes, before?: KraftEvent): st
     case "gate_requested": return `${gate} is waiting for you`;
     case "gate_approved": return `${gate} · ${p.by === "agent" || p.by === "kraft" ? "passed on its own" : "approved by you"}`;
     case "gate_rejected": return `${gate} · rejected${p.note ? `: ${cut(s(p.note), 50)}` : ""}`;
-    case "gate_superseded": return `${gate} · closed by a retry`;
+    case "gate_superseded": return `${gate} · closed by a ${p.by === "takeover" ? "takeover" : "retry"}`;
     // A checks-first reviewer's outcome; any other skip reason keeps the type's own words.
     case "gate_auto_review_skipped":
       if (p.reason === "passed") return `${gate} · reviewer: ready for you`;

@@ -237,6 +237,18 @@ CLAUDE = yaml.safe_load((ROOT / "src/kraft/harnesses/claude.yaml").read_text())
             True,
             id="acp-interactive-in-place",
         ),
+        pytest.param(
+            {
+                **ACP,
+                "interactive": {
+                    "command": ["x"],
+                    "session_file": "~/s/{value}",
+                    "system_prompt": {"cli": ["--sp", "{value}"]},
+                },
+            },
+            True,
+            id="acp-interactive-system-prompt",
+        ),
         pytest.param({**ACP, "capabilities": {"prompt": {}}}, False, id="acp-capabilities"),
         pytest.param({**ACP, "unhooked_tools": []}, True, id="acp-a-clear-loads"),
         pytest.param({**ACP, "kind": "acpp"}, False, id="unknown-kind"),

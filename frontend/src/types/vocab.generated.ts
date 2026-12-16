@@ -6,7 +6,7 @@ export type DisplayStatus = (typeof DISPLAY_STATUSES)[number];
 export const GROUP_PHASES = ["deciding", "groundwork", "slices", "joining", "joined"] as const;
 export type GroupPhase = (typeof GROUP_PHASES)[number];
 
-export const STOP_KINDS = ["gate", "question", "cap", "budget", "failed", "conflict", "mr_closed", "config", "infra", "stuck", "wait", "rate_limit", "checkout", "slices"] as const;
+export const STOP_KINDS = ["gate", "question", "cap", "budget", "failed", "conflict", "mr_closed", "config", "infra", "stuck", "wait", "rate_limit", "checkout", "slices", "takeover"] as const;
 export type StopKind = (typeof STOP_KINDS)[number];
 
 export const FAILURE_STOP_KINDS: readonly StopKind[] = ["failed", "config", "infra"];
@@ -26,6 +26,7 @@ export const STOP_TRAITS: Record<StopKind, { status: string; stored: boolean; fa
   "rate_limit": { status: "rate_limited", stored: true, failure: false },
   "checkout": { status: "needs_human", stored: true, failure: false },
   "slices": { status: "waiting", stored: true, failure: false },
+  "takeover": { status: "needs_human", stored: true, failure: false },
 };
 
 export const WORK_ITEM_STATUSES = ["active", "needs_human", "completed", "paused", "abandoned", "rate_limited", "waiting", "queued", "blocked"] as const;

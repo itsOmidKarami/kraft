@@ -682,7 +682,7 @@ def event_line(
             note = f": {_cut(_s(p.get('note')), 50)}" if p.get("note") else ""
             return f"{gate} · rejected{note}"
         case "gate_superseded":
-            return f"{gate} · closed by a retry"
+            return f"{gate} · closed by a {'takeover' if p.get('by') == 'takeover' else 'retry'}"
         case "gate_reopened":
             reason = p.get("reason")
             why = {
