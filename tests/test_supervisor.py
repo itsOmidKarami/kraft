@@ -414,17 +414,24 @@ async def test_a_turn_with_no_session_line_fails_and_the_agent_closes(
     await until(lambda: agent_record(database) is None)
 
 
-@pytest.mark.parametrize("closing", [False, True], ids=["agent-killed", "close-in-flight"])
+@pytest.mark.parametrize(
+    "door",
+    ["", "racing", "after"],
+    ids=["agent-killed", "close-in-flight", "close-after-the-supervisor-left"],
+)
 async def test_a_server_that_is_stopping_neither_settles_a_turn_nor_deletes_the_record(
-    open_agent, database, monkeypatch, closing
+    open_agent, database, monkeypatch, door
 ):
     monkeypatch.setattr(supervisor, "POLL_S", 0.05)
     sup = await open_agent([{"hang": True}])
     await until(lambda: sup.turn.started)
     sp.server_stopping()
-    closing_task = None
-    if closing:
+    closing, closing_task = bool(door), None
+    if door == "racing":
         closing_task = open_agents.begin_close(database, "w1")  # a door's close, as the stop begins
+    elif door == "after":
+        await asyncio.wait_for(sup.closed.wait(), 5)  # left for the stop, out of the registry
+        closing_task = open_agents.begin_close(database, "w1")
     else:
         os.killpg(sup.launch.pgid, signal.SIGKILL)  # what `kill_at_stop` does
 

@@ -495,9 +495,15 @@ def soft_close_s(sup: Supervisor) -> float:
 
 class SupervisorCloser(open_agents.KeyCloser):
     """The closer a running server installs: the agent's own supervisor first, the record's
-    launch key for an agent with none (one that survived nothing) or one that does not answer."""
+    launch key for an agent with none (one that survived nothing) or one that does not answer.
+    While the server stops it closes nothing: the stop's own kill ends every open agent, with
+    or without a supervisor, and the record stays for the next start to settle."""
 
     async def close(self, rec) -> None:
+        if _sp.server_is_stopping():
+            # The supervisor may have left for the stop already and dropped out of the
+            # registry; the key close below would then delete a record the next start settles.
+            raise open_agents.AgentLeftForStop("the server is stopping")
         sup = _registry.get(rec.work_item_id)
         if sup is None or sup.launch.session_id != rec.launch_session_id:
             return await super().close(rec)
