@@ -1858,13 +1858,14 @@ async def _open_the_agent(
     )
     try:
         await db.write(lambda c: store.agents.create(c, rec))
+        sup = supervisor.Supervisor(launch, rec, link, ref, sub, db)
+        sup.start()
     except BaseException:
         # A cancel can land after the write went through; a refused write (the item already has
-        # an agent) wrote nothing, and that agent's record is not ours to drop.
+        # an agent) wrote nothing, and that agent's record is not ours to drop. A supervisor that
+        # could not start owns nothing yet: the record goes with the launch's own teardown.
         await uncancellable(db.write(lambda c: _drop_own_record(c, wid, launch.session_id)))
         raise
-    sup = supervisor.Supervisor(launch, rec, link, ref, sub, db)
-    sup.start()
     hand_over()
     try:
         turn = await sup.begin_turn(

@@ -402,7 +402,9 @@ class Supervisor:
         status; otherwise it did not finish, whatever the process's exit code says."""
         code = self.launch.proc.returncode
         reader = self._reader
-        ended = reader is not None and reader.turn_end(turn.log, turn.scanned) is not None
+        # From the turn's start, not `scanned`: a close during turn end finds the cursor already
+        # past the end line, and must still see that the turn finished.
+        ended = reader is not None and reader.turn_end(turn.log, turn.offset) is not None
         if not ended:
             # Never a success, whatever the agent exits with or an earlier turn left in the
             # thread's shared result file.

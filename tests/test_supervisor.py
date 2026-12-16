@@ -213,7 +213,7 @@ async def test_the_closer_waits_for_the_whole_of_one_wind_down(open_agent, monke
     assert supervisor.soft_close_s(sup) == patience + 15
 
 
-@pytest.mark.parametrize("by", ["error", "cancel"])
+@pytest.mark.parametrize("by", ["error", "cancel", "start"])
 async def test_a_launch_that_fails_before_its_supervisor_starts_leaves_nothing(
     open_agent, database, monkeypatch, by
 ):
@@ -249,6 +249,12 @@ async def test_a_launch_that_fails_before_its_supervisor_starts_leaves_nothing(
     )
     if by == "error":
         await database.write(lambda c: store.agents.create(c, other))
+    elif by == "start":
+
+        def start(self):
+            raise RuntimeError("no loop for the supervisor")
+
+        monkeypatch.setattr(supervisor.Supervisor, "start", start)
     else:
         real_create = store.agents.create
 
@@ -258,7 +264,8 @@ async def test_a_launch_that_fails_before_its_supervisor_starts_leaves_nothing(
 
         monkeypatch.setattr(store.agents, "create", create)
 
-    with pytest.raises(sqlite3.IntegrityError if by == "error" else asyncio.CancelledError):
+    raised = {"error": sqlite3.IntegrityError, "cancel": asyncio.CancelledError}
+    with pytest.raises(raised.get(by, RuntimeError)):
         await open_agent([{"hang": True}])
 
     (launch,) = launches
@@ -349,6 +356,21 @@ async def test_the_idle_watchdog_counts_only_a_running_turn(open_agent, database
     await asyncio.wait_for(sup.closed.wait(), 5)
     assert sup.close_reason == "watchdog"
     await until(lambda: agent_record(database) is None)
+
+
+async def test_a_close_during_turn_end_still_settles_a_finished_turn_as_finished(open_agent):
+    """The scan cursor is already past the turn's end line once the loop has found it; a close
+    landing while `_end_turn` still runs settles the turn from there, and must still see in the
+    log that it ended, not wipe its result."""
+    sup = await open_agent([{}])
+    assert await asyncio.wait_for(sup.first, 5) == "done"
+    log = sup.launch.log_path
+    turn = supervisor.Turn("s1", log, 0, None, None, scanned=log.stat().st_size)
+
+    await sup._settle(turn)
+
+    assert await asyncio.wait_for(turn.done, 5) == "done"
+    assert "done" in sup.launch.result_path.read_text()
 
 
 async def test_a_turn_that_logs_its_end_but_writes_no_result_does_not_settle_on_the_last_one(
