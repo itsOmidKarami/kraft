@@ -940,7 +940,7 @@ async def _launch(
             runtime,
             node_id=row["current_node_id"],
             # Read once the session holds the checkout, before the agent runs.
-            merge_node=_walk().merge_node_tips(db, work_item_id, row, worktree),
+            merge_node=_walk().merge_node_tips(db, work_item_id, row, worktree, launch=launch),
         )
 
     try:

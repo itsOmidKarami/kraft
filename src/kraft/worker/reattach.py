@@ -355,16 +355,16 @@ async def _resume_adopted_escalation(
     )
     if sent is None:
         return  # not an escalation turn this item's timeline knows about
-    if not retry:
-        from kraft.executor import walk  # local: walk imports gates, as gates imports it
-
-        turn = db.read(lambda c: events.read_after(c, sent["seq"] - 1, work_item_id))
-        await walk.hold_after_escalation(db, run_dirs, work_item_id, turn)
-        return
     row = db.read(
         lambda c: c.execute("SELECT repo FROM work_items WHERE id = ?", (work_item_id,)).fetchone()
     )
     launch = launch_factory(row["repo"]) if launch_factory and row else None
+    if not retry:
+        from kraft.executor import walk  # local: walk imports gates, as gates imports it
+
+        turn = db.read(lambda c: events.read_after(c, sent["seq"] - 1, work_item_id))
+        await walk.hold_after_escalation(db, run_dirs, work_item_id, turn, launch=launch)
+        return
     await gates.resume_after_escalation(
         db,
         run_dirs,

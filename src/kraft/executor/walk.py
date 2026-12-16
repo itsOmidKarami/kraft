@@ -1844,7 +1844,7 @@ def merge_node_of(row) -> ResolvedNode | None:
     return node if node is not None and _rejects_merges(node) else None
 
 
-def agent_tips(db, work_item_id: str, row, worktree, launch=None) -> reviewed_head.Tips:
+def agent_tips(db, work_item_id: str, row, worktree, *, launch) -> reviewed_head.Tips:
     """`_branch_tips`, read through the repository's git dir while the item has an open agent
     (`stops.tip_dirs`): the agent's sandbox may be writing the worktree, so no host git runs in
     it. An item with none reads each checkout as it always has."""
@@ -1855,7 +1855,7 @@ def agent_tips(db, work_item_id: str, row, worktree, launch=None) -> reviewed_he
     )
 
 
-def merge_node_tips(db, work_item_id: str, row, worktree, launch=None) -> dict | None:
+def merge_node_tips(db, work_item_id: str, row, worktree, *, launch) -> dict | None:
     """Before an escalation turn (`escalate.dispatch`) on an item standing on
     a merge node that declares `on_merge_rejected`: that node's id and the
     branch tips a later merge would push, for `hold_after_escalation` to
@@ -1863,10 +1863,10 @@ def merge_node_tips(db, work_item_id: str, row, worktree, launch=None) -> dict |
     node = merge_node_of(row)
     if node is None:
         return None
-    return {"node_id": node.id, "tips": agent_tips(db, work_item_id, row, worktree, launch)}
+    return {"node_id": node.id, "tips": agent_tips(db, work_item_id, row, worktree, launch=launch)}
 
 
-async def hold_after_escalation(db, run_dirs, work_item_id: str, evts, launch=None) -> str | None:
+async def hold_after_escalation(db, run_dirs, work_item_id: str, evts, *, launch) -> str | None:
     """After an escalation turn in `evts` -- Kraft's automatic one or a
     person's -- that ran on a merge node (`merge_node_tips`, carried on its
     `escalation_message`): when the branch tips moved, the
@@ -1899,7 +1899,7 @@ async def hold_after_escalation(db, run_dirs, work_item_id: str, evts, launch=No
     if node is None or not _rejects_merges(node):
         return None
     worktree = inplace.item_folder(run_dirs, row)
-    if not _moved(seen["tips"], agent_tips(db, work_item_id, row, worktree, launch)):
+    if not _moved(seen["tips"], agent_tips(db, work_item_id, row, worktree, launch=launch)):
         return None
     if row["current_node_id"] == node.id:
         await hold_merge_node(db, work_item_id, row, node, "escalation_committed")

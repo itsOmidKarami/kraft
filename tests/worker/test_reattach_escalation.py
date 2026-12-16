@@ -12,7 +12,7 @@ from support.reattach import DEAD, _held_open, _result
 from support.sessions import W1
 
 from kraft import events, store
-from kraft.executor import gates, walk
+from kraft.executor import LaunchContext, gates, walk
 from kraft.worker import reattach
 
 
@@ -48,7 +48,7 @@ async def test_a_reattached_turn_on_a_merge_node_is_held_when_it_committed(
         lambda c: store.mark_needs_human(c, it.id, "merge", "merge failed", kind="failed")
     )
     await wtree.ensure(database, run_dirs, repo)
-    seen = walk.merge_node_tips(database, it.id, it.row(), it.worktree)
+    seen = walk.merge_node_tips(database, it.id, it.row(), it.worktree, launch=None)
     message = {"session_id": "s1", "message": "help", "auto": True, "merge_node": seen}
     await database.write(lambda c: events.append(c, it.id, "escalation_message", message))
     if commits:
@@ -117,11 +117,15 @@ async def test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn
 
     monkeypatch.setattr(reattach, "_sync_item_refs", sync)
 
-    async def hold(*a):
+    launch = LaunchContext(repo_entry=None, skills_dir=None)
+    held_with = []
+
+    async def hold(*a, **k):
         holds.append(1)
+        held_with.append(k["launch"])
         if how == "hold-crashes":
             raise ValueError("boom")
-        return await real_hold(*a)
+        return await real_hold(*a, **k)
 
     monkeypatch.setattr(walk, "hold_after_escalation", hold)
     spawn = (
@@ -174,7 +178,7 @@ async def test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn
         with _held_open() as (proc, pst):
             await database.write(lambda c: store.session_running(c, "esc1", proc.pid, pst, **W1))
             summary, adopted = await reattach.reattach(
-                database, run_dirs, launch_factory=lambda repo: None, spawn=spawn
+                database, run_dirs, launch_factory=lambda repo: launch, spawn=spawn
             )
             if how == "stopped":
                 await database.write(lambda c: store.stop_escalation_session(c, "w1", "esc1"))
@@ -183,12 +187,13 @@ async def test_reattach_resumes_a_deferred_self_retry_left_by_an_escalation_turn
     else:
         await database.write(lambda c: store.session_running(c, "esc1", *DEAD, **W1))
         summary, adopted = await reattach.reattach(
-            database, run_dirs, launch_factory=lambda repo: None, spawn=spawn
+            database, run_dirs, launch_factory=lambda repo: launch, spawn=spawn
         )
         if how == "awaited":
             await adopted["w1-esc1"]
 
     assert (summary.adopted if alive else summary.resolved_from_file) == ["w1/esc1"]
+    assert held_with == [launch], "the hold reads the tips as the item's launch gives them"
     if how == "hold-crashes":
         # Stopped once, by the hold's own crash: a retry handed on would crash and stop it again.
         assert (walk_calls, handed, holds) == ([], [], [1])

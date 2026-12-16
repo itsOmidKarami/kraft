@@ -132,7 +132,7 @@ async def deliver(
             agent_open=True,
         )
         begun.files.folder.mkdir(parents=True, exist_ok=True)
-        merge_node = escalate._walk().merge_node_tips(db, wid, row, worktree, launch)
+        merge_node = escalate._walk().merge_node_tips(db, wid, row, worktree, launch=launch)
         prompt = escalate.turn_prompt(db, row, message=message, auto=False, sandbox=sandbox)
         runtime = escalate._thread_runtime(db, wid, rec.thread)
 

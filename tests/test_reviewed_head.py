@@ -256,6 +256,6 @@ async def test_an_items_tips_are_read_in_its_checkout_unless_an_agent_is_open(
     real = reviewed_head.branch_tip
     monkeypatch.setattr(reviewed_head, "branch_tip", lambda *a: in_checkouts.append(a) or real(*a))
 
-    tips = walk.agent_tips(database, "w1", row, worktree, LaunchContext(repo_entry=NO_SETUP))
+    tips = walk.agent_tips(database, "w1", row, worktree, launch=LaunchContext(repo_entry=NO_SETUP))
 
     assert (len(in_checkouts), None in tips.values()) == (0 if agent else 1, False)
