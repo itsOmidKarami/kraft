@@ -238,3 +238,56 @@ def test_the_answer_lists_the_gaps_and_the_changes_the_history_found():
     assert (body["gaps"], body["changes"]) == ([gap], [change])
     body = timeline.build(START, chain=A, now=NOW)
     assert (body["gaps"], body["changes"]) == ([], [])
+
+
+def _revised(after, diff):
+    evs = [
+        ev(2, "node_started"),
+        ev(5, "chain_revised", {"gate": "g", "diff": diff}),
+        ev(8, "node_started"),
+    ]
+    return hist(raw(*after), evs=evs)
+
+
+@pytest.mark.parametrize(
+    ("after", "diff", "before"),
+    [
+        (["a", "c"], ["  a", "- b", "  c"], ["a", "b", "c"]),
+        (["a", "x", "c"], ["  a", "+ x", "  c"], ["a", "c"]),
+        (["a", "x", "c"], ["  a", "- b", "+ x", "  c"], ["a", "b", "c"]),
+    ],
+    ids=["removed-node-comes-back", "added-node-goes", "swapped-node"],
+)
+def test_an_old_revision_is_undone_in_part_from_its_diff(after, diff, before):
+    h = _revised(after, diff)
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, before), (5, after)]
+    (g,) = h.gaps
+    assert g["kind"] == "chain_partly_reconstructed"
+    kept = {n["id"]: n for n in h.spans[1].chain["nodes"]}
+    for n in h.spans[0].chain["nodes"]:
+        if n["id"] in kept:
+            assert n == kept[n["id"]]  # a node that is still there keeps its steps
+        else:
+            assert (n["kind"], n["steps"], n["tasks"]) == (None, None, [])  # known by name only
+
+
+def test_a_revision_of_field_values_only_leaves_the_view_exact_and_makes_no_gap():
+    """37 of the 38 real `chain_revised` diffs are only `~` lines: the same nodes in the same
+    order, and a chain view holds no field values, so there is nothing the view is unsure of."""
+    h = _revised(["a", "b"], ["  a", "~ a.t.model: 'x' -> 'y'", "  b"])
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, ["a", "b"]), (5, ["a", "b"])]
+    assert h.gaps == []
+    assert [c["kind"] for c in h.changes] == ["revision"]  # still a change: part 4 marks it
+
+
+def test_a_diff_that_names_no_node_leaves_the_later_chain_and_says_it_was_not_recorded():
+    h = _revised(["a"], [])
+    assert nodes(h.spans[0]) == ["a"]
+    assert [g["kind"] for g in h.gaps] == ["chain_not_recorded"]
+
+
+def test_two_nodes_known_by_name_only_do_not_share_their_task_list():
+    """The shared view must never be mutated, so the stubs must not share a list either."""
+    h = _revised(["a"], ["- x", "- y", "  a"])
+    x, y = h.spans[0].chain["nodes"][:2]
+    assert x["tasks"] is not y["tasks"]

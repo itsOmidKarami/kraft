@@ -191,10 +191,38 @@ def _changes(forks: Sequence, evs: Sequence[Mapping]) -> list[dict]:
     )  # stable: a fork sorts before a write at its first seq
 
 
+#: A node the log names but whose body it does not hold: drawn by name, with no steps inside.
+_STUB = {
+    "kind": None, "nodes": None, "unforked": None, "steps": None, "gate_after": None,
+    "reject_to": None, "fix_loop": None, "auto_escalate": None, "on_failure": None,
+    "covered_by": None, "artifact": None, "icon": None,
+}  # fmt: skip
+
+
+def _undone(after: dict, diff: Sequence) -> dict | None:
+    """`after` with its nodes as the revision's `diff` lines say they were: `  id` kept, `- id`
+    removed (it was there), `+ id` added (it was not). A `~` line (a policy or task field value)
+    changes nothing a chain view holds. None when the diff names no node. A view is shared, so
+    this builds new dicts and never changes `after`."""
+    kept = {n["id"]: n for n in after.get("nodes") or []}
+    nodes = [
+        kept.get(line[2:]) or {"id": line[2:], **_STUB, "tasks": []}
+        for line in diff
+        if isinstance(line, str) and line[:2] in ("  ", "- ")
+    ]
+    return {**after, "nodes": nodes} if nodes else None
+
+
 def _undo(change: Mapping, after: dict) -> tuple[dict, str | None]:
     """The chain before a write that recorded none, from the chain after it, and the gap kind it
-    leaves (None: none). (A revision's `diff` is undone from the next task on; until then, and
-    for every other kind, the later chain stands.)"""
+    leaves. A revision's `diff` undoes node order and added and removed nodes, nothing else: when
+    that gives the later chain's nodes in the same order the view is exact and there is no gap;
+    any other write leaves the later chain and a `chain_not_recorded` gap."""
+    diff = change.get("diff") if change["kind"] == "revised" else None
+    if isinstance(diff, list) and (undone := _undone(after, diff)) is not None:
+        if [n["id"] for n in undone["nodes"]] == [n["id"] for n in after.get("nodes") or []]:
+            return after, None
+        return undone, "chain_partly_reconstructed"
     return after, "chain_not_recorded"
 
 
