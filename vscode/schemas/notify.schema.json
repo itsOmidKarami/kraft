@@ -22,11 +22,13 @@
     "events": {
       "default": [
         "gate_requested",
-        "work_item_needs_human"
+        "work_item_needs_human",
+        "agent_role_requested"
       ],
       "items": {
         "enum": [
           "agent_overrides_changed",
+          "agent_role_requested",
           "agent_session_resumed",
           "artifact_refused",
           "attachments_changed",
