@@ -5,13 +5,21 @@ Imports only pydantic, so the client starts light."""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 LINE_LIMIT = 8 * 1024 * 1024  # = wire.LINE_LIMIT, which takes it from here
 
 
+#: The protocol the driver speaks to the agent: ACP, or Claude Code's stream-json
+#: (`kraft.acp.claude_driver`).
+CLAUDE_STREAM_JSON = "claude-stream-json"
+
+
 class LaunchSpec(BaseModel):
+    #: Which driver reads this spec: `client._launch` dispatches on it.
+    protocol: Literal["acp", "claude-stream-json"] = "acp"
     agent_argv: list[str]
     cwd: str
     prompt: str

@@ -141,6 +141,39 @@ def test_the_launch_spec_names_a_marker_and_a_sandbox_rewrite_keeps_the_unwrappe
     assert oct(path.stat().st_mode & 0o777) == "0o600"
 
 
+def test_a_claude_driver_spec_holds_the_protocol_the_stream_argv_and_open(tmp_path):
+    files = SimpleNamespace(instruction=tmp_path / "instruction.md", result=tmp_path / "r.json")
+    argv = launch.claude_command(
+        files=files, agent_argv=["claude", "-p", "--input-format", "stream-json"], cwd=tmp_path
+    )
+    path = Path(argv[-1])
+    spec = launch.read_spec(path)
+    assert argv[-2] == "--spec"
+    assert spec.protocol == "claude-stream-json"
+    assert spec.open is True  # the worker's EOF means `close`
+    assert spec.agent_argv == ["claude", "-p", "--input-format", "stream-json"]
+    assert (spec.prompt, spec.context) == ("", "")
+    assert spec.started_marker == str(launch.marker_path(files))
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    # An ACP launch's spec is still ACP's.
+    assert launch.read_spec(Path(_acp_spec(tmp_path))).protocol == "acp"
+
+
+def _acp_spec(tmp_path):
+    files = SimpleNamespace(instruction=tmp_path / "i.md", result=tmp_path / "r.json")
+    return launch.command(
+        H,
+        files=files,
+        agent_argv=["agent", "acp"],
+        cwd=tmp_path,
+        prompt="p",
+        context="c",
+        resume=None,
+        model=None,
+        effort=None,
+    )[-1]
+
+
 @pytest.mark.parametrize(
     ("reports", "caps", "model", "refused"),
     [
