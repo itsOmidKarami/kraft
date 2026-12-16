@@ -7,9 +7,11 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from support.api import _orchestrator_db
 from support.api_board_stop import _paused_item, _run
+from support.harness import v1_chain, v1_node, v1_task
 
-from kraft import events, store, timeline
+from kraft import events, store, timeline, timeline_chain
 from kraft.api import app
 from kraft.api.routes import timeline as route
 from kraft.api.schemas import Timeline
@@ -48,7 +50,7 @@ def test_an_unchanged_item_is_answered_from_the_cache_and_an_event_ends_it(
     wid = _item(client, repo)
     built = []
     real = timeline.build
-    monkeypatch.setattr(route.timeline, "build", lambda *a, **k: built.append(1) or real(*a, **k))
+    monkeypatch.setattr(timeline, "build", lambda *a, **k: built.append(1) or real(*a, **k))
     first = client.get(f"/api/work-items/{wid}/timeline").json()
     assert client.get(f"/api/work-items/{wid}/timeline").json() == first
     assert len(built) == 1
@@ -73,7 +75,7 @@ def test_only_an_answer_that_cannot_change_with_the_clock_is_cached(
         built.append(1)
         return {**real(*a, **k), "clock_sensitive": sensitive}
 
-    monkeypatch.setattr(route.timeline, "build", build)
+    monkeypatch.setattr(timeline, "build", build)
     for _ in range(2):
         assert client.get(f"/api/work-items/{wid}/timeline").status_code == 200
     assert len(built) == (2 if sensitive else 1)
@@ -82,7 +84,9 @@ def test_only_an_answer_that_cannot_change_with_the_clock_is_cached(
 
 def test_700_events_of_a_busy_item_fit_in_a_megabyte():
     """The size budget. 120 sessions, so a frame that repeated the session list would
-    be about three times over it."""
+    be about three times over it. The chain (30 nodes, changed three times) and nine slice
+    children with 70 status-changing events each ride along: measured at about 776 KB, and a
+    frame that repeated the chain or every child goes past the megabyte."""
     t0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
     evs, seq = [], 0
 
@@ -119,9 +123,56 @@ def test_700_events_of_a_busy_item_fit_in_a_megabyte():
         add("plan_progress", {"node_id": node, "task": 1, "total": 9, "title": "t"})
     while seq < 700:
         add("steer_context_set", {})
-    chain = {"nodes": [{"id": "plan"}, {"id": "build"}, {"id": "review"}]}
-    body = timeline.build(evs, chain=chain, now=t0 + timedelta(days=1))
+
+    def big_chain(n: int) -> dict:
+        """`n` nodes of about a kilobyte each: a real item's `chain_definition` runs 25-38 KB."""
+        title = "a task title that is a sentence long " * 2
+        tasks = [{"id": f"t{j}", "title": title} for j in range(9)]
+        return {"nodes": [{"id": f"node{i}", "kind": "agent", "tasks": tasks} for i in range(n)]}
+
+    big = big_chain(30)
+    assert 25_000 < len(json.dumps(big)) < 38_000  # the size the budget is about
+    history = timeline_chain.History(  # three changes (seq 100, 300, 500): four spans of 25-38 KB
+        [
+            timeline_chain.Span(0, big),
+            timeline_chain.Span(100, big_chain(31)),
+            timeline_chain.Span(300, big_chain(29)),
+            timeline_chain.Span(500, big),
+        ],
+        [],
+    )
+    add("slices_forked", {"generation": 1, "children": [f"c{c}" for c in range(1, 10)]})
+    cycle = [
+        ("work_item_resumed", {}),
+        ("node_started", {"node_id": "build"}),
+        ("work_item_needs_human", {"node_id": "build", "reason": "r", "kind": "failed"}),
+        ("work_item_resumed", {}),
+    ]  # every event changes the child's status or node
+
+    def child(c: int) -> timeline.Child:
+        rows = []
+        for n in range(70):
+            if n == 0:
+                type_, payload = (
+                    "work_item_created",
+                    {"title": "s", "repo": "r", "status": "paused"},
+                )
+            else:
+                type_, payload = cycle[(n - 1) % 4]
+            s = 10_000 * c + n
+            stamp = (t0 + timedelta(seconds=s)).isoformat()
+            rows.append({"seq": s, "type": type_, "payload": payload, "created_at": stamp})
+        return timeline.Child(f"c{c}", c, f"slice {c}", rows)
+
+    body = timeline.build(
+        evs,
+        chain=big,
+        now=t0 + timedelta(days=2),
+        history=history,
+        children=[child(c) for c in range(1, 10)],
+    )
     assert len(json.dumps(body)) < 1_000_000
+    assert sum("chain" in f for f in body["frames"]) <= 4  # the chain rides only where it changed
 
 
 def test_the_cache_is_bounded_by_the_events_it_holds_and_not_only_by_how_many_items(
@@ -160,8 +211,69 @@ def test_the_payloads_are_decoded_and_folded_off_the_event_loop(client, repo, mo
         return True
 
     real = events.decode
-    monkeypatch.setattr(
-        route.events, "decode", lambda rows: on_loop.append(running_loop()) or real(rows)
-    )
+    monkeypatch.setattr(events, "decode", lambda rows: on_loop.append(running_loop()) or real(rows))
     assert client.get(f"/api/work-items/{wid}/timeline").status_code == 200
     assert on_loop == [False]
+
+
+def test_an_item_whose_chain_was_spliced_reports_the_chain_it_cannot_show(client, repo):
+    """The three writes a splice left in an old log. None recorded the chain it replaced, so the
+    span before it is a gap."""
+    chain = v1_chain([v1_node("implement", tasks=[v1_task("t")])], repo=str(repo)).to_json()
+    wid = _paused_item(client, repo, materialized_chain=chain)  # a legacy row has no chain to undo
+    for type_ in ("chain_spliced", "loop_counters_reset", "task_recovery_started"):
+        # types no vocabulary holds any more: `events.append` refuses them, an old log has them
+        _run(
+            lambda c, t=type_: c.execute(
+                "INSERT INTO events (work_item_id, type, payload, created_at) "
+                "VALUES (?, ?, '{}', ?)",
+                (wid, t, datetime.now(UTC).isoformat()),
+            )
+        )
+    body = client.get(f"/api/work-items/{wid}/timeline").json()
+    Timeline.model_validate(body)
+    assert [g["kind"] for g in body["gaps"]] == ["chain_not_recorded"]
+    # the splice is a chain change; the other two are not
+    assert [c["kind"] for c in body["changes"]] == ["unrecorded"]
+
+
+def _child_of(client, repo, parent, wid="w3"):
+    kid = _paused_item(client, repo, wid=wid)
+    with _orchestrator_db() as conn, conn:
+        conn.execute(
+            "UPDATE work_items SET parent_id = ?, slice_generation = 1, slice_key = 1 WHERE id = ?",
+            (parent, kid),
+        )
+    return kid
+
+
+def test_a_parent_is_answered_from_the_cache_until_a_child_writes(client, repo, monkeypatch):
+    """The key is the newest `seq` of the parent and its children, and the body's `last_seq` is
+    the same quantity: cut the key to the parent's own events and the second assertion fails;
+    leave `last_seq` the parent's own and the first one does."""
+    parent = _item(client, repo)
+    kid = _child_of(client, repo, parent)
+    built = []
+    real = timeline.build
+    monkeypatch.setattr(timeline, "build", lambda *a, **k: built.append(1) or real(*a, **k))
+    first = client.get(f"/api/work-items/{parent}/timeline").json()
+    assert client.get(f"/api/work-items/{parent}/timeline").json() == first
+    assert len(built) == 1
+    progress = {"node_id": "implement", "task": 1, "total": 1, "title": "t"}
+    _run(lambda c: events.append(c, kid, "plan_progress", progress))
+    after = client.get(f"/api/work-items/{parent}/timeline").json()
+    assert len(built) == 2
+    assert after["last_seq"] > first["last_seq"]
+    assert after["children_events_total"] == first["children_events_total"] + 1
+    Timeline.model_validate(after)
+
+
+def test_a_cached_answer_counts_the_childrens_events_against_the_budget(client, repo, monkeypatch):
+    parent = _item(client, repo)
+    _child_of(client, repo, parent)
+    body = client.get(f"/api/work-items/{parent}/timeline").json()
+    cache = client.app.state.timeline_cache
+    cache.clear()
+    monkeypatch.setattr(route, "_CACHE_EVENTS", body["events_total"])  # the parent alone would fit
+    client.get(f"/api/work-items/{parent}/timeline")
+    assert list(cache) == []  # with its child's events it does not
