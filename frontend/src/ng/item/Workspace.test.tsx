@@ -477,7 +477,7 @@ describe("the time bar", () => {
     expect(screen.queryByRole("slider", { name: "Time bar" })).toBeNull();
   });
 
-  it("moving the bar draws the item as it stood: the node it was on and its status, with Back to now to return", async () => {
+  it("moving the bar draws the item as it stood: the node it was on and its status; Back to now returns", async () => {
     mount("/work-items/w1", { current_node_id: "verification", display_status: "running" });
     const bar = await screen.findByRole("slider", { name: "Time bar" });
     const drawn = () => screen.getAllByRole("button", { name: /^(plan|verification), node/ }).map((b) => b.getAttribute("aria-label")).join(" | ");

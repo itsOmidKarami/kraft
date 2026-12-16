@@ -254,7 +254,7 @@ describe("ItemPage, live", () => {
   });
 
   // The page outside the workspace is looking only at a past moment: the header's actions, the cards, the title and the brief.
-  it("shows no header action, card or edit control at a past moment, and keeps the copies", async () => {
+  it("shows no header action or card or edit control at a past moment and keeps the copies", async () => {
     const at = (min: number) => new Date(2026, 9, 24, 0, min).toISOString();
     const timeline = timelineOf([frame(1, at(0), { display_status: "paused", status: "paused", current_node_id: "plan" }), frame(2, at(30), { display_status: "paused", status: "paused", current_node_id: "plan" })]);
     stubFetch({
