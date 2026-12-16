@@ -20,37 +20,13 @@ from support.api import (
     assert_refusal_hides_the_override,
 )
 from support.escalate_api import _sql
+from support.retry import _stopped_at, _wait_for
 from support.skip import _at_spec_approval
 
-from kraft import answers, store
+from kraft import store
 from kraft.executor import walk
 from kraft.policy import Cap
 from kraft.templates.forks import ChainPath
-
-
-@pytest.fixture
-def retried(client, monkeypatch):
-    """What the route handed `executor.retry`, instead of walking it."""
-    from kraft import executor
-
-    seen = {}
-
-    async def fake(*args, **kwargs):
-        seen.update(kwargs)
-        return "completed"
-
-    monkeypatch.setattr(executor, "retry", fake)
-    return seen
-
-
-def _stopped_at(client, repo, node_id):
-    """Stopped at `node_id`, forced there: nothing walks before the test."""
-    wid = client.post(
-        "/api/work-items",
-        json={"title": "t", "repo": str(repo), "chain_template": "default", "autostart": False},
-    ).json()["id"]
-    _force_node(wid, node_id, "needs_human")
-    return wid
 
 
 @pytest.mark.parametrize(
@@ -92,134 +68,6 @@ def test_a_retry_at_a_pending_gate_closes_it(client, repo, retried):
     assert client.get(f"/api/work-items/{wid}").json()["pending_gate"] is None
     r = client.post(f"/api/work-items/{wid}/gates/spec_approval/approve", json={})
     assert r.status_code == 409 and "is not pending" in r.text
-
-
-def _happened(wid, *evts):
-    """Append events as they were written, in order: `(type, payload)` pairs."""
-    from kraft import events
-
-    db = Path(os.environ["KRAFT_RUN_DIR"]) / "orchestrator.db"
-    with closing(sqlite3.connect(db)) as conn, conn:
-        conn.row_factory = sqlite3.Row
-        for type_, payload in evts:
-            events.append(conn, wid, type_, payload)
-
-
-_TAKEOVER_MOVED = (
-    "takeover_ended",
-    {"outcome": "moved", "handback": "verification.review", "handback_node": "verification"},
-)
-_GATE_REWIND = (
-    "rewind_requested",
-    {"review_id": "r1", "target": "implementation", "note": "from the review"},
-)
-_WALK_ENTERS_VERIFICATION = ("node_started", {"node_id": "verification"})
-HANDBACK = answers.TAKEOVER_HANDBACK_STEER
-
-
-@pytest.mark.parametrize(
-    ("evts", "body", "path", "steer"),
-    [
-        pytest.param([_TAKEOVER_MOVED], {}, "verification.review", HANDBACK, id="handback-only"),
-        pytest.param(
-            [_TAKEOVER_MOVED],
-            {"steer": "mine"},
-            "verification.review",
-            "mine",
-            id="explicit-steer-kept",
-        ),
-        pytest.param(
-            [_GATE_REWIND, _TAKEOVER_MOVED],
-            {},
-            "verification.review",
-            HANDBACK,
-            id="newer-than-a-rewind",
-        ),
-        pytest.param(
-            [_TAKEOVER_MOVED, _GATE_REWIND],
-            {},
-            "implementation",
-            "from the review",
-            id="rewind-newer",
-        ),
-        pytest.param(
-            [_TAKEOVER_MOVED, _WALK_ENTERS_VERIFICATION], {}, "verification", None, id="spent"
-        ),
-        pytest.param(
-            [_TAKEOVER_MOVED, ("node_started", {"node_id": "implementation"})],
-            {},
-            "verification",
-            None,
-            id="another-node-started-and-stopped-spends-it",
-        ),
-        pytest.param(
-            [_TAKEOVER_MOVED],
-            {"path": "verification"},
-            "verification",
-            None,
-            id="an-explicit-path-wins",
-        ),
-    ],
-)
-def test_a_plain_retry_after_a_takeover_takes_the_handback_path(
-    client, repo, retried, evts, body, path, steer
-):
-    wid = _stopped_at(client, repo, "verification")
-    _happened(wid, *evts)
-
-    r = client.post(f"/api/work-items/{wid}/retry", json=body)
-
-    assert r.status_code == 200, r.text
-    _wait_for(lambda: "target" in retried)
-    assert retried["target"].path == path
-    assert retried["steer"] == steer
-
-
-@pytest.mark.parametrize(
-    ("steer", "status"),
-    [
-        pytest.param(HANDBACK, 200, id="the-hand-back-steer"),
-        pytest.param("anything else", 409, id="another-steer-is-still-refused"),
-    ],
-)
-def test_the_clis_hand_back_retry_needs_no_agent_downstream_to_take_its_steer(
-    client, repo, retried, steer, status
-):
-    """The hand-back may start where nothing after it is an agent (a gate that ends the chain):
-    Kraft's own steer there is dropped quietly, as the plain retry's default is, not a 409."""
-    wid = _stopped_at(client, repo, "post_merge_ci")
-    _happened(
-        wid,
-        (
-            "takeover_ended",
-            {"outcome": "moved", "handback": "post_merge_ci", "handback_node": "post_merge_ci"},
-        ),
-    )
-
-    r = client.post(f"/api/work-items/{wid}/retry", json={"path": "post_merge_ci", "steer": steer})
-
-    assert r.status_code == status, r.text
-    if status == 200:
-        _wait_for(lambda: "target" in retried)
-        assert retried["steer"] == HANDBACK
-
-
-def test_a_plain_retry_after_a_takeover_does_not_go_back_to_a_spent_rewind(client, repo, retried):
-    """The gate's own rewind to the node the hand-back re-enters is spent by that node
-    starting, so the retry after the hand-back's doesn't redo the person's work there."""
-    wid = _stopped_at(client, repo, "verification")
-    _happened(
-        wid,
-        ("rewind_requested", {"review_id": "r1", "target": "verification", "note": "n"}),
-        _TAKEOVER_MOVED,
-        _WALK_ENTERS_VERIFICATION,
-    )
-
-    assert client.post(f"/api/work-items/{wid}/retry", json={}).status_code == 200
-
-    _wait_for(lambda: "target" in retried)
-    assert retried["target"].path == "verification"
-    assert retried["steer"] is None
 
 
 @pytest.mark.parametrize(
@@ -390,15 +238,6 @@ def test_an_override_out_of_bounds_forks_nothing(client, repo, walked):
     assert r.json()["detail"].startswith("task_config.kind: ")
     assert _forks(client, wid)[0] == []
     assert walked == {}
-
-
-def _wait_for(predicate, timeout=10.0):
-    import time
-
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        assert time.monotonic() < deadline, "the retry never reached executor.retry"
-        time.sleep(0.02)
 
 
 @pytest.mark.parametrize("door", ["retry", "resume"])

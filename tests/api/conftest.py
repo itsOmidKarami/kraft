@@ -22,3 +22,18 @@ def client_factory(tmp_path, monkeypatch):
     from support.api import _client
 
     return lambda: _client(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def retried(client, monkeypatch):
+    """What the route handed `executor.retry`, instead of walking it."""
+    from kraft import executor
+
+    seen = {}
+
+    async def fake(*args, **kwargs):
+        seen.update(kwargs)
+        return "completed"
+
+    monkeypatch.setattr(executor, "retry", fake)
+    return seen
