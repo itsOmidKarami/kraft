@@ -40,6 +40,7 @@ __all__ = [
     "match_grant",
     "other_session_grants",
     "revoke_grant",
+    "session_names",
     "use_grant",
 ]
 
@@ -460,3 +461,12 @@ def use_grant(
         )
     conn.execute("UPDATE agent_grants SET uses = uses + 1 WHERE id = ?", (gid,))
     return get_grant(conn, gid)
+
+
+def session_names(conn: sqlite3.Connection, harness: str, session: str) -> list[str]:
+    """The names this harness's session asked for roles under."""
+    rows = conn.execute(
+        "SELECT DISTINCT name FROM agent_role_requests WHERE harness = ? AND session = ?",
+        (harness, session),
+    ).fetchall()
+    return [r["name"] for r in rows]

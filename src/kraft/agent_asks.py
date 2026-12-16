@@ -773,3 +773,27 @@ def verdict_guard(run_dirs, ask: dict, verdict: str) -> Callable[[sqlite3.Connec
         return None
 
     return guard
+
+
+def visible(conn: sqlite3.Connection, ev: dict, who: AgentIdentity, cache: dict) -> bool:
+    """Whether an agent session's event stream carries `ev`: only its own
+    asks' events. `cache` holds owners already read, per connection."""
+    from kraft.ws import same_session
+
+    if not str(ev.get("type", "")).startswith("agent_ask_"):
+        return False
+    ask_id = (ev.get("payload") or {}).get("ask_id")
+    if ask_id not in cache:
+        cache[ask_id] = owner_of(conn, ask_id)
+    owner = cache[ask_id]
+    return owner is not None and same_session(who, AgentIdentity(**owner))
+
+
+def hear_stream(conn: sqlite3.Connection, listening: Listening, who: AgentIdentity) -> None:
+    """An agent session's stream opened: it listens until it closes, and a
+    nameless one (a channel's) goes by every name it asked a role under, so
+    an agent grant finds it."""
+    listening.heard(who, stream=True)
+    if who.name is None:
+        for name in store.session_names(conn, who.harness, who.session):
+            listening.goes_by(AgentIdentity(who.harness, name, who.session))

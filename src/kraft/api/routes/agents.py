@@ -215,12 +215,30 @@ async def get_role_request(rid: str, request: Request):
 
 async def _decide(request: Request, rid: str, **decision) -> dict:
     _a_person(request)
+    st = request.app.state
     try:
-        return await request.app.state.db.write(
-            lambda c: store.decide_role_request(c, rid, **decision)
-        )
+        answer = await st.db.write(lambda c: store.decide_role_request(c, rid, **decision))
     except store.RoleRefused as exc:
         raise _refused(exc) from exc
+    # The asking session hears it now: on its event stream, and in a waiting inbox.
+    q = answer["request"]
+    asker = AgentIdentity(q["harness"], q["name"], q["session"])
+    st.broadcaster.send_to(
+        asker,
+        {
+            "frame": "live",
+            "type": "role_decided",
+            "payload": {
+                "request_id": q["id"],
+                "kind": q["kind"],
+                "status": q["status"],
+                "note": q["note"],
+            },
+            "created_at": q["decided_at"],
+        },
+    )
+    st.listening.wake(asker)
+    return answer
 
 
 @api_router.post("/agents/role-requests/{rid}/approve")

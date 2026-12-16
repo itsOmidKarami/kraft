@@ -391,6 +391,12 @@ def caller(request) -> Caller:
     return Caller("human", None, None)
 
 
+def names_agent(request) -> bool:
+    """Whether the call sends `X-Kraft-Agent` at all: `caller` doesn't read
+    it for a worker, which may still claim one."""
+    return bool((request.headers or {}).get("x-kraft-agent"))
+
+
 def check_caller(conn: HTTPConnection) -> None:
     """A malformed `X-Kraft-Agent` answers 400 before any route acts, so a
     door that reads the caller only after it has written something never

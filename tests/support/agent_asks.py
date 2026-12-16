@@ -83,8 +83,8 @@ def at_gate(client, repo, gate="plan_approval", *, plan=PLAN, title="Secret titl
     return wid
 
 
-def seat_agent(client, wid, gate="plan_approval", **grant_cols) -> str:
-    """Grant `HOLDER` the gate, hear it, and open the ask: its id."""
+def seat_agent(client, wid, gate="plan_approval", *, holder=HOLDER, **grant_cols) -> str:
+    """Grant `holder`'s agent the gate, hear `holder`, and open the ask: its id."""
     import json
     import sqlite3
 
@@ -111,7 +111,7 @@ def seat_agent(client, wid, gate="plan_approval", **grant_cols) -> str:
             tuple(row.values()),
         )
     st = client.app.state
-    st.listening.heard(HOLDER)
+    st.listening.heard(holder)
     ask_id = client.portal.call(
         lambda: agent_asks.open_gate_ask(st.db, st.run_dirs, wid, gate, listening=st.listening)
     )
