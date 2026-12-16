@@ -309,7 +309,7 @@ def test_an_open_agent_replies_as_the_items_current_node(client, gated):
     _sql(
         "INSERT INTO open_agents (work_item_id, thread, job_ref, launch_session_id, "
         "launch_key, policy_hash, harness, created_at) "
-        "VALUES (?, 1, 'j', 'launch1', '{}', 'h', 'claude', 't')",
+        "VALUES (?, 1, 'j', 'launch1', '{}', 'h', 'claude', '2026-01-01T00:00:00+00:00')",
         gated,
     )
     node = client.get(f"/api/work-items/{gated}").json()["current_node_id"]

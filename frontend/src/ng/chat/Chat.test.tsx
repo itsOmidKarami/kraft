@@ -38,6 +38,8 @@ describe("the chat's states", () => {
     ["refused", chat({ state: "refused", records: [record()] }), "The item's $10.00 cap is spent.", true, true],
     ["failed", chat({ state: "failed", why: "a job was left running", turns: [turn({ status: "failed" })] }), "Failed: a job was left running", true, true],
     ["closed", chat({ turns: [turn()] }), "Why did lint fail?", true, true],
+    ["closing", chat({ state: "closing", why: "Closing the agent…", turns: [turn()] }), "Closing the agent…", false, false],
+    ["your_turn", chat({ state: "your_turn", closes_at: new Date(Date.now() + 12 * 60_000 - 1000).toISOString(), turns: [turn()] }), "Closes in 12 min", true, true],
   ] as const)("%s: shows its line, and the composer only where a message can go, Send only when it can go now", async (_s, c, line, composer, sends) => {
     show(c, actions(), "Omid holds its session.");
     expect(screen.getByRole("region", { name: "Agent chat" })).toHaveTextContent(line);
@@ -46,6 +48,19 @@ describe("the chat's states", () => {
     await userEvent.type(box()!, "Next step?");
     expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", !sends);
     expect(screen.getByRole("button", { name: "Send in a new thread" })).toHaveProperty("disabled", !sends);
+  });
+
+  it("a close that outlasts the door's wait reads as stuck with no new fetch", () => {
+    vi.useFakeTimers();
+    try {
+      const closing_since = new Date(Date.now() - 14_000).toISOString();
+      show(chat({ state: "closing", why: "Closing the agent…", closing_since, closing_wait_s: 15, turns: [turn()] }));
+      expect(screen.getByRole("region", { name: "Agent chat" })).toHaveTextContent("Closing the agent…");
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(screen.getByRole("region", { name: "Agent chat" })).toHaveTextContent("Couldn't stop the agent: restart Kraft");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([

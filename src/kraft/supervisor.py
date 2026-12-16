@@ -32,7 +32,7 @@ from kraft import caps, events, open_agents, store
 from kraft import usage as _usage
 from kraft.adapters import subprocess as _sp
 from kraft.remote import protocol
-from kraft.vocab import LIVE, SessionStatus
+from kraft.vocab import LIVE, EscalationEvent, SessionStatus
 
 if TYPE_CHECKING:
     from kraft.adapters.launched import Launched
@@ -62,6 +62,10 @@ STARTING, TURN, IDLE, CLOSING, CLOSED = "starting", "turn", "idle", "closing", "
 
 #: Why a close began, as the supervisor's own reasons name it.
 BY_DOOR = "close"
+#: The supervisor's own reasons that show in the chat as a divider, by the `reason` the
+#: `open_agent_closed` event carries. The rest (a door's close, a self-retry, a turn that never
+#: began, an error) have a divider of their own, or the failed turn says it.
+CLOSED_AS = {"idle": "idle", "watchdog": "watchdog", "job": "job", "exit": "exit", "gone": "exit"}
 
 
 @dataclass(frozen=True)
@@ -254,6 +258,7 @@ class Supervisor:
                 reason = await self._check()
                 self.ticks += 1
             self.request_close(reason)
+            await self._note_closed(reason)
             # One close per item: a door that arrives meanwhile joins this task.
             open_agents.begin_close(self.db, self.wid)
             await self._wind_down()
@@ -269,6 +274,21 @@ class Supervisor:
                 logger.exception("open agent %s: could not be closed after a failure", self.wid)
         finally:
             await self._finish()
+
+    async def _note_closed(self, reason: str) -> None:
+        """The chat's divider for a close the agent's own life caused. It is the event that says
+        so, written before the wind-down: a failure to write it must not keep the agent open."""
+        as_ = CLOSED_AS.get(reason)
+        if as_ is None:
+            return
+        try:
+            await self.db.write(
+                lambda c: events.append(
+                    c, self.wid, EscalationEvent.OPEN_AGENT_CLOSED, {"reason": as_}
+                )
+            )
+        except Exception:
+            logger.exception("open agent %s: could not note that it closed (%s)", self.wid, as_)
 
     def _leave_for_stop(self) -> None:
         """Leave the turn unsettled. The walk waiting on it is cancelled only when the server is

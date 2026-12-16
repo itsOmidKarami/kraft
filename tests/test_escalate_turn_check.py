@@ -3,8 +3,16 @@ and a person's message that cannot start: refused, or withdrawn first."""
 
 from __future__ import annotations
 
+import json
+import sqlite3
+from contextlib import nullcontext
+
 import pytest
-from support.escalate import _acp_agent, _seed_needs_human
+from support.escalate import (
+    _acp_agent,
+    _seed_needs_human,
+    fixture_escalation_profile,  # noqa: F401 -- autouse
+)
 
 from kraft import escalate, executor, store
 from kraft import events as events_mod
@@ -181,3 +189,50 @@ async def test_a_turn_on_a_repos_yaml_it_cannot_read_is_a_config_error_turn(data
         lambda c: c.execute("SELECT status, stop_kind FROM work_items WHERE id = 'w1'").fetchone()
     )
     assert tuple(after) == tuple(before)
+
+
+@pytest.mark.parametrize(
+    "begins",
+    ["yes", "refused", "fails-before-its-session", "note-raises"],
+    ids=["the-session-holds-the-checkout", "refused", "fails-before-its-session", "note-raises"],
+)
+async def test_on_started_is_awaited_only_for_a_turn_whose_session_began(
+    monkeypatch, database, run_dirs, begins
+):
+    """The caller's note of a reopened agent is written once the turn's session holds the
+    checkout, never for a launch refused before it."""
+    from kraft.adapters import agent as _agent
+
+    async def fake_run_agent_task(db, run_dirs, *, session_id, **kw):
+        if begins == "refused":
+            raise _agent.LaunchRefused("no such harness")
+        if begins == "fails-before-its-session":
+            raise RuntimeError("the worker went away")
+        await kw["on_session"]()
+        log_path = kw["files"].log
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text(json.dumps({"type": "system", "session_id": "cli-abc"}) + "\n")
+        return "done"
+
+    monkeypatch.setattr("kraft.escalate._agent.run_agent_task", fake_run_agent_task)
+    await _seed_needs_human(database, run_dirs, "w1")
+    started: list[int] = []
+
+    async def on_started() -> None:
+        started.append(1)
+        if begins == "note-raises":
+            raise sqlite3.OperationalError("database is locked")
+
+    with pytest.raises(RuntimeError) if begins == "fails-before-its-session" else nullcontext():
+        status = await escalate.dispatch(
+            database,
+            run_dirs,
+            work_item_id="w1",
+            message="any update?",
+            launch=executor.LaunchContext(repo_entry=None, skills_dir=None),
+            on_started=on_started,
+        )
+
+    assert started == ([1] if begins in ("yes", "note-raises") else [])
+    if begins == "note-raises":
+        assert status == "done"  # a note that cannot be written never fails the turn

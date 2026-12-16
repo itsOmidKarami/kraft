@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import HTTPException, Request
 
@@ -273,17 +273,22 @@ def chat_state(
     refused: bool,
     budget_held: bool,
     last_turn: str | None,
+    agent: str | None = None,
 ) -> str:
     """The item's chat state, from the database's facts, in precedence order:
-    `taken_over`, `working` (a turn runs), `not_started` (a message waits to
-    start), `refused` (the newest message was refused; shown on a spend-cap
-    stop that still binds too, since the message says how to raise it),
-    `read_only` (the `escalate` door is closed for any other reason),
-    `failed` (the last turn ended badly), else `closed`."""
+    `taken_over`, `working` (a turn runs), `closing` (the item's open agent is
+    being closed; `agent`), `not_started` (a message waits to start), `refused`
+    (the newest message was refused; shown on a spend-cap stop that still binds
+    too, since the message says how to raise it), `read_only` (the `escalate`
+    door is closed for any other reason), `failed` (the last turn ended badly),
+    `your_turn` (an open agent is idle: `agent`), else `closed`. `agent` is
+    `closing`, `idle` or None, from `agent_fact`."""
     if taken_over:
         return "taken_over"
     if turn_live:
         return "working"
+    if agent == "closing":
+        return "closing"
     if waiting:
         return "not_started"
     if refused and (door_open or budget_held):
@@ -292,7 +297,19 @@ def chat_state(
         return "read_only"
     if last_turn in chat_view.FAILED_TURNS:
         return "failed"
+    if agent == "idle":
+        return "your_turn"
     return "closed"
+
+
+def agent_fact(rec) -> str | None:
+    """What `chat_state` reads of an item's open-agent record: `closing`, `idle` (open and no
+    turn running), or None (no record, or a turn runs, which `turn_live` already says)."""
+    if rec is None:
+        return None
+    if rec.closing:
+        return "closing"
+    return "idle" if rec.idle else None
 
 
 def item_actions(
@@ -477,6 +494,8 @@ async def list_work_items(request: Request):
             },
             # The chat's state: each item's message records and its newest turn.
             "chat": store_chat.newest_states(c),
+            # Every open agent, in the one read.
+            "agents": {a.work_item_id: a for a in store.agents.all(c)},
             "last_turn": {
                 r[0]: r[1]
                 for r in c.execute(
@@ -610,6 +629,7 @@ async def list_work_items(request: Request):
             refused=doors["chat"].get(wid) == store_chat.REFUSED,
             budget_held=held,
             last_turn=doors["last_turn"].get(wid),
+            agent=agent_fact(doors["agents"].get(wid)),
         )
 
     # Read once: the daily cap, reached, refuses every item's turn alike.
@@ -1511,6 +1531,7 @@ async def get_work_item(wid: str, request: Request):
         and bool(st.db.read(lambda c: store.open_must_fix(c, wid))),
         taken_over=taken,
     )
+    agent = st.db.read(lambda c: store.agents.get(c, wid))
     state = chat_state(
         taken_over=taken,
         turn_live=escalation_live,
@@ -1519,6 +1540,7 @@ async def get_work_item(wid: str, request: Request):
         refused=newest_record is not None and newest_record["state"] == store_chat.REFUSED,
         budget_held=held,
         last_turn=escalate.last_escalation_status(st.db, wid),
+        agent=agent_fact(agent),
     )
     chat = chat_view.payload(
         st.db,
@@ -1532,7 +1554,11 @@ async def get_work_item(wid: str, request: Request):
             walk_live=deps.task_is_live(request.app, wid),
         )
         if state == "read_only"
+        else chat_view.closing_why(agent, limit=deps.STOPPED_EXIT_S, now=datetime.now(UTC))
+        if state == "closing"
         else None,
+        agent=agent,
+        closing_wait_s=deps.STOPPED_EXIT_S,
     )
     children = st.db.read(lambda c: store.children_of(c, wid))
     taken_kids = {k["id"] for k in children if takeover.lock_live(k)}

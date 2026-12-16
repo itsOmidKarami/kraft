@@ -224,7 +224,7 @@ export interface EscalationThread {
 }
 
 /** The chat's state, worked out by the server from its records and sessions, in precedence order. */
-export type ChatState = "taken_over" | "read_only" | "working" | "not_started" | "refused" | "failed" | "closed";
+export type ChatState = "taken_over" | "read_only" | "working" | "closing" | "not_started" | "refused" | "failed" | "your_turn" | "closed";
 
 /** The agent that answers in the chat: which one, and what it can do. */
 export interface ChatAgent {
@@ -298,6 +298,12 @@ export interface ItemChat {
   why?: string | null;
   /** When the turn or the wait started (working, not_started). */
   since?: string | null;
+  /** When an idle open agent closes by itself (your_turn). */
+  closes_at?: string | null;
+  /** When the open agent began closing (closing). */
+  closing_since?: string | null;
+  /** How long (seconds) a close may take before it reads as stuck: the door's own wait (closing). */
+  closing_wait_s?: number | null;
   thread: number;
   agent: ChatAgent;
   spend_warning?: string | null;
