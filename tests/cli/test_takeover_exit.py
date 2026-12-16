@@ -56,15 +56,17 @@ def test_stash_to_ref_keeps_the_changes_off_the_branch(tmp_path):
     assert git(repo, "stash", "list") == shared  # the shared stash stack is untouched
 
 
-def test_a_second_stash_replaces_the_first(tmp_path):
+def test_a_second_stash_keeps_the_first(tmp_path):
     repo = make_repo(tmp_path)
     write(repo, "one.txt", "1\n")
-    takeover_exit.stash_to_ref(str(repo), "w1")
+    first = takeover_exit.stash_to_ref(str(repo), "w1")
     write(repo, "two.txt", "2\n")
 
-    takeover_exit.stash_to_ref(str(repo), "w1")
+    second = takeover_exit.stash_to_ref(str(repo), "w1")
 
-    kept = git(repo, "show", "refs/kraft/takeover/w1", "--stat", "--format=")
+    assert (first, second) == ("refs/kraft/takeover/w1", "refs/kraft/takeover/w1-2")
+    assert "one.txt" in git(repo, "show", first, "--stat", "--format=")
+    kept = git(repo, "show", second, "--stat", "--format=")
     assert "two.txt" in kept and "one.txt" not in kept
 
 

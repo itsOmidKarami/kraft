@@ -255,7 +255,7 @@ def _ask_before_leaving_a_gate(wid: str, cwd: str) -> dict:
     shown = ", ".join(files[:10]) + (f" and {len(files) - 10} more" if len(files) > 10 else "")
     print(f"uncommitted changes: {shown}")
     answer = takeover_exit.ask(
-        "[c]ommit them, [s]tash them to refs/kraft/takeover/<id>, or [k]eep them here "
+        "[c]ommit them, [s]tash them under refs/kraft/takeover/, or [k]eep them here "
         "(nothing is handed back)?",
         "csk",
         "k",

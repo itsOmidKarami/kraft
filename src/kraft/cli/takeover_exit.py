@@ -35,14 +35,19 @@ def commit_all(cwd: str, wid: str) -> None:
 
 
 def stash_to_ref(cwd: str, wid: str) -> str:
-    """Everything uncommitted, kept as a commit under `refs/kraft/takeover/<wid>` (replacing
-    an earlier one) and cleared from the worktree. Never the shared stash stack, which other
-    worktrees and sessions push to and pop from. Returns the ref."""
-    ref = f"refs/kraft/takeover/{wid}"
+    """Everything uncommitted, kept as a commit under `refs/kraft/takeover/<wid>`, or `-2`,
+    `-3`... when an earlier stash holds that name (nothing is overwritten), and cleared from
+    the worktree. Never the shared stash stack, which other worktrees and sessions push to
+    and pop from. Returns the ref."""
+    base = f"refs/kraft/takeover/{wid}"
     _must(cwd, "add", "-A")
     sha = _must(cwd, "stash", "create")
     if not sha:  # nothing to keep: only ignored files, or a tree that cleaned itself
         raise ValueError("nothing uncommitted to stash")
+    ref, n = base, 1
+    while _git(cwd, "rev-parse", "--verify", "--quiet", ref).returncode == 0:
+        n += 1
+        ref = f"{base}-{n}"
     _must(cwd, "update-ref", ref, sha)
     _must(cwd, "reset", "-q", "--hard", "HEAD")
     return ref

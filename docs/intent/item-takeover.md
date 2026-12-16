@@ -293,3 +293,10 @@ WHEN the gate a takeover was decided on has closed before the lock is taken, the
 refuse with a message that says the gate closed.
 enforced-by: tests/test_takeover_gate.py::test_prepare_refuses_a_gate_that_closed_between_the_decision_and_the_lock
 origin: src/kraft/takeover.py §prepare
+
+## REQ takeover-stash-keeps-every-stash
+
+WHEN a person stashes uncommitted changes at exit, the system SHALL keep them under a ref no
+earlier stash used.
+enforced-by: tests/cli/test_takeover_exit.py::test_a_second_stash_keeps_the_first
+origin: src/kraft/cli/takeover_exit.py
