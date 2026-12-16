@@ -334,7 +334,9 @@ async def test_an_idle_agent_closes_after_the_idle_time(
     if idle_for == "a-delivery-won":
         # A delivery committed a turn the loop has not been told of: the record decides.
         await database.write(lambda c: store.agents.set_turn(c, "w1", "committed"))
-        await asyncio.sleep(0.8)
+        sup.idle_since -= 10  # long past the limit, so only the record can hold the close off
+        seen = sup.ticks
+        await until(lambda: sup.ticks >= seen + 2)
         assert sup.state == supervisor.IDLE and agent_record(database).closing_at is None
         return
     if idle_for == 60:
