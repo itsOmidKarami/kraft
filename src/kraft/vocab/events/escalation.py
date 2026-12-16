@@ -24,6 +24,9 @@ class EscalationEvent(StrEnum):
     #: A message found the agent running under rules that have changed, and opened a new one
     #: (`{why: rules}`).
     OPEN_AGENT_REOPENED = "open_agent_reopened"
+    #: An ACP agent put a tool call to the person (`{ask_id, session_id, node_id}`, never the
+    #: arguments): the chat shows the card, and a notification can send.
+    AGENT_ASKING = "agent_asking"
 
 
 _PLAIN = EventTraits()
@@ -40,6 +43,7 @@ ESCALATION_EVENT_TRAITS = total(
         EscalationEvent.WORK_ITEM_SELF_RETRY_DROPPED: _PLAIN,
         EscalationEvent.OPEN_AGENT_CLOSED: _PLAIN,
         EscalationEvent.OPEN_AGENT_REOPENED: _PLAIN,
+        EscalationEvent.AGENT_ASKING: _PLAIN,
     },
     name="ESCALATION_EVENT_TRAITS",
 )
