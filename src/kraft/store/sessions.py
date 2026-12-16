@@ -9,6 +9,7 @@ from pathlib import Path
 from kraft import events, ids, item_paths
 from kraft import usage as _usage
 from kraft.store import _now as _now  # test seam for wall-clock checks
+from kraft.store import asks as _asks
 from kraft.store import chat
 from kraft.store._common import _span_ms
 from kraft.store.work_items import CheckoutBusy, checkout_holder, checkout_reason
@@ -879,6 +880,14 @@ def session_exited(
         "WHERE work_item_id = ? AND id = ?",
         (work_item_id, session_id),
     ).fetchone()
+    if row is not None:
+        # Before the paused return below: a turn that ends leaves nobody to answer its asks.
+        _asks.expire_session(
+            conn,
+            work_item_id,
+            session_id,
+            _asks.RESTART if reason == _asks.RESTARTED_REASON else _asks.TURN,
+        )
     # Pausing SIGTERMs the child, so the adapter — or reattach, adopting a child
     # that dies after a restart — arrives here a moment later with 'failed'. A
     # human's interruption is not a task failure, and the row and the event have to
@@ -958,6 +967,7 @@ def stop_escalation_session(
         "WHERE work_item_id = ? AND id = ?",
         (now, work_item_id, session_id),
     )
+    _asks.expire_session(conn, work_item_id, session_id, _asks.STOP)
     events.append(
         conn,
         work_item_id,
@@ -978,6 +988,7 @@ def session_unknown(
         "WHERE work_item_id = ? AND id = ?",
         (_now(), work_item_id, session_id),
     )
+    _asks.expire_session(conn, work_item_id, session_id, _asks.RESTART)
     payload = {"session_id": session_id, **({"reason": reason} if reason else {})}
     events.append(conn, work_item_id, SessionEvent.SESSION_UNKNOWN, payload)
 

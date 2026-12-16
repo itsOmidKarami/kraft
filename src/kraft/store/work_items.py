@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 
 from kraft import events
 from kraft.store import _now as _now  # test seam for wall-clock checks
+from kraft.store import asks as _asks
 from kraft.store import chat
 from kraft.store._common import joined, record_state, write_status
 from kraft.store.chain import materialized_chain_of
@@ -967,6 +968,7 @@ def end_work_item(
             "WHERE work_item_id = ? AND id = ?",
             (now, work_item_id, sid),
         )
+        _asks.expire_session(conn, work_item_id, sid, _asks.STOP)
         events.append(conn, work_item_id, SessionEvent.WORKER_SESSION_PAUSED, {"session_id": sid})
     node_id = conn.execute(
         "SELECT current_node_id FROM work_items WHERE id = ?", (work_item_id,)
@@ -1130,6 +1132,7 @@ def _pause_sessions(conn, work_item_id: str, session_ids: list[str], now: str) -
             "WHERE work_item_id = ? AND id = ?",
             (now, work_item_id, sid),
         )
+        _asks.expire_session(conn, work_item_id, sid, _asks.STOP)
         events.append(conn, work_item_id, SessionEvent.WORKER_SESSION_PAUSED, {"session_id": sid})
 
 
