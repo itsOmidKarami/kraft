@@ -54,18 +54,18 @@
             </div>
         </aside>
         <h2>
-            <span class="text">805 statements &nbsp;</span>
-            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">685<span class="text"> run</span></button>
-            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">120<span class="text"> missing</span></button>
+            <span class="text">808 statements &nbsp;</span>
+            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">686<span class="text"> run</span></button>
+            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">122<span class="text"> missing</span></button>
             <button type="button" class="exc show_exc button_toggle_exc" value="exc" data-shortcut="x" title="Toggle lines excluded">0<span class="text"> excluded</span></button>
         </h2>
         <p class="text">
-            <a id="prevFileLink" class="nav" href="z_323e79e8bb4dca6e___main___py.html">&#xab; prev</a> &nbsp; &nbsp;
+            <a id="prevFileLink" class="nav" href="z_0ccfbdbcce510f5e_claude_driver_py.html">&#xab; prev</a> &nbsp; &nbsp;
             <a id="indexLink" class="nav" href="index.html">&Hat; index</a> &nbsp; &nbsp;
             <a id="nextFileLink" class="nav" href="z_0ccfbdbcce510f5e_conformance_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-16 17:05 +0000
+            created at 2026-12-16 17:25 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -860,7 +860,7 @@
     <p class="mis show_mis"><span class="n"><a id="t778" href="#t778">778</a></span><span class="t">            <span class="nam">text</span> <span class="op">=</span> <span class="fst">f&quot;</span><span class="op">{</span><span class="nam">spec</span><span class="op">.</span><span class="nam">context</span><span class="op">}</span><span class="fst">\n\n</span><span class="op">{</span><span class="nam">text</span><span class="op">}</span><span class="fst">&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t779" href="#t779">779</a></span><span class="t">        <span class="nam">got</span> <span class="op">=</span> <span class="key">await</span> <span class="nam">self</span><span class="op">.</span><span class="nam">run_turn</span><span class="op">(</span><span class="nam">session</span><span class="op">.</span><span class="nam">sid</span><span class="op">,</span> <span class="nam">text</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t780" href="#t780">780</a></span><span class="t">        <span class="key">if</span> <span class="nam">isinstance</span><span class="op">(</span><span class="nam">got</span><span class="op">,</span> <span class="nam">int</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t781" href="#t781">781</a></span><span class="t">            <span class="key">return</span> <span class="nam">got</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t781" href="#t781">781</a></span><span class="t">            <span class="key">return</span> <span class="nam">got</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t782" href="#t782">782</a></span><span class="t">        <span class="key">await</span> <span class="nam">self</span><span class="op">.</span><span class="nam">settle</span><span class="op">(</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t783" href="#t783">783</a></span><span class="t">        <span class="key">if</span> <span class="nam">self</span><span class="op">.</span><span class="nam">closed</span> <span class="key">or</span> <span class="nam">self</span><span class="op">.</span><span class="nam">terminated</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t784" href="#t784">784</a></span><span class="t">            <span class="key">return</span> <span class="nam">TERMINATED_EXIT</span>&nbsp;</span><span class="r"></span></p>
@@ -1292,23 +1292,27 @@
     <p class="pln"><span class="n"><a id="t1210" href="#t1210">1210</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t1211" href="#t1211">1211</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1212" href="#t1212">1212</a></span><span class="t"><span class="key">async</span> <span class="key">def</span> <span class="nam">_launch</span><span class="op">(</span><span class="nam">spec</span><span class="op">:</span> <span class="nam">LaunchSpec</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">int</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t1213" href="#t1213">1213</a></span><span class="t">    <span class="nam">control</span> <span class="op">=</span> <span class="key">await</span> <span class="nam">open_from_env</span><span class="op">(</span><span class="op">)</span>  <span class="com"># first: it removes the control variable from `os.environ`</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t1214" href="#t1214">1214</a></span><span class="t">    <span class="key">return</span> <span class="key">await</span> <span class="nam">Client</span><span class="op">(</span><span class="nam">spec</span><span class="op">,</span> <span class="nam">sys</span><span class="op">.</span><span class="nam">stdout</span><span class="op">,</span> <span class="nam">control</span><span class="op">=</span><span class="nam">control</span><span class="op">)</span><span class="op">.</span><span class="nam">run</span><span class="op">(</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t1213" href="#t1213">1213</a></span><span class="t">    <span class="key">if</span> <span class="nam">spec</span><span class="op">.</span><span class="nam">protocol</span> <span class="op">==</span> <span class="str">&quot;claude-stream-json&quot;</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t1214" href="#t1214">1214</a></span><span class="t">        <span class="key">from</span> <span class="nam">kraft</span><span class="op">.</span><span class="nam">acp</span> <span class="key">import</span> <span class="nam">claude_driver</span>  <span class="com"># imports this module: not at the top</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t1215" href="#t1215">1215</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t1216" href="#t1216">1216</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t1217" href="#t1217">1217</a></span><span class="t"><span class="key">def</span> <span class="nam">main</span><span class="op">(</span><span class="nam">spec_path</span><span class="op">:</span> <span class="nam">str</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">int</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t1218" href="#t1218">1218</a></span><span class="t">    <span class="nam">spec</span> <span class="op">=</span> <span class="nam">LaunchSpec</span><span class="op">.</span><span class="nam">model_validate_json</span><span class="op">(</span><span class="nam">Path</span><span class="op">(</span><span class="nam">spec_path</span><span class="op">)</span><span class="op">.</span><span class="nam">read_text</span><span class="op">(</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t1219" href="#t1219">1219</a></span><span class="t">    <span class="key">return</span> <span class="nam">asyncio</span><span class="op">.</span><span class="nam">run</span><span class="op">(</span><span class="nam">_launch</span><span class="op">(</span><span class="nam">spec</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t1216" href="#t1216">1216</a></span><span class="t">        <span class="key">return</span> <span class="key">await</span> <span class="nam">claude_driver</span><span class="op">.</span><span class="nam">launch</span><span class="op">(</span><span class="nam">spec</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t1217" href="#t1217">1217</a></span><span class="t">    <span class="nam">control</span> <span class="op">=</span> <span class="key">await</span> <span class="nam">open_from_env</span><span class="op">(</span><span class="op">)</span>  <span class="com"># first: it removes the control variable from `os.environ`</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t1218" href="#t1218">1218</a></span><span class="t">    <span class="key">return</span> <span class="key">await</span> <span class="nam">Client</span><span class="op">(</span><span class="nam">spec</span><span class="op">,</span> <span class="nam">sys</span><span class="op">.</span><span class="nam">stdout</span><span class="op">,</span> <span class="nam">control</span><span class="op">=</span><span class="nam">control</span><span class="op">)</span><span class="op">.</span><span class="nam">run</span><span class="op">(</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t1219" href="#t1219">1219</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t1220" href="#t1220">1220</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t1221" href="#t1221">1221</a></span><span class="t"><span class="key">def</span> <span class="nam">main</span><span class="op">(</span><span class="nam">spec_path</span><span class="op">:</span> <span class="nam">str</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">int</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t1222" href="#t1222">1222</a></span><span class="t">    <span class="nam">spec</span> <span class="op">=</span> <span class="nam">LaunchSpec</span><span class="op">.</span><span class="nam">model_validate_json</span><span class="op">(</span><span class="nam">Path</span><span class="op">(</span><span class="nam">spec_path</span><span class="op">)</span><span class="op">.</span><span class="nam">read_text</span><span class="op">(</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t1223" href="#t1223">1223</a></span><span class="t">    <span class="key">return</span> <span class="nam">asyncio</span><span class="op">.</span><span class="nam">run</span><span class="op">(</span><span class="nam">_launch</span><span class="op">(</span><span class="nam">spec</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
 </main>
 <footer>
     <div class="content">
         <p>
-            <a class="nav" href="z_323e79e8bb4dca6e___main___py.html">&#xab; prev</a> &nbsp; &nbsp;
+            <a class="nav" href="z_0ccfbdbcce510f5e_claude_driver_py.html">&#xab; prev</a> &nbsp; &nbsp;
             <a class="nav" href="index.html">&Hat; index</a> &nbsp; &nbsp;
             <a class="nav" href="z_0ccfbdbcce510f5e_conformance_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-16 17:05 +0000
+            created at 2026-12-16 17:25 +0000
         </p>
     </div>
 </footer>
