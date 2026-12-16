@@ -490,6 +490,18 @@ def build(
         full_frames.append(frame)
         previous = frame
     visits, quiet = _spans(states, hist.rank)
+    for mark in _marks(evs):
+        home = next(
+            (
+                v
+                for v in visits
+                if v["start_seq"] <= mark["start_seq"]
+                and (v["end_seq"] is None or mark["start_seq"] < v["end_seq"])
+            ),
+            None,
+        )
+        if home is not None:  # a session made while the item was between nodes belongs to no visit
+            home["marks"].append(mark)
     gaps = [*hist.gaps]
     for seq in fold.inferred:
         if g := timeline_chain.gap("status_inferred", log.span(seq, seq + 1)):
@@ -555,6 +567,77 @@ def _label(s: Mapping) -> tuple | None:
     return ("segment", node, kind)
 
 
+IDLE = timedelta(minutes=30)
+_MARK_ENDS = {
+    SessionEvent.WORKER_SESSION_PAUSED: "paused",
+    SessionEvent.SESSION_UNKNOWN: "unknown",
+}
+
+
+def _marks(evs: Sequence[Mapping]) -> list[dict]:
+    """One mark for each worker session: from its `worker_session_created` to the exit, pause or
+    `session_unknown` that ends it, matched by session id (an exit carries no node)."""
+    open_: dict[str, dict] = {}
+    out: list[dict] = []
+    for index, e in enumerate(evs, 1):
+        t, p = e["type"], e["payload"]
+        sid = p.get("session_id")
+        if sid is None:
+            continue
+        if t == SessionEvent.WORKER_SESSION_CREATED:
+            mark = {
+                "session_id": sid,
+                "node_id": p.get("node_id"),
+                "hook_point": p.get("hook_point"),
+                "round": p.get("round", 0),
+                "attempt": p.get("attempt", 1),
+                "status": None,
+                "start": e["created_at"],
+                "end": None,
+                "start_seq": e["seq"],
+                "end_seq": None,
+                "start_index": index,
+                "end_index": None,
+            }
+            open_[sid] = mark
+            out.append(mark)
+        elif sid in open_ and (t == SessionEvent.WORKER_SESSION_EXITED or t in _MARK_ENDS):
+            mark = open_.pop(sid)
+            exited = t == SessionEvent.WORKER_SESSION_EXITED
+            status = (p.get("status") or "unknown") if exited else _MARK_ENDS[t]
+            mark |= {
+                "status": status,
+                "end": e["created_at"],
+                "end_seq": e["seq"],
+                "end_index": index,
+            }
+    return out
+
+
+def _idle(states: Sequence[Mapping], first: int, last: int) -> list[dict]:
+    """The stretches of over `IDLE` between two consecutive states of one segment (`first`..`last`,
+    and the state after it, where the segment ends). The open tail after the final state is not
+    one: it depends on the clock. The caller asks only for `working` segments."""
+    out = []
+    for j in range(first, last + 1):
+        if j + 1 >= len(states):
+            break
+        a, b = states[j], states[j + 1]
+        if datetime.fromisoformat(b["at"]) - datetime.fromisoformat(a["at"]) > IDLE:
+            out.append(
+                {
+                    "start": a["at"],
+                    "end": b["at"],
+                    "start_seq": a["seq"],
+                    "end_seq": b["seq"],
+                    "start_index": a["index"],
+                    "end_index": b["index"],
+                    "seconds": _seconds(a["at"], b["at"]),
+                }
+            )
+    return out
+
+
 def _spans(
     states: Sequence[Mapping], rank: Callable[[str, int], int]
 ) -> tuple[list[dict], list[dict]]:
@@ -593,8 +676,12 @@ def _spans(
                 rank(v["node_id"], a["seq"]) > rank(node, a["seq"])
                 for v in visits[earlier[-1] + 1 :]
             )
-            visits.append({"node_id": node, "send_back": back, "segments": []})
+            visits.append(
+                {"node_id": node, "send_back": back, "segments": [], "marks": [], "idle": []}
+            )
         visits[-1]["segments"].append({"kind": kind, **span})
+        if kind == "working":  # a `you` or `waiting` segment is the long wait itself
+            visits[-1]["idle"].extend(_idle(states, first, last))
     totals: dict[str, int] = {}
     for v in visits:
         totals[v["node_id"]] = totals.get(v["node_id"], 0) + 1

@@ -113,6 +113,36 @@ class TimelineSegment(_Shape):
     end_index: int | None = None
 
 
+class TimelineMark(_Shape):
+    """One worker session inside a visit: an attempt or a round, from its creation to the exit,
+    pause or `session_unknown` that ended it (`status`; null while it runs)."""
+
+    session_id: str
+    node_id: str | None = None
+    hook_point: str | None = None
+    round: int
+    attempt: int
+    status: str | None = None
+    start: str
+    end: str | None = None
+    start_seq: int
+    end_seq: int | None = None
+    start_index: int
+    end_index: int | None = None
+
+
+class TimelineIdle(_Shape):
+    """A stretch of over 30 minutes with no event between two events of a working segment."""
+
+    start: str
+    end: str
+    start_seq: int
+    end_seq: int
+    start_index: int
+    end_index: int
+    seconds: int
+
+
 class TimelineVisit(_Shape):
     node_id: str
     number: int
@@ -126,6 +156,8 @@ class TimelineVisit(_Shape):
     end_index: int | None = None
     open: bool
     segments: list[TimelineSegment]
+    marks: list[TimelineMark] = []
+    idle: list[TimelineIdle] = []
 
 
 class TimelineQuiet(_Shape):
