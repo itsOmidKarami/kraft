@@ -369,13 +369,15 @@ async def test_a_message_an_acp_agent_could_not_be_counted_for_is_refused(
     assert _turns(database) == [] and _recorded(database) == []
 
 
+@pytest.mark.parametrize("ends", ["by itself", "by a close"])
 async def test_a_delivery_a_cancel_reaches_mid_commit_still_begins_its_turn(
-    open_agent, database, run_dirs, monkeypatch
+    open_agent, database, run_dirs, monkeypatch, ends
 ):
     """A door's stop cancels the turn's task. The row the write committed must reach the
-    supervisor, or the agent would hold a `running` turn nobody watches."""
+    supervisor, or the agent would hold a `running` turn nobody watches, and the turn it let
+    begin keeps its slot until the turn ends, never freed under it."""
     monkeypatch.setattr(supervisor, "POLL_S", 0.05)
-    sup = await _idle_agent(open_agent, database, [{}, {}])
+    sup = await _idle_agent(open_agent, database, [{}, {} if ends == "by itself" else {"hang": 1}])
     mid = await _message(database)
     begin, reached = sup.begin_turn, asyncio.Event()
 
@@ -392,6 +394,30 @@ async def test_a_delivery_a_cancel_reaches_mid_commit_still_begins_its_turn(
     with pytest.raises(asyncio.CancelledError):
         await turn
 
-    await until(lambda: [r["status"] for r in _turns(database)] == ["done"])
-    await until(lambda: agent_record(database).current_turn_sid is None)
+    if ends == "by a close":
+        # The turn is still running: its slot is held, not freed by the cancelled delivery.
+        assert len(sup.link._held) == 1
+        sup.request_close("test")
+        await asyncio.wait_for(sup.closed.wait(), 10)
+        await until(lambda: [r["status"] for r in _turns(database)] == ["failed"])
+    else:
+        await until(lambda: [r["status"] for r in _turns(database)] == ["done"])
+        await until(lambda: agent_record(database).current_turn_sid is None)
+    await until(lambda: sup.link._held == set())
+
+
+async def test_a_launch_row_that_is_gone_reopens_the_agent_and_writes_nothing(
+    open_agent, database, run_dirs
+):
+    sup = await _idle_agent(open_agent, database, [{}, {}])
+    mid = await _message(database)
+    await database.write(
+        lambda c: c.execute("DELETE FROM worker_sessions WHERE id = ?", (sup.launch.session_id,))
+    )
+
+    outcome = await _deliver(database, run_dirs, mid)
+
+    assert (outcome.kind, outcome.why) == (delivery.REOPEN, delivery.NO_AGENT)
+    assert database.read(lambda c: chat.waiting(c, "w1"))["id"] == mid
+    assert _turns(database) == [] and _recorded(database) == []
     assert sup.link._held == set()

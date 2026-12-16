@@ -21,7 +21,9 @@ wins or loses by the database and never by a read taken a moment before:
 
 Nothing that holds a slot lives between turns. The turn takes the local worker's slot on its
 own session ref before the write and gives it back when the turn ends (`release_slot`, never the
-launch's `release`, which would forget the agent's control); the caller holds the walk's slot
+launch's `release`, which would forget the agent's control): once the turn has begun the slot is
+the turn's, released when its `done` is set, even if the caller was cancelled meanwhile; a
+delivery that ends before the turn begins releases it itself. The caller holds the walk's slot
 through `deps.spawn`. An idle agent holds neither.
 """
 
@@ -115,6 +117,8 @@ async def deliver(
         db, wid, {"hook_point": "escalation", "node_id": row["current_node_id"]}
     )
     await link.take_waiting(ref, said)
+    #: Whether the turn began: from then its slot is the turn's, given back when the turn ends.
+    handed = False
     try:
         worktree = inplace.item_folder(run_dirs, row)
         begun = await escalate.begin_turn(
@@ -131,7 +135,6 @@ async def deliver(
         merge_node = escalate._walk().merge_node_tips(db, wid, row, worktree, launch)
         prompt = escalate.turn_prompt(db, row, message=message, auto=False, sandbox=sandbox)
         runtime = escalate._thread_runtime(db, wid, rec.thread)
-        budget = store.effective_budget(row, launch.budget)
 
         async def commit_and_begin():
             outcome = await db.write(
@@ -150,19 +153,25 @@ async def deliver(
                     runtime=runtime,
                     h=h,
                     model=inv.model,
-                    budget=budget,
                 )
             )
             if outcome.kind != DELIVERED:
                 return outcome, None
             try:
-                return outcome, await sup.begin_turn(
+                turn = await sup.begin_turn(
                     turn_sid,
                     begun.files.log,
                     prompt,
                     idle_s=_sp.IDLE_MINUTES * 60 if _sp.IDLE_MINUTES else None,
                     cursor=cursor,
                 )
+                # In here, not after the `await` of this unit: a cancel that lands during it
+                # raises at that await, and the turn it let begin must keep its slot. Every end
+                # of a turn (its end, a close, an exit, a settle) sets `done`.
+                nonlocal handed
+                handed = True
+                turn.done.add_done_callback(lambda _f: link.release_slot(ref))
+                return outcome, turn
             except RuntimeError:
                 # The agent closed between the write and here: the row never ran.
                 await sup.settle_unwatched_turn("the agent closed before its turn began")
@@ -177,7 +186,8 @@ async def deliver(
         # Shielded: a cancelled walk task must not cancel the supervisor's future.
         return Outcome(DELIVERED, status=await asyncio.shield(turn.done))
     finally:
-        link.release_slot(ref)
+        if not handed:
+            link.release_slot(ref)
 
 
 def _write(
@@ -196,7 +206,6 @@ def _write(
     runtime,
     h,
     model,
-    budget,
 ) -> Outcome:
     """The delivery's one transaction (see the module's account of it). Everything that can
     decline, refuse or reopen is checked before the first write, so those return with nothing
@@ -216,7 +225,9 @@ def _write(
         return Outcome(WITHDRAWN)
     refusal = escalate.turn_refusal(None, row, launch, conn=c, harness=False)
     if refusal is None and h is not None and h.kind == "acp":
-        refusal = escalate.acp_refusal(escalate._On(c), row, h, model, budget)
+        refusal = escalate.acp_refusal(
+            escalate._On(c), row, h, model, store.effective_budget(row, launch.budget)
+        )
     if refusal is not None:
         _chat.refuse(c, wid, reason=refusal.reason, breach=refusal.breach, message_id=mid)
         return Outcome(REFUSED, reason=refusal.reason)
@@ -229,6 +240,8 @@ def _write(
         "FROM worker_sessions WHERE work_item_id = ? AND id = ?",
         (wid, rec.launch_session_id),
     ).fetchone()
+    if launched is None:
+        return Outcome(REOPEN, NO_AGENT)
     node_id = row["current_node_id"]
     turn = store.escalation_thread_turn_count(c, wid, rec.thread) + 1  # before its own row
     store.create_session(
