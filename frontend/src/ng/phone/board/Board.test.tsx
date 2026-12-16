@@ -353,8 +353,8 @@ describe("a card's inline actions (B.4)", () => {
 
     await userEvent.click(card("b2").getByRole("button", { name: "Raise budget" }));
     expect(where()).toContain("/work-items/b2?raise=1");
-    // The board reads /health for the restart banner (R10c-01); Raise budget itself sends nothing.
-    expect(calls.filter((c) => c.path !== "/health")).toEqual([]);
+    // The board reads /health for the restart banner (R10c-01) and /agents/* for the role-request line; Raise budget itself sends nothing.
+    expect(calls.filter((c) => c.path !== "/health" && !c.path.startsWith("/agents/"))).toEqual([]);
   });
 
   it("paused mid-chain: Resume calls act.resume", async () => {

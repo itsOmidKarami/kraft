@@ -14,7 +14,7 @@ import sys
 import argcomplete
 
 from kraft import client
-from kraft.cli import admin, common, item, repo, view
+from kraft.cli import admin, agent, common, item, repo, view
 from kraft.cli.admin import *  # noqa: F403
 from kraft.cli.common import *  # noqa: F403
 from kraft.cli.item import *  # noqa: F403
@@ -55,19 +55,20 @@ def _console(ns: argparse.Namespace) -> None:
     app.main(server=ns.server)
 
 
-#: The four groups, in help order. `build_parser` walks this, so adding a group
+#: The five groups, in help order. `build_parser` walks this, so adding a group
 #: is one tuple rather than a second place that has to agree with the first.
 _GROUPS = (
     ("item", "act on a work item", item._add_item),
     ("view", "read a work item, or the board", view._add_view),
     ("repo", "connected repositories and their worktrees", repo._add_repo),
+    ("agent", "agents' roles and grants", agent._add_agent),
     ("admin", "this machine's server and its install", admin._add_admin),
 )
 
 
 #: The verbs that were top-level before the groups, and where each one went.
 #: Data, not aliases: nothing here dispatches. It is checked before argparse
-#: sees argv because argparse's own "invalid choice" prints the four group
+#: sees argv because argparse's own "invalid choice" prints the group
 #: names and says nothing about where `list` has gone.
 MOVED = {
     "create": "item create",

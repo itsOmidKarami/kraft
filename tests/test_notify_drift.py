@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from types import SimpleNamespace
 
 import pytest
 import yaml
-from support.notify import _notifier
+from support.notify import _notifier, _settle
 
 from kraft import config
 from kraft.addons import drift
@@ -26,10 +25,6 @@ def _state(tmp_path, notifier):
         kraft_default=None,
         kraft_default_sent=None,
     )
-
-
-async def _settle(n):
-    await asyncio.gather(*list(n._inflight))
 
 
 @pytest.fixture

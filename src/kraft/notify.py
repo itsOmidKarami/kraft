@@ -43,6 +43,9 @@ logger = logging.getLogger(__name__)
 #: reject loop is exhausted; that is one thing happening, not two.
 COALESCE_SECONDS = 10.0
 
+#: Item-less notices that page a person at most once a minute.
+COALESCED_NOTICES = frozenset({"agent_role_requested"})
+
 
 class Notifier:
     def __init__(
@@ -54,6 +57,7 @@ class Notifier:
         timeout: float = 5.0,
         retry_delay: float = 2.0,
         coalesce_seconds: float = COALESCE_SECONDS,
+        notice_coalesce_seconds: float = 60.0,
     ) -> None:
         self._db = db
         self._config_path = Path(config_path)
@@ -64,6 +68,9 @@ class Notifier:
         self._config = self._load_config()
         self._cursor: int = 0
         self._last_sent: dict[str, float] = {}
+        self._notice_coalesce_seconds = notice_coalesce_seconds
+        self._last_notice: dict[str, float] = {}
+        self._clock: Callable[[], float] = time.monotonic
         self._wakeup = asyncio.Event()
         self._task: asyncio.Task | None = None
         #: Detached sends. Held so the loop cannot garbage-collect a task
@@ -319,27 +326,52 @@ class Notifier:
             logger.exception("could not record notification_failed for %s", ev["work_item_id"])
 
     def send_notice(
-        self, kind: str, text: str, *, on_sent: Callable[[], None] | None = None
+        self,
+        kind: str,
+        text: str,
+        *,
+        on_sent: Callable[[], None] | None = None,
+        path: str = "",
     ) -> bool:
         """A server-wide message that belongs to no work item (`kraft_default_drift`).
         Scheduled like `_dispatch`, so `stop()` cancels a pending send. `on_sent`
         runs once the endpoint took it, or at once when the switch is off, so a
         later enable does not replay old news. A failure only logs: no item to
         hang a `notification_failed` event on, and the next start retries. Returns
-        whether a send was scheduled: False with no running loop (a sync caller)."""
+        whether a send was scheduled: False with no running loop (a sync caller),
+        or for a kind in `COALESCED_NOTICES` sent within the last
+        `notice_coalesce_seconds`, so agents asking at once page a person once."""
         try:
             asyncio.get_running_loop()
         except RuntimeError:
             return False
-        task = asyncio.create_task(self._send_notice(kind, text, on_sent))
+        if kind in COALESCED_NOTICES:
+            if not self._notice_wanted(kind):
+                return False
+            now = self._clock()
+            last = self._last_notice.get(kind)
+            if last is not None and now - last < self._notice_coalesce_seconds:
+                return False
+            self._last_notice[kind] = now
+        task = asyncio.create_task(self._send_notice(kind, text, on_sent, path))
         self._inflight.add(task)
         task.add_done_callback(self._inflight.discard)
         return True
 
-    async def _send_notice(self, kind: str, text: str, on_sent) -> None:
+    def _notice_wanted(self, kind: str) -> bool:
+        cfg = self._config
+        # drift notices have their own switch; any other kind is subscribed like an event
+        wanted = (
+            cfg.get("kraft_default")
+            if kind == "kraft_default_drift"
+            else kind in (cfg.get("events") or ())
+        )
+        return bool(cfg.get("enabled") and cfg.get("url") and wanted)
+
+    async def _send_notice(self, kind: str, text: str, on_sent, path: str = "") -> None:
         cfg = self._config
         url = cfg.get("url")
-        if not (cfg.get("enabled") and url and cfg.get("kraft_default")):
+        if not self._notice_wanted(kind):
             if on_sent:
                 on_sent()
             return
@@ -349,7 +381,7 @@ class Notifier:
             "title": "Kraft",
             "type": kind,
             "gate": None,
-            "url": self._base_url(),
+            "url": self._base_url() + path,
             "text": text,
         }
         for attempt in (0, 1):

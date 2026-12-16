@@ -1,0 +1,13 @@
+/* The approval form and the agents panel: the desktop dialog, Settings › Agents and the phone sheet. */
+.ag-form { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ag-who { margin: 0; }
+.ag-reason { margin: 0; padding: 6px 10px; border-left: 2px solid var(--border); color: var(--text-sub); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ag-warn { margin: 0; color: var(--warn); }
+.ag-set { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.ag-set > legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.ag-opt { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.ag-hint { color: var(--text-muted); font-size: var(--fs-meta); }
+.ag-matches { margin: 2px 0 4px 22px; padding: 0; list-style: none; font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.ag-note { width: 100%; }
+.ag-panel-list { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.ag-panel-list > li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

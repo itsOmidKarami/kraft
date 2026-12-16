@@ -3,6 +3,7 @@ test files that import them."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -30,3 +31,8 @@ def _notifier(tmp_path, database, sends, *, answer=200, base_url=None, events=No
     n = notify.Notifier(database, cfg, fallback_base_url="http://127.0.0.1:8765", **kw)
     n._transport = httpx.MockTransport(transport)
     return n
+
+
+async def _settle(n):
+    """Wait out a notifier's detached sends."""
+    await asyncio.gather(*list(n._inflight))

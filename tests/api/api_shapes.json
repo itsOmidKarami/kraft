@@ -15,6 +15,18 @@
     "session_expiry_days": "_"
    }
   },
+  "GET /api/agents/grants": {
+   "params": {},
+   "shape": {
+    "grants": []
+   }
+  },
+  "GET /api/agents/role-requests": {
+   "params": {},
+   "shape": {
+    "requests": []
+   }
+  },
   "GET /api/analytics": {
    "params": {},
    "shape": {

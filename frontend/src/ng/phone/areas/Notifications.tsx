@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import * as api from "../../../api";
-import { enabledEvents, isEnabled, NOTIFY_EVENTS, notificationText, requestPermission, setEnabled as setBrowserEnabled, setEvents as setBrowserEvents } from "../../../browserNotify";
+import { BROWSER_EVENTS, enabledEvents, isEnabled, NOTIFY_EVENTS, notificationText, requestPermission, setEnabled as setBrowserEnabled, setEvents as setBrowserEvents } from "../../../browserNotify";
 import { ago } from "../../../format";
 import type { Notify } from "../../../types";
 import { WEBHOOK_OFF } from "../../ui/reasons";
@@ -208,7 +208,7 @@ function BrowserAlerts({ tab }: { tab: "overview" | "config" }) {
               { label: "Send a test", onClick: testBrowser, disabled: !!off, sub: off ? undefined : "Shows an alert on this device now." },
             ]}
           />
-          <Group title="Notifies" rows={NOTIFY_EVENTS.map((e): RowSpec => ({ key: e.id, label: eventMeaning(e.label), sub: eventWords(e.id), sw: events.includes(e.id), onSwitch: () => toggleEvent(e.id) }))} foot={PROGRESS_NOTE} />
+          <Group title="Notifies" rows={BROWSER_EVENTS.map((e): RowSpec => ({ key: e.id, label: eventMeaning(e.label), sub: eventWords(e.id), sw: events.includes(e.id), onSwitch: () => toggleEvent(e.id) }))} foot={PROGRESS_NOTE} />
         </>
       )}
     </>

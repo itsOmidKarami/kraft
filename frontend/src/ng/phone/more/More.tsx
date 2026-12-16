@@ -1,4 +1,4 @@
-import { Archive, Bell, Bot, ChartColumn, Download, GitBranch, HardDrive, Info, KeyRound, LibraryBig, Lock, GitCompare, Palette, Server, SlidersHorizontal, Workflow, type LucideIcon } from "lucide-react";
+import { Archive, Bell, Bot, ChartColumn, Download, GitBranch, HardDrive, Info, KeyRound, LibraryBig, Lock, GitCompare, Palette, Server, SlidersHorizontal, UserCheck, Workflow, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
 import { useDraftCounts } from "../../shell/useDraftCounts";
 import { restartNote, SELF_RESTART, useApply } from "../../apply/store";
@@ -18,6 +18,7 @@ const SETTINGS: { to: string; label: string; icon: LucideIcon }[] = [
   { to: "/settings/forge-accounts", label: "Forge accounts", icon: KeyRound },
   { to: "/settings/harnesses", label: "Harnesses", icon: Bot },
   { to: "/settings/workers", label: "Workers", icon: Server },
+  { to: "/settings/agents", label: "Agents", icon: UserCheck },
   { to: "/settings/policy", label: "Policy", icon: SlidersHorizontal },
   { to: "/settings/auto-intake", label: "Auto-intake", icon: Download },
   { to: "/settings/notifications", label: "Notifications", icon: Bell },

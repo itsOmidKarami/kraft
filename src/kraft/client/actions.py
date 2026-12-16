@@ -8,7 +8,7 @@ from pathlib import Path
 from types import EllipsisType
 from urllib.parse import quote
 
-from kraft import answers, config
+from kraft import answers, config, identity
 from kraft.client import context, reads, transport
 from kraft.vocab import DiffSide
 
@@ -1029,3 +1029,46 @@ async def reload_addons() -> dict:
     """Rebuild the running server's library from `addons.lock`, leaving any
     pending edit of the other config files pending."""
     return await transport._act("/templates/reload", {"only": ["addons.yaml", "addons.lock"]})
+
+
+async def request_role(
+    name: str,
+    kind: str,
+    reason: str,
+    *,
+    gates: list[str] | None = None,
+    repo: str | None = None,
+    work_item_id: str | None = None,
+    decides: bool = False,
+) -> dict:
+    """Ask Kraft for a role; answers at once, `pending` or `granted`. The
+    session is the harness's own where it gives one (Claude Code's
+    `CLAUDE_CODE_SESSION_ID`), else the one this process already holds, else
+    Kraft issues one."""
+    body: dict = {"name": name, "kind": kind, "reason": reason, "decides": decides}
+    held = identity.parse(os.environ.get("KRAFT_AGENT"))
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID") or (held.session if held else None)
+    for key, value in (
+        ("gates", gates),
+        ("repo", context.absolute_path(repo) if repo else None),
+        ("work_item_id", work_item_id),
+        ("session", session),
+    ):
+        if value is not None:
+            body[key] = value
+    return await transport._act("/agents/role-requests", body)
+
+
+async def get_role_request(rid: str) -> dict:
+    """A role request as it stands: pending, approved (with its grant), rejected or withdrawn."""
+    return await transport._get(f"/agents/role-requests/{quote(rid, safe='')}")
+
+
+async def list_grants(include_revoked: bool = False) -> dict:
+    """The grants a person made of agents' roles."""
+    return await transport._get("/agents/grants", include_revoked=include_revoked or None)
+
+
+async def revoke_grant(gid: str) -> dict:
+    """Revoke a grant: nothing goes to it from now on."""
+    return await transport._act(f"/agents/grants/{quote(gid, safe='')}/revoke")

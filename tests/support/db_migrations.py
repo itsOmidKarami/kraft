@@ -281,6 +281,7 @@ def _build_old_db(conn, version, *, drop_lines=(), skip_stmts=(), replace=()):
         66: "open_agents",
     }
     skip_stmts = (*skip_stmts, *(t for since, t in added.items() if version < since))
+    skip_stmts += ("agent_role_requests", "agent_grants") if version < 67 else ()
     schema = "\n".join(
         rewrite(ln) for ln in db.SCHEMA_SQL.splitlines() if not any(d in ln for d in drop_lines)
     )

@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from enum import StrEnum
 from types import MappingProxyType
 
+from kraft.vocab.events.agent import AGENT_EVENT_TRAITS, AgentEvent
 from kraft.vocab.events.chain import CHAIN_EVENT_TRAITS, ChainEvent
 from kraft.vocab.events.escalation import ESCALATION_EVENT_TRAITS, EscalationEvent
 from kraft.vocab.events.forge import FORGE_EVENT_TRAITS, ForgeEvent
@@ -31,6 +32,7 @@ __all__ = [
     "GATE_CLOSED",
     "RESTARTS_RUN",
     "RUN_BOUNDARY",
+    "AgentEvent",
     "ChainEvent",
     "EscalationEvent",
     "EventTraits",
@@ -56,6 +58,7 @@ type EventType = (
     | SandboxEvent
     | RemoteEvent
     | SettingsEvent
+    | AgentEvent
 )
 
 #: In the order of the docs page's sections.
@@ -70,6 +73,7 @@ FAMILIES: tuple[type[StrEnum], ...] = (
     SandboxEvent,
     RemoteEvent,
     SettingsEvent,
+    AgentEvent,
 )
 
 
@@ -104,6 +108,7 @@ EVENT_TRAITS: Mapping[EventType, EventTraits] = MappingProxyType(
         **SANDBOX_EVENT_TRAITS,
         **REMOTE_EVENT_TRAITS,
         **SETTINGS_EVENT_TRAITS,
+        **AGENT_EVENT_TRAITS,
     }
 )
 
