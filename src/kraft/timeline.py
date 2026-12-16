@@ -244,12 +244,24 @@ class _Fold:
         # A rule is recomputed only after an event that can change its answer.
         self.dirty = {"pending": True, "stop": True, "sessions": True, "rounds": True}
         self.saw_clock = False
+        self.inferred: list[int] = []  # the `seq` of each event whose status the fold worked out
         self.message_at: str | None = None  # the newest `escalation_message`
         self._pending: str | None = None
         self._stop: tuple = (None, False)
         self._sessions_out: list[dict] = []
         self._node_passes: dict = {}
         self._rounds: dict = {}
+
+    def _inferred(self, e: Mapping) -> bool:
+        """Whether this event's new status is one the fold had to work out, because an older
+        build recorded none: the three cases `advance` can tell by the event and the row alone.
+        (A creation with no status is not one: it was `paused`, as `advance` reads it.)"""
+        t, p = e["type"], e["payload"]
+        if t in (GateEvent.REJECTED, WorkItemEvent.DEQUEUED):
+            return _status(p.get("to")) is None
+        if t == ChainEvent.NODE_STARTED:
+            return bool(p.get("node_id")) and self.row.status in (_S.WAITING, _S.RATE_LIMITED)
+        return False
 
     def use(self, chain: dict) -> None:
         """Fold the next events on `chain`: a revision or a fork changed it. Passes are numbered
@@ -264,6 +276,8 @@ class _Fold:
         if t in _OVERRIDES:
             key, field = _OVERRIDES[t]
             self.overrides[key] = p.get(field) or _EMPTY[key]
+        if self._inferred(e):
+            self.inferred.append(e["seq"])
         before = self.row.status
         self.row = advance(self.row, e)
         if self.row.status != before:  # `stop_payload` reads the status
@@ -477,6 +491,9 @@ def build(
         previous = frame
     visits, quiet = _spans(states, hist.rank)
     gaps = [*hist.gaps]
+    for seq in fold.inferred:
+        if g := timeline_chain.gap("status_inferred", log.span(seq, seq + 1)):
+            gaps.append(g)
     for key, seq in first_change.items():
         if g := timeline_chain.gap(f"{key}_unrecorded", log.span(0, seq)):
             gaps.append(g)
