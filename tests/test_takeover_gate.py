@@ -265,7 +265,7 @@ async def test_seed_leaves_out_a_thread_that_is_resolved_or_not_a_must_fix(item_
 
 
 @pytest.mark.parametrize("stop", ["pending", "cap-stop", "takeover-stop"])
-@pytest.mark.parametrize("agent", ["claude", "codex", "opencode"])
+@pytest.mark.parametrize("agent", ["claude", "codex", "opencode", "pi-acp", "cline-acp"])
 async def test_prepare_at_a_gate(item_on, stop, agent):
     it = await _gated_item(item_on, stop)
     await _on_harness(it, agent)
@@ -276,17 +276,17 @@ async def test_prepare_at_a_gate(item_on, stop, agent):
     assert (prepared.gate, prepared.handback) == ("review", "work.tidy")
     seed = it.database.read(lambda c: takeover_gate.seed(c, it.id, "review"))
     assert "Handle the empty case." in seed
-    if agent == "claude":
+    if agent in ("claude", "pi-acp"):
         assert prepared.argv[prepared.argv.index("--append-system-prompt") + 1] == seed
     elif agent == "codex":
         assert prepared.argv == ["codex", "-c", f"developer_instructions={seed}"]
     else:
         assert seed not in " ".join(prepared.argv)
         assert prepared.warnings == [
-            "opencode takes no system prompt, so the session starts without the gate's notes: "
+            f"{agent} takes no system prompt, so the session starts without the gate's notes: "
             f"`kraft view threads {it.id} --open` lists them"
         ]
-    if agent != "opencode":
+    if agent not in ("opencode", "cline-acp"):
         assert prepared.warnings == []
     (started,) = it.events("takeover_started")
     assert (
