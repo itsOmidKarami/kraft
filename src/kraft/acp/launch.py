@@ -192,7 +192,7 @@ def command(
     return [*client_prefix(), "--spec", str(path)]
 
 
-def claude_command(*, files, agent_argv, cwd) -> list[str]:
+def claude_command(h, *, files, agent_argv, cwd) -> list[str]:
     """Write the spec of a Claude agent kept open (`kraft.acp.claude_driver`) and return the
     driver's command. `agent_argv` is `build_argv(..., stdin_prompt=True)`: the prompts, the
     first included, reach the agent as `message` frames, so the spec carries none, and the
@@ -207,7 +207,7 @@ def claude_command(*, files, agent_argv, cwd) -> list[str]:
         prompt="",
         context="",
         result_path=str(files.result),
-        harness_id="claude",
+        harness_id=h.id,
         open=True,
         started_marker=str(marker_path(files)),
     )

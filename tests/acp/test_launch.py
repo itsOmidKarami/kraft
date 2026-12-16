@@ -130,6 +130,7 @@ def test_the_launch_spec_names_a_marker_and_a_sandbox_rewrite_keeps_the_unwrappe
     )
     path = Path(argv[-1])
     assert launch.read_spec(path).started_marker == str(launch.marker_path(files))
+    assert launch.read_spec(path).protocol == "acp"  # the default: every older spec reads as ACP
     assert launch.marker_path(files).name == "acp-started"
     launch.rewrite_agent(path, ["docker", "run", "-i", "img", "agent", "acp"])
     launch.rewrite_agent(path, ["docker", "run", "-i", "-e", "X=1", "img", "agent", "acp"])
@@ -144,7 +145,7 @@ def test_the_launch_spec_names_a_marker_and_a_sandbox_rewrite_keeps_the_unwrappe
 def test_a_claude_driver_spec_holds_the_protocol_the_stream_argv_and_open(tmp_path):
     files = SimpleNamespace(instruction=tmp_path / "instruction.md", result=tmp_path / "r.json")
     argv = launch.claude_command(
-        files=files, agent_argv=["claude", "-p", "--input-format", "stream-json"], cwd=tmp_path
+        H, files=files, agent_argv=["claude", "-p", "--input-format", "stream-json"], cwd=tmp_path
     )
     path = Path(argv[-1])
     spec = launch.read_spec(path)
@@ -155,23 +156,6 @@ def test_a_claude_driver_spec_holds_the_protocol_the_stream_argv_and_open(tmp_pa
     assert (spec.prompt, spec.context) == ("", "")
     assert spec.started_marker == str(launch.marker_path(files))
     assert oct(path.stat().st_mode & 0o777) == "0o600"
-    # An ACP launch's spec is still ACP's.
-    assert launch.read_spec(Path(_acp_spec(tmp_path))).protocol == "acp"
-
-
-def _acp_spec(tmp_path):
-    files = SimpleNamespace(instruction=tmp_path / "i.md", result=tmp_path / "r.json")
-    return launch.command(
-        H,
-        files=files,
-        agent_argv=["agent", "acp"],
-        cwd=tmp_path,
-        prompt="p",
-        context="c",
-        resume=None,
-        model=None,
-        effort=None,
-    )[-1]
 
 
 @pytest.mark.parametrize(

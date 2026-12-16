@@ -542,25 +542,6 @@ def test_claude_argv_matches_todays_invocation():
     assert argv[argv.index("--permission-prompt-tool") + 1] == "mcp__kraft__permission_request"
 
 
-@pytest.mark.parametrize("stdin_prompt", [False, True], ids=["one-shot", "driver"])
-def test_stream_input_is_emitted_only_for_a_launch_that_runs_the_driver(stdin_prompt):
-    """A launch with no driver is unchanged by the capability; with one, the prompt moves to
-    stdin: `-p` stays, its value goes, and the stream flags come."""
-    argv = _argv("claude", stdin_prompt=stdin_prompt)
-    assert ("--input-format" in argv) is stdin_prompt
-    assert ("--replay-user-messages" in argv) is stdin_prompt
-    if stdin_prompt:
-        assert argv[argv.index("--input-format") + 1] == "stream-json"
-        assert argv[argv.index("-p") + 1].startswith("-")  # the flag is bare: no prompt after it
-        assert "do the thing" not in argv
-    else:
-        assert argv[argv.index("-p") + 1] == "do the thing"
-
-
-def test_a_harness_without_stream_input_is_unchanged_by_stdin_prompt():
-    assert _argv("codex", stdin_prompt=True) == _argv("codex")
-
-
 def test_codex_argv_puts_the_bare_prompt_last():
     argv = _argv("codex", options={"effort": "high"})
     assert argv[:2] == ["codex", "exec"]

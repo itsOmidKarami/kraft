@@ -1629,7 +1629,12 @@ async def _run_agent_task(
             deny_tools=deny_tools,
         )
     else:
-        keeps_open = open_agent is not None and not runner and h.supports("stream_input")
+        keeps_open = (
+            open_agent is not None
+            and not runner
+            and h.supports("stream_input")
+            and log_reader(h) == "claude-stream-json"  # the one log the driver speaks
+        )
         cmd = _harness.build_argv(
             h,
             command=command or None,
@@ -1643,7 +1648,7 @@ async def _run_agent_task(
         if keeps_open:
             # Kraft's driver runs the agent: the first prompt is its first `message`, final
             # only here (bounded, with the resumed-files note).
-            cmd = _acp.claude_command(files=files, agent_argv=cmd, cwd=cwd)
+            cmd = _acp.claude_command(h, files=files, agent_argv=cmd, cwd=cwd)
             open_agent = dataclasses.replace(open_agent, prompt=task_instruction)
             driver_spec = Path(cmd[-1])
     if codex_hook is not None:
