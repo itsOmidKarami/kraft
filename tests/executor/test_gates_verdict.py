@@ -22,6 +22,7 @@ from support.store_fixtures import pause_w1
 from kraft import events, executor, gate_review, store
 from kraft.executor import walk
 from kraft.executor.gates import VerdictOutcome, apply_verdict
+from kraft.vocab.stop import StopKind
 
 GATE = "human_review_approval"
 
@@ -35,16 +36,17 @@ def _asked_again(c):
 
 
 @pytest.mark.parametrize(
-    ("meanwhile", "verdict", "status", "reason"),
+    ("meanwhile", "verdict", "status", "reason", "during"),
     [
-        pytest.param(pause_w1, "approve", "paused", "stopped", id="paused-approve"),
-        pytest.param(pause_w1, "reject", "paused", "stopped", id="paused-reject"),
-        pytest.param(pause_w1, "undecided", "paused", "stopped", id="paused-undecided"),
+        pytest.param(pause_w1, "approve", "paused", "stopped", "review", id="paused-approve"),
+        pytest.param(pause_w1, "reject", "paused", "stopped", "review", id="paused-reject"),
+        pytest.param(pause_w1, "undecided", "paused", "stopped", "review", id="paused-undecided"),
         pytest.param(
             _person_approves,
             "reject",
             "active",
             "gate no longer pending",
+            "review",
             id="a-person-decided-first",
         ),
         pytest.param(
@@ -52,13 +54,30 @@ def _asked_again(c):
             "approve",
             "active",
             "gate no longer pending",
+            "review",
             id="a-person-decided-first-approve",
         ),
-        pytest.param(_asked_again, "approve", "needs_human", "stale", id="asked-again"),
+        pytest.param(_asked_again, "approve", "needs_human", "stale", "review", id="asked-again"),
+        pytest.param(
+            _person_approves,
+            "approve",
+            "active",
+            "gate no longer pending",
+            "on_approve",
+            id="a-person-decided-while-on-approve-ran",
+        ),
+        pytest.param(
+            pause_w1,
+            "approve",
+            "paused",
+            "stopped",
+            "refusing",
+            id="paused-while-on-approve-refused",
+        ),
     ],
 )
 async def test_krafts_own_late_verdict_is_discarded(
-    monkeypatch, database, run_dirs, meanwhile, verdict, status, reason
+    monkeypatch, database, run_dirs, meanwhile, verdict, status, reason, during
 ):
     """The reviewer worked for minutes, and meanwhile a person paused the item,
     decided the gate, or the gate was asked for again. Its verdict was about a
@@ -67,24 +86,48 @@ async def test_krafts_own_late_verdict_is_discarded(
     walks = []
 
     async def fake_review(db, run_dirs, *, work_item_id, **kw):
-        await db.write(meanwhile)
+        if during == "review":
+            await db.write(meanwhile)
         return verdict, "send it back"
+
+    async def on_approve(row, gate, **kw):
+        # `on_approve` awaits (an artifact's ingest): the item can move meanwhile.
+        await database.write(meanwhile)
+        if during == "refusing":
+            return None, "the artifact changed"
+        return await _passthrough_approve(row, gate, **kw)
 
     monkeypatch.setattr(gate_review, "review", fake_review)
     _stub_walk(monkeypatch, walks)
     await _seed_at_gate(database, run_dirs, "w1", _chain2(run_dirs), auto_gate=True)
     started = len(_types(database))
 
-    result = await _review_gates(database, run_dirs)
+    result = await _review_gates(
+        database, run_dirs, on_approve=_passthrough_approve if during == "review" else on_approve
+    )
 
     assert result == status
+    assert (
+        database.read(
+            lambda c: c.execute("SELECT status FROM work_items WHERE id = 'w1'").fetchone()[0]
+        )
+        == status
+    )
+    assert "work_item_needs_human" not in _types(database)[started:]
     assert walks == []
     after = _types(database)[started:]
     person = 1 if meanwhile is _person_approves else 0
     assert after.count("gate_approved") == person
     assert "gate_rejected" not in after
-    last = database.read(lambda c: events.read_after(c, 0, "w1"))[-1]
-    assert (last["type"], last["payload"]["reason"]) == ("gate_auto_review_discarded", reason)
+    discarded = [
+        e
+        for e in database.read(lambda c: events.read_after(c, 0, "w1"))
+        if e["type"] == "gate_auto_review_discarded"
+    ]
+    assert (discarded[-1]["type"], discarded[-1]["payload"]["reason"]) == (
+        "gate_auto_review_discarded",
+        reason,
+    )
     key = executor.reject_loop_key(GATE)
     assert database.read(lambda c: store.read_counter(c, "w1", key)) is None
 
@@ -218,3 +261,26 @@ async def test_apply_verdict_outcomes(database, run_dirs, verdict, before, expec
         assert approvals == []
     if before == "refuses":
         assert after["stop_kind"] == "config"
+
+
+async def test_no_reviewer_starts_for_a_request_that_no_longer_stands(
+    monkeypatch, database, run_dirs
+):
+    """Paused at the gate, resumed, and stopped again before the gate was asked
+    for anew: whatever a reviewer decided would be discarded, so none runs."""
+    reviewed = []
+
+    async def fake_review(db, run_dirs, **kw):
+        reviewed.append(kw["gate"])
+        return "approve", ""
+
+    monkeypatch.setattr(gate_review, "review", fake_review)
+    await _seed_at_gate(database, run_dirs, "w1", _chain2(run_dirs), auto_gate=True)
+    await database.write(pause_w1)
+    await database.write(lambda c: events.append(c, "w1", "work_item_resumed", {}))
+    await database.write(
+        lambda c: store.mark_needs_human(c, "w1", GATE, "crashed", kind=StopKind.INFRA)
+    )
+
+    assert await _review_gates(database, run_dirs) == "awaiting_gate"
+    assert reviewed == []

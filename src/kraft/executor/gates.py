@@ -330,12 +330,18 @@ async def apply_verdict(
                 # left for a person, not retried.
                 approved, reason = None, str(exc)
             if approved is None:
-                await db.write(
-                    lambda c, node=row["current_node_id"]: store.mark_needs_human(
-                        c, wid, node, reason, kind=StopKind.CONFIG
-                    )
-                )
-                return VerdictOutcome(False, "refused")
+
+                def stop(c, node=row["current_node_id"]):
+                    # `on_approve` awaited: a pause or a person's decision since
+                    # outranks this refusal's stop as it does the approval.
+                    if why := store.verdict_refusal(
+                        c, wid, gate, round=round, requested_seq=requested_seq
+                    ):
+                        return why
+                    store.mark_needs_human(c, wid, node, reason, kind=StopKind.CONFIG)
+                    return "refused"
+
+                return VerdictOutcome(False, await db.write(stop))
             # What a final gate's approval lets merge (`kraft.reviewed_head`).
             approval = await db.write(
                 lambda c: store.approve_gate(
@@ -733,6 +739,14 @@ async def review_gates(
         if asked is None:
             return status
         asked_round, asked_seq = asked
+        if db.read(
+            lambda c, gate=gate, r=asked_round, q=asked_seq: store.verdict_refusal(
+                c, work_item_id, gate, round=r, requested_seq=q
+            )
+        ):
+            # Moved since it was asked (a resume that stopped before asking
+            # again): no verdict could apply, so no reviewer is launched.
+            return status
         # The head the reviewer reads, for the final gate (`kraft.reviewed_head`):
         # what its approval pins, never a head that moved while it worked. It
         # may commit, so a tip read after its verdict could be its own work.
@@ -860,11 +874,14 @@ async def review_gates(
         # propagating exception, not a `return`/`raise` statement), which is
         # exactly why the fix is a bracket over the region rather than a stop per
         # exit the checker happens to list.
+        # A refused verdict claimed nothing: whoever moved the item owns it.
+        discarded = [False]
         async with stops.claimed_or_stopped(
             db,
             work_item_id,
             row["current_node_id"],
             reason="gate review cleared or rejected the gate but could not start a walk",
+            handed_off=lambda d=discarded: d[0],
         ):
             # Without `on_approve` an approval's effects cannot run, so the gate
             # is left for a person rather than cleared with half of them
@@ -888,6 +905,7 @@ async def review_gates(
             if not outcome.applied:
                 if outcome.reason == "refused":
                     return "needs_human"
+                discarded[0] = True
                 await _discard_verdict(db, work_item_id, gate, verdict, outcome.reason)
                 return status_of(db, work_item_id)
             if outcome.held_by is not None:
