@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from kraft import item_rules
+from kraft import item_rules, timeline_chain
 from kraft.store import gates as gate_store
 from kraft.store import passes as pass_store
 from kraft.vocab import (
@@ -199,7 +199,7 @@ _SESSION_EVENTS = (
     SessionEvent.WORKER_SESSION_EXITED,
 )
 _SESSION_KEYS = ("id", "node_id", "hook_point", "round", "attempt", "status")
-_HEAVY = ("gate_rounds", "node_passes", "skipped_paths")
+_HEAVY = ("gate_rounds", "node_passes", "skipped_paths", "chain")
 _CONTENTS = ("review", "threads", "first_threads")  # fetched live, not folded
 
 
@@ -232,6 +232,14 @@ class _Fold:
         self._sessions_out: list[dict] = []
         self._node_passes: dict = {}
         self._rounds: dict = {}
+
+    def use(self, chain: dict) -> None:
+        """Fold the next events on `chain`: a revision or a fork changed it. Passes are numbered
+        by the chain's node order, so they are worked out again."""
+        if chain is not self.chain:
+            self.chain = chain
+            self.order = [n["id"] for n in chain.get("nodes") or []]
+            self.dirty["sessions"] = True
 
     def take(self, e: Mapping) -> None:
         t, p = e["type"], e["payload"]
@@ -382,6 +390,7 @@ class _Fold:
             "node_passes": self._node_passes,
             "skipped_paths": sorted(self.skipped_paths),
             "worker_sessions": self._sessions_out,
+            "chain": self.chain,
         }
 
     def _window_open(self, clock: datetime) -> bool:
@@ -401,18 +410,27 @@ def _at(e: Mapping) -> datetime:
     return datetime.fromisoformat(e["created_at"])
 
 
-def build(events: Sequence[Mapping], *, chain: dict, now: datetime) -> dict:
+def build(
+    events: Sequence[Mapping],
+    *,
+    chain: dict,
+    now: datetime,
+    history: timeline_chain.History | None = None,
+) -> dict:
     """Fold `events` (one item's, oldest first, payloads decoded) into the timeline.
 
-    `chain` is `store.chain_view(row)` (PR 3 replaces it with the chain as it stood);
-    `now` is the clock the last event's state and frame are read at, every earlier one is
-    read at its own event time. The log is read once and passed to every rule by index."""
+    `chain` is `store.chain_view(row)`, the chain the item runs now: the fallback when no
+    `history` says what it ran at each event. `now` is the clock the last event's state and
+    frame are read at, every earlier one is read at its own event time. The log is read once
+    and passed to every rule by index."""
     evs = list(events)
-    fold = _Fold(chain, now)
+    hist = history or timeline_chain.single(chain)
+    fold = _Fold(hist.spans[0].chain, now)
     states: list[dict] = []
     full_frames: list[dict] = []
     previous: dict | None = None
     for i, e in enumerate(evs):
+        fold.use(hist.at(e["seq"]).chain)
         fold.take(e)
         last = i == len(evs) - 1
         st = fold.state(evs, i, now if last else _at(e), last=last)
@@ -424,8 +442,7 @@ def build(events: Sequence[Mapping], *, chain: dict, now: datetime) -> dict:
             continue
         full_frames.append(frame)
         previous = frame
-    place = {n: i for i, n in enumerate(fold.order)}  # PR 3: the chain as it stood at `seq`
-    visits, quiet = _spans(states, lambda node, seq: place.get(node, len(place)))
+    visits, quiet = _spans(states, hist.rank)
     return {
         "last_seq": evs[-1]["seq"] if evs else 0,
         "events_total": len(evs),
@@ -434,6 +451,8 @@ def build(events: Sequence[Mapping], *, chain: dict, now: datetime) -> dict:
         "quiet": quiet,
         "ticks": _ticks(evs),
         "frames": _compact(full_frames),
+        "gaps": list(hist.gaps),
+        "changes": list(hist.changes),
     }
 
 
@@ -554,7 +573,8 @@ def _compact(frames: list[dict]) -> list[dict]:
     for f in frames:
         c = {k: v for k, v in f.items() if k not in _HEAVY and k != "worker_sessions"}
         for key in _HEAVY:
-            if prev is None or f[key] != prev[key]:
+            # a chain is a large dict and most frames hold the very same object
+            if prev is None or (f[key] is not prev[key] and f[key] != prev[key]):
                 c[key] = f[key]
         known = {s["id"]: s for s in prev["worker_sessions"]} if prev else {}
         changed = [s for s in f["worker_sessions"] if known.get(s["id"]) != s]

@@ -149,11 +149,34 @@ class TimelineTick(_Shape):
     title: str | None = None
 
 
+class TimelineGap(_Shape):
+    """What the log cannot say. The span ends where a visit's does: `end_*` is the event after
+    the last one covered (null at the end of the log)."""
+
+    kind: str
+    note: str
+    start: str
+    end: str | None = None
+    start_seq: int
+    end_seq: int | None = None
+    start_index: int
+    end_index: int | None = None
+
+
+class TimelineChange(_Shape):
+    """A write that replaced the chain the item runs, and the event that made it."""
+
+    kind: str  # fork | revision | reread | unrecorded
+    seq: int
+    index: int
+    at: str
+
+
 class TimelineFrame(_Shape):
     """The item's state after one write, closed by the event `seq` / `type`. `index` is that
     event's 1-based place among the item's events (`seq` counts every item's). `gate_rounds`,
-    `node_passes` and `skipped_paths` appear only when they changed since the previous frame;
-    `worker_sessions` holds the sessions new or changed since then."""
+    `node_passes`, `skipped_paths` and `chain` appear only when they changed since the previous
+    frame; `worker_sessions` holds the sessions new or changed since then."""
 
     seq: int
     index: int
@@ -176,6 +199,7 @@ class TimelineFrame(_Shape):
     node_passes: dict[str, Any] | None = None
     skipped_paths: list[str] | None = None
     worker_sessions: list[dict[str, Any]] | None = None
+    chain: dict[str, Any] | None = None
 
 
 class Timeline(_Shape):
@@ -189,3 +213,5 @@ class Timeline(_Shape):
     quiet: list[TimelineQuiet]
     ticks: list[TimelineTick]
     frames: list[TimelineFrame]
+    gaps: list[TimelineGap] = []
+    changes: list[TimelineChange] = []

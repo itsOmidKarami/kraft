@@ -623,7 +623,7 @@ def test_a_frame_that_changes_none_of_the_heavy_keys_sends_none_of_them():
     where they changed, the first frame carrying all of them."""
     evs = [*START, session(4, "s1", "build", "build.main.work"), ev(5, "pause_requested", {})]
     first, *_, created, paused = build(evs)["frames"]
-    heavy = {"gate_rounds", "node_passes", "skipped_paths", "worker_sessions"}
+    heavy = {"gate_rounds", "node_passes", "skipped_paths", "chain", "worker_sessions"}
     assert heavy <= set(first)
     assert "worker_sessions" in created and not heavy & set(paused)
     assert paused["status"] == "paused"  # a frame, not a dropped repeat

@@ -7,8 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 from support.harness import v1_chain, v1_node, v1_task
-from support.timeline_fold import ev
+from support.timeline_fold import NOW, START, ev
 
+from kraft import timeline
 from kraft import timeline_chain as tc
 
 
@@ -175,3 +176,65 @@ def test_the_same_chain_text_is_read_once():
     text = raw("a", "b")
     assert tc.view_of(text) is tc.view_of(text)
     assert tc.view_of(None) is None and tc.view_of("not json") is None
+
+
+A = {"nodes": [{"id": "plan"}, {"id": "build"}, {"id": "ship"}]}
+B = {"nodes": [{"id": "plan"}, {"id": "build"}]}
+
+
+def test_each_frame_carries_the_chain_of_its_event_and_sends_it_only_when_it_changes():
+    evs = [*START, ev(4, "chain_revised", {}), ev(5, "node_started", {"node_id": "build"})]
+    hist = tc.History([tc.Span(0, A), tc.Span(4, B)], [])
+    body = timeline.build(evs, chain=B, now=NOW, history=hist)
+    frames = timeline.expand(body["frames"])
+    assert [
+        (f["seq"], [n["id"] for n in f["chain"]["nodes"]], f["summary"]["nodes_total"])
+        for f in frames
+    ] == [
+        (1, ["plan", "build", "ship"], 3),
+        (2, ["plan", "build", "ship"], 3),
+        (3, ["plan", "build", "ship"], 3),
+        (4, ["plan", "build"], 2),
+    ]  # seq 5 repeats seq 4's frame and is dropped
+    assert ["chain" in f for f in body["frames"]] == [True, False, False, True]
+
+
+def test_the_send_back_rule_reads_the_chain_as_it_stood_when_the_node_was_entered_again():
+    """`build` then `review`, then `build` again. With review after build (chain A) that is a
+    send-back; the revision at seq 5 moved review before build (chain B), where it is not."""
+    a = {"nodes": [{"id": "plan"}, {"id": "build"}, {"id": "review"}]}
+    b = {"nodes": [{"id": "plan"}, {"id": "review"}, {"id": "build"}]}
+    evs = [
+        *START,
+        ev(4, "node_started", {"node_id": "review"}),
+        ev(5, "chain_revised", {}),
+        ev(6, "node_started", {"node_id": "build"}),
+    ]
+    hist = tc.History([tc.Span(0, a), tc.Span(5, b)], [])
+    visits = timeline.build(evs, chain=b, now=NOW, history=hist)["visits"]
+    assert [(v["node_id"], v["send_back"]) for v in visits] == [
+        ("build", False),
+        ("review", False),
+        ("build", False),
+    ]
+    visits = timeline.build(evs, chain=a, now=NOW)["visits"]  # the chain never changed: a send-back
+    assert [v["send_back"] for v in visits] == [False, False, True]
+
+
+def test_the_answer_lists_the_gaps_and_the_changes_the_history_found():
+    gap = {
+        "kind": "chain_not_recorded",
+        "note": "n",
+        "start": "x",
+        "end": "y",
+        "start_seq": 1,
+        "end_seq": 2,
+        "start_index": 1,
+        "end_index": 2,
+    }
+    change = {"kind": "revision", "seq": 2, "index": 2, "at": "x"}
+    hist = tc.History([tc.Span(0, A)], [gap], [change])
+    body = timeline.build(START, chain=A, now=NOW, history=hist)
+    assert (body["gaps"], body["changes"]) == ([gap], [change])
+    body = timeline.build(START, chain=A, now=NOW)
+    assert (body["gaps"], body["changes"]) == ([], [])
