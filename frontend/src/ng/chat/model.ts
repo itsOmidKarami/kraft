@@ -100,6 +100,18 @@ export function closesIn(closesAt: string | null | undefined, now: number): stri
   return left <= 0 ? "Closing soon" : `Closes in ${Math.max(1, Math.ceil(left / 60000))} min`;
 }
 
+export const CLOSING_WHY = "Closing the agent…";
+export const STUCK_WHY = "Couldn't stop the agent: restart Kraft";
+
+/** What a closing agent says: that it is closing, or once the close has outlasted the door's wait that only a
+ * restart ends it. Worked out here from `closing_since` and `closing_wait_s`, as the page's clock keeps running
+ * between fetches (`chat_view.closing_why` is the server's own reading at fetch time). */
+export function closingLine(chat: { why?: string | null; closing_since?: string | null; closing_wait_s?: number | null }, now: number): string {
+  const began = chat.closing_since ? Date.parse(chat.closing_since) : NaN;
+  if (!Number.isNaN(began) && chat.closing_wait_s != null && now - began > chat.closing_wait_s * 1000) return STUCK_WHY;
+  return chat.why ?? CLOSING_WHY;
+}
+
 /** A turn that has not ended. */
 export const live = (t: ChatTurn) => t.status === "running" || t.status === "pending";
 

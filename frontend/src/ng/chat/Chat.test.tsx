@@ -50,6 +50,19 @@ describe("the chat's states", () => {
     expect(screen.getByRole("button", { name: "Send in a new thread" })).toHaveProperty("disabled", !sends);
   });
 
+  it("a close that outlasts the door's wait reads as stuck with no new fetch", () => {
+    vi.useFakeTimers();
+    try {
+      const closing_since = new Date(Date.now() - 14_000).toISOString();
+      show(chat({ state: "closing", why: "Closing the agent…", closing_since, closing_wait_s: 15, turns: [turn()] }));
+      expect(screen.getByRole("region", { name: "Agent chat" })).toHaveTextContent("Closing the agent…");
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(screen.getByRole("region", { name: "Agent chat" })).toHaveTextContent("Couldn't stop the agent: restart Kraft");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ["the laptop's column shows the key that sends", false, true],
     ["the phone's screen has no key to teach and shows none", true, false],

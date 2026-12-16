@@ -213,6 +213,7 @@ export function chatOf(b: ItemBundle): ItemChat {
     since,
     closes_at: b.agent && !b.agent.closing_at ? new Date(Date.parse(b.agent.last_turn_at ?? b.agent.created_at) + IDLE_CLOSE_S * 1000).toISOString() : null,
     closing_since: b.agent?.closing_at ?? null,
+    closing_wait_s: b.agent?.closing_at ? STOPPED_EXIT_S : null,
     thread: latestThread(b) ?? 1,
     // `escalate.chat_agent`: Claude Code, Kraft's default escalation agent; it keeps nothing open yet, and says why only
     // where there is a reason beyond that.

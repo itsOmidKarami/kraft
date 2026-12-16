@@ -1558,6 +1558,7 @@ async def get_work_item(wid: str, request: Request):
         if state == "closing"
         else None,
         agent=agent,
+        closing_wait_s=deps.STOPPED_EXIT_S,
     )
     children = st.db.read(lambda c: store.children_of(c, wid))
     taken_kids = {k["id"] for k in children if takeover.lock_live(k)}

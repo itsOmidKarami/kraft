@@ -8,7 +8,7 @@ import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { LinkButton } from "../ui/LinkButton";
 import { loadDraft, saveDraft } from "./drafts";
-import { capLine, closesIn, timeline, COLLAPSE_AT, entries, settled, hasComposer, live, sendsNow, SHOWN_OF_RUN, STATE_WORD, type Entry } from "./model";
+import { capLine, closesIn, closingLine, timeline, COLLAPSE_AT, entries, settled, hasComposer, live, sendsNow, SHOWN_OF_RUN, STATE_WORD, type Entry } from "./model";
 import "./chat.css";
 
 /** An action's outcome, as the caller's API gives it: ok with its body, or the server's words for why not. */
@@ -96,7 +96,7 @@ export function Chat({ chat, act, logUrl, heldBy, itemId, onClose, pinned, boxRe
   const follow = useFollow();
   const waiting = chat.records.find((r) => r.state === "waiting") ?? null;
   const ended = chat.records.filter((r) => r.state !== "waiting");
-  const now = useTick(chat.state === "working" || chat.state === "not_started" || chat.state === "your_turn");
+  const now = useTick(chat.state === "working" || chat.state === "not_started" || chat.state === "your_turn" || chat.state === "closing");
   const since = chat.since ? elapsed(now - Date.parse(chat.since)) : null;
 
   // New turns, records or a new state move the view as streamed text does.
@@ -208,7 +208,7 @@ export function Chat({ chat, act, logUrl, heldBy, itemId, onClose, pinned, boxRe
             </article>
           )}
           {chat.state === "failed" && <p className="chat-end is-bad" role="status">Failed{chat.why ? `: ${chat.why}` : "."}</p>}
-          {chat.state === "closing" && <p className="chat-end" role="status">{chat.why ?? "Closing the agent…"}</p>}
+          {chat.state === "closing" && <p className="chat-end" role="status">{closingLine(chat, now)}</p>}
           {chat.state === "read_only" && <p className="chat-end" role="status">Read-only{chat.why ? `: ${chat.why}` : "."}</p>}
           {chat.state === "taken_over" && <p className="chat-end" role="status">{heldBy ?? "A person has taken this item over."} The chat takes no message until it is handed back.</p>}
         </Grew.Provider>

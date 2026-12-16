@@ -518,8 +518,8 @@ def test_a_closing_agent_says_when_only_a_restart_ends_it(closing_for_s, want):
 @pytest.mark.parametrize(
     ("closing_at", "want"),
     [
-        (None, ("2026-12-16T12:15:00+00:00", None)),
-        ("2026-12-16T12:20:00+00:00", (None, "2026-12-16T12:20:00+00:00")),
+        (None, ("2026-12-16T12:15:00+00:00", None, None)),
+        ("2026-12-16T12:20:00+00:00", (None, "2026-12-16T12:20:00+00:00", 15.0)),
     ],
     ids=["idle-closes-in-fifteen-minutes", "closing-says-since-when"],
 )
@@ -543,10 +543,17 @@ async def test_the_chat_carries_the_open_agents_timers(database, run_dirs, closi
     launch = executor.LaunchContext(repo_entry=None, skills_dir=None, budget=Budget())
 
     chat = chat_view.payload(
-        database, run_dirs, _row(database), launch, state="your_turn", why=None, agent=rec
+        database,
+        run_dirs,
+        _row(database),
+        launch,
+        state="your_turn",
+        why=None,
+        agent=rec,
+        closing_wait_s=15.0,
     )
 
-    assert (chat["closes_at"], chat["closing_since"]) == want
+    assert (chat["closes_at"], chat["closing_since"], chat["closing_wait_s"]) == want
 
 
 async def test_a_failed_chat_names_the_close_that_ended_its_turn(database, run_dirs):

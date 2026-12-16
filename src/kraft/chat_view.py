@@ -325,8 +325,11 @@ def payload(
     state: str,
     why: str | None,
     agent: store.agents.AgentRecord | None = None,
+    closing_wait_s: float | None = None,
 ) -> dict:
-    """The detail's `chat`. `agent`: the item's open-agent record, if it has one."""
+    """The detail's `chat`. `agent`: the item's open-agent record, if it has one. `closing_wait_s`:
+    how long a close may take before it reads as stuck (`closing_why`'s limit), which the page
+    counts from `closing_since` itself, as its clock keeps running between fetches."""
     wid = row["id"]
     records = db.read(lambda c: chat.messages(c, wid))
     turn_list = turns(db, run_dirs, row)
@@ -377,6 +380,7 @@ def payload(
         "since": since,
         "closes_at": closes_at,
         "closing_since": agent.closing_at if agent is not None else None,
+        "closing_wait_s": closing_wait_s if agent is not None and agent.closing else None,
         "thread": latest or 1,
         "agent": escalate.chat_agent(db, row, launch),
         "spend_warning": warning,

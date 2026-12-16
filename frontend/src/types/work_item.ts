@@ -302,6 +302,8 @@ export interface ItemChat {
   closes_at?: string | null;
   /** When the open agent began closing (closing). */
   closing_since?: string | null;
+  /** How long (seconds) a close may take before it reads as stuck: the door's own wait (closing). */
+  closing_wait_s?: number | null;
   thread: number;
   agent: ChatAgent;
   spend_warning?: string | null;

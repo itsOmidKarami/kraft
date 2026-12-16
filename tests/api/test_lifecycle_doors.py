@@ -565,3 +565,40 @@ def test_a_message_that_reopens_the_agent_under_changed_rules_says_so_in_the_cha
         open_agents.install(None)
     reopened = [e["payload"] for e in timeline if e["type"] == "open_agent_reopened"]
     assert (order, reopened) == (["close", "dispatch"], [{"why": "rules"}] if noted else [])
+
+
+def test_the_detail_tells_the_page_how_long_a_close_may_take(client, repo):
+    """A closing agent's chat carries the door's own wait, which the page counts `closing_since`
+    against; an item with no open agent carries none."""
+    from kraft import store
+    from kraft.api import deps
+    from kraft.store.agents import AgentRecord
+
+    wid = _in_state(client, repo, DOORS["states"]["stuck"])
+    before = client.get(f"/api/work-items/{wid}").json()["chat"]
+
+    async def arrange():
+        await client.app.state.db.write(
+            lambda c: store.agents.create(
+                c,
+                AgentRecord(
+                    work_item_id=wid,
+                    thread=1,
+                    job_ref="j",
+                    launch_session_id="launch-1",
+                    launch_key={"qualified": "x"},
+                    policy_hash="h",
+                    harness="claude",
+                    closing_at="2026-12-16T12:20:00+00:00",
+                ),
+            )
+        )
+
+    client.portal.call(arrange)
+    chat = client.get(f"/api/work-items/{wid}").json()["chat"]
+
+    assert (before["closing_wait_s"], chat["state"], chat["closing_wait_s"]) == (
+        None,
+        "closing",
+        deps.STOPPED_EXIT_S,
+    )
