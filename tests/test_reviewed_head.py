@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 from support.harness import commit_all, git, make_repo, v1_node, write
+from support.worktree import commit, ensure, make_item
 
 from kraft import events, reviewed_head, store
 from kraft.vocab import ForgeEvent
@@ -175,3 +176,73 @@ async def test_the_retry_an_unpushed_refusal_names_pushes_before_the_final_gate(
         )
 
     assert it.database.read(lambda c: reviewed_head.last_push_node(c, it.row())) == named
+
+
+@pytest.mark.parametrize("shape", ["plain-worktree", "workspace-member"])
+async def test_a_tip_read_through_the_common_dir_is_the_one_read_in_the_checkout(
+    database, run_dirs, tmp_path, monkeypatch, shape
+):
+    """While an open agent may be writing the worktree its tips are read through the repository's
+    git dir, with no git run in the checkout: the answer, per checkout, is today's."""
+    from support.harness import NO_SETUP, entry_of
+    from support.workspace import repositories, workspace_item
+
+    from kraft.executor import stops
+    from kraft.executor.context import LaunchContext
+
+    if shape == "plain-worktree":
+        repo = make_repo(tmp_path)
+        await make_item(database, repo)
+        worktree = await ensure(database, run_dirs, repo)
+        launch, members = LaunchContext(repo_entry=NO_SETUP), []
+    else:
+        _, _, worktree = await workspace_item(
+            database, run_dirs, tmp_path, [{"id": "t", "kind": "subprocess", "command": "true"}]
+        )
+        launch = LaunchContext(
+            repo_entry=entry_of({"setup_command": ""}), repositories=repositories(tmp_path, "pkg")
+        )
+        members = [worktree / "repos" / "pkg"]
+    for checkout in [worktree, *members]:
+        commit(checkout, "x.txt", "x", "work")
+    row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
+
+    today = reviewed_head.tips(database, "w1", row, worktree)
+    monkeypatch.setattr(
+        reviewed_head, "branch_tip", lambda *_: pytest.fail("git ran in a checkout")
+    )
+    through = reviewed_head.tips(
+        database, "w1", row, worktree, git_dirs=stops.tip_dirs(row, launch, worktree)
+    )
+
+    assert through == today
+    assert sorted(today) == sorted(str(p) for p in [worktree, *members])
+    assert None not in today.values()
+
+
+@pytest.mark.parametrize("agent", [False, True], ids=["no-open-agent", "an-open-agent"])
+async def test_an_items_tips_are_read_in_its_checkout_unless_an_agent_is_open(
+    database, run_dirs, tmp_path, monkeypatch, agent
+):
+    """The walk reads an item's tips as it always did, in each checkout, and through the git dir
+    once the item has an open agent (turn start and the hold after a turn)."""
+    from support.harness import NO_SETUP
+
+    from kraft.executor import walk
+    from kraft.executor.context import LaunchContext
+    from kraft.store.agents import AgentRecord
+
+    repo = make_repo(tmp_path)
+    await make_item(database, repo)
+    worktree = await ensure(database, run_dirs, repo)
+    if agent:
+        rec = AgentRecord("w1", 1, "j", "launch-1", {"qualified": "x"}, "h", "claude")
+        await database.write(lambda c: store.agents.create(c, rec))
+    row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
+    in_checkouts = []
+    real = reviewed_head.branch_tip
+    monkeypatch.setattr(reviewed_head, "branch_tip", lambda *a: in_checkouts.append(a) or real(*a))
+
+    tips = walk.agent_tips(database, "w1", row, worktree, LaunchContext(repo_entry=NO_SETUP))
+
+    assert (len(in_checkouts), None in tips.values()) == (0 if agent else 1, False)

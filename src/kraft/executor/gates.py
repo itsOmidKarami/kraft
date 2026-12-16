@@ -1461,7 +1461,7 @@ async def resume_after_escalation(
     new_evts = db.read(lambda c: events.read_after(c, cursor, work_item_id))
     # A turn on a merge node that committed is never merged in place: the
     # item is held at the node's `restart_from`, before anything else here.
-    held_at = await walk.hold_after_escalation(db, run_dirs, work_item_id, new_evts)
+    held_at = await walk.hold_after_escalation(db, run_dirs, work_item_id, new_evts, launch)
     request_evt = next(
         (e for e in new_evts if e["type"] == EscalationEvent.WORK_ITEM_SELF_RETRY_REQUESTED), None
     )
