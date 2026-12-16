@@ -162,7 +162,7 @@ export function paneContent(a: PaneArgs): PaneContent {
       <>
         <DraftNotes node={node.id} />
         {a.tab === "config"
-          ? <><NodeConfig item={item} node={node} controls={fresh} onReset={async () => { const r = await act.patch(item.id, { node_overrides: { [node.id]: {} } }); if (r.ok) a.reload(); }} />{fresh && <NodeOverrideRows item={item} node={node} policy={a.policy} reload={a.reload} />}<AppliedRows applied={a.applied} path={node.id} /><DraftConfig path={node.id} /></>
+          ? <><NodeConfig item={item} node={node} controls={fresh && !a.looking} onReset={a.looking ? undefined : async () => { const r = await act.patch(item.id, { node_overrides: { [node.id]: {} } }); if (r.ok) a.reload(); }} />{fresh && !a.looking && <NodeOverrideRows item={item} node={node} policy={a.policy} reload={a.reload} />}<AppliedRows applied={a.applied} path={node.id} /><DraftConfig path={node.id} /></>
           : node.kind === "group"
             ? <GroupOverview item={item} node={node} onNode={(n) => a.pick({ kind: "node", node: n })} />
             : <NodeOverview item={item} node={node} onStep={(step) => a.pick({ kind: "step", node: node.id, step })} onNode={(n) => a.pick({ kind: "node", node: n })} />}

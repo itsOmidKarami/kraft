@@ -56,11 +56,13 @@ type Props = {
   onTalk?: () => void;
   /** The item page, whose banner or state card carries the primary action: the header then shows state and the ⋮ only. */
   bodyActs?: boolean;
+  /** The page shows a past moment: the elapsed clock and the badge as they were, a ⋮ with only Copy ID and Copy link, and no action. */
+  looking?: boolean;
 };
 
 /** The right side of the item page's header row (Decisions §1, §14): others
  *  need you, elapsed, the badge, the main button with its panel, and ⋮. */
-export function ItemHeader({ item, reload, onSettings, onRaise, onGate, onAnswer, cancelOpen, onCancelOpen, onTalk, bodyActs }: Props) {
+export function ItemHeader({ item, reload, onSettings, onRaise, onGate, onAnswer, cancelOpen, onCancelOpen, onTalk, bodyActs, looking }: Props) {
   const group = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   // The board's Needs you count, this item left out.
@@ -188,6 +190,19 @@ export function ItemHeader({ item, reload, onSettings, onRaise, onGate, onAnswer
   ];
 
   const endedAt = ended ? (item.ended_at ?? item.updated_at) : null;
+  // At a past moment the header says what was true then and offers nothing to do: the elapsed time runs to the moment
+  // (`updated_at` is the frame's time), and the ⋮ keeps only the two copies.
+  if (looking) {
+    return (
+      <HeaderActions>
+        <span className="item-elapsed" title={`Since ${new Date(item.started_at ?? item.created_at).toLocaleString()}`}>
+          <Clock size={12} aria-hidden /> {elapsedBetween(item.started_at ?? item.created_at, endedAt, Date.parse(item.updated_at))}
+        </span>
+        <Badge tone={hs.tone} mono>{hs.badge}</Badge>
+        <Menu label="Item menu" trigger={<EllipsisVertical size={16} aria-hidden />} items={menu.filter((m) => m.label.startsWith("Copy "))} />
+      </HeaderActions>
+    );
+  }
   return (
     <>
     <DraftState />

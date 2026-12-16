@@ -252,4 +252,29 @@ describe("ItemPage, live", () => {
     expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
     expect(screen.queryByText(/looking at the past/)).toBeNull();
   });
+
+  // The page outside the workspace is looking only at a past moment: the header's actions, the cards, the title and the brief.
+  it("shows no header action, card or edit control at a past moment, and keeps the copies", async () => {
+    const at = (min: number) => new Date(2026, 9, 24, 0, min).toISOString();
+    const timeline = timelineOf([frame(1, at(0), { display_status: "paused", status: "paused", current_node_id: "plan" }), frame(2, at(30), { display_status: "paused", status: "paused", current_node_id: "plan" })]);
+    stubFetch({
+      "GET /work-items/w1": [200, detail({ id: "w1", title: "First one", description: "The brief", display_status: "paused", status: "paused", current_node_id: "plan", actions: ["resume", "cancel", "complete"] })],
+      "GET /work-items/w1/timeline": [200, timeline],
+    });
+    mount("/work-items/w1", true);
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    // At now: the paused card's Resume, the brief's edit link, the title's rename button and the header's menu are all there.
+    expect((await screen.findAllByRole("button", { name: /^Resume/ })).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /^edit$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "First one" })).toBeInTheDocument();
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(await screen.findByText("You're looking at the past, so there are no actions here.")).toBeInTheDocument();
+    for (const name of [/^Resume/, /^Pause/, /^Review/, /^edit$/, /^Add a brief$/, /^Cancel item/, /^Mark complete/]) expect(screen.queryByRole("button", { name })).toBeNull();
+    // The title is words only, and the brief reads as before.
+    expect(screen.getByRole("heading", { name: "First one" }).querySelector("button")).toBeNull();
+    expect(screen.getByText("The brief")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Item menu" }));
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Copy ID", "Copy link"]);
+  });
 });

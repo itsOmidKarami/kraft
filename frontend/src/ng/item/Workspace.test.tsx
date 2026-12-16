@@ -4,8 +4,9 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-rou
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkerSession } from "../../types";
 import { layout } from "../graph/layout";
-import { canvasWidth, chatting, detail, fresh, frame, SLICED, span, stubFetch, timelineOf } from "./testkit";
+import { canvasWidth, chatting, detail, FROZEN, fresh, frame, SLICED, span, stubFetch, timelineOf } from "./testkit";
 import { chat, record, turn } from "../chat/testkit";
+import { resetHarnessOptions } from "../templates/panes/useHarnessOptions";
 import { askChat, openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
 
 beforeEach(() => {
@@ -516,5 +517,32 @@ describe("the time bar", () => {
     expect(screen.queryByRole("tab", { name: /^(Input|Output|Log)$/ })).toBeNull();
     expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Config" })).toBeInTheDocument();
+  });
+
+  // Every control that acts on the item: a footer's, a gate's, Config's (its ✎, Override… and Reset… buttons and reset links).
+  const ACTION = /^(Pause|Resume|Retry|Skip( node| step| task)?|Approve|Request changes…?|Review gate|Raise cap|Open config|\+\$5|\+\$10|No cap|Save|Escalate|Cancel item…?|Mark complete…?|Archive|reset|(Override|Reset) .+|✎|Edit .+)$/;
+  const chain = detail().chain_definition as never;
+  /** A two-frame timeline: frame 1 is `first` (the moment the page steps to), frame 2 a running one (now). */
+  const twoFrames = (first: Parameters<typeof frame>[2]) => timelineOf([frame(1, at(0), { chain, ...first }), frame(2, at(30), { chain, current_node_id: "verification", display_status: "running" })]);
+  const OVER = { agent_overrides: { model: "claude-sonnet-4-5" }, node_overrides: { plan: { model: "opus" }, verification: { model: "opus" } } };
+  // Each row steps with {Home} to a first frame whose page has the action, and finds its own control at now first: a row
+  // whose page offers nothing at now could not fail.
+  it.each([
+    ["a running node's footer", "/work-items/w1?sel=verification", { current_node_id: "verification", display_status: "running", worker_sessions: [{ id: "s1", work_item_id: "w1", node_id: "verification", hook_point: "verification.checks.lint", status: "running", attempt: 1, thread: 1, round: 0, pass: 1, created_at: at(90), started_at: at(90), exited_at: null }] }, { current_node_id: "verification", display_status: "running" }, /^Pause$/],
+    ["a gate waiting for you", "/work-items/w1?sel=plan_approval", { current_node_id: "plan_approval", display_status: "needs_you", pending_gate: "plan_approval", stop: null }, { current_node_id: "plan_approval", display_status: "needs_you", pending_gate: "plan_approval" }, /^Approve$/],
+    ["the chain's Config", "/work-items/w1?tab=config", { current_node_id: null, display_status: "paused", status: "paused", materialized_chain: FROZEN, ...OVER, budget_cap: { cap_usd: 5, source: "item", spent_usd: 1 } }, { current_node_id: null, display_status: "paused", status: "paused", ...OVER }, /^reset$/],
+    ["a node's Config", "/work-items/w1?sel=plan&tab=config", { current_node_id: null, display_status: "paused", status: "paused", materialized_chain: FROZEN, ...OVER }, { current_node_id: null, display_status: "paused", status: "paused", ...OVER }, /^(Override|Reset) /],
+  ] as const)("shows no action button at a past moment: %s", async (_id, path, live, first, own) => {
+    resetHarnessOptions();
+    stubFetch({ ...route, "GET /work-items/w1/timeline": [200, twoFrames(first as never)], "GET /harnesses/profiles": [200, { profiles: [{ id: "claude", provider: "claude" }], agent_profiles: [] }], "GET /harnesses": [200, []] });
+    mount(path, live as never);
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    // The same page, at now, offers this row's own control (and the ACTION list knows its name): the check below can fail.
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: own }).length).toBeGreaterThan(0));
+    expect(screen.queryAllByRole("button", { name: ACTION }).length).toBeGreaterThan(0);
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(screen.getByText("You're looking at the past, so there are no actions here.")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: ACTION }).map((b) => b.textContent)).toEqual([]);
   });
 });

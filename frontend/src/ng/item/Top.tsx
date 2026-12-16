@@ -22,7 +22,7 @@ function useReturnFocus(editing: boolean) {
 
 /** The title, edited in place (Decisions §2): Enter or leaving the field
  *  saves, Esc restores; a blank one left by blur restores too. */
-export function Title({ id, title, onSaved }: { id: string; title: string; onSaved: () => void }) {
+export function Title({ id, title, onSaved, readOnly = false }: { id: string; title: string; onSaved: () => void; readOnly?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(title);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +52,8 @@ export function Title({ id, title, onSaved }: { id: string; title: string; onSav
     if (!text.trim()) stop();
     else void save();
   };
+  // A past moment shows the title as it is: there is nothing to rename.
+  if (readOnly) return <h1 className="item-title">{title}</h1>;
   if (!editing)
     return (
       <h1 className="item-title">
@@ -80,7 +82,7 @@ export function Title({ id, title, onSaved }: { id: string; title: string; onSav
 }
 
 /** The brief: two lines, "more · edit"; edit is a field in the same spot (Decisions §2). An ended item's brief is read-only: the API refuses the patch. */
-export function Brief({ id, brief, ended = false, onSaved }: { id: string; brief: string; ended?: boolean; onSaved: () => void }) {
+export function Brief({ id, brief, ended = false, readOnly = false, onSaved }: { id: string; brief: string; ended?: boolean; readOnly?: boolean; onSaved: () => void }) {
   const [more, setMore] = useState(false);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(brief);
@@ -104,7 +106,7 @@ export function Brief({ id, brief, ended = false, onSaved }: { id: string; brief
     onSaved();
   };
   const send = sendOnModEnter(save, !busy);
-  if (editing)
+  if (editing && !readOnly)
     return (
       <div className="item-brief-edit">
         <textarea aria-label="Brief" className="item-input" rows={4} autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setEditing(false); setText(brief); } else send(e); }} />
@@ -121,8 +123,8 @@ export function Brief({ id, brief, ended = false, onSaved }: { id: string; brief
       {brief ? <p ref={p} className={more ? "item-brief-text is-open" : "item-brief-text"}>{brief}</p> : null}
       <div className="item-brief-links">
         {(long || more) && <LinkButton aria-expanded={more} onClick={() => setMore((m) => !m)}>{more ? "less" : "more"}</LinkButton>}
-        {(long || more) && !ended && <span aria-hidden> · </span>}
-        {!ended && <LinkButton ref={opener} onClick={() => setEditing(true)}>{brief ? "edit" : "Add a brief"}</LinkButton>}
+        {(long || more) && !ended && !readOnly && <span aria-hidden> · </span>}
+        {!ended && !readOnly && <LinkButton ref={opener} onClick={() => setEditing(true)}>{brief ? "edit" : "Add a brief"}</LinkButton>}
       </div>
     </div>
   );

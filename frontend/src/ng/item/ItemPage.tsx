@@ -14,6 +14,7 @@ import { ComesAfterCard, PausedCard, StateCard } from "./StateCard";
 import { Brief, DiffLine, Title, useDiffFiles } from "./Top";
 import { reviewedBelow } from "./status";
 import { placeUrl, stopPlace, withChat } from "./url";
+import { useMoment } from "./moment";
 import { askChat, openBudgetEditor, Workspace } from "./Workspace";
 import { openLimitEditor } from "./RaiseLimit";
 import { runVersion, useItem, type ItemDetail } from "./useItem";
@@ -41,7 +42,11 @@ export function ItemPage() {
   );
 }
 
-function Item({ item, version, reload }: { item: ItemDetail; version: string; reload: () => void }) {
+function Item({ item: live, version, reload }: { item: ItemDetail; version: string; reload: () => void }) {
+  // The past item the time bar is on, while it is on one of this page's item: the page outside the workspace is
+  // looking only, and drawn from it. Everything that acts on the present (the banner, the cards, the diff line) is out.
+  const past = useMoment((s) => (s.id === live.id ? s.item : null));
+  const item = past ?? live;
   const navigate = useNavigate();
   const { node: nodeView } = useParams();
   const [cancelling, setCancelling] = useState(false);
@@ -49,7 +54,7 @@ function Item({ item, version, reload }: { item: ItemDetail; version: string; re
   const duplicate = useDuplicate(item.id, setCardError);
   // Read once for the diff line and the failed card's "work kept".
   // A joined slice's own worktree is gone, but the server reads its commits on its parent's branch.
-  const files = useDiffFiles(item.id, runVersion(item), item.worktree_exists === false && !item.parent_id);
+  const files = useDiffFiles(live.id, runVersion(live), live.worktree_exists === false && !live.parent_id);
   const openGate = useSelect(item.id);
   const openNode = (node: string) => navigate(placeUrl(item.id, stopPlace(item.stop, node, item.chain_definition.nodes)));
   const settings = () => navigate(placeUrl(item.id, { sel: { kind: "chain" }, tab: "config" }));
@@ -72,19 +77,23 @@ function Item({ item, version, reload }: { item: ItemDetail; version: string; re
   };
   return (
     <div className="item-page">
-      <ItemHeader item={item} reload={reload} onSettings={settings} onRaise={raise} onGate={openGate} onAnswer={answer} cancelOpen={cancelling} onCancelOpen={setCancelling} onTalk={talk} bodyActs />
+      <ItemHeader item={item} reload={reload} onSettings={settings} onRaise={raise} onGate={openGate} onAnswer={answer} cancelOpen={cancelling} onCancelOpen={setCancelling} onTalk={talk} bodyActs looking={!!past} />
       <div className="item-top">
-        <Title id={item.id} title={item.title} onSaved={reload} />
-        {!nodeView && <Brief id={item.id} brief={item.description ?? ""} ended={ENDED.has(item.display_status ?? "")} onSaved={reload} />}
-        <DiffLine id={item.id} version={runVersion(item)} files={files} review={!reviewedBelow(item)} />
+        <Title id={item.id} title={item.title} onSaved={reload} readOnly={!!past} />
+        {!nodeView && <Brief id={item.id} brief={item.description ?? ""} ended={ENDED.has(item.display_status ?? "")} readOnly={!!past} onSaved={reload} />}
+        {!past && <DiffLine id={item.id} version={runVersion(item)} files={files} review={!reviewedBelow(item)} />}
       </div>
-      <Banner item={item} onRaise={raise} reload={reload} onTalk={talk} />
-      <StateCard item={item} files={files} reload={reload} onCancel={() => setCancelling(true)} onEscalate={talk} onDuplicate={duplicate} onOpenNode={openNode} />
-      {cardError && <p className="item-error" role="alert">{cardError}</p>}
-      <ComesAfterCard item={item} reload={reload} />
-      <PausedCard item={item} reload={reload} />
-      <QuestionCard item={item} compact={!!nodeView} reload={reload} onOpenThread={talk} />
-      <Workspace key={item.id} item={item} version={version} reload={reload} />
+      {!past && (
+        <>
+          <Banner item={item} onRaise={raise} reload={reload} onTalk={talk} />
+          <StateCard item={item} files={files} reload={reload} onCancel={() => setCancelling(true)} onEscalate={talk} onDuplicate={duplicate} onOpenNode={openNode} />
+          {cardError && <p className="item-error" role="alert">{cardError}</p>}
+          <ComesAfterCard item={item} reload={reload} />
+          <PausedCard item={item} reload={reload} />
+          <QuestionCard item={item} compact={!!nodeView} reload={reload} onOpenThread={talk} />
+        </>
+      )}
+      <Workspace key={live.id} item={live} version={version} reload={reload} />
     </div>
   );
 }
