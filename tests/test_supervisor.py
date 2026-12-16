@@ -441,20 +441,31 @@ async def test_a_server_that_is_stopping_neither_settles_a_turn_nor_deletes_the_
 
 
 @pytest.mark.parametrize(
-    ("entry", "idle_s", "reason"),
+    ("entry", "idle_s", "poke", "reason"),
     [
-        ({}, 0.2, "idle"),
-        ({"exit": 0}, 60, "exit"),
+        ({}, 0.2, None, "idle"),
+        ({"exit": 0}, 60, None, "exit"),
+        # Reasons the loop reaches only through a turn's caps, a left job or the agent's own
+        # frame: the supervisor is told the reason it would have found, and the divider follows.
+        ({}, 60, "gone", "exit"),
+        ({}, 60, "job", "job"),
+        ({}, 60, "watchdog", "watchdog"),
     ],
-    ids=["idle", "exit"],
+    ids=["idle", "exit", "gone", "job", "watchdog"],
 )
 async def test_a_close_the_agents_own_life_caused_is_noted_for_the_chat(
-    open_agent, database, monkeypatch, entry, idle_s, reason
+    open_agent, database, monkeypatch, entry, idle_s, poke, reason
 ):
     """The chat draws its divider from the event, written once, before the wind-down."""
     monkeypatch.setattr(supervisor, "POLL_S", 0.05)
     monkeypatch.setattr(supervisor, "IDLE_CLOSE_S", idle_s)
     sup = await open_agent([entry])
+    if poke == "gone":
+        sup.gone_why = "bye"
+    elif poke is not None:
+        sup.close_reason = poke
+    if poke is not None:
+        sup.wake.set()
     await asyncio.wait_for(sup.closed.wait(), 5)
 
     noted = database.read(lambda c: events.read_after(c, 0, "w1"))

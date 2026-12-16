@@ -281,21 +281,25 @@ async def test_the_supervisors_closer_asks_it_first_and_kills_by_key_when_it_can
     assert bool(killed_by_key) is (how != "supervisor")
 
 
-async def test_a_turn_settled_at_startup_says_kraft_restarted_in_the_chat(database, run_dirs):
-    """The running turn is failed and the chat gets its divider, in the one write."""
-    await _open(database, current_turn_sid="t1")
-    await database.write(
-        lambda c: store.create_session(
-            c,
-            id="t1",
-            work_item_id="w1",
-            node_id="implementation",
-            hook_point="escalation",
-            log_path="/l",
-            result_path="/r",
+@pytest.mark.parametrize("mid_turn", [True, False], ids=["mid-turn", "idle"])
+async def test_a_turn_settled_at_startup_says_kraft_restarted_in_the_chat(
+    database, run_dirs, mid_turn
+):
+    """Every open agent, idle or mid-turn, gets the divider once, in the write that deletes it."""
+    await _open(database, current_turn_sid="t1" if mid_turn else None)
+    if mid_turn:
+        await database.write(
+            lambda c: store.create_session(
+                c,
+                id="t1",
+                work_item_id="w1",
+                node_id="implementation",
+                hook_point="escalation",
+                log_path="/l",
+                result_path="/r",
+            )
         )
-    )
-    await database.write(lambda c: store.session_running(c, "t1", 4242, 0.0, work_item_id="w1"))
+        await database.write(lambda c: store.session_running(c, "t1", 4242, 0.0, work_item_id="w1"))
 
     await open_agents.kill_all_at_startup(database, run_dirs)
 
@@ -303,3 +307,4 @@ async def test_a_turn_settled_at_startup_says_kraft_restarted_in_the_chat(databa
     assert [e["payload"] for e in noted if e["type"] == "open_agent_closed"] == [
         {"reason": "restart"}
     ]
+    assert agent_record(database) is None

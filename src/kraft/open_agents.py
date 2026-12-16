@@ -268,7 +268,6 @@ async def _settle_turn(db, rec: AgentRecord) -> None:
             work_item_id=wid,
             reason=RESTARTED,
         )
-        events.append(c, wid, EscalationEvent.OPEN_AGENT_CLOSED, {"reason": "restart"})
 
     await db.write(settle)
 
@@ -311,7 +310,14 @@ async def _kill_at_startup(db, run_dirs, rec: AgentRecord) -> None:
         await _settle_guarded(db, rec)
         return
     await _settle_guarded(db, rec)
-    await db.write(lambda c: store.agents.delete(c, wid))
+
+    def done(c) -> None:
+        # The chat's divider, once per record and in the write that deletes it: an idle agent
+        # has no turn to settle, and a kill that failed leaves the record for the next start.
+        events.append(c, wid, EscalationEvent.OPEN_AGENT_CLOSED, {"reason": "restart"})
+        store.agents.delete(c, wid)
+
+    await db.write(done)
 
 
 async def kill_all_at_startup(db, run_dirs) -> list[str]:
