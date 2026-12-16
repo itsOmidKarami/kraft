@@ -7,6 +7,7 @@ repository.
 Git is real: a root with one real submodule (`workspace_item`), whose own
 source repository stands in as the member's origin."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -279,8 +280,10 @@ async def test_a_member_that_runs_past_the_time_cap_stops_before_the_root(
     )
     assert session["status"] == "capped_out"
     # The member's timeout, named -- not the root's own, run out of time after it.
+    # The seconds are what is left of the 1s deadline when the member's rebase
+    # starts, so a slow setup on a loaded machine rounds it to 0.
     log = own_files(run_dirs, "s1").log.read_text()
-    assert f"git rebase timed out after 1s for {member}" in log
+    assert re.search(rf"git rebase timed out after [01]s for {re.escape(str(member))}", log)
     assert git_read(root, "rev-parse", "HEAD") == root_head
 
 
