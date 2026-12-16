@@ -1,0 +1,34 @@
+# Notifications
+
+The webhook `notify.py` sends when a work item needs a person: which events it
+sends, and when it sends them.
+
+## REQ notify-default-subscription-is-the-two-stops
+The system SHALL subscribe a `notify.yaml` that names no `events` to `gate_requested` and `work_item_needs_human` and to no other event type.
+enforced-by: tests/test_notify.py::test_notify_yaml_loads_with_every_missing_key_defaulted[no-file], tests/test_notify.py::test_notify_yaml_loads_with_every_missing_key_defaulted[partial-file]
+origin: src/kraft/config.py §Notify
+
+## REQ notify-sends-nothing-it-cannot-send
+IF notifications are off, have no webhook URL, or `notify.yaml` can't be read, THEN the notifier SHALL send nothing, SHALL record no `notification_failed`, and SHALL still move its cursor past the events.
+enforced-by: tests/test_notify.py::test_a_notify_yaml_that_cannot_send_sends_nothing_and_keeps_up[disabled], tests/test_notify.py::test_a_notify_yaml_that_cannot_send_sends_nothing_and_keeps_up[enabled-without-a-url], tests/test_notify.py::test_a_notify_yaml_that_cannot_send_sends_nothing_and_keeps_up[malformed-yaml], tests/test_notify.py::test_a_notify_yaml_that_cannot_send_sends_nothing_and_keeps_up[malformed-base-url]
+origin: src/kraft/notify.py §_should_send
+
+## REQ notify-sends-on-the-commit-that-writes-the-event
+WHEN an event of a subscribed type is committed, the notifier SHALL send one message for it on that commit's wake, without waiting for a later event.
+enforced-by: tests/test_notify.py::test_a_stop_sends_one_message_that_links_to_the_item[gate-requested], tests/test_notify.py::test_a_stop_sends_one_message_that_links_to_the_item[needs-human-has-no-gate], tests/test_notify.py::test_the_notifier_is_on_the_commit_fan_out
+origin: src/kraft/notify.py §_run
+
+## REQ notify-sends-what-it-missed-before-its-first-wake
+WHEN the notifier starts from a cursor its caller took earlier, it SHALL send the subscribed events committed since that cursor without waiting for a commit.
+enforced-by: tests/test_notify.py::test_start_honours_a_passed_cursor_instead_of_a_fresh_max_seq
+origin: src/kraft/notify.py §start
+
+## REQ notify-coalesces-per-item-family
+WHEN a subscribed event is committed for a work item within the coalescing window (`COALESCE_SECONDS`) of a message sent for that item or for another item of its slice family, the notifier SHALL send nothing for it.
+enforced-by: tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[one-item-two-stops], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[two-items], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[slice-children-stopping-together-fold-into-one], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[parent-and-child-share-one-window], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[family-stops-outside-the-window-each-send]
+origin: src/kraft/notify.py §_should_send
+
+## REQ notify-never-sends-events-from-before-it-started
+WHEN the notifier starts, it SHALL NOT send an event committed before its start cursor.
+enforced-by: tests/test_notify.py::test_startup_does_not_replay_events_older_than_the_process
+origin: src/kraft/notify.py §start
