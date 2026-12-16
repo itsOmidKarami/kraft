@@ -684,7 +684,7 @@ def test_get_notify_defaults_before_the_file_exists(client):
             "gate_requested",
             "work_item_needs_human",
             "agent_role_requested",
-            "agent_ask_handed_to_person",
+            "agent_role_ask_handed_to_person",
         ],
         "last_test": None,
     }

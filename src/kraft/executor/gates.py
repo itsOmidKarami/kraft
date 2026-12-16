@@ -9,8 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from kraft import builtins as _builtins
 from kraft import (
-    agent_asks,
     escalate,
     events,
     gate_review,
@@ -19,9 +19,9 @@ from kraft import (
     item_rules,
     node_runs,
     reviewed_head,
+    role_asks,
     store,
 )
-from kraft import builtins as _builtins
 from kraft import policy as _policy
 from kraft import slices as _slices
 from kraft.executor import stops
@@ -308,7 +308,7 @@ async def apply_verdict(
     approval's write, but whatever `on_approve` already wrote (a revised
     chain) stays.
 
-    `guard` (an outside agent's ask, `agent_asks.verdict_guard`) is checked
+    `guard` (an outside agent's ask, `role_asks.verdict_guard`) is checked
     beside the request in each of those writes, its reason the refusal's.
 
     It starts no walk and holds no bracket: a caller that claims the item
@@ -724,7 +724,7 @@ async def review_gates(
         # A listening agent granted this gate gets it instead of Kraft's own
         # review; once it has, every later call for the same request leaves
         # the gate to it or, handed back, to the person.
-        if await agent_asks.open_gate_ask(db, run_dirs, work_item_id, gate) is not None:
+        if await role_asks.open_gate_ask(db, run_dirs, work_item_id, gate) is not None:
             return status
         # The item's own chain, node overrides folded in (UI v2 · 04 point 1):
         # an `auto_escalate` override must suppress review here the same way it
@@ -1064,7 +1064,7 @@ def auto_check_due(row, gate: str | None, evts: list, policy) -> bool:
         # no `auto_escalate: true` override can supply one.
         if node.auto_review is None:
             return False
-        if agent_asks.ask_since_request(evts, gate):
+        if role_asks.ask_since_request(evts, gate):
             return False
         attempts = policy.auto_review_attempts if policy else 1
         if _gate_review_attempts(evts, gate) >= attempts:

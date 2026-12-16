@@ -13,9 +13,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
-from kraft import agent_asks, escalate, events, inplace, permission_hooks, store
 from kraft import asks as asks_mod
 from kraft import auth as auth_mod
+from kraft import escalate, events, inplace, permission_hooks, role_asks, store
 from kraft import harness as harness_mod
 from kraft import logs as logs_mod
 from kraft import policy as policy_mod
@@ -567,7 +567,7 @@ async def ws_events(websocket: WebSocket, after_seq: int = 0, live: bool = False
     def shown(ev: dict) -> bool:
         if who is None or ev.get("frame") == "live":
             return True
-        return st.db.read(lambda c: agent_asks.visible(c, ev, who, seen))
+        return st.db.read(lambda c: role_asks.visible(c, ev, who, seen))
 
     bc = st.broadcaster
     await websocket.accept()
@@ -577,7 +577,7 @@ async def ws_events(websocket: WebSocket, after_seq: int = 0, live: bool = False
     live_start = bc.cursor
     if who is not None:
         try:
-            st.db.read(lambda c: agent_asks.hear_stream(c, st.listening, who))
+            st.db.read(lambda c: role_asks.hear_stream(c, st.listening, who))
         except BaseException:
             bc.unregister(client)
             raise

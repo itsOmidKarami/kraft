@@ -1,5 +1,5 @@
 """A gate's page waits while an agent has the gate, and goes out when the
-agent hands it back (`Notifier.hold`, `agent_asks.holds_page`)."""
+agent hands it back (`Notifier.hold`, `role_asks.holds_page`)."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ async def test_a_gate_request_is_held_only_while_an_agent_has_it(
         n.hold = lambda ev: (
             hold
             and ev["type"] == "gate_requested"
-            and "agent_ask_handed_to_person" in n.config["events"]
+            and "agent_role_ask_handed_to_person" in n.config["events"]
         )
     await n.start()
     seq = await database.write(_gate_requested)
@@ -52,20 +52,20 @@ async def test_a_gate_request_is_held_only_while_an_agent_has_it(
             lambda c: events.append(
                 c,
                 "w1",
-                "agent_ask_handed_to_person",
+                "agent_role_ask_handed_to_person",
                 {"ask_id": "ask_1", "reason": "declined", "gate": "plan_approval"},
             )
         )
         await _drain(database, n)
         assert [(b["type"], b["gate"]) for _, b in sends] == [
-            ("agent_ask_handed_to_person", "plan_approval")
+            ("agent_role_ask_handed_to_person", "plan_approval")
         ]
     await n.stop()
 
 
 @pytest.mark.parametrize(
     "then",
-    ["work_item_needs_human", "agent_ask_handed_to_person"],
+    ["work_item_needs_human", "agent_role_ask_handed_to_person"],
     ids=["needs-human-after-held", "hand-back-after-held"],
 )
 async def test_a_held_page_takes_no_coalescing_window(tmp_path, database, monkeypatch, then):
@@ -100,4 +100,4 @@ async def test_a_released_page_is_sent(tmp_path, database):
 
 
 def test_the_default_subscriptions_include_the_hand_back():
-    assert "agent_ask_handed_to_person" in config.Notify().events
+    assert "agent_role_ask_handed_to_person" in config.Notify().events

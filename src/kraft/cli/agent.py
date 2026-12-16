@@ -15,7 +15,7 @@ import re
 import sys
 import time
 
-from kraft import agent_asks, client, identity, render
+from kraft import client, identity, render, role_asks
 from kraft.cli import common
 from kraft.client import remote, transport
 
@@ -132,13 +132,13 @@ def _speak_as(ns: argparse.Namespace) -> None:
 def _print_frame(frame: dict, as_json: bool) -> None:
     if as_json:
         print(json.dumps(frame), flush=True)
-    elif (line := agent_asks.inbox_line(frame)) is not None:
+    elif (line := role_asks.inbox_line(frame)) is not None:
         print(line, flush=True)
 
 
 def _inbox_lines(box: dict) -> list[str]:
     return [
-        agent_asks.ask_line(a["ask_id"], a["kind"], a["gate"], a["work_item"], a["answer_by"])
+        role_asks.ask_line(a["ask_id"], a["kind"], a["gate"], a["work_item"], a["answer_by"])
         for a in box["asks"]
     ] + [f"role {d['request_id']} {d['status']}" for d in box["role_decisions"]]
 
@@ -166,7 +166,7 @@ async def follow(
                 last, first = max(last, box["seq"]), False
             async for frame in client.stream_events(last):
                 last = max(last, frame.get("seq") or 0)
-                line = agent_asks.inbox_line(frame)
+                line = role_asks.inbox_line(frame)
                 if not as_json and line in printed:
                     continue
                 if line is not None:

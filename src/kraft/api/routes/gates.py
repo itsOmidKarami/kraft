@@ -6,12 +6,12 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
 from kraft import (
-    agent_asks,
     events,
     executor,
     gate_review,
     inplace,
     reviewed_head,
+    role_asks,
     slices,
     store,
     when_free,
@@ -595,7 +595,7 @@ async def _ask_verdict(
 ) -> dict:
     """An outside agent's verdict on the ask Kraft gave it, recorded `by:
     agent` with the agent and the ask. Every guard runs inside the write
-    (`agent_asks.verdict_guard`), and a refusal is the answer: nothing is
+    (`role_asks.verdict_guard`), and a refusal is the answer: nothing is
     retried. An approve that can't clear the gate (an advising grant, a
     `checks_first` gate, an open must-fix) is a recommendation, handed back
     to the person."""
@@ -613,10 +613,10 @@ async def _ask_verdict(
     node = _gate_or_404(nodes, gate)
     if node.node.chain_finalized:
         # Never asked (`open_gate_ask`), and refused here too: the merge stays a person's.
-        await st.db.write(lambda c: agent_asks.close_ask(c, ask_id, "refused", hand_back="refused"))
+        await st.db.write(lambda c: role_asks.close_ask(c, ask_id, "refused", hand_back="refused"))
         raise HTTPException(409, f"{ask_id}: the final review stays a person's")
     grant = st.db.read(lambda c: store.get_grant(c, ask["grant_id"])) or {}
-    guard = agent_asks.verdict_guard(st.run_dirs, ask, verdict)
+    guard = role_asks.verdict_guard(st.run_dirs, ask, verdict)
     request_of = {"round": ask["round"], "requested_seq": ask["requested_seq"]}
     clears = grant.get("decides") and not gate_review.checks_first(node)
     if verdict == "approve" and (not clears or st.db.read(lambda c: store.open_must_fix(c, wid))):
@@ -637,7 +637,7 @@ async def _ask_verdict(
                 },
                 node_id=gate,
             )
-            agent_asks.close_ask(c, ask_id, "recommended", hand_back="recommended", note=note)
+            role_asks.close_ask(c, ask_id, "recommended", hand_back="recommended", note=note)
             return None
 
         if why := await st.db.write(recommend):
@@ -678,7 +678,7 @@ async def _ask_verdict(
             refused = True
             return await _ask_refused(st, ask_id, outcome.reason)
         done = "approved" if verdict == "approve" else "rejected"
-        await st.db.write(lambda c: agent_asks.close_ask(c, ask_id, done))
+        await st.db.write(lambda c: role_asks.close_ask(c, ask_id, done))
         await _return_messages(st, wid, chat.DECIDED)
         answer = {"ask": {"ask_id": ask_id, "outcome": done}}
         if outcome.held_by is not None:
@@ -724,5 +724,5 @@ async def _ask_refused(st, ask_id: str, reason: str) -> NoReturn:
     """Close the ask with the refusal's reason, page the person unless a
     person or a stop already took the gate, and answer 409."""
     handed = None if reason in ("person_decided", "stopped") else reason
-    await st.db.write(lambda c: agent_asks.close_ask(c, ask_id, reason, hand_back=handed))
+    await st.db.write(lambda c: role_asks.close_ask(c, ask_id, reason, hand_back=handed))
     raise HTTPException(409, f"{ask_id}: {_ASK_REFUSALS.get(reason, reason)}")

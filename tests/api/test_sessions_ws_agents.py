@@ -7,10 +7,10 @@ import time
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
-from support.agent_asks import AGENT, HOLDER, WORKER, at_gate, seat_agent
 from support.api import _orchestrator_db
+from support.role_asks import AGENT, HOLDER, WORKER, at_gate, seat_agent
 
-from kraft import agent_asks
+from kraft import role_asks
 from kraft.identity import AgentIdentity
 
 S2 = AgentIdentity("claude-code", "reviewer", "s2")
@@ -22,16 +22,16 @@ def _take(ask_id):
         import sqlite3
 
         c.row_factory = sqlite3.Row
-        agent_asks.take_ask(c, ask_id)
+        role_asks.take_ask(c, ask_id)
 
 
 def _frames_until(ws, ask_id):
-    """Every frame up to and including the `agent_ask_taken` of `ask_id`."""
+    """Every frame up to and including the `agent_role_ask_taken` of `ask_id`."""
     frames = []
     while True:
         frame = ws.receive_json()
         frames.append(frame)
-        if frame.get("type") == "agent_ask_taken" and frame["payload"]["ask_id"] == ask_id:
+        if frame.get("type") == "agent_role_ask_taken" and frame["payload"]["ask_id"] == ask_id:
             return frames
 
 
@@ -57,7 +57,7 @@ def test_the_event_stream_by_caller(client, repo, headers, gets):
     if gets == "everything":
         assert "work_item_created" in types and "gate_requested" in types
     else:
-        assert types == ["agent_ask_started", "agent_ask_taken"]
+        assert types == ["agent_role_ask_started", "agent_role_ask_taken"]
 
 
 def test_replay_is_filtered(client, repo):
@@ -70,8 +70,8 @@ def test_replay_is_filtered(client, repo):
     with client.websocket_connect("/api/ws/events?after_seq=0", headers=AGENT) as ws:
         frames = _frames_until(ws, mine)
     assert [(f["type"], f["payload"]["ask_id"]) for f in frames] == [
-        ("agent_ask_started", mine),
-        ("agent_ask_taken", mine),
+        ("agent_role_ask_started", mine),
+        ("agent_role_ask_taken", mine),
     ]
 
 
@@ -85,7 +85,7 @@ def test_a_nameless_stream_gets_its_sessions_asks_and_listens(client, repo):
             " 'approved', 'x')"
         )
     st = client.app.state
-    st.listening = agent_asks.Listening()
+    st.listening = role_asks.Listening()
     with client.websocket_connect("/api/ws/events?after_seq=0", headers=NAMELESS) as ws:
         _take(other)
         _take(mine)
@@ -126,11 +126,11 @@ def test_a_role_decision_reaches_only_that_sessions_connections(client):
 def test_an_open_watcher_is_listening_and_closing_ends_it(client):
     st = client.app.state
     clock = [1000.0]
-    st.listening = agent_asks.Listening(clock=lambda: clock[0])
+    st.listening = role_asks.Listening(clock=lambda: clock[0])
     with client.websocket_connect("/api/ws/events", headers=AGENT):
         clock[0] += 10_000
         assert st.listening.last_heard(HOLDER) == clock[0]
-    clock[0] += agent_asks.LISTEN_S
+    clock[0] += role_asks.LISTEN_S
     # The server's handler closes the stream after the client has gone.
     for _ in range(200):
         if st.listening.last_heard(HOLDER) is None:
@@ -143,7 +143,7 @@ def test_a_stream_whose_accept_fails_never_listens(client, monkeypatch):
     from starlette.websockets import WebSocket
 
     st = client.app.state
-    st.listening = agent_asks.Listening()
+    st.listening = role_asks.Listening()
 
     async def refuse(self, *a, **kw):
         raise RuntimeError("the client went away during the handshake")

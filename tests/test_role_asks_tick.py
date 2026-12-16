@@ -1,4 +1,4 @@
-"""`agent_asks.tick`: every timer of an ask, and of a held page, at a `now`
+"""`role_asks.tick`: every timer of an ask, and of a held page, at a `now`
 the test passes."""
 
 from __future__ import annotations
@@ -6,10 +6,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from support.agent_asks import GATE, HOLDER, Clock, fixture_open_ask
+from support.role_asks import GATE, HOLDER, Clock, fixture_open_ask
 
-from kraft import agent_asks, events, store
-from kraft.agent_asks import Listening
+from kraft import events, role_asks, store
+from kraft.role_asks import Listening
 
 T0 = "T0"
 ANSWER_BY = "ANSWER_BY"
@@ -27,7 +27,7 @@ class Notifier:
 
 
 async def _take(st, ask, clock, database):
-    await database.write(lambda c: agent_asks.take_ask(c, ask["ask_id"]))
+    await database.write(lambda c: role_asks.take_ask(c, ask["ask_id"]))
 
 
 async def taken_and_listening(st, ask, clock, database):
@@ -54,7 +54,7 @@ async def restart_untaken(st, ask, clock, database):
 
 async def deadline_handed(st, ask, clock, database):
     await taken_and_listening(st, ask, clock, database)
-    await database.write(lambda c: agent_asks.hand_back(c, ask["ask_id"], "deadline"))
+    await database.write(lambda c: role_asks.hand_back(c, ask["ask_id"], "deadline"))
 
 
 async def deadline_handed_then_revoked(st, ask, clock, database):
@@ -94,7 +94,7 @@ def _reasons(database):
     return [
         e["payload"]["reason"]
         for e in database.read(lambda c: events.read_after(c, 0, "w1"))
-        if e["type"] == "agent_ask_handed_to_person"
+        if e["type"] == "agent_role_ask_handed_to_person"
     ]
 
 
@@ -159,8 +159,8 @@ def _reasons(database):
 async def test_tick_hands_back(database, run_dirs, arrange, at, outcome, handed):
     clock = Clock()
     lst, ask = await fixture_open_ask(database, run_dirs, clock)
-    t0 = agent_asks._epoch(ask["started_at"])
-    marks = {T0: t0, BOOT: t0 + 1000, ANSWER_BY: agent_asks._epoch(ask["answer_by"])}
+    t0 = role_asks._epoch(ask["started_at"])
+    marks = {T0: t0, BOOT: t0 + 1000, ANSWER_BY: role_asks._epoch(ask["answer_by"])}
     st = SimpleNamespace(db=database, listening=lst, notifier=Notifier(), t0=t0, boot=marks[BOOT])
     clock.at = t0
     if arrange is not None:
@@ -168,8 +168,8 @@ async def test_tick_hands_back(database, run_dirs, arrange, at, outcome, handed)
     before = _reasons(database)
     now = marks[at[0]] + at[1]
     clock.at = now
-    await agent_asks.tick(st, now)
-    assert database.read(lambda c: agent_asks.ask_of(c, ask["ask_id"]))["outcome"] == outcome
+    await role_asks.tick(st, now)
+    assert database.read(lambda c: role_asks.ask_of(c, ask["ask_id"]))["outcome"] == outcome
     assert _reasons(database)[len(before) :] == ([handed] if handed else [])
 
 
@@ -186,16 +186,16 @@ async def test_held_without_an_ask_is_released(database, run_dirs):
     """A takeover held, a checkout stop, a queued item, or listening that
     lapsed before `review_gates`: whatever kept the ask from opening, the
     page goes out once `HELD_GRACE_S` has passed."""
-    from support.agent_asks import seed_gate
+    from support.role_asks import seed_gate
 
     await seed_gate(database, run_dirs)
     ev = _requested(database)
     st = SimpleNamespace(db=database, listening=Listening(), notifier=Notifier())
     st.notifier.held = {ev["seq"]: ev}
-    created = agent_asks._epoch(ev["created_at"])
-    await agent_asks.tick(st, created + 59)
+    created = role_asks._epoch(ev["created_at"])
+    await role_asks.tick(st, created + 59)
     assert st.notifier.released == []
-    await agent_asks.tick(st, created + 60)
+    await role_asks.tick(st, created + 60)
     assert (st.notifier.released, st.notifier.held) == ([ev["seq"]], {})
 
 
@@ -208,14 +208,14 @@ async def test_a_held_page_with_an_ask_or_a_decision_is_dropped_not_sent(databas
     ev = _requested(database)
     st = SimpleNamespace(db=database, listening=lst, notifier=Notifier())
     st.notifier.held = {ev["seq"]: ev}
-    await agent_asks.tick(st, agent_asks._epoch(ev["created_at"]) + 61)
+    await role_asks.tick(st, role_asks._epoch(ev["created_at"]) + 61)
     assert (st.notifier.released, st.notifier.held) == ([], {})
 
 
 async def test_one_bad_ask_stops_no_other_timer_nor_a_held_page(database, run_dirs, monkeypatch):
     clock = Clock()
     lst, ask = await fixture_open_ask(database, run_dirs, clock)
-    from support.agent_asks import seed_gate
+    from support.role_asks import seed_gate
 
     await seed_gate(database, run_dirs, "w2")
     (other,) = [
@@ -229,6 +229,6 @@ async def test_one_bad_ask_stops_no_other_timer_nor_a_held_page(database, run_di
     def broken(*a, **k):
         raise RuntimeError("a payload Kraft can't read")
 
-    monkeypatch.setattr(agent_asks, "_due", broken)
-    await agent_asks.tick(st, agent_asks._epoch(other["created_at"]) + 61)
+    monkeypatch.setattr(role_asks, "_due", broken)
+    await role_asks.tick(st, role_asks._epoch(other["created_at"]) + 61)
     assert st.notifier.released == [other["seq"]]

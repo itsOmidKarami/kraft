@@ -1471,7 +1471,7 @@ class Notify(_Model):
             "gate_requested",
             "work_item_needs_human",
             "agent_role_requested",
-            "agent_ask_handed_to_person",
+            "agent_role_ask_handed_to_person",
         ],
         json_schema_extra={"items": {"type": "string", "enum": sorted(BY_VALUE)}},
     )

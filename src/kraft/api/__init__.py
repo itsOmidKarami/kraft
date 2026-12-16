@@ -22,8 +22,8 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 
-from kraft import agent_asks, update
 from kraft import config as config_mod
+from kraft import role_asks, update
 from kraft.api import apidocs, deps, item_ids, perimeter
 from kraft.api.startup import lifespan
 
@@ -64,7 +64,7 @@ SENTENCE_ERROR = "kraft_sentence"
 # perimeter and auth: only a caller they admitted learns whether the start of
 # an id matches anything. `note_caller` is declared first, so it runs
 # innermost: only an admitted call counts its agent session as listening.
-app.middleware("http")(agent_asks.note_caller)
+app.middleware("http")(role_asks.note_caller)
 app.middleware("http")(item_ids.whole_work_item_id)
 app.middleware("http")(perimeter._spa_navigation)
 app.middleware("http")(perimeter._authenticate)

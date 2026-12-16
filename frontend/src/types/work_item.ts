@@ -700,7 +700,7 @@ export interface RoundThread {
  *  ending the gate was never asked for (an unchanged chain revision, a review-thread bounce). */
 /** The coding agent a call named (`X-Kraft-Agent`), as it says it is. Name and session are null until an agent asks for a
  *  role. */
-/** An agent's ask on the item's gate (`agent_asks.with_agent`). */
+/** An agent's ask on the item's gate (`role_asks.with_agent`). */
 export interface WithAgent {
   ask_id: string;
   name: string;

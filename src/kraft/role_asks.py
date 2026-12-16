@@ -1,8 +1,8 @@
 """Asks: a gate (PR 5: a question) Kraft gives a listening, granted agent.
 
-An ask is events on the item it is about: `agent_ask_started`, then
-`agent_ask_taken` once the agent reads it (`get_ask`), and one
-`agent_ask_closed`. `agent_ask_handed_to_person` is the page a person gets
+An ask is events on the item it is about: `agent_role_ask_started`, then
+`agent_role_ask_taken` once the agent reads it (`get_ask`), and one
+`agent_role_ask_closed`. `agent_role_ask_handed_to_person` is the page a person gets
 when the agent lets it go. Nothing is sent to an agent: it reads its inbox,
 or follows `/ws/events`, and while it does it is listening (`Listening`).
 
@@ -188,14 +188,14 @@ def _first(kind: AgentEvent, column: str) -> str:
 
 _ASKS = (
     "SELECT s.*, "
-    + _first(AgentEvent.ASK_TAKEN, "x.created_at")
+    + _first(AgentEvent.ROLE_ASK_TAKEN, "x.created_at")
     + " AS taken_at, "
-    + _first(AgentEvent.ASK_HANDED_TO_PERSON, "x.created_at")
+    + _first(AgentEvent.ROLE_ASK_HANDED_TO_PERSON, "x.created_at")
     + " AS handed_at, "
-    + _first(AgentEvent.ASK_CLOSED, "json_extract(x.payload, '$.outcome')")
+    + _first(AgentEvent.ROLE_ASK_CLOSED, "json_extract(x.payload, '$.outcome')")
     + " AS outcome FROM (SELECT seq, work_item_id, payload, created_at,"
     " json_extract(payload, '$.ask_id') AS ask_id FROM events"
-    f" WHERE type = '{AgentEvent.ASK_STARTED}') s"
+    f" WHERE type = '{AgentEvent.ROLE_ASK_STARTED}') s"
 )
 
 
@@ -233,7 +233,7 @@ def owner_of(conn: sqlite3.Connection, ask_id: str) -> dict | None:
 def take_ask(conn: sqlite3.Connection, ask_id: str) -> None:
     ask = ask_of(conn, ask_id)
     if ask is not None and ask["taken_at"] is None:
-        events.append(conn, ask["work_item_id"], AgentEvent.ASK_TAKEN, {"ask_id": ask_id})
+        events.append(conn, ask["work_item_id"], AgentEvent.ROLE_ASK_TAKEN, {"ask_id": ask_id})
 
 
 def _handed(conn, ask: dict, reason: str, extra: dict | None) -> None:
@@ -241,7 +241,7 @@ def _handed(conn, ask: dict, reason: str, extra: dict | None) -> None:
     events.append(
         conn,
         ask["work_item_id"],
-        AgentEvent.ASK_HANDED_TO_PERSON,
+        AgentEvent.ROLE_ASK_HANDED_TO_PERSON,
         {"ask_id": ask["ask_id"], "reason": reason, **gate, **(extra or {})},
     )
 
@@ -262,7 +262,7 @@ def close_ask(
     if ask is None or ask["outcome"] is not None:
         return False
     payload = {"ask_id": ask_id, "outcome": outcome, **({"note": note} if note else {})}
-    events.append(conn, ask["work_item_id"], AgentEvent.ASK_CLOSED, payload)
+    events.append(conn, ask["work_item_id"], AgentEvent.ROLE_ASK_CLOSED, payload)
     # A person already paged at the deadline isn't paged again for the same ask.
     if hand_back and ask["handed_at"] is None:
         _handed(conn, ask, hand_back, extra)
@@ -327,7 +327,7 @@ def ask_since_request(evts: list[dict], gate: str) -> str | None:
     for e in evts:
         if e["type"] == GateEvent.REQUESTED and e["payload"].get("gate") == gate:
             found = None
-        elif e["type"] == AgentEvent.ASK_STARTED and e["payload"].get("gate") == gate:
+        elif e["type"] == AgentEvent.ROLE_ASK_STARTED and e["payload"].get("gate") == gate:
             found = e["payload"]["ask_id"]
     return found
 
@@ -375,7 +375,7 @@ def open_ask(
     events.append(
         conn,
         wid,
-        AgentEvent.ASK_STARTED,
+        AgentEvent.ROLE_ASK_STARTED,
         {
             "ask_id": ask_id,
             "kind": kind,
@@ -445,7 +445,7 @@ def holds_page(st, ev: dict) -> bool:
     still hears if the agent lets it go."""
     if ev["type"] != GateEvent.REQUESTED:
         return False
-    if AgentEvent.ASK_HANDED_TO_PERSON not in (st.notifier.config.get("events") or []):
+    if AgentEvent.ROLE_ASK_HANDED_TO_PERSON not in (st.notifier.config.get("events") or []):
         return False
     listening = getattr(st, "listening", None)
     gate = ev["payload"].get("gate")
@@ -807,7 +807,7 @@ def visible(conn: sqlite3.Connection, ev: dict, who: AgentIdentity, cache: dict)
     asks' events. `cache` holds owners already read, per connection."""
     from kraft.ws import same_session
 
-    if not str(ev.get("type", "")).startswith("agent_ask_"):
+    if not str(ev.get("type", "")).startswith("agent_role_ask_"):
         return False
     ask_id = (ev.get("payload") or {}).get("ask_id")
     if ask_id not in cache:
@@ -846,11 +846,11 @@ def inbox_line(frame: dict) -> str | None:
     wid = frame.get("work_item_id")
     if kind == "role_decided":
         return f"role {p['request_id']} {p['status']}"
-    if kind == AgentEvent.ASK_STARTED:
+    if kind == AgentEvent.ROLE_ASK_STARTED:
         return ask_line(p["ask_id"], p["kind"], p.get("gate"), wid, p["answer_by"])
-    if kind == AgentEvent.ASK_HANDED_TO_PERSON and p.get("reason") == "deadline":
+    if kind == AgentEvent.ROLE_ASK_HANDED_TO_PERSON and p.get("reason") == "deadline":
         return f"handed {p['ask_id']} {wid} deadline"
-    if kind == AgentEvent.ASK_CLOSED:
+    if kind == AgentEvent.ROLE_ASK_CLOSED:
         word = "closed" if p["outcome"] in _OWN_OUTCOMES else "withdrawn"
         return f"{word} {p['ask_id']} {wid} {p['outcome']}"
     return None

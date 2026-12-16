@@ -107,28 +107,28 @@ origin: src/kraft/api/routes/agents.py §ask_for_role
 
 ## REQ a-gate-goes-to-a-listening-grantee-only
 WHEN an item reaches a gate that a grant names, on a chain and in repos its scope covers, the system SHALL give the gate to the grant's agent as an ask only while one of its sessions is listening, and SHALL otherwise do what it does with no grant.
-enforced-by: tests/test_agent_asks.py::test_open_gate_ask[listening-grantee-gets-it], tests/test_agent_asks.py::test_open_gate_ask[not-listening-todays-behaviour], tests/test_agent_asks.py::test_open_gate_ask[grant-names-another-gate], tests/test_agent_asks.py::test_open_gate_ask[chain-qualified-id-must-match], tests/test_agent_asks.py::test_open_gate_ask[revoked], tests/test_agent_asks.py::test_open_gate_ask[multi-repo-needs-every-repo], tests/test_agent_asks.py::test_open_gate_ask[a-gate-with-no-reviewer-is-askable]
-origin: src/kraft/agent_asks.py §open_gate_ask
+enforced-by: tests/test_role_asks.py::test_open_gate_ask[listening-grantee-gets-it], tests/test_role_asks.py::test_open_gate_ask[not-listening-todays-behaviour], tests/test_role_asks.py::test_open_gate_ask[grant-names-another-gate], tests/test_role_asks.py::test_open_gate_ask[chain-qualified-id-must-match], tests/test_role_asks.py::test_open_gate_ask[revoked], tests/test_role_asks.py::test_open_gate_ask[multi-repo-needs-every-repo], tests/test_role_asks.py::test_open_gate_ask[a-gate-with-no-reviewer-is-askable]
+origin: src/kraft/role_asks.py §open_gate_ask
 
-## REQ one-ask-per-gate-request
+## REQ one-role-ask-per-gate-request
 WHEN a gate request already has an ask, open or handed back, the system SHALL open no second ask for it and SHALL run no Kraft reviewer on it.
-enforced-by: tests/test_agent_asks.py::test_second_call_reuses_the_ask[review-gates-again], tests/test_agent_asks.py::test_second_call_reuses_the_ask[auto-check-due], tests/test_agent_asks.py::test_no_krafts_review_after_a_hand_back
+enforced-by: tests/test_role_asks.py::test_second_call_reuses_the_ask[review-gates-again], tests/test_role_asks.py::test_second_call_reuses_the_ask[auto-check-due], tests/test_role_asks.py::test_no_krafts_review_after_a_hand_back
 origin: src/kraft/executor/gates.py §review_gates
 
 ## REQ a-held-page-is-sent-on-every-hand-back
-WHEN an ask is not taken for 5 minutes, its holder stops listening for 5 minutes, its grant is revoked, it passes its deadline, its agent declines it, or a guard refuses its verdict, the system SHALL record one `agent_ask_handed_to_person`; and WHEN a held gate page has no ask 60 seconds after it, the system SHALL send it.
-enforced-by: tests/test_agent_asks_tick.py::test_tick_hands_back[not-taken], tests/test_agent_asks_tick.py::test_tick_hands_back[stopped-listening], tests/test_agent_asks_tick.py::test_tick_hands_back[restart-five-minutes-after-boot], tests/test_agent_asks_tick.py::test_tick_hands_back[deadline-hands-back-and-stays-open], tests/test_agent_asks_tick.py::test_tick_hands_back[revoked], tests/test_agent_asks_tick.py::test_held_without_an_ask_is_released, tests/api/test_agents_inbox.py::test_decline_hands_back, tests/api/test_agents_inbox.py::test_revoking_a_grant_hands_back_its_asks
-origin: src/kraft/agent_asks.py §tick
+WHEN an ask is not taken for 5 minutes, its holder stops listening for 5 minutes, its grant is revoked, it passes its deadline, its agent declines it, or a guard refuses its verdict, the system SHALL record one `agent_role_ask_handed_to_person`; and WHEN a held gate page has no ask 60 seconds after it, the system SHALL send it.
+enforced-by: tests/test_role_asks_tick.py::test_tick_hands_back[not-taken], tests/test_role_asks_tick.py::test_tick_hands_back[stopped-listening], tests/test_role_asks_tick.py::test_tick_hands_back[restart-five-minutes-after-boot], tests/test_role_asks_tick.py::test_tick_hands_back[deadline-hands-back-and-stays-open], tests/test_role_asks_tick.py::test_tick_hands_back[revoked], tests/test_role_asks_tick.py::test_held_without_an_ask_is_released, tests/api/test_agents_inbox.py::test_decline_hands_back, tests/api/test_agents_inbox.py::test_revoking_a_grant_hands_back_its_asks
+origin: src/kraft/role_asks.py §tick
 
-## REQ an-ask-closes-when-its-gate-moves-on
+## REQ a-role-ask-closes-when-its-gate-moves-on
 WHEN a person decides an ask's gate, the item is cancelled, abandoned or stopped, or the gate is asked again, the system SHALL close the ask without paging anyone.
-enforced-by: tests/test_agent_asks_tick.py::test_tick_hands_back[person-decided], tests/test_agent_asks_tick.py::test_tick_hands_back[abandoned], tests/test_agent_asks_tick.py::test_tick_hands_back[cancelled], tests/test_agent_asks_tick.py::test_tick_hands_back[asked-again], tests/test_agent_asks_tick.py::test_tick_hands_back[its-own-verdict-closes-approved]
-origin: src/kraft/agent_asks.py §_gate_ended
+enforced-by: tests/test_role_asks_tick.py::test_tick_hands_back[person-decided], tests/test_role_asks_tick.py::test_tick_hands_back[abandoned], tests/test_role_asks_tick.py::test_tick_hands_back[cancelled], tests/test_role_asks_tick.py::test_tick_hands_back[asked-again], tests/test_role_asks_tick.py::test_tick_hands_back[its-own-verdict-closes-approved]
+origin: src/kraft/role_asks.py §_gate_ended
 
-## REQ an-ask-verdict-applies-only-while-current
+## REQ a-role-ask-verdict-applies-only-while-current
 IF an agent's verdict on an ask arrives after a person decided the gate, after a run boundary, after the grant was revoked, after the gate's document changed, or on a closed ask, THEN the system SHALL refuse it inside the write that would apply it and answer with the reason.
 enforced-by: tests/api/test_gates_ask.py::test_an_ask_verdict[a-person-decided-first], tests/api/test_gates_ask.py::test_an_ask_verdict[moved-since-the-request], tests/api/test_gates_ask.py::test_an_ask_verdict[revoked], tests/api/test_gates_ask.py::test_an_ask_verdict[document-changed], tests/api/test_gates_ask.py::test_an_ask_verdict[closed-ask], tests/api/test_gates_ask.py::test_an_ask_verdict[ask-is-about-another-gate], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[guard-refuses-in-the-write], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[guard-refuses-a-rejection], tests/api/test_gates_ask.py::test_the_guard_runs_inside_the_verdicts_write[approve-revoked-inside-the-write], tests/api/test_gates_ask.py::test_the_guard_runs_inside_the_verdicts_write[approve-document-edited-inside-the-write], tests/api/test_gates_ask.py::test_the_guard_runs_inside_the_verdicts_write[reject-revoked-inside-the-write]
-origin: src/kraft/agent_asks.py §verdict_guard
+origin: src/kraft/role_asks.py §verdict_guard
 
 ## REQ an-approve-that-cannot-clear-is-a-recommendation
 WHEN an agent approves an ask under an advising grant, at a `checks_first` gate, or with a must-fix thread open, the system SHALL leave the gate pending, record the approve as a recommendation and hand the gate back to the person.
@@ -143,7 +143,7 @@ origin: src/kraft/api/routes/agents.py §_an_agent
 ## REQ get-ask-fences-every-field-it-did-not-write
 WHEN an agent reads an ask, the system SHALL put every text field but its own instructions and reply inside a fence with a fresh nonce, and SHALL record the ask as taken.
 enforced-by: tests/api/test_agents_inbox.py::test_get_ask_takes_it_and_fences_every_field_but_the_constants
-origin: src/kraft/agent_asks.py §ask_view
+origin: src/kraft/role_asks.py §ask_view
 
 ## REQ an-outside-review-note-is-fenced-and-capped
 WHEN an outside agent's rejection note reaches the re-run, the system SHALL name the agent, mark the note as its opinion, strip control characters, cap it at 8 KB and fence it with a fresh nonce, on the direct, held and resumed doors alike.
@@ -152,8 +152,8 @@ origin: src/kraft/executor/prompts.py §outside_review_prompt
 
 ## REQ any-identified-call-counts-as-listening
 WHILE a `/ws/events` stream carrying an agent session's identity is open, and for 2 minutes after any call carrying it, the system SHALL count that session as listening.
-enforced-by: tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[inbox-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[get-ask-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[decline-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[verdict-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[list-work-items-identified], tests/api/test_sessions_ws_agents.py::test_an_open_watcher_is_listening_and_closing_ends_it, tests/test_agent_asks.py::test_listening[inbox-call-listens-two-minutes], tests/test_agent_asks.py::test_listening[then-stops]
-origin: src/kraft/agent_asks.py §note_caller
+enforced-by: tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[inbox-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[get-ask-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[decline-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[verdict-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[list-work-items-identified], tests/api/test_sessions_ws_agents.py::test_an_open_watcher_is_listening_and_closing_ends_it, tests/test_role_asks.py::test_listening[inbox-call-listens-two-minutes], tests/test_role_asks.py::test_listening[then-stops]
+origin: src/kraft/role_asks.py §note_caller
 
 ## REQ an-agent-stream-carries-only-its-own-asks
 WHEN an agent session follows the event stream, the system SHALL send it only its own asks' events and role decisions, in replay and live.
@@ -162,5 +162,5 @@ origin: src/kraft/api/routes/sessions.py §ws_events
 
 ## REQ a-final-review-never-goes-to-an-agent
 The system SHALL NOT give a chain's final review to an agent as an ask, SHALL NOT hold its page for one, and IF an agent's verdict on an ask names a final review, THEN the system SHALL refuse it and hand the gate back to the person, whatever the agent's grant names.
-enforced-by: tests/test_agent_asks.py::test_open_gate_ask[a-final-review-never-goes-to-an-agent], tests/test_agent_asks.py::test_holds_page[a-final-review-is-never-held], tests/api/test_gates_ask.py::test_an_ask_verdict_on_a_final_review_is_refused
-origin: src/kraft/agent_asks.py §open_gate_ask
+enforced-by: tests/test_role_asks.py::test_open_gate_ask[a-final-review-never-goes-to-an-agent], tests/test_role_asks.py::test_holds_page[a-final-review-is-never-held], tests/api/test_gates_ask.py::test_an_ask_verdict_on_a_final_review_is_refused
+origin: src/kraft/role_asks.py §open_gate_ask

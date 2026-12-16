@@ -13,8 +13,8 @@ import os
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
-from kraft import agent_asks, store
 from kraft import config as config_mod
+from kraft import role_asks, store
 from kraft.api import api_router, deps
 from kraft.identity import AgentIdentity
 from kraft.templates.models import GateNode
@@ -294,7 +294,7 @@ async def revoke_grant(gid: str, request: Request):
 
     def revoked(c):
         grant = store.revoke_grant(c, gid)
-        agent_asks.revoke_asks(c, gid)
+        role_asks.revoke_asks(c, gid)
         return grant
 
     try:
@@ -319,10 +319,10 @@ def _an_agent(request: Request) -> AgentIdentity:
 
 
 def _its_open_ask(st, ask_id: str, who: AgentIdentity) -> dict:
-    ask = st.db.read(lambda c: agent_asks.ask_of(c, ask_id))
+    ask = st.db.read(lambda c: role_asks.ask_of(c, ask_id))
     if ask is None:
         raise HTTPException(404, f"no ask {ask_id}")
-    if not agent_asks.mine(ask, who):
+    if not role_asks.mine(ask, who):
         raise HTTPException(403, f"{ask_id} was given to another agent")
     if ask["outcome"] is not None:
         raise HTTPException(409, f"{ask_id} is closed: {ask['outcome']}")
@@ -334,13 +334,13 @@ async def get_inbox(request: Request, wait_s: int = 0):
     """This session's open asks and role decisions it hasn't seen, without
     item text. With `wait_s`, waits up to that long for something to come."""
     who = _an_agent(request)
-    if not 0 <= wait_s <= agent_asks.WAIT_MAX_S:
-        raise HTTPException(422, f"wait_s: 0 to {agent_asks.WAIT_MAX_S}")
+    if not 0 <= wait_s <= role_asks.WAIT_MAX_S:
+        raise HTTPException(422, f"wait_s: 0 to {role_asks.WAIT_MAX_S}")
     st = request.app.state
-    answer = await st.db.write(lambda c: agent_asks.inbox(c, who))
+    answer = await st.db.write(lambda c: role_asks.inbox(c, who))
     if wait_s and not answer["asks"] and not answer["role_decisions"]:
         await st.listening.wait(who, wait_s)
-        answer = await st.db.write(lambda c: agent_asks.inbox(c, who))
+        answer = await st.db.write(lambda c: role_asks.inbox(c, who))
     return answer
 
 
@@ -350,8 +350,8 @@ async def get_ask(ask_id: str, request: Request):
     who = _an_agent(request)
     st = request.app.state
     ask = _its_open_ask(st, ask_id, who)
-    await st.db.write(lambda c: agent_asks.take_ask(c, ask_id))
-    return agent_asks.ask_view(st, ask)
+    await st.db.write(lambda c: role_asks.take_ask(c, ask_id))
+    return role_asks.ask_view(st, ask)
 
 
 class Decline(BaseModel):
@@ -367,5 +367,5 @@ async def decline_ask(ask_id: str, body: Decline, request: Request):
     who = _an_agent(request)
     st = request.app.state
     _its_open_ask(st, ask_id, who)
-    outcome = await st.db.write(lambda c: agent_asks.decline(c, ask_id, body.note))
+    outcome = await st.db.write(lambda c: role_asks.decline(c, ask_id, body.note))
     return {"ask_id": ask_id, "outcome": outcome}

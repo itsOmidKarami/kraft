@@ -4,10 +4,10 @@ recorded `by: agent`, every guard inside the write, a refusal the answer."""
 from __future__ import annotations
 
 import pytest
-from support.agent_asks import AGENT, OTHER, WORKER, at_gate, decides_gate, read_db, seat_agent
 from support.api import _orchestrator_db, _status_of
+from support.role_asks import AGENT, OTHER, WORKER, at_gate, decides_gate, read_db, seat_agent
 
-from kraft import agent_asks, events, store
+from kraft import events, role_asks, store
 
 
 def _write(fn):
@@ -78,13 +78,13 @@ def plan_edited_meanwhile(client, wid):
 
 def closed_ask(client, wid):
     ask_id = deciding_grant_decides_gate(client, wid)
-    _write(lambda c: agent_asks.close_ask(c, ask_id, "not_taken", hand_back="not_taken"))
+    _write(lambda c: role_asks.close_ask(c, ask_id, "not_taken", hand_back="not_taken"))
     return ask_id
 
 
 def deadline_handed(client, wid):
     ask_id = deciding_grant_decides_gate(client, wid)
-    _write(lambda c: agent_asks.hand_back(c, ask_id, "deadline"))
+    _write(lambda c: role_asks.hand_back(c, ask_id, "deadline"))
     return ask_id
 
 
@@ -240,7 +240,7 @@ def test_an_ask_verdict(client, repo, _no_walk, arrange, call, status, outcome, 
     handed_before = _handed(client, wid)
     r = call(client, wid, ask_id)
     assert r.status_code == status, r.text
-    ask = read_db(client, lambda c: agent_asks.ask_of(c, ask_id))
+    ask = read_db(client, lambda c: role_asks.ask_of(c, ask_id))
     assert ask["outcome"] == outcome
     new = _handed(client, wid)[len(handed_before) :]
     assert new == (
@@ -281,14 +281,14 @@ def test_a_takeover_refuses_an_ask_verdict(client, repo, monkeypatch):
 
     monkeypatch.setattr(deps, "refuse_if_taken_over", taken)
     assert approve(client, wid, ask_id).status_code == 409
-    assert read_db(client, lambda c: agent_asks.ask_of(c, ask_id))["outcome"] is None
+    assert read_db(client, lambda c: role_asks.ask_of(c, ask_id))["outcome"] is None
 
 
 def _handed(client, wid):
     return [
         e["payload"]
         for e in read_db(client, lambda c: events.read_after(c, 0, wid))
-        if e["type"] == "agent_ask_handed_to_person"
+        if e["type"] == "agent_role_ask_handed_to_person"
     ]
 
 
@@ -341,7 +341,7 @@ def test_a_verdict_while_kraft_works_at_the_gate_is_refused_and_leaves_the_ask(
     monkeypatch.setattr(deps, "task_is_live", lambda app, w: w == wid)
     r = approve(client, wid, ask_id)
     assert r.status_code == 409 and "try again" in r.json()["detail"]
-    assert read_db(client, lambda c: agent_asks.ask_of(c, ask_id))["outcome"] is None
+    assert read_db(client, lambda c: role_asks.ask_of(c, ask_id))["outcome"] is None
     decided = [
         e
         for e in read_db(client, lambda c: events.read_after(c, 0, wid))
@@ -353,7 +353,7 @@ def test_a_verdict_while_kraft_works_at_the_gate_is_refused_and_leaves_the_ask(
 def test_an_ask_verdict_on_a_final_review_is_refused(client, repo):
     """However an ask came to sit on a final review, an agent's verdict never
     clears it: the merge stays a person's, and the gate goes back to them."""
-    from support.agent_asks import HOLDER
+    from support.role_asks import HOLDER
 
     wid = at_gate(client, repo, "final_review")
     decides_gate(wid, "final_review")
@@ -363,7 +363,7 @@ def test_an_ask_verdict_on_a_final_review_is_refused(client, repo):
     def plant(c):
         grant = store.get_grant(c, "gr_seeded")
         rnd, seq = store.gate_request(c, wid, "final_review")
-        return agent_asks.open_ask(
+        return role_asks.open_ask(
             c,
             wid,
             kind="gate_review",
@@ -383,10 +383,10 @@ def test_an_ask_verdict_on_a_final_review_is_refused(client, repo):
     assert r.status_code == 409 and "final review" in r.json()["detail"]
     evts = read_db(client, lambda c: events.read_after(c, 0, wid))
     assert [e for e in evts if e["type"] == "gate_approved"] == []
-    assert read_db(client, lambda c: agent_asks.ask_of(c, ask_id))["outcome"] == "refused"
-    assert [e["payload"]["reason"] for e in evts if e["type"] == "agent_ask_handed_to_person"] == [
-        "refused"
-    ]
+    assert read_db(client, lambda c: role_asks.ask_of(c, ask_id))["outcome"] == "refused"
+    assert [
+        e["payload"]["reason"] for e in evts if e["type"] == "agent_role_ask_handed_to_person"
+    ] == ["refused"]
 
 
 @pytest.mark.parametrize(
@@ -441,6 +441,6 @@ def test_the_guard_runs_inside_the_verdicts_write(client, repo, monkeypatch, ver
     evts = read_db(client, lambda c: events.read_after(c, 0, wid))
     assert [e for e in evts if e["type"] in ("gate_approved", "gate_rejected")] == []
     reason = "revoked" if meanwhile == "revoke" else "stale"
-    assert [e["payload"]["reason"] for e in evts if e["type"] == "agent_ask_handed_to_person"] == [
-        reason
-    ]
+    assert [
+        e["payload"]["reason"] for e in evts if e["type"] == "agent_role_ask_handed_to_person"
+    ] == [reason]

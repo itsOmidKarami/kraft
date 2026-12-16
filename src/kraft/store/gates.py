@@ -99,7 +99,7 @@ def _refuse_unless_current(
 ) -> None:
     """Raise `GateNotPending` when the caller named the request it decided and
     that request no longer stands, or when its `guard` (an outside agent's
-    ask, `agent_asks.verdict_guard`) gives a reason. A caller naming none (a
+    ask, `role_asks.verdict_guard`) gives a reason. A caller naming none (a
     person's door) is not checked here."""
     if expect_round is not None or expect_requested_seq is not None:
         reason = verdict_refusal(

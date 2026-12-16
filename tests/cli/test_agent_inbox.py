@@ -7,12 +7,12 @@ import asyncio
 
 import pytest
 
-from kraft import agent_asks, cli, client
+from kraft import cli, client, role_asks
 from kraft.cli import agent as agent_cli
 from kraft.client import transport
 
 UNTIL = "2026-12-16T14:05:00+00:00"
-HHMM = agent_asks._clock(UNTIL)
+HHMM = role_asks._clock(UNTIL)
 BOX = {
     "seq": 7,
     "asks": [
@@ -57,21 +57,21 @@ def _ev(type_, payload, wid="wi_42"):
     [
         (
             _ev(
-                "agent_ask_started",
+                "agent_role_ask_started",
                 {"ask_id": "ask_1", "kind": "gate_review", "gate": "g", "answer_by": UNTIL},
             ),
             f"ask ask_1 gate g wi_42 until {HHMM}",
         ),
         (
-            _ev("agent_ask_handed_to_person", {"ask_id": "ask_1", "reason": "deadline"}),
+            _ev("agent_role_ask_handed_to_person", {"ask_id": "ask_1", "reason": "deadline"}),
             "handed ask_1 wi_42 deadline",
         ),
         (
-            _ev("agent_ask_closed", {"ask_id": "ask_1", "outcome": "approved"}),
+            _ev("agent_role_ask_closed", {"ask_id": "ask_1", "outcome": "approved"}),
             "closed ask_1 wi_42 approved",
         ),
         (
-            _ev("agent_ask_closed", {"ask_id": "ask_1", "outcome": "person_decided"}),
+            _ev("agent_role_ask_closed", {"ask_id": "ask_1", "outcome": "person_decided"}),
             "withdrawn ask_1 wi_42 person_decided",
         ),
         (
@@ -94,7 +94,7 @@ def _ev(type_, payload, wid="wi_42"):
     ],
 )
 def test_inbox_line(frame, line):
-    assert agent_asks.inbox_line(frame) == line
+    assert role_asks.inbox_line(frame) == line
 
 
 @pytest.mark.parametrize(
@@ -170,7 +170,7 @@ def test_follow(monkeypatch, capsys, script, code):
 
     async def stream(after):
         afters.append(after)
-        yield _ev("agent_ask_closed", {"ask_id": f"ask_{after}", "outcome": "approved"}) | {
+        yield _ev("agent_role_ask_closed", {"ask_id": f"ask_{after}", "outcome": "approved"}) | {
             "seq": after + 3
         }
         raise transport.ClientError("kraft: dropped", kind=transport.Failure.UNREACHABLE)

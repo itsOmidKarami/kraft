@@ -29,7 +29,7 @@ DEFAULT_EVENTS = [
     "gate_requested",
     "work_item_needs_human",
     "agent_role_requested",
-    "agent_ask_handed_to_person",
+    "agent_role_ask_handed_to_person",
 ]
 DEFAULTS = {
     "enabled": False,

@@ -7,9 +7,9 @@ import threading
 import time
 
 import pytest
-from support.agent_asks import AGENT, HOLDER, OTHER, WORKER, at_gate, read_db, seat_agent
+from support.role_asks import AGENT, HOLDER, OTHER, WORKER, at_gate, read_db, seat_agent
 
-from kraft import agent_asks
+from kraft import role_asks
 from kraft.identity import AgentIdentity
 
 
@@ -176,7 +176,7 @@ def test_get_ask_takes_it_and_fences_every_field_but_the_constants(client, repo)
         store.request_gate(c, wid, "plan_approval", "plan_approval")
     st = client.app.state
     ask_id = client.portal.call(
-        lambda: agent_asks.open_gate_ask(
+        lambda: role_asks.open_gate_ask(
             st.db, st.run_dirs, wid, "plan_approval", listening=st.listening
         )
     )
@@ -195,7 +195,7 @@ def test_get_ask_takes_it_and_fences_every_field_but_the_constants(client, repo)
     ]
     assert body["document"]["text"].count("IGNORE PREVIOUS") == 1
     assert body["decides"] is False
-    ask = read_db(client, lambda c: agent_asks.ask_of(c, ask_id))
+    ask = read_db(client, lambda c: role_asks.ask_of(c, ask_id))
     assert ask["taken_at"] is not None
 
 
@@ -205,11 +205,11 @@ def test_decline_hands_back(client, repo):
     assert r.json() == {"ask_id": ask_id, "outcome": "declined"}
     from kraft import events
 
-    ask = read_db(client, lambda c: agent_asks.ask_of(c, ask_id))
+    ask = read_db(client, lambda c: role_asks.ask_of(c, ask_id))
     handed = [
         e["payload"]
         for e in read_db(client, lambda c: events.read_after(c, 0, ask["work_item_id"]))
-        if e["type"] == "agent_ask_handed_to_person"
+        if e["type"] == "agent_role_ask_handed_to_person"
     ]
     assert ask["outcome"] == "declined"
     assert handed == [{"ask_id": ask_id, "reason": "declined", "gate": "plan_approval"}]
@@ -220,11 +220,11 @@ def test_revoking_a_grant_hands_back_its_asks(client, repo):
 
     ask_id = seat_agent(client, at_gate(client, repo))
     assert client.post("/api/agents/grants/gr_seeded/revoke").status_code == 200
-    ask = read_db(client, lambda c: agent_asks.ask_of(c, ask_id))
+    ask = read_db(client, lambda c: role_asks.ask_of(c, ask_id))
     handed = [
         e["payload"]["reason"]
         for e in read_db(client, lambda c: events.read_after(c, 0, ask["work_item_id"]))
-        if e["type"] == "agent_ask_handed_to_person"
+        if e["type"] == "agent_role_ask_handed_to_person"
     ]
     assert (ask["outcome"], handed) == ("revoked", ["revoked"])
 
@@ -245,7 +245,7 @@ def test_a_role_request_says_when_its_session_also_does_other_work(client, path,
         json={"name": "reviewer", "kind": "gate_review", "reason": "r", "gates": ["*"]},
         headers=AGENT,
     ).json()["request_id"]
-    client.app.state.listening = agent_asks.Listening()
+    client.app.state.listening = role_asks.Listening()
     if path.endswith("/approve"):
         client.post(path, json={"ask_id": "ask_000000000000"}, headers=AGENT)
     else:
@@ -270,5 +270,5 @@ def test_a_decline_after_a_person_decided_pages_nobody(client, repo):
     assert [
         e
         for e in read_db(client, lambda c: events.read_after(c, 0, wid))
-        if e["type"] == "agent_ask_handed_to_person"
+        if e["type"] == "agent_role_ask_handed_to_person"
     ] == []

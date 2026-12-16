@@ -20,7 +20,6 @@ from datetime import date
 from pathlib import Path
 
 from kraft import (
-    agent_asks,
     auth,
     capabilities,
     client,
@@ -30,6 +29,7 @@ from kraft import (
     pidfile,
     registration,
     render,
+    role_asks,
 )
 from kraft import forges as forges_mod
 from kraft import policy as policy_mod
@@ -1707,17 +1707,17 @@ async def _agent_grant_checks() -> list[dict]:
         ]
     except ValueError:
         return []  # inside a Kraft session, or a server older than the route
-    own = agent_asks.own_hosts(None)
+    own = role_asks.own_hosts(None)
     checks = []
     for repo in repos:
-        if (gap := agent_asks.sandbox_gap(repo, own)) is None:
+        if (gap := role_asks.sandbox_gap(repo, own)) is None:
             continue
-        for grant in agent_asks.grants_covering(grants, repo=repo.path):
+        for grant in role_asks.grants_covering(grants, repo=repo.path):
             checks.append(
                 _check(
                     f"agent grant {grant['id']}",
                     True,
-                    agent_asks.sandbox_warning(repo, grant, gap),
+                    role_asks.sandbox_warning(repo, grant, gap),
                     warn=True,
                 )
             )

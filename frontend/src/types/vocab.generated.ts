@@ -140,7 +140,7 @@ export type RemoteEvent = (typeof REMOTE_EVENTS)[number];
 export const SETTINGS_EVENTS = ["chain_template_changed", "attachments_changed", "agent_overrides_changed", "node_overrides_changed", "policy_override_changed", "notification_failed", "one_off_chain_approved"] as const;
 export type SettingsEvent = (typeof SETTINGS_EVENTS)[number];
 
-export const AGENT_EVENTS = ["agent_role_requested", "agent_ask_started", "agent_ask_taken", "agent_ask_closed", "agent_ask_handed_to_person"] as const;
+export const AGENT_EVENTS = ["agent_role_requested", "agent_role_ask_started", "agent_role_ask_taken", "agent_role_ask_closed", "agent_role_ask_handed_to_person"] as const;
 export type AgentEvent = (typeof AGENT_EVENTS)[number];
 
 export const EVENT_TYPES = [...WORK_ITEM_EVENTS, ...CHAIN_EVENTS, ...GATE_EVENTS, ...SESSION_EVENTS, ...LIMIT_EVENTS, ...ESCALATION_EVENTS, ...FORGE_EVENTS, ...SANDBOX_EVENTS, ...REMOTE_EVENTS, ...SETTINGS_EVENTS, ...AGENT_EVENTS] as const;

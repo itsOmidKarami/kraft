@@ -4,7 +4,7 @@ The webhook `notify.py` sends when a work item needs a person: which events it
 sends, and when it sends them.
 
 ## REQ notify-default-subscription-is-the-two-stops
-The system SHALL subscribe a `notify.yaml` that names no `events` to `gate_requested`, `work_item_needs_human`, `agent_role_requested` and `agent_ask_handed_to_person` and to no other event type.
+The system SHALL subscribe a `notify.yaml` that names no `events` to `gate_requested`, `work_item_needs_human`, `agent_role_requested` and `agent_role_ask_handed_to_person` and to no other event type.
 enforced-by: tests/test_notify.py::test_notify_yaml_loads_with_every_missing_key_defaulted[no-file], tests/test_notify.py::test_notify_yaml_loads_with_every_missing_key_defaulted[partial-file]
 origin: src/kraft/config.py §Notify
 
@@ -44,6 +44,6 @@ enforced-by: tests/test_notify_roles.py::test_a_role_request_notice_follows_the_
 origin: src/kraft/notify.py §_send_notice
 
 ## REQ notify-holds-a-gate-page-while-an-agent-has-it
-WHILE a listening agent holds a grant for a gate and `agent_ask_handed_to_person` is subscribed, the notifier SHALL hold that gate's `gate_requested` page, and SHALL send it at once when the hand-back is not subscribed.
-enforced-by: tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[held-while-an-agent-has-it], tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[no-agent-sends], tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[custom-list-without-hand-back-sends], tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[no-hook-as-today], tests/test_agent_asks.py::test_holds_page[auto-gate-off-sends], tests/test_agent_asks.py::test_holds_page[no-listening-grantee-sends], tests/test_agent_asks.py::test_holds_page[listening-grantee-holds]
-origin: src/kraft/agent_asks.py §holds_page
+WHILE a listening agent holds a grant for a gate and `agent_role_ask_handed_to_person` is subscribed, the notifier SHALL hold that gate's `gate_requested` page, and SHALL send it at once when the hand-back is not subscribed.
+enforced-by: tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[held-while-an-agent-has-it], tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[no-agent-sends], tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[custom-list-without-hand-back-sends], tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[no-hook-as-today], tests/test_role_asks.py::test_holds_page[auto-gate-off-sends], tests/test_role_asks.py::test_holds_page[no-listening-grantee-sends], tests/test_role_asks.py::test_holds_page[listening-grantee-holds]
+origin: src/kraft/role_asks.py §holds_page

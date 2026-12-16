@@ -4,8 +4,8 @@ ask tests seed."""
 from __future__ import annotations
 
 from kraft import item_paths
-from kraft.agent_asks import Listening
 from kraft.identity import AgentIdentity
+from kraft.role_asks import Listening
 from support.gate_review import _chain2, _seed_at_gate
 from support.roles import grant
 
@@ -47,14 +47,14 @@ async def fixture_open_ask(database, run_dirs, clock: Clock, **grant_cols):
     `clock`: `(listening, ask)`."""
     import time
 
-    from kraft import agent_asks
+    from kraft import role_asks
 
     await seed_gate(database, run_dirs)
     await grant_gate(database, **grant_cols)
     clock.at = time.time() - 10
     lst = listening_to(clock=clock)
-    ask_id = await agent_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
-    return lst, database.read(lambda c: agent_asks.ask_of(c, ask_id))
+    ask_id = await role_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
+    return lst, database.read(lambda c: role_asks.ask_of(c, ask_id))
 
 
 #: The headers of `HOLDER`, the agent session the API tests seat at a gate.
@@ -88,7 +88,7 @@ def seat_agent(client, wid, gate="plan_approval", *, holder=HOLDER, **grant_cols
     import json
     import sqlite3
 
-    from kraft import agent_asks
+    from kraft import role_asks
     from support.api import _orchestrator_db
     from support.roles import NOW
 
@@ -113,7 +113,7 @@ def seat_agent(client, wid, gate="plan_approval", *, holder=HOLDER, **grant_cols
     st = client.app.state
     st.listening.heard(holder)
     ask_id = client.portal.call(
-        lambda: agent_asks.open_gate_ask(st.db, st.run_dirs, wid, gate, listening=st.listening)
+        lambda: role_asks.open_gate_ask(st.db, st.run_dirs, wid, gate, listening=st.listening)
     )
     assert ask_id is not None
     return ask_id

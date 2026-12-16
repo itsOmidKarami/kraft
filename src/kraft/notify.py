@@ -81,7 +81,7 @@ class Notifier:
         self._transport: httpx.AsyncBaseTransport | None = None
         self._last_test: dict | None = None
         #: Whether an event's page waits while an agent has its gate
-        #: (`agent_asks.holds_page`); a held event is kept here by seq until
+        #: (`role_asks.holds_page`); a held event is kept here by seq until
         #: `release` sends it or the poller drops it.
         self.hold: Callable[[dict], bool] | None = None
         self.held: dict[int, dict] = {}

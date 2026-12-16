@@ -6,16 +6,16 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from support.agent_asks import GATE, PLAN, Clock, grant_gate, listening_to, seed_gate
 from support.gate_review import POLICY, _chain2, _review_gates
 from support.harness import entry_of
+from support.role_asks import GATE, PLAN, Clock, grant_gate, listening_to, seed_gate
 from support.roles import grant
 from support.store_fixtures import events_of, mk_item
 
-from kraft import agent_asks, events, gate_review, store
-from kraft.agent_asks import Listening
+from kraft import events, gate_review, role_asks, store
 from kraft.executor.gates import auto_check_due
 from kraft.identity import AgentIdentity
+from kraft.role_asks import Listening
 from kraft.vocab import AgentEvent
 
 ID = AgentIdentity("claude-code", "rev", "s1")
@@ -134,7 +134,7 @@ def _start(c, ask_id="ask_1", wid="w1"):
     events.append(
         c,
         wid,
-        AgentEvent.ASK_STARTED,
+        AgentEvent.ROLE_ASK_STARTED,
         {
             "ask_id": ask_id,
             "kind": "gate_review",
@@ -150,10 +150,10 @@ async def test_an_ask_closes_once(database):
     await mk_item(database)
     await database.write(_start)
     first = await database.write(
-        lambda c: agent_asks.close_ask(c, "ask_1", "declined", hand_back="declined")
+        lambda c: role_asks.close_ask(c, "ask_1", "declined", hand_back="declined")
     )
     again = await database.write(
-        lambda c: agent_asks.close_ask(c, "ask_1", "declined", hand_back="declined")
+        lambda c: role_asks.close_ask(c, "ask_1", "declined", hand_back="declined")
     )
     assert (first, again) == (True, False)
     kinds = database.read(
@@ -161,9 +161,13 @@ async def test_an_ask_closes_once(database):
             e["type"] for e in events.read_after(c, 0, "w1") if e["type"].startswith("agent_")
         ]
     )
-    assert kinds == ["agent_ask_started", "agent_ask_closed", "agent_ask_handed_to_person"]
-    assert database.read(agent_asks.open_asks) == []
-    assert database.read(lambda c: agent_asks.ask_of(c, "ask_1"))["outcome"] == "declined"
+    assert kinds == [
+        "agent_role_ask_started",
+        "agent_role_ask_closed",
+        "agent_role_ask_handed_to_person",
+    ]
+    assert database.read(role_asks.open_asks) == []
+    assert database.read(lambda c: role_asks.ask_of(c, "ask_1"))["outcome"] == "declined"
 
 
 async def _listening_grantee(database, run_dirs):
@@ -229,8 +233,8 @@ async def test_open_gate_ask(database, run_dirs, setup, auto_review, opens):
     else:
         await seed_gate(database, run_dirs, auto_review=auto_review)
     lst = await setup(database, run_dirs)
-    ask_id = await agent_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
-    started = [e for e in events_of(database) if e["type"] == AgentEvent.ASK_STARTED]
+    ask_id = await role_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
+    started = [e for e in events_of(database) if e["type"] == AgentEvent.ROLE_ASK_STARTED]
     if not opens:
         assert (ask_id, started) == (None, [])
         return
@@ -254,10 +258,10 @@ async def test_a_once_grant_is_one_gate_every_round(database, run_dirs):
     await seed_gate(database, run_dirs, "w2")
     await grant_gate(database, scope="once")
     lst = listening_to()
-    first = await agent_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
+    first = await role_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
     await database.write(lambda c: store.request_gate(c, "w1", GATE, GATE))
-    second = await agent_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
-    other = await agent_asks.open_gate_ask(database, run_dirs, "w2", GATE, listening=lst)
+    second = await role_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
+    other = await role_asks.open_gate_ask(database, run_dirs, "w2", GATE, listening=lst)
     assert first and second and first != second
     assert other is None
 
@@ -275,14 +279,14 @@ def test_answer_by(run_dirs, gate_timeout, expected_minutes):
     chain = _chain2(run_dirs, auto_review=False, **keys)
     row = {"materialized_chain": chain.to_json()}
     at = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
-    assert agent_asks.answer_by(row, GATE, at, at) == at + timedelta(minutes=expected_minutes)
+    assert role_asks.answer_by(row, GATE, at, at) == at + timedelta(minutes=expected_minutes)
 
 
 async def _ask_opened(database, run_dirs):
     await seed_gate(database, run_dirs, auto_review=True)
     await grant_gate(database)
     lst = listening_to()
-    agent_asks.install(lst)
+    role_asks.install(lst)
     return lst
 
 
@@ -305,9 +309,9 @@ async def test_second_call_reuses_the_ask(database, run_dirs, monkeypatch, calle
             row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
             assert auto_check_due(row, GATE, events_of(database), POLICY) is False
     finally:
-        agent_asks.install(None)
+        role_asks.install(None)
     kinds = [e["type"] for e in events_of(database)]
-    assert kinds.count(AgentEvent.ASK_STARTED) == 1
+    assert kinds.count(AgentEvent.ROLE_ASK_STARTED) == 1
 
 
 async def test_no_krafts_review_after_a_hand_back(database, run_dirs, monkeypatch):
@@ -315,13 +319,13 @@ async def test_no_krafts_review_after_a_hand_back(database, run_dirs, monkeypatc
     await _ask_opened(database, run_dirs)
     try:
         await _review_gates(database, run_dirs)
-        (ask,) = database.read(agent_asks.open_asks)
+        (ask,) = database.read(role_asks.open_asks)
         await database.write(
-            lambda c: agent_asks.close_ask(c, ask["ask_id"], "not_taken", hand_back="not_taken")
+            lambda c: role_asks.close_ask(c, ask["ask_id"], "not_taken", hand_back="not_taken")
         )
         assert await _review_gates(database, run_dirs) == "awaiting_gate"
     finally:
-        agent_asks.install(None)
+        role_asks.install(None)
     row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
     assert auto_check_due(row, GATE, events_of(database), POLICY) is False
 
@@ -348,10 +352,10 @@ async def test_holds_page(database, run_dirs, auto_gate, listening, held):
         db=database,
         listening=listening_to() if listening else Listening(),
         notifier=SimpleNamespace(
-            config={"events": ["gate_requested", "agent_ask_handed_to_person"]}
+            config={"events": ["gate_requested", "agent_role_ask_handed_to_person"]}
         ),
     )
-    assert agent_asks.holds_page(st, ev) is held
+    assert role_asks.holds_page(st, ev) is held
 
 
 _DOCKER = {"kind": "docker", "image": "kraft/worker:1"}
@@ -376,4 +380,4 @@ _DOCKER = {"kind": "docker", "image": "kraft/worker:1"}
 )
 def test_sandbox_gap(sandbox, gap):
     entry = entry_of({"sandbox": sandbox} if sandbox else {})
-    assert agent_asks.sandbox_gap(entry, agent_asks.own_hosts(None)) == gap
+    assert role_asks.sandbox_gap(entry, role_asks.own_hosts(None)) == gap

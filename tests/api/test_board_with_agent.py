@@ -4,10 +4,10 @@ and the detail alike, the item still `needs_you`."""
 from __future__ import annotations
 
 import pytest
-from support.agent_asks import at_gate, seat_agent
 from support.api import _orchestrator_db
+from support.role_asks import at_gate, seat_agent
 
-from kraft import agent_asks
+from kraft import role_asks
 
 
 def _do(fn):
@@ -19,15 +19,15 @@ def _do(fn):
 
 
 def open_taken(ask_id):
-    _do(lambda c: agent_asks.take_ask(c, ask_id))
+    _do(lambda c: role_asks.take_ask(c, ask_id))
 
 
 def deadline_handed(ask_id):
-    _do(lambda c: agent_asks.hand_back(c, ask_id, "deadline"))
+    _do(lambda c: role_asks.hand_back(c, ask_id, "deadline"))
 
 
 def closed(ask_id):
-    _do(lambda c: agent_asks.close_ask(c, ask_id, "declined", hand_back="declined"))
+    _do(lambda c: role_asks.close_ask(c, ask_id, "declined", hand_back="declined"))
 
 
 @pytest.mark.parametrize(

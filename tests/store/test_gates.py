@@ -621,7 +621,7 @@ async def test_a_verdict_writes_only_over_its_own_request(
     kw = {"expect_round": rnd + bump_round, "expect_requested_seq": seq} if expect else {}
 
     if write.endswith("-guarded"):
-        # An outside agent's ask whose grant was revoked (`agent_asks.verdict_guard`).
+        # An outside agent's ask whose grant was revoked (`role_asks.verdict_guard`).
         kw["guard"] = lambda c: "revoked"
 
     def do_write(c):
