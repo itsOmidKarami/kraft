@@ -295,9 +295,13 @@ async def apply_verdict(
     ask_id: str | None = None,
 ) -> VerdictOutcome:
     """Apply a reviewer's verdict on `gate`'s request `(round, requested_seq)`,
-    only while that request still stands (`store.verdict_refusal`): checked
-    before anything runs, so a stale approval never reaches `on_approve` (which
-    may revise the chain), and again inside the gate's own write.
+    only while that request still stands (`store.verdict_refusal`). Checked
+    before anything runs, so an approval of a request already gone never
+    reaches `on_approve` (which may revise the chain), and again inside each
+    write that follows: the approval, the rejection, and a refused approval's
+    stop. A request that goes while `on_approve` awaits is refused in the
+    approval's write, but whatever `on_approve` already wrote (a revised
+    chain) stays.
 
     It starts no walk and holds no bracket: a caller that claims the item
     brackets this call and starts the walk from `start`.

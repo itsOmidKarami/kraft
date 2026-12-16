@@ -203,9 +203,32 @@ def _index(row, node_id):
             None,
             id="on-approve-refuses",
         ),
+        pytest.param(
+            "approve",
+            "pauses-in-on-approve",
+            VerdictOutcome(False, "stopped"),
+            None,
+            id="paused-while-on-approve-ran",
+        ),
+        pytest.param(
+            "approve",
+            "pauses-and-refuses",
+            VerdictOutcome(False, "stopped"),
+            None,
+            id="paused-while-on-approve-ran-then-refused",
+        ),
+        pytest.param(
+            "reject",
+            "pauses-in-the-reject-write",
+            VerdictOutcome(False, "stopped"),
+            None,
+            id="paused-before-the-reject-write",
+        ),
     ],
 )
-async def test_apply_verdict_outcomes(database, run_dirs, verdict, before, expected, event):
+async def test_apply_verdict_outcomes(
+    monkeypatch, database, run_dirs, verdict, before, expected, event
+):
     held = before is _held_by_w2
     if held:
         await before(database, run_dirs)
@@ -222,9 +245,22 @@ async def test_apply_verdict_outcomes(database, run_dirs, verdict, before, expec
 
     async def on_approve(row, gate, **kw):
         approvals.append(gate)
-        if before == "refuses":
+        if before in ("pauses-in-on-approve", "pauses-and-refuses"):
+            # Past `apply_verdict`'s pre-check: only the guard in the write is left.
+            await database.write(pause_w1)
+        if before in ("refuses", "pauses-and-refuses"):
             return None, "the artifact changed"
         return await _passthrough_approve(row, gate, **kw)
+
+    if before == "pauses-in-the-reject-write":
+        bump = store.bump_counter
+
+        def pausing_bump(c, *a, **kw):
+            # In the rejection's own write, ahead of `reject_gate`'s guard.
+            pause_w1(c)
+            return bump(c, *a, **kw)
+
+        monkeypatch.setattr(store, "bump_counter", pausing_bump)
 
     last = database.read(lambda c: c.execute("SELECT MAX(seq) FROM events").fetchone()[0])
 
@@ -255,9 +291,17 @@ async def test_apply_verdict_outcomes(database, run_dirs, verdict, before, expec
     if held:
         assert after["status"] == "queued"
         assert after["queued_request"] is not None
+    paused_meanwhile = before in ("pauses-in-on-approve", "pauses-and-refuses")
     if not outcome.applied and outcome.reason != "refused":
-        assert written == []
-    if outcome.reason == "stopped":
+        assert [e["type"] for e in written] == (["pause_requested"] if paused_meanwhile else [])
+    if paused_meanwhile:
+        assert (after["status"], after["stop_kind"]) == ("paused", None)
+    if before == "pauses-in-the-reject-write":
+        # The refused write rolled back whole: its pause, and the count it bumped.
+        assert after["status"] == "needs_human"
+        key = executor.reject_loop_key(GATE)
+        assert database.read(lambda c: store.read_counter(c, "w1", key)) is None
+    if before is _paused:
         assert approvals == []
     if before == "refuses":
         assert after["stop_kind"] == "config"
