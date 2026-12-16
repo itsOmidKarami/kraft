@@ -23,6 +23,7 @@ from kraft import slices as _slices
 from kraft.executor import stops
 from kraft.executor.context import LaunchContext, OnApprove
 from kraft.store import _now as _now
+from kraft.store.gates import GateNotPending as GateNotPending
 from kraft.templates import revision
 from kraft.templates.models import ExecNode, GateNode, GroupNode, ResolvedNode
 from kraft.vocab import (
@@ -160,10 +161,6 @@ def reject_target(nodes: Sequence[ResolvedNode], gate_index: int, requested: str
     if index is None or index >= gate_index:
         raise ValueError(f"cannot reject to {name!r}: not a node of this chain before {gate.id!r}")
     return index
-
-
-class GateNotPending(Exception):
-    """A rejection found its gate closed by the time it came to write."""
 
 
 async def apply_rejection(
