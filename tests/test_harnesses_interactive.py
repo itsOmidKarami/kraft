@@ -69,6 +69,21 @@ def test_interactive_argv_seeds_codex_through_developer_instructions():
 
 
 @pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        pytest.param(
+            "pi-acp", ["pi", "--session-id", "U", "--append-system-prompt", "S"], id="pi-acp"
+        ),
+        pytest.param("goose-acp", ["goose", "session", "--system", "S"], id="goose-acp"),
+    ],
+)
+def test_interactive_argv_seeds_a_fresh_session(name, expected):
+    h = harness.load(_WITH_EXAMPLES).valid[name]
+    argv = harness.build_interactive_argv(h, session_id="U", resume=None, system_prompt="S")
+    assert argv == expected
+
+
+@pytest.mark.parametrize(
     "name",
     [
         "opencode",
@@ -76,9 +91,7 @@ def test_interactive_argv_seeds_codex_through_developer_instructions():
         "antigravity",
         "cursor",
         "opencode-acp",
-        "goose-acp",
         "cline-acp",
-        "pi-acp",
     ],
 )
 def test_a_harness_without_the_key_takes_no_seed(name):

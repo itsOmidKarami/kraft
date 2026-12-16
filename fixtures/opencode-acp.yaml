@@ -15,6 +15,9 @@ options:
 # `opencode run` only), so the takeover continues the session Kraft resumes later, as the
 # `opencode` CLI entry does. Per `opencode --help`, `--session` creates a session with an ID it
 # doesn't find, so a shell pointed at another OpenCode data folder opens an empty session.
+# No `system_prompt`. Measured on opencode 2.5.1: the top-level flags are --standalone --server --auto
+# --continue --session --prompt, and --prompt is a user message that would start a turn. A gate
+# takeover warns that the session starts without the gate's notes.
 interactive:
   command: [opencode]
   resume: { cli: ["--session", "{value}"] }

@@ -227,6 +227,16 @@ does not.
 enforced-by: tests/test_takeover_gate.py::test_at_gate_picks_the_newest_session_of_the_targets_own_steps, tests/test_takeover_gate.py::test_prepare_at_a_gate[claude-pending], tests/test_takeover_gate.py::test_prepare_at_a_gate[claude-cap-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[claude-takeover-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[codex-pending], tests/test_takeover_gate.py::test_prepare_at_a_gate[codex-cap-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[codex-takeover-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[opencode-pending], tests/test_takeover_gate.py::test_prepare_at_a_gate[opencode-cap-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate[opencode-takeover-stop], tests/test_takeover_gate.py::test_prepare_at_a_gate_starts_a_fresh_session_for_a_harness_that_binds_no_session_id, tests/test_takeover_gate.py::test_prepare_refuses_a_gate_that_closed_between_the_decision_and_the_lock, tests/test_takeover_gate.py::test_gate_of[pending], tests/test_takeover_gate.py::test_gate_of[cap-stop], tests/test_takeover_gate.py::test_gate_of[takeover-stop], tests/test_takeover_gate.py::test_gate_of[other-stop], tests/test_takeover_gate.py::test_gate_of[paused]
 origin: src/kraft/takeover_gate.py §at_gate
 
+## REQ takeover-seeds-pi-and-goose-sessions-at-a-gate
+
+WHEN an item waits at a review gate and the item's task ran on the `pi-acp` or
+`goose-acp` example entry, the system SHALL open the person's fresh session with
+the gate's notes passed as pi's `--append-system-prompt` or goose's `--system`,
+and WHEN it ran on the `opencode-acp` or `cline-acp` example entry, SHALL warn
+that the session starts without them.
+enforced-by: tests/test_harnesses_interactive.py::test_interactive_argv_seeds_a_fresh_session[pi-acp], tests/test_harnesses_interactive.py::test_interactive_argv_seeds_a_fresh_session[goose-acp], tests/test_harnesses_interactive.py::test_a_harness_without_the_key_takes_no_seed[opencode-acp], tests/test_harnesses_interactive.py::test_a_harness_without_the_key_takes_no_seed[cline-acp], tests/test_takeover_gate.py::test_prepare_at_a_gate[pi-acp-pending], tests/test_takeover_gate.py::test_prepare_at_a_gate[cline-acp-pending]
+origin: fixtures/pi-acp.yaml
+
 ## REQ takeover-at-a-gate-refuses-what-it-cannot-hand-back
 
 IF a takeover at a review gate has no step before the gate, sends its work to a
