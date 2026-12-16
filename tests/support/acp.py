@@ -217,6 +217,21 @@ def fake_gate(decisions=None, seen=None, *, default="allow", delay=0.0, message=
     return ask
 
 
+def _fake_env(tmp_path, monkeypatch, flags, calls, env) -> None:
+    """The fake agent's environment, set on this process: the client's child inherits it."""
+    from kraft.acp.client import CLIENT_ENV
+
+    monkeypatch.delenv(CLIENT_ENV, raising=False)
+    for k, v in {
+        "KRAFT_FAKE_ACP": flags,
+        "KRAFT_FAKE_ACP_RECORD": str(tmp_path / "rec"),
+        "KRAFT_RESULT_PATH": str(tmp_path / "result.json"),
+        **({"KRAFT_FAKE_ACP_CALLS": json.dumps(calls)} if calls else {}),
+        **(env or {}),
+    }.items():
+        monkeypatch.setenv(k, v)
+
+
 def run_inprocess(
     tmp_path, monkeypatch, flags="", *, ask=None, calls=None, env=None, timeout=60, **fields
 ):
@@ -228,21 +243,90 @@ def run_inprocess(
     from kraft.acp.client import Client
     from kraft.acp.spec import LaunchSpec
 
-    monkeypatch.delenv(CLIENT_ENV, raising=False)
-    for k, v in {
-        "KRAFT_FAKE_ACP": flags,
-        "KRAFT_FAKE_ACP_RECORD": str(tmp_path / "rec"),
-        "KRAFT_RESULT_PATH": str(tmp_path / "result.json"),
-        **({"KRAFT_FAKE_ACP_CALLS": json.dumps(calls)} if calls else {}),
-        **(env or {}),
-    }.items():
-        monkeypatch.setenv(k, v)
+    _fake_env(tmp_path, monkeypatch, flags, calls, env)
     out = io.StringIO()
     client = Client(
         LaunchSpec.model_validate_json(spec(tmp_path, **fields).read_text()), out, ask=ask
     )
     code = asyncio.run(asyncio.wait_for(client.run(), timeout))
     return code, list(log.records(out.getvalue().splitlines()))
+
+
+class FakeControl:
+    """A driver's control channel with the worker played in this process: `send` is a frame from
+    the worker, `sent` what the driver wrote."""
+
+    def __init__(self) -> None:
+        import asyncio
+
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.sent: list[dict] = []
+
+    def emit(self, frame: dict) -> None:
+        self.sent.append(frame)
+
+    async def frames(self):
+        while (frame := await self.queue.get()) is not None:
+            yield frame
+
+    async def aclose(self) -> None:
+        pass
+
+    def send(self, frame: dict) -> None:
+        self.queue.put_nowait(frame)
+
+    async def until(self, kind: str, n: int = 1, timeout: float = 20.0) -> None:
+        """Wait until the driver has sent `n` frames of type `kind`."""
+        import asyncio
+
+        async with asyncio.timeout(timeout):
+            while sum(f["t"] == kind for f in self.sent) < n:
+                await asyncio.sleep(0.01)
+
+
+def message(turn: int, prompt: str = "go", log_path: Path | None = None) -> dict:
+    """A `message` frame: turn `turn`'s prompt, its log at `log_path` (None: the driver's own)."""
+    return {
+        "t": "message",
+        "turn": turn,
+        "prompt": prompt,
+        **({"log": str(log_path)} if log_path else {}),
+    }
+
+
+def open_inprocess(tmp_path, monkeypatch, flags="", *, ask=None, env=None, **fields):
+    """An open driver in this process against the fake agent, its worker a `FakeControl`:
+    `(client, control, out, task)`, the task being `client.run()`, started."""
+    import asyncio
+    import io
+
+    from kraft.acp.client import Client
+    from kraft.acp.spec import LaunchSpec
+
+    _fake_env(tmp_path, monkeypatch, flags, None, env)
+    out, control = io.StringIO(), FakeControl()
+    launch = LaunchSpec.model_validate_json(spec(tmp_path, open=True, **fields).read_text())
+    client = Client(launch, out, ask=ask, control=control)
+    return client, control, out, asyncio.ensure_future(client.run())
+
+
+def play_open(tmp_path, flags="", prompts=("one", "two"), *, env=None, **fields):
+    """An open driver, one `message` per prompt (turn `n`'s log is `tmp_path/turn-n.log`) each
+    awaited, then `close`: `(the driver's frames, its exit code)`."""
+    ends = ControlEnds()
+    with client_process(tmp_path, flags, control=ends, open=True, env=env, **fields) as proc:
+        frames = ends.read(until="ready")
+        for n, text in enumerate(prompts, 1):
+            ends.send(message(n, text, tmp_path / f"turn-{n}.log"))
+            frames += ends.read(until="turn_end")
+        ends.send({"t": "close"})
+        frames += ends.read(timeout=10)
+        return frames, proc.wait(30)
+
+
+def log_records(path: Path) -> list[dict]:
+    """The records of a turn's log file."""
+    return list(log.records(path.read_text().splitlines()))
 
 
 #: The three calls the probe's prompt asks for, as the fake agent scripts them.

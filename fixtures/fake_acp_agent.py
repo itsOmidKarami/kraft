@@ -238,7 +238,8 @@ def run_calls(sid: str, calls: list) -> str | None:
     rejected; one that does not ask just completes. `ask` absent = ask when `asking()`.
     `run_anyway`: completes although rejected. `withdraw`: sends `$/cancel_request` for its own
     ask. `end: "declined"`: queued, it fails "declined" when a rejection ends the turn (reported
-    `in_progress` first with `started`).
+    `in_progress` first with `started`). `announce: false`: no `tool_call` first, only the end
+    (a late update of a call an earlier turn announced).
     `wait: false`: go on without the answer. `meta`: the `_meta` sent on the announcing
     `tool_call` only, never on the ask (Goose names its tools there); `retitle`: a new title sent
     while its ask waits. `late_meta`: another
@@ -256,7 +257,8 @@ def run_calls(sid: str, calls: list) -> str | None:
         if c.get("name"):
             view["name"] = c["name"]
         meta = {"_meta": c["meta"]} if c.get("meta") else {}
-        update(sid, {"sessionUpdate": "tool_call", "status": "pending", **view, **meta})
+        if c.get("announce", True):  # false: only the update, as an agent's late end of a call
+            update(sid, {"sessionUpdate": "tool_call", "status": "pending", **view, **meta})
         if c.get("end") == "declined":  # queued: it fails when a rejection ends the turn
             if c.get("started"):  # ...having been reported running first
                 update(

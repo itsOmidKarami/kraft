@@ -11,6 +11,7 @@ import json
 import os
 import signal
 import sys
+from collections import deque
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -73,17 +74,19 @@ class TurnState:
             del self.waved[cid]
         for cid in list(self.ran)[: max(0, len(self.ran) - CARRY_CAP)]:
             del self.ran[cid]
-        keep = {cid: self.ts.calls[cid] for cid in self.waved if cid in self.ts.calls}
-        self.ts.calls.clear()
-        self.ts.calls.update(keep)
-        self.ts.verdicts.clear()
+        keep = {
+            cid: self.calls[cid] for cid in self.waved if cid in self.calls and cid not in self.ran
+        }
+        self.calls.clear()
+        self.calls.update(keep)
+        self.verdicts.clear()
         self.decided_on.clear()
         self.asked.clear()
         self.turn_rejects = []
-        self.ts.continuations = 0
+        self.continuations = 0
         self.checked.clear()
         self.deferred.clear()
-        self.ts.last_stop = None
+        self.last_stop = None
 
 
 @dataclass(frozen=True)
@@ -105,14 +108,44 @@ class Session:
 
 class LogSink:
     """Where the log lines go: the driver's stdout, which is the launch's log. An open driver
-    repoints it at each turn's own file (`switch`)."""
+    repoints it at each turn's own file (`switch`), and holds what the agent writes between
+    turns (`hold`), so nothing follows a turn's `turn_end` line."""
+
+    HELD_MAX = 200  # the lines kept between turns; the oldest go first
 
     def __init__(self, out: TextIO) -> None:
         self.out = out
+        self._held: deque[str] = deque(maxlen=self.HELD_MAX)
 
     def write(self, line: str) -> None:
         self.out.write(line + "\n")
         self.out.flush()
+
+    def hold(self, line: str) -> None:
+        self._held.append(line)
+
+    def release(self) -> None:
+        """Write what was held, in order: the next turn's log has its `session` line first."""
+        while self._held:
+            self.write(self._held.popleft())
+
+    def switch(self, path: str) -> bool:
+        """Point the log at `path`: fds 1 and 2, so the driver's own prints and a traceback go
+        there too. False when `path` is the file already being written (the first turn's log is
+        the launch's own). A stream that is not the process's stdout stays as it is."""
+        if self.out is not sys.stdout:
+            return False
+        self.out.flush()
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            now, new = os.fstat(1), os.fstat(fd)
+            if (now.st_dev, now.st_ino) == (new.st_dev, new.st_ino):
+                return False
+            os.dup2(fd, 1)
+            os.dup2(fd, 2)
+        finally:
+            os.close(fd)
+        return True
 
 
 class RpcError(Exception):
@@ -173,10 +206,35 @@ class Client:
         self.gone = False  # the agent's stdout closed or its pump failed: nothing will answer
         self.interrupted = asyncio.Event()
         self.terminated = False  # SIGTERM arrived: whatever the agent exits with, this was a stop
+        #: An open agent (`spec.open` on a launch with a control channel): its driver serves a
+        #: prompt per `message` frame, and polices what the agent writes (`serve_open`).
+        self._open = bool(spec.open and control is not None)
+        self._messages: asyncio.Queue = asyncio.Queue()  # accepted `message` frames
+        self._turn_open = False  # a message was accepted and its `turn_end` is not yet written
+        self._handshaken = False
+        self._halt = asyncio.Event()  # the agent is gone, or the worker closed it
+        self._gone_sent = False  # a `gone` frame went out
+        self._violation_logged = False  # the idle kill wrote its own `policy_violation`
+        self._answered: set = set()  # ids of our requests the agent has answered
+        self._gave_up: set = set()  # ids of requests whose waiter timed out: a late answer is fine
 
     # -- output ------------------------------------------------------------------------
     def emit(self, line: str) -> None:
         self.sink.write(line)
+
+    @property
+    def idle(self) -> bool:
+        """An open agent between turns: nothing it writes now answers a prompt. The window closes
+        when a message is accepted and opens again once the turn's `turn_end` is written."""
+        return self._open and self._handshaken and not self._turn_open
+
+    def note(self, line: str) -> None:
+        """A line about nothing in a turn (the agent's stderr, an ignored frame): between turns
+        it is held for the next turn's log, so the last line of a turn's log is its end."""
+        if self.idle:
+            self.sink.hold(line)
+        else:
+            self.emit(line)
 
     # -- plumbing ----------------------------------------------------------------------
     async def send(self, msg: dict) -> None:
@@ -202,6 +260,7 @@ class Client:
             return await asyncio.wait_for(fut, timeout)
         except TimeoutError:
             self._pending.pop(id_, None)
+            self._gave_up.add(id_)
             raise Fail(f"the agent did not answer {method} within {timeout:g}s") from None
 
     async def notify(self, method: str, params: dict) -> None:
@@ -209,6 +268,7 @@ class Client:
 
     def _eof(self) -> None:
         self.gone = True
+        self._halt.set()
         for fut in self._pending.values():
             if not fut.done():
                 fut.set_exception(AgentGone())
@@ -230,6 +290,9 @@ class Client:
             kind, value = await wire.read_line(self.proc.stdout)
             if kind == "eof":
                 return
+            if self.idle:  # nothing was asked of the agent: not even a line is logged
+                self.unprompted(kind, value)
+                continue
             if kind == "stray":
                 self.emit(log.stray(str(value)))
             elif kind == "long":
@@ -249,18 +312,28 @@ class Client:
             try:
                 raw = await self.proc.stderr.readline()
             except ValueError:  # a line past the limit; its tail arrives as the next "line"
-                self.emit(log.event("line_too_long", stream="stderr", limit=self.spec.line_limit))
+                self.note(log.event("line_too_long", stream="stderr", limit=self.spec.line_limit))
                 continue
             if not raw:
                 return
-            self.emit(log.event("stderr", text=raw.decode("utf-8", "replace").rstrip("\r\n")))
+            self.note(log.event("stderr", text=raw.decode("utf-8", "replace").rstrip("\r\n")))
 
     async def _dispatch(self, msg: dict) -> None:
         method, id_ = msg.get("method"), msg.get("id")
         hashable = id_ is None or isinstance(id_, (str, int, float))
         if method is None:
             fut = self._pending.pop(id_, None) if hashable else None
-            if fut is None or fut.done():  # unknown, or its waiter gave up (a cancel timeout)
+            if fut is None:
+                if self._open and not (hashable and id_ in self._gave_up):
+                    again = hashable and id_ in self._answered
+                    self.violate(
+                        "the agent answered a request the client "
+                        f"{'already answered' if again else 'never made'} (id {id_!r})"
+                    )
+                return
+            if hashable:
+                self._answered.add(id_)
+            if fut.done():  # its waiter gave up (a cancel timeout)
                 return
             if "error" in msg:
                 fut.set_exception(RpcError(msg["error"] if isinstance(msg["error"], dict) else {}))
@@ -387,11 +460,20 @@ class Client:
         if any(not t.done() for t in live):  # fail closed: an unfinished check is not an allow
             self.violate("a backstop check did not finish before the session ended")
 
-    def fail_policy(self, message: str) -> int:
+    def fail_policy(self, message: str, *, result: bool = True) -> int:
         self.emit(log.event("policy_violation", message=message))
         print(f"kraft: tool policy violated: {message}", flush=True)
-        self._write_failed(message)
+        if result:
+            self._write_failed(message)
         return POLICY_VIOLATION_EXIT
+
+    def unprompted(self, kind: str, value) -> None:
+        """The agent wrote something between turns, which nothing it was sent called for: the
+        agent's stdin is a pipe anything in its sandbox can write to, so it is ended (spec §2)."""
+        what = {"stray": f"a line that is not JSON: {value!r}", "long": "a line past the limit"}
+        self.violate(
+            f"the agent wrote output no prompt started: {what.get(kind) or json.dumps(value)}"[:300]
+        )
 
     def _withdraw(self, rid) -> None:
         """The agent withdrew an ask (`$/cancel_request`, seen from OpenCode): an ask already
@@ -562,6 +644,9 @@ class Client:
         if self.interrupted.is_set():  # a pause during the handshake: no turn is started
             self.emit(log.event("interrupted", before="prompt"))
             return INTERRUPTED_EXIT
+        self._handshaken = True
+        if self._open:
+            return await self.serve_open(session)
         return await self.serve_one(session)
 
     async def handshake(self) -> Session:
@@ -612,6 +697,97 @@ class Client:
         if got.stop != "end_turn":
             print(f"kraft: the agent's turn ended with stopReason={got.stop}", flush=True)
         return 0
+
+    async def serve_open(self, session: Session) -> int:
+        """An open agent: one prompt per `message` frame, on the one session, until the worker
+        closes it. A turn that ends the driver (the exit code) writes no `turn_end`: the log
+        showing no end is how the supervisor knows the turn failed."""
+        assert self.control is not None
+        self.control.emit({"t": "ready", "session": session.sid})
+        first = True
+        while True:
+            frame = await self.next_message()
+            if isinstance(frame, int):
+                return frame
+            code = await self.open_turn(session, frame, first)
+            if code is not None:
+                return code
+            first = False
+
+    async def next_message(self) -> dict | int:
+        """The next accepted `message`, or the code the driver exits with: the worker closed it,
+        a pause, the agent spoke unprompted, or the agent is gone."""
+        getter = asyncio.ensure_future(self._messages.get())
+        waits = [
+            asyncio.ensure_future(event.wait())
+            for event in (self.interrupted, self.violated, self._halt)
+        ]
+        try:
+            await asyncio.wait({getter, *waits}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for wait in (getter, *waits):
+                wait.cancel()
+        if self.closed or self.terminated:
+            return TERMINATED_EXIT
+        if self.interrupted.is_set():
+            return INTERRUPTED_EXIT
+        if self.violation is not None:  # the previous result stands: no turn is running
+            self._violation_logged = True
+            return self.fail_policy(self.violation, result=False)
+        if self.gone:
+            return await self.idle_exit()
+        return getter.result()
+
+    async def idle_exit(self) -> int:
+        """The agent exited between turns: the driver goes with its code."""
+        assert self.proc and self.control
+        try:
+            await asyncio.wait_for(self.proc.wait(), self.spec.grace_s)
+        except TimeoutError:
+            await self.end()
+        self.control.emit({"t": "gone", "why": "exit"})
+        self._gone_sent = True
+        return _code(await self.proc.wait())
+
+    async def open_turn(self, session: Session, frame: dict, first: bool) -> int | None:
+        """One message's turn. None: it ended and the agent stays open. An int: the driver
+        exits with it."""
+        assert self.control is not None
+        n, spec = frame["turn"], self.spec
+        path = frame.get("log")
+        try:
+            fresh = self.sink.switch(path) if isinstance(path, str) else False
+        except OSError as exc:
+            raise Fail(f"cannot open the turn's log {path!r}: {exc}") from exc
+        # the log opens with the session line: the first turn's, written by the handshake, is in
+        # the launch's own log
+        if fresh or not first:
+            self.emit(log.event("session", **session.fields, turn=n, continued=not first))
+        self.sink.release()
+        self.emit(log.event("prompting"))
+        text = frame["prompt"]
+        if first and not session.caps["system_prompt"]:  # the context, once per process
+            text = f"{spec.context}\n\n{text}"
+        got = await self.run_turn(session.sid, text)
+        if isinstance(got, int):
+            return got
+        await self.settle()
+        if self.closed or self.terminated:
+            return TERMINATED_EXIT
+        if self.violation:  # `_run` turns it into the stop
+            return 0
+        if self.interrupted.is_set():
+            return INTERRUPTED_EXIT
+        stop = got.stop if isinstance(got.stop, str) else None
+        if got.stop != "end_turn":
+            print(f"kraft: the agent's turn ended with stopReason={got.stop}", flush=True)
+        # The turn's last line, after every other: its calls resolved, its checks settled, any
+        # policy event written. The frame follows, and the window shuts with no await between.
+        self.emit(log.event(log.TURN_END, turn=n, stop=stop))
+        self.control.emit({"t": "turn_end", "turn": n, "stop": stop, "code": 0})
+        self.ts.reset()
+        self._turn_open = False
+        return None
 
     async def run_turn(self, sid: str, text: str) -> Ended | int:
         """One turn: the prompt, and the prompts that continue it after a rejection. The turn
@@ -894,7 +1070,10 @@ class Client:
             code = await self._run()
         finally:
             watcher.cancel()
-        control.emit({"t": "turn_end", "turn": 1, "stop": self.ts.last_stop, "code": code})
+        if not self._open:
+            control.emit({"t": "turn_end", "turn": 1, "stop": self.ts.last_stop, "code": code})
+        elif self.violation is not None and not self._gone_sent:
+            control.emit({"t": "gone", "why": "violation"})
         await control.aclose()
         return code
 
@@ -908,7 +1087,7 @@ class Client:
             kind = frame.get("t")
             handler = handlers.get(kind) if isinstance(kind, str) else None
             if handler is None:
-                self.emit(log.event("control_ignored", frame=str(kind)))
+                self.note(log.event("control_ignored", frame=str(kind)))
             elif await handler(frame):
                 return
         if self.spec.open:
@@ -922,11 +1101,27 @@ class Client:
             await self._close(control)
             return True
 
-        return {"close": close}
+        async def message(frame: dict) -> bool:
+            turn, prompt = frame.get("turn"), frame.get("prompt")
+            if (
+                self._turn_open
+                or not isinstance(turn, int)
+                or isinstance(turn, bool)
+                or not isinstance(prompt, str)
+            ):  # a turn is running (or it is no message): never queued
+                self.note(log.event("control_ignored", frame="message"))
+            else:
+                self._turn_open = True
+                self._messages.put_nowait(frame)
+            return False
+
+        return {"close": close, **({"message": message} if self._open else {})}
 
     async def _close(self, control: DriverChannel) -> None:
         self.closed = self.terminated = True
+        self._halt.set()
         control.emit({"t": "gone", "why": "close"})
+        self._gone_sent = True
         await self.end()
 
     async def _run(self) -> int:
@@ -987,7 +1182,7 @@ class Client:
             _, rest = await asyncio.wait(pumps, timeout=PUMP_DRAIN_S)
             for pump in rest:
                 pump.cancel()
-        if self.violation is not None:
+        if self.violation is not None and not self._violation_logged:
             if code in (INTERRUPTED_EXIT, TERMINATED_EXIT):
                 # a pause or a stop keeps its code, but the violation is still on record
                 self.emit(log.event("policy_violation", message=self.violation))
