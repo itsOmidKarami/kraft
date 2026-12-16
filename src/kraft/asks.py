@@ -89,7 +89,7 @@ def drop_all() -> None:
 
 async def feed(wid: str, body: dict) -> None:
     """An `ask` or `ask_end` frame an open agent's supervisor read."""
-    desk = _desks.get(wid) if enabled() else None
+    desk = _desks.get(wid)
     if desk is not None:
         await desk.feed(body)
 

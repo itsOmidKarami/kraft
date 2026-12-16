@@ -109,7 +109,7 @@ async def test_the_desk_and_the_asks_of_a_launch_end_with_it(database, run_dirs,
     await until(lambda: asked(database))
     assert asks_mod.desk_for("w1") is not None
     await asyncio.wait_for(run, 10)
-    assert asks_mod.desk_for("w1") is None
+    assert "w1" not in asks_mod._desks  # closed, not left for the next launch to replace
     [row] = asked(database)
     assert (row["state"], row["decided_by"]) == ("expired", "turn")  # nobody can answer it now
 

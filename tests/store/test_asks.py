@@ -145,10 +145,16 @@ def _ended_by(how):
         "pause": (lambda c: store.pause_work_item(c, "w1", ["s1"]), "stop"),
         "unknown": (lambda c: store.session_unknown(c, "s1", work_item_id="w1"), "restart"),
         "sweep": (lambda c: asks.expire_all(c), "restart"),
+        "capped": (
+            lambda c: store.mark_sessions_capped_out(c, "w1", "verify", ["escalation"]),
+            "turn",
+        ),
     }[how]
 
 
-@pytest.mark.parametrize("how", ["done", "failed", "restart", "stop", "pause", "unknown", "sweep"])
+@pytest.mark.parametrize(
+    "how", ["done", "failed", "restart", "stop", "pause", "unknown", "sweep", "capped"]
+)
 async def test_every_way_a_turn_ends_expires_its_asks_once(database, how):
     ask_id = await _make(database)
     write, by = _ended_by(how)

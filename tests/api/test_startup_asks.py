@@ -16,6 +16,8 @@ def test_a_restart_expires_every_ask_that_was_waiting(tmp_path, monkeypatch):
     with _client(tmp_path, monkeypatch) as client:
         seed_session(hook_point="escalation")
         with _orchestrator_db() as c, c:
+            # The turn is over, so only the start's own sweep can still end its ask.
+            c.execute("UPDATE worker_sessions SET status = 'done' WHERE id = 's1'")
             c.row_factory = sqlite3.Row
             ask_id = store.asks.create(
                 c,

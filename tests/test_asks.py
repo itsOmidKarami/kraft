@@ -80,7 +80,10 @@ async def test_a_frame_is_recorded_once_announced_and_timed(database, desk):
     "over",
     [
         pytest.param({"sha": "0" * 64}, id="the-digest-is-not-the-arguments"),
-        pytest.param({"input": '{"command": "ls"}'}, id="not-the-canonical-text"),
+        pytest.param(
+            {"input": '{"command": "ls"}', "sha": driver.digest('{"command": "ls"}')},
+            id="not-the-canonical-text",
+        ),
         pytest.param({"input": "[1]", "sha": driver.digest("[1]")}, id="not-an-object"),
         pytest.param({"input": "{}", "sha": driver.digest("{}")}, id="empty-arguments"),
         pytest.param({"input": "nope", "sha": driver.digest("nope")}, id="not-json"),
