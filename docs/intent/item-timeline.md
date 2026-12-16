@@ -229,6 +229,6 @@ enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › shows no 
 origin: frontend/src/ng/item/Workspace.tsx
 
 ## REQ time-bar-stays-on-the-record
-WHEN the time bar is dragged past either end, or a key steps it onto the newest event, the time bar SHALL keep the moment between the item's first and last time, and SHALL go back to now rather than look at the newest event.
-enforced-by: frontend/src/ng/item/barLayout.test.ts::momentAtX › clamps a drag %s to the bar's ends, frontend/src/ng/item/barLayout.test.ts::stepFrame › %s from seq %i is now and not a look at the newest frame, frontend/src/ng/item/Workspace.test.tsx::the time bar › keeps a finished item's bar as it was on the first move: it still ends at its last event
+WHEN the time bar is dragged past either end, or a key steps it onto the newest event, or a press or drag reaches a running item's right end, the time bar SHALL keep the moment between the item's first and last time, and SHALL go back to now rather than look at the newest event.
+enforced-by: frontend/src/ng/item/barLayout.test.ts::momentAtX › clamps a drag %s to the bar's ends, frontend/src/ng/item/barLayout.test.ts::stepFrame › %s from seq %i is now and not a look at the newest frame, frontend/src/ng/item/Workspace.test.tsx::the time bar › a pointer that %s stays at now: the actions are there and Back to now is not, frontend/src/ng/item/Workspace.test.tsx::the time bar › keeps a finished item's bar as it was on the first move: it still ends at its last event
 origin: frontend/src/ng/item/barLayout.ts

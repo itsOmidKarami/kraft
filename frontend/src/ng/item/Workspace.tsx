@@ -147,6 +147,11 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   // pop up when the person comes back to now.
   const closeViewers = () => { setArtifact(false); setProduced(null); setRoundNote(null); };
   const move = (m: Moment) => {
+    // The newest frame is the present, and a running item's present is its bar's right end: a press or drag there (the
+    // natural "go to now") returns to now, as a key that lands on it does (`stepFrame`), instead of looking at a page that
+    // reads as the present. The key and the pointer meet here.
+    const newest = bar?.frames.at(-1);
+    if (bar && newest && m.seq === newest.seq && m.ms >= (held?.end ?? endOf(bar.frames, now))) return backToNow();
     if (!held && loaded.state === "ready") setHeld({ timeline: loaded, end: endOf(loaded.frames, Date.now()) });
     setMoment(m);
   };

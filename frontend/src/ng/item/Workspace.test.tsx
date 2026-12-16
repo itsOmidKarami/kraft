@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { WorkerSession } from "../../types";
 import { layout } from "../graph/layout";
 import { canvasWidth, chatting, detail, FROZEN, fresh, frame, SLICED, span, stubFetch, timelineOf } from "./testkit";
@@ -553,6 +553,35 @@ describe("the time bar", () => {
     await userEvent.keyboard("{Home}");
     expect(screen.getByText("You're looking at the past, so there are no actions here.")).toBeInTheDocument();
     expect(screen.queryAllByRole("button", { name: ACTION }).map((b) => b.textContent)).toEqual([]);
+  });
+
+  // The right end of a running item's bar is now. A press or a drag there, the natural "go to now", must not hide the
+  // actions and show Back to now on a page that reads as the present (the pointer twin of the End and → keys).
+  it.each([
+    ["presses at the bar's right end", "pointerDown", 600],
+    ["presses past the right end", "pointerDown", 700],
+    ["drags to the right end", "pointerMove", 600],
+    ["drags past the right end", "pointerMove", 900],
+  ] as const)("a pointer that %s stays at now: the actions are there and Back to now is not", async (_id, kind, x) => {
+    const running = { current_node_id: "verification", display_status: "running" };
+    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth") ?? Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!;
+    const spy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("timebar-track") ? 600 : (own.get!.call(this) as number);
+    });
+    onTestFinished(() => spy.mockRestore());
+    mount("/work-items/w1?sel=verification", { ...running, worker_sessions: [{ id: "s1", work_item_id: "w1", node_id: "verification", hook_point: "verification.checks.lint", status: "running", attempt: 1, thread: 1, round: 0, pass: 1, created_at: at(90), started_at: at(90), exited_at: null }] });
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 20, right: 600, bottom: 20, x: 0, y: 0, toJSON() {} });
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: /^Pause$/ }).length).toBeGreaterThan(0));
+    // A press at the middle does look at the past (so the check below is not vacuous).
+    fireEvent.pointerDown(bar, { clientX: 100, pointerId: 1 });
+    expect(await screen.findByRole("button", { name: "Back to now" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: /^Pause$/ })).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Back to now" }));
+    fireEvent[kind](bar, { clientX: x, pointerId: 1, buttons: 1 });
+    expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
+    expect(screen.queryAllByRole("button", { name: /^Pause$/ }).length).toBeGreaterThan(0);
+    expect(screen.queryByText("You're looking at the past, so there are no actions here.")).toBeNull();
   });
 
   // The node's Config at a past moment lists what was changed for it (read-only); the editing rows would hide that list.
