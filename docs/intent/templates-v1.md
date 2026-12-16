@@ -916,6 +916,14 @@ SHALL NOT count it against the gate's reject loop.
 enforced-by: tests/api/test_gates.py::test_a_decision_a_retry_overtook_is_refused[reject-while-its-walk-is-cancelled]
 origin: src/kraft/executor/gates.py §apply_rejection
 
+## REQ a-gate-verdict-applies-only-to-its-own-request
+
+IF the gate request a reviewer's verdict is about has been decided, asked again, paused, resumed,
+retried or otherwise moved before the verdict is written, THEN the system SHALL NOT record the
+verdict and SHALL leave the item's status as it was.
+enforced-by: tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[a-person-decided-first], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[asked-again-is-stale], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[another-round-is-stale], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[paused-approve], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[paused-reject], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[queued-for-a-checkout], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[paused-and-stopped-again], tests/executor/test_gates_verdict.py::test_krafts_own_late_verdict_is_discarded[paused-approve], tests/executor/test_gates_verdict.py::test_krafts_own_late_verdict_is_discarded[paused-reject], tests/executor/test_gates_verdict.py::test_krafts_own_late_verdict_is_discarded[paused-undecided], tests/executor/test_gates_verdict.py::test_krafts_own_late_verdict_is_discarded[a-person-decided-first], tests/executor/test_gates_verdict.py::test_krafts_own_late_verdict_is_discarded[a-person-decided-first-approve], tests/executor/test_gates_verdict.py::test_krafts_own_late_verdict_is_discarded[asked-again]
+origin: src/kraft/store/gates.py §verdict_refusal
+
 ## REQ a-gate-decision-never-pauses-a-retrys-re-run
 
 IF a retry closes the gate before a person's approval or rejection pauses the
@@ -1333,8 +1341,8 @@ origin: src/kraft/executor/gates.py §review_gates -- `gate_review.review` maps 
 
 ## REQ a-gate-reviewers-verdict-on-a-decided-gate-is-discarded
 
-WHEN Kraft's own gate reviewer returns a verdict after a person has decided its gate and the gate is no longer pending, the system SHALL record `gate_auto_review_discarded` and SHALL NOT approve, reject or re-enter the walk.
-enforced-by: tests/skills/test_gate_review.py::test_a_human_decision_taken_during_the_review_wins[reject], tests/skills/test_gate_review.py::test_a_human_decision_taken_during_the_review_wins[approve]
+WHEN Kraft's own gate reviewer returns a verdict after a person has decided its gate, the system SHALL record `gate_auto_review_discarded` and SHALL NOT approve, reject or re-enter the walk.
+enforced-by: tests/executor/test_gates_verdict.py::test_krafts_own_late_verdict_is_discarded[a-person-decided-first], tests/executor/test_gates_verdict.py::test_krafts_own_late_verdict_is_discarded[a-person-decided-first-approve]
 origin: src/kraft/executor/gates.py §review_gates
 
 ## REQ an-undecided-gate-review-leaves-the-gate-to-a-person
