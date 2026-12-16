@@ -5,7 +5,7 @@
 .chat-title { margin: 0; font-size: var(--fs-meta); font-weight: 600; }
 .chat-who { flex: 1 1 auto; min-width: 0; font-size: var(--fs-label); color: var(--text-muted); overflow-wrap: anywhere; }
 .chat-state { flex: none; font: var(--fs-label) ui-monospace, Menlo, monospace; color: var(--text-sub); }
-.chat-state.is-working, .chat-state.is-not_started { color: var(--warn); }
+.chat-state.is-working, .chat-state.is-not_started, .chat-state.is-closing { color: var(--warn); }
 .chat-state.is-refused, .chat-state.is-failed { color: var(--bad); }
 .chat-close { flex: none; }
 .chat-note { margin: 0; font-size: var(--fs-label); color: var(--text-muted); }

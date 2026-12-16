@@ -94,6 +94,8 @@
           "node_started",
           "notification_failed",
           "one_off_chain_approved",
+          "open_agent_closed",
+          "open_agent_reopened",
           "pause_requested",
           "paused_by_broken_base",
           "permission_decision",

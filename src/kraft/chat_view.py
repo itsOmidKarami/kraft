@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from kraft import config, escalate, events, executor, item_paths, store, usage
+from kraft import config, escalate, events, executor, item_paths, store, supervisor, usage
 from kraft.adapters import agent as _agent
 from kraft.addons import fetch, inherit, manifest
 from kraft.index import ingest
@@ -39,6 +40,35 @@ _ENDED = {
     "failed": "The agent's last turn failed.",
     "config_error": "The agent's last turn couldn't start.",
 }
+#: How a failed chat says an open agent's close ended its last turn, by the `open_agent_closed`
+#: event's reason. The watchdog's turn ends `capped_out`, which no chat reads as failed, so its
+#: divider alone says it.
+_ENDED_BY_CLOSE = {"job": "it left a background job running"}
+#: The divider for each reason an open agent closed (`open_agent_closed`'s `reason`).
+_CLOSED = {
+    "restart": "Kraft restarted",
+    "watchdog": "Closed: the agent stopped responding",
+    "job": "Closed: a background job was left running",
+    "exit": "Closed: the agent exited",
+}
+REOPENED_RULES = "Reopened under changed rules"
+CLOSING_WHY = "Closing the agent…"
+STUCK_WHY = "Couldn't stop the agent: restart Kraft"
+
+
+def closed_text(reason: str | None) -> str | None:
+    """The divider an `open_agent_closed` event draws, or None for a reason it has no words for.
+    The idle close names the time it waited, read when the divider is drawn."""
+    if reason == "idle":
+        return f"Closed: idle for {max(1, round(supervisor.IDLE_CLOSE_S / 60))} minutes"
+    return _CLOSED.get(reason or "")
+
+
+def closing_why(rec: store.agents.AgentRecord, *, limit: float, now: datetime) -> str:
+    """What a closing agent says: it is closing, or, once it has taken longer than the door
+    waits for (`deps.STOPPED_EXIT_S`, which the caller passes), that only a restart ends it."""
+    began = datetime.fromisoformat(rec.closing_at) if rec.closing_at else now
+    return STUCK_WHY if (now - began).total_seconds() > limit else CLOSING_WHY
 
 
 def _exit_reason(db, wid: str, session_id: str | None) -> str | None:
@@ -53,6 +83,19 @@ def _exit_reason(db, wid: str, session_id: str | None) -> str | None:
         ).fetchone()
     )
     return json.loads(row["payload"]).get("reason") if row is not None else None
+
+
+def _closed_reason(db, wid: str, since: str) -> str | None:
+    """How the agent's own close ended the turn that began at `since`, when it left a job running
+    or the watchdog cut it off."""
+    row = db.read(
+        lambda c: c.execute(
+            "SELECT payload FROM events WHERE work_item_id = ? AND type = ? AND created_at >= ? "
+            "ORDER BY seq DESC LIMIT 1",
+            (wid, EscalationEvent.OPEN_AGENT_CLOSED, since),
+        ).fetchone()
+    )
+    return _ENDED_BY_CLOSE.get(json.loads(row["payload"]).get("reason")) if row else None
 
 
 def _harnesses(row):
@@ -183,8 +226,8 @@ def dividers(db, row) -> list[dict]:
     """The changes to the conversation, in order, each `{at, text}`: a retry
     after a turn closes it; the item leaving the `escalate` door after one
     makes the chat read-only from there (once, until the next turn); a new
-    thread starts. Kraft's own restart and reopening under changed rules join
-    these once agents stay open."""
+    thread starts; and an open agent's own closes (idle, Kraft's restart, the watchdog, a job it
+    left, its exit) and its reopening under changed rules."""
     out: list[dict] = []
     turned = False  # a turn since the last divider
     thread = None
@@ -197,6 +240,12 @@ def dividers(db, row) -> list[dict]:
         elif turned and e["type"] in _CLOSES and not e["payload"].get("escalated"):
             out.append({"at": e["created_at"], "text": _CLOSES[e["type"]]})
             turned = False
+        elif e["type"] == EscalationEvent.OPEN_AGENT_CLOSED:
+            text = closed_text(e["payload"].get("reason"))
+            if text is not None:
+                out.append({"at": e["created_at"], "text": text})
+        elif e["type"] == EscalationEvent.OPEN_AGENT_REOPENED:
+            out.append({"at": e["created_at"], "text": REOPENED_RULES})
         elif turned and e["type"] in _LEAVES:
             out.append({"at": e["created_at"], "text": READ_ONLY})
             turned = False
@@ -275,8 +324,12 @@ def payload(
     *,
     state: str,
     why: str | None,
+    agent: store.agents.AgentRecord | None = None,
+    closing_wait_s: float | None = None,
 ) -> dict:
-    """The detail's `chat`."""
+    """The detail's `chat`. `agent`: the item's open-agent record, if it has one. `closing_wait_s`:
+    how long a close may take before it reads as stuck (`closing_why`'s limit), which the page
+    counts from `closing_since` itself, as its clock keeps running between fetches."""
     wid = row["id"]
     records = db.read(lambda c: chat.messages(c, wid))
     turn_list = turns(db, run_dirs, row)
@@ -299,7 +352,9 @@ def payload(
         why = "A person has the item's session open."
     if state == "failed" and turn_list and why is None:
         why = _ENDED.get(turn_list[-1]["status"], _ENDED["failed"])
-        reason = _exit_reason(db, wid, turn_list[-1]["session_id"])
+        reason = _exit_reason(db, wid, turn_list[-1]["session_id"]) or _closed_reason(
+            db, wid, turn_list[-1]["at"]
+        )
         if reason:
             why = f"{why.rstrip('.')}: {reason}."
     warning = None
@@ -314,10 +369,18 @@ def payload(
                 f"{refusal.reason.rstrip('.')}. To talk to this agent, {refusal.breach['where']}."
             )
     latest = db.read(lambda c: store.latest_escalation_thread(c, wid))
+    closes_at = None
+    if agent is not None and agent.idle and not agent.closing:
+        # Read at call time: a test patches the supervisor's constant.
+        idle_from = datetime.fromisoformat(agent.last_turn_at or agent.created_at)
+        closes_at = (idle_from + timedelta(seconds=supervisor.IDLE_CLOSE_S)).isoformat()
     return {
         "state": state,
         "why": why,
         "since": since,
+        "closes_at": closes_at,
+        "closing_since": agent.closing_at if agent is not None else None,
+        "closing_wait_s": closing_wait_s if agent is not None and agent.closing else None,
         "thread": latest or 1,
         "agent": escalate.chat_agent(db, row, launch),
         "spend_warning": warning,

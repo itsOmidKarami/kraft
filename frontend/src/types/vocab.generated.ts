@@ -125,7 +125,7 @@ export type SessionEvent = (typeof SESSION_EVENTS)[number];
 export const LIMIT_EVENTS = ["time_cap_reached", "scope_budget_reached", "budget_changed", "budget_raised", "spend_unpriced", "cap_counters_reset", "rate_limit_hit", "launch_fallback", "launch_fallback_exhausted"] as const;
 export type LimitEvent = (typeof LIMIT_EVENTS)[number];
 
-export const ESCALATION_EVENTS = ["escalation_message", "stuck_escalation_started", "stuck_escalation_finished", "work_item_auto_escalate_skipped", "work_item_auto_escalate_capped", "work_item_self_retry_requested", "work_item_self_retry_dropped"] as const;
+export const ESCALATION_EVENTS = ["escalation_message", "stuck_escalation_started", "stuck_escalation_finished", "work_item_auto_escalate_skipped", "work_item_auto_escalate_capped", "work_item_self_retry_requested", "work_item_self_retry_dropped", "open_agent_closed", "open_agent_reopened"] as const;
 export type EscalationEvent = (typeof ESCALATION_EVENTS)[number];
 
 export const FORGE_EVENTS = ["mr_opened", "mr_closed", "mr_reopened", "mr_labels_set", "mr_description_written", "mr_description_kept", "branch_pushed", "external_wait_started", "external_wait_observed", "external_wait_rebounded", "external_wait_ended", "forge_no_answer", "forge_answered", "ci_infra_exhausted", "ci_run_abandoned", "ci_rerun_requested", "ci_not_configured", "post_merge_ci_absent", "post_merge_ci_moved", "automated_review_not_configured", "automated_review_errored", "automated_review_settled", "reply_intended", "reply_send_started", "reply_send_failed", "reply_posted", "reply_not_found", "reply_ended", "reply_duplicate_deleted", "replies_inert", "merge_queue_dropped", "reviewed_head_repinned", "merge_refused_unreviewed", "merge_landed_unreviewed"] as const;

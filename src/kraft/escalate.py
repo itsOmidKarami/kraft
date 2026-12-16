@@ -15,7 +15,9 @@ import asyncio
 import dataclasses
 import hashlib
 import json
+import logging
 import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from kraft import caps, events, executor, inplace, item_paths, reviewed_head, store
@@ -34,6 +36,8 @@ from kraft.vocab import LIVE, ChainEvent, EscalationEvent, GateEvent, LimitEvent
 from kraft.vocab.sql import in_list
 from kraft.worker import callback as _callback
 from kraft.worker import steering as _steering
+
+logger = logging.getLogger(__name__)
 
 _SESSIONS = ".engineering/sessions"
 
@@ -678,6 +682,10 @@ async def dispatch(
     #: consumes it, a refusal at the pre-turn check is kept on it, and a turn
     #: whose message was withdrawn first starts nothing ("withdrawn").
     chat_message_id: int | None = None,
+    #: Awaited once the turn's session row exists and holds the checkout, before the agent
+    #: starts: what the caller notes only for a turn that really began (a refusal, a withdrawn
+    #: message or a busy checkout never gets here).
+    on_started: Callable[[], Awaitable[None]] | None = None,
 ) -> str:
     """One escalation turn: send `message` into `work_item_id`'s escalation
     thread, resuming it if `work_items.escalation_session_id` is already set
@@ -771,6 +779,7 @@ async def dispatch(
             evts=evts,
             refuse=refuse,
             chat_message_id=chat_message_id,
+            on_started=on_started,
         )
     except store.MessageWithdrawn:
         # Withdrawn, or returned by a door, before its row: nothing started.
@@ -849,6 +858,7 @@ async def _launch(
     evts: list | None,
     refuse,
     chat_message_id: int | None,
+    on_started: Callable[[], Awaitable[None]] | None = None,
 ) -> str:
     """`dispatch`'s turn, past the pre-turn check: resolve its agent and run it."""
     work_item_id = row["id"]
@@ -926,9 +936,14 @@ async def _launch(
         time_cap = caps.Deadline(caps.monotonic() + hit.remaining_s, hit) if hit else None
     recorded = False
 
-    async def record() -> None:
+    async def record(*, began: bool = True) -> None:
         nonlocal recorded
         recorded = True
+        if began and on_started is not None:
+            try:
+                await on_started()
+            except Exception:  # the caller's note never fails the turn it is about
+                logger.exception("escalation %s: on_started failed", session_id)
         await _record_message(
             db,
             work_item_id,
@@ -1006,7 +1021,7 @@ async def _launch(
         return await refuse(f"{exc}\n")  # a refused launch counts as a turn all the same
     except Exception:
         if not recorded:
-            await record()  # a refused launch counts as a turn all the same
+            await record(began=False)  # a refused launch counts as a turn all the same
         raise
 
     # The thread's own harness's reader: `inv.harness` is the provider the turn
