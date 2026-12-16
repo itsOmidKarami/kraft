@@ -13,6 +13,7 @@ import dataclasses
 import os
 import signal
 import sqlite3
+from pathlib import Path
 
 import pytest
 from support.open_agent import agent_record, fixture_open_agent  # noqa: F401 -- the fixture
@@ -154,6 +155,36 @@ async def test_a_wind_down_that_raises_still_settles_the_walk(open_agent, monkey
 
     assert await asyncio.wait_for(sup.first, 5) == "failed"
     await asyncio.wait_for(sup.closed.wait(), 5)
+
+
+async def test_closed_is_set_last_even_when_the_agent_will_not_leave(open_agent, monkeypatch):
+    """The wait for the last member gives up: whoever sees `closed` finds the supervisor already
+    out of the registry, however many times it is set."""
+    seen = []
+
+    async def never_gone(*_a, **_kw):
+        return True
+
+    monkeypatch.setattr(open_agents, "_members_left", never_gone)
+    monkeypatch.setattr(open_agents, "GONE_WAIT_S", 0.2)
+    monkeypatch.setattr(supervisor, "POLL_S", 0.05)
+    sup = await open_agent([{"hang": True}])
+    await until(lambda: sup.turn.started)
+    real_set = sup.closed.set
+    monkeypatch.setattr(
+        sup.closed, "set", lambda: (seen.append((supervisor.get("w1"), sup.state)), real_set())
+    )
+
+    sup.request_close("test")
+    await asyncio.wait_for(sup.closed.wait(), 5)
+
+    assert seen == [(None, supervisor.CLOSED)] and not sup.clean
+
+
+async def test_a_turn_reads_the_clock_when_it_begins(monkeypatch):
+    monkeypatch.setattr(caps, "monotonic", lambda: 1234.5)
+
+    assert supervisor.Turn("s1", Path("log"), 0, None, None).active_at == 1234.5
 
 
 async def test_a_supervisor_cancelled_while_the_server_runs_fails_the_walk_instead(
