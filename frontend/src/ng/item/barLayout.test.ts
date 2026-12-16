@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { frame, span, timelineOf } from "./testkit";
-import { FOLD_PX, MIN_PX, SNAP_MS, layoutOf, momentAtX, momentWords, snapEnd, stepFrame, summaryLine, visitAt, xAtTime } from "./barLayout";
+import { FOLD_PX, MIN_PX, layoutOf, momentAtX, momentWords, snapEnd, stepFrame, summaryLine, visitAt, xAtTime } from "./barLayout";
 import { resolve, type Timeline, type Visit } from "./timeline";
 
 const at = (min: number) => new Date(2026, 9, 24, 0, min).toISOString();
@@ -29,8 +29,9 @@ describe("layoutOf", () => {
     expect(L.pieces.every((p) => p.w >= MIN_PX - 1e-9)).toBe(true);
     expect(L.pieces.map((p) => p.x)).toEqual([...L.pieces.map((p) => p.x)].sort((a, b) => a - b));
   });
-  // The line is 30 minutes: 15 draws to scale, 45 folds (a threshold of 3 hours would keep the second to scale).
-  it.each([[15, false], [45, true]])("a quiet stretch of %i minutes folds: %s", (mins, folds) => {
+  // The line is "over 30 minutes", as the server's rule (src/kraft/timeline.py): 30 draws to scale, 31 folds. 29 and 31
+  // pin the number, 30 pins `>` against `>=`; 15 and 45 stay as the far cases.
+  it.each([[15, false], [29, false], [30, false], [31, true], [45, true]])("a quiet stretch of %i minutes folds: %s", (mins, folds) => {
     const q = layoutOf({ ...tl, quiet: [{ ...tl.quiet[0], ...span(at(10), at(10 + mins), 2, 3), seconds: mins * 60 }], visits: [visit("plan", 1, 1, 0, 10, 1, 2), visit("implementation", 1, 1, 10 + mins, null, 3, null)] }, frames.slice(0, 2), 600, ms(10 + mins + 30));
     expect(q.pieces.some((p) => p.folded)).toBe(folds);
   });
@@ -40,6 +41,11 @@ describe("layoutOf", () => {
     expect(L.ticks[0].x).toBeCloseTo(xAtTime(L, ms(405)), 3);
     expect(L.marks.map((m) => m.x)).toEqual([expect.closeTo(xAtTime(L, ms(430)), 3)]);
     expect(L.idles[0]).toMatchObject({ x: expect.closeTo(xAtTime(L, ms(440)), 3), words: "quiet 35m" });
+  });
+  it("draws a fork where its change happened, and nothing for a change of another kind", () => {
+    const f = layoutOf({ ...tl, changes: [{ kind: "fork", seq: 3, index: 3, at: at(450) }, { kind: "revision", seq: 3, index: 3, at: at(460) }] }, frames, 600, ms(500));
+    expect(f.forks).toHaveLength(1);
+    expect(f.forks[0].x).toBeCloseTo(xAtTime(f, ms(450)), 3);
   });
   it("tolerates a width of zero", () => {
     const z = layoutOf(tl, frames, 0, ms(500));
@@ -52,6 +58,10 @@ describe("momentAtX", () => {
     const m = momentAtX(L, frames, xAtTime(L, ms(450)));
     expect(m.seq).toBe(3);
     expect(m.ms).toBeCloseTo(ms(450), -3);
+  });
+  // Pointer capture lets a drag leave the bar: the time stays between its two ends, never in the future or before the start.
+  it.each([["past the right edge", L.width + 200, { seq: 4, ms: ms(500) }], ["past the left edge", -50, { seq: 1, ms: ms(0) }]])("clamps a drag %s to the bar's ends", (_n, x, want) => {
+    expect(momentAtX(L, frames, x)).toEqual(want);
   });
   it("lands on the start of a folded piece", () => {
     const p = L.pieces.find((q) => q.folded)!;
@@ -76,10 +86,26 @@ describe("the words", () => {
   ])("names %s for a screen reader, with its place among the events", (_n, _id, m, want, t) => {
     expect(momentWords(t, frames, m)).toBe(want);
   });
+  // A mark belongs to the one event it sits on: the frames around it say nothing of it.
+  describe("a send-back's and a fork's marks sit on their own event only", () => {
+    const five = resolve([frame(1, at(0)), frame(2, at(10)), frame(3, at(20), { current_node_id: "implementation" }), frame(4, at(30), { type: "agent_done" }), frame(5, at(40), { type: "gate_requested" })]);
+    const marked = timelineOf(five.map(({ atMs: _a, sessions: _s, children: _c, ...rest }) => rest as never), {
+      visits: [visit("plan", 1, 1, 0, 20, 1, 3), visit("implementation", 2, 2, 20, null, 3, null, { send_back: true })],
+      changes: [{ kind: "fork", seq: 2, index: 2, at: at(10) }],
+    });
+    it.each([
+      ["the event that began the send-back's visit", 3, "sent back to implementation"],
+      ["the next event inside that visit", 4, "agent done"],
+      ["the event that forked", 2, "retried from here"],
+      ["the event before the fork", 1, "plan started"],
+    ])("%s", (_n, seq, want) => {
+      expect(momentWords(marked, five, { seq, ms: ms(seq * 10 - 10) })).toContain(`, ${want}, `);
+    });
+  });
   it("snaps the clock's end to 30 s, never earlier, so a running item's blocks do not rescale every second", () => {
-    expect(snapEnd(ms(0) + 1)).toBe(ms(0) + SNAP_MS);
-    expect(snapEnd(ms(0) + SNAP_MS)).toBe(ms(0) + SNAP_MS);
-    expect(snapEnd(ms(0) + SNAP_MS + 999)).toBe(ms(0) + 2 * SNAP_MS);
+    expect(snapEnd(ms(0) + 1)).toBe(ms(0) + 30_000);
+    expect(snapEnd(ms(0) + 30_000)).toBe(ms(0) + 30_000);
+    expect(snapEnd(ms(0) + 30_999)).toBe(ms(0) + 60_000);
   });
   it("finds the visit a seq falls in", () => {
     expect(visitAt(tl, 3)?.number).toBe(2);
@@ -88,12 +114,12 @@ describe("the words", () => {
 
 describe("stepFrame", () => {
   const f = (seq: number) => frames.find((x) => x.seq === seq)!;
-  it.each([["ArrowLeft", 3, 2], ["ArrowRight", 3, 4], ["Home", 3, 1], ["PageDown", 3, 4], ["PageUp", 4, 3]])("%s from seq %i goes to %i", (key, from, to) => {
+  it.each([["ArrowLeft", 3, 2], ["ArrowLeft", 4, 3], ["ArrowRight", 2, 3], ["Home", 3, 1], ["PageUp", 4, 3]])("%s from seq %i goes to %i", (key, from, to) => {
     expect((stepFrame(frames, tl, f(from), key) as { seq: number }).seq).toBe(to);
   });
-  it("End is now, and ArrowRight past the last frame stays put", () => {
-    expect(stepFrame(frames, tl, f(4), "End")).toBe("now");
-    expect(stepFrame(frames, tl, f(4), "ArrowRight")).toBe(f(4));
+  // The newest frame is the present: landing on it is going to now, or the page would look like now and be "looking".
+  it.each([["End", 2], ["ArrowRight", 3], ["ArrowRight", 4], ["PageDown", 3]])("%s from seq %i is now and not a look at the newest frame", (key, from) => {
+    expect(stepFrame(frames, tl, f(from), key)).toBe("now");
   });
   it("ignores another key", () => expect(stepFrame(frames, tl, f(2), "a")).toBeNull());
 });

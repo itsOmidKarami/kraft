@@ -478,6 +478,8 @@ describe("the time bar", () => {
   });
 
   it("moving the bar draws the item as it stood: the node it was on and its status; Back to now returns", async () => {
+    // Frame 1 is paused on `plan`; today the item runs `verification`: only the frame's own status draws "paused".
+    stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf([frame(1, at(0), { display_status: "paused", status: "paused", current_node_id: "plan" }), frame(2, at(90), { current_node_id: "verification", display_status: "running" })], { visits: timeline.visits })] });
     mount("/work-items/w1", { current_node_id: "verification", display_status: "running" });
     const bar = await screen.findByRole("slider", { name: "Time bar" });
     const drawn = () => screen.getAllByRole("button", { name: /^(plan|verification), node/ }).map((b) => b.getAttribute("aria-label")).join(" | ");
@@ -488,11 +490,12 @@ describe("the time bar", () => {
     // The same bar element: moving it did not remount the canvas (the slider is read again, not kept stale).
     expect(screen.getByRole("slider", { name: "Time bar" })).toBe(bar);
     expect(bar).toHaveAttribute("aria-valuenow", "1");
-    // At frame 1 the item stood on `plan`: `verification` had not started, so it is not drawn as it is today.
-    expect(drawn()).not.toBe(now);
+    // At frame 1 the item stood on `plan` and `verification` had not started. The node it stood on, and the status the frame had (paused), not today's running: the title's two claims.
+    expect(now).toBe("plan, node, done | verification, node, running");
+    expect(drawn()).toBe("plan, node, paused | verification, node, not started");
     await userEvent.click(screen.getByRole("button", { name: "Back to now" }));
     expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
-    expect(bar).toHaveAttribute("aria-valuenow", "3");
+    expect(bar).toHaveAttribute("aria-valuenow", "2");
     expect(drawn()).toBe(now);
   });
 
@@ -512,8 +515,14 @@ describe("the time bar", () => {
     mount("/work-items/w1?sel=plan.write.plan&tab=log", { worker_sessions: [] });
     const bar = await screen.findByRole("slider", { name: "Time bar" });
     expect(await screen.findByRole("tab", { name: "Log" })).toBeInTheDocument();
+    const pane = screen.getByRole("complementary", { name: /pane$/ });
+    expect(pane).toHaveTextContent("No log yet");
     bar.focus();
     await userEvent.keyboard("{Home}");
+    // A link to `?tab=log` is not today's Log at a past moment: Overview is selected and its body is drawn.
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(pane).toHaveTextContent("Not run yet");
+    expect(pane).not.toHaveTextContent("No log yet");
     expect(screen.queryByRole("tab", { name: /^(Input|Output|Log)$/ })).toBeNull();
     expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Config" })).toBeInTheDocument();
@@ -544,5 +553,57 @@ describe("the time bar", () => {
     await userEvent.keyboard("{Home}");
     expect(screen.getByText("You're looking at the past, so there are no actions here.")).toBeInTheDocument();
     expect(screen.queryAllByRole("button", { name: ACTION }).map((b) => b.textContent)).toEqual([]);
+  });
+
+  // The node's Config at a past moment lists what was changed for it (read-only); the editing rows would hide that list.
+  it("keeps a node's Config at a past moment as a list of what was changed, with no reset", async () => {
+    resetHarnessOptions();
+    const first = { current_node_id: null, display_status: "paused", status: "paused", ...OVER };
+    stubFetch({ ...route, "GET /work-items/w1/timeline": [200, twoFrames(first as never)], "GET /harnesses/profiles": [200, { profiles: [{ id: "claude", provider: "claude" }], agent_profiles: [] }], "GET /harnesses": [200, []] });
+    mount("/work-items/w1?sel=plan&tab=config", { ...first, materialized_chain: FROZEN } as never);
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    await screen.findAllByRole("button", { name: /^(Override|Reset) / });
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    const pane = await screen.findByRole("complementary", { name: /pane$/ });
+    expect(pane).toHaveTextContent("Changed for this item");
+    expect(pane).toHaveTextContent("model opus");
+    expect(within(pane).queryAllByRole("button", { name: /^(Override|Reset) |^reset$/ })).toEqual([]);
+  });
+
+  // A finished item's bar ends at its last event. The first move held "today" instead, so a stretch from then to now appeared
+  // and every block rescaled under the pointer.
+  it("keeps a finished item's bar as it was on the first move: it still ends at its last event", async () => {
+    const done = timelineOf(
+      [frame(1, at(0)), frame(2, at(40), { type: "done", display_status: "done", status: "completed", current_node_id: null })],
+      { visits: [{ node_id: "plan", number: 1, of: 1, send_back: false, open: false, ...span(at(0), at(40), 1, 2), segments: [{ kind: "working", ...span(at(0), at(40), 1, 2) }], marks: [], idle: [] }] },
+    );
+    stubFetch({ "GET /work-items/w1/timeline": [200, done] });
+    mount("/work-items/w1", { display_status: "done", status: "completed", current_node_id: null });
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    const pieces = () => [...document.querySelectorAll(".tb-clip > span")].map((p) => (p as HTMLElement).className);
+    const before = pieces();
+    expect(before.some((c) => c.includes("tb-between"))).toBe(false);
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(screen.getByRole("button", { name: "Back to now" })).toBeInTheDocument();
+    expect(pieces()).toEqual(before);
+  });
+
+  // A viewer a click opened at one moment is shut while the page looks at another, and does not come back with "now".
+  it("does not bring back a document a click opened before the bar moved, when it returns to now", async () => {
+    const gate = { pending_gate: "plan_approval", current_node_id: "plan_approval", display_status: "needs_you", gate_artifact: ".x/plan.md" };
+    stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf([frame(1, at(0)), frame(2, at(30), { chain, ...gate })])], "GET /work-items/w1/artifact": [200, { path: ".x/plan.md", title: "The plan", content: "# The plan\n\nDo it." }] });
+    mount("/work-items/w1?sel=plan_approval", gate as never);
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    await userEvent.click(await screen.findByRole("button", { name: /^Read plan\.md/ }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    // Moving the bar shuts the viewer (it is not drawn while looking); coming back must not open it again.
+    fireEvent.keyDown(bar, { key: "Home" });
+    expect(await screen.findByRole("button", { name: "Back to now" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Back to now" }));
+    expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

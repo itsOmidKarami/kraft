@@ -324,7 +324,9 @@ summary.ip-subagent-head:focus-visible { outline: 2px solid var(--focus); outlin
 .timebar-clock { font-family: ui-monospace, Menlo, monospace; font-weight: 600; color: var(--text); }
 .timebar-ev, .timebar-summary { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .timebar-summary { color: var(--text-muted); }
-.timebar-back { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+/* margin-left: auto keeps it at the right when the words are gone (a short window). The button fits the 18px row, not spills over its border. */
+.timebar-back { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+.timebar-back .btn { height: 18px; min-height: 0; padding-block: 0; line-height: 16px; font-size: var(--fs-label); }
 .timebar-gap { margin: 0; height: 14px; line-height: 14px; font-size: var(--fs-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .timebar-track { position: relative; height: 22px; margin: 7px 0 6px; cursor: ew-resize; touch-action: none; }
 .timebar-track:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; border-radius: 4px; }
@@ -351,7 +353,8 @@ summary.ip-subagent-head:focus-visible { outline: 2px solid var(--focus); outlin
 .tb-back { position: absolute; top: -7px; bottom: 0; width: 2px; margin-left: -1px; background: var(--bad); font-style: normal; }
 .tb-back b { position: absolute; top: -3px; left: 50%; transform: translateX(-50%); font-weight: 400; font-size: var(--fs-label); line-height: 8px; height: 8px; color: var(--bad); }
 .tb-handle { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
-.tb-handle::before { content: ""; position: absolute; top: -8px; left: -5px; width: 12px; height: 12px; border-radius: 50%; background: var(--text); }
+/* The knob stays inside the 7px above the track, clear of the gap note. */
+.tb-handle::before { content: ""; position: absolute; top: -3px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--text); }
 .timebar-legend { display: flex; flex-wrap: nowrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; height: 14px; overflow: hidden; white-space: nowrap; font-size: var(--fs-label); line-height: 14px; color: var(--text-muted); }
 .timebar-legend li { display: inline-flex; align-items: center; gap: 5px; }
 .tb-key { position: relative; display: inline-block; width: 12px; height: 8px; border-radius: 2px; font-style: normal; font-size: var(--fs-label); line-height: 8px; text-align: center; overflow: visible; }

@@ -33,6 +33,8 @@ export function TimeBar({ timeline, frames, moment, end, newEvents, onMove, onNo
     onMove(momentAtX(layout, frames, e.clientX - r.left));
   };
   const key = (e: KeyboardEvent<HTMLElement>) => {
+    // Alt+←, Cmd+← and the like are the browser's (back, forward): leave them alone.
+    if (e.altKey || e.metaKey || e.ctrlKey) return;
     const to = stepFrame(frames, timeline, frame, e.key);
     if (to == null) return;
     e.preventDefault();

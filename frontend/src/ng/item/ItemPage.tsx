@@ -14,7 +14,7 @@ import { ComesAfterCard, PausedCard, StateCard } from "./StateCard";
 import { Brief, DiffLine, Title, useDiffFiles } from "./Top";
 import { reviewedBelow } from "./status";
 import { placeUrl, stopPlace, withChat } from "./url";
-import { useMoment } from "./moment";
+import { usePastItem } from "./moment";
 import { askChat, openBudgetEditor, Workspace } from "./Workspace";
 import { openLimitEditor } from "./RaiseLimit";
 import { runVersion, useItem, type ItemDetail } from "./useItem";
@@ -45,7 +45,7 @@ export function ItemPage() {
 function Item({ item: live, version, reload }: { item: ItemDetail; version: string; reload: () => void }) {
   // The past item the time bar is on, while it is on one of this page's item: the page outside the workspace is
   // looking only, and drawn from it. Everything that acts on the present (the banner, the cards, the diff line) is out.
-  const past = useMoment((s) => (s.id === live.id ? s.item : null));
+  const past = usePastItem(live.id);
   const item = past ?? live;
   const navigate = useNavigate();
   const { node: nodeView } = useParams();

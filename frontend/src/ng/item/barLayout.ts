@@ -96,8 +96,10 @@ export const momentOf = (f: Whole): Moment => ({ seq: f.seq, ms: f.atMs });
 
 /** The moment under a position on the bar: the newest frame at or before its time, and that time. */
 export function momentAtX(l: Layout, frames: Whole[], x: number): Moment {
-  const p = l.pieces.find((q) => x >= q.x && x < q.x + q.w) ?? l.pieces.at(-1);
-  const ms = !p ? l.t0 : p.folded || p.w <= 0 ? p.startMs : p.startMs + ((x - p.x) / p.w) * (p.endMs - p.startMs);
+  // Pointer capture lets a drag go past either edge: the time stays on the bar, never before its start or after its end.
+  const p = l.pieces.find((q) => x >= q.x && x < q.x + q.w) ?? (x < 0 ? l.pieces[0] : l.pieces.at(-1));
+  const raw = !p ? l.t0 : p.folded || p.w <= 0 ? p.startMs : p.startMs + ((x - p.x) / p.w) * (p.endMs - p.startMs);
+  const ms = Math.min(Math.max(raw, l.t0), l.t1);
   let at = frames[0];
   for (const f of frames) { if (f.atMs <= ms) at = f; else break; }
   return { seq: at.seq, ms: Math.max(ms, at.atMs) };
@@ -158,6 +160,12 @@ export function pieceWords(p: Piece): string {
 
 /** The frame a key moves to: ←/→ the previous or next frame (one write: several events can fall in one, so "event N of M" may jump, say 12 → 15; the docs say so), Page Up/Down a whole visit, Home the start, End now (`"now"`). */
 export function stepFrame(frames: Whole[], tl: Timeline, from: Whole, key: string): Whole | "now" | null {
+  const to = stepTarget(frames, tl, from, key);
+  // The newest frame is the present: a key that lands there returns to now, it does not "look" at a page that reads as now.
+  return to != null && to !== "now" && to === frames.at(-1) ? "now" : to;
+}
+
+function stepTarget(frames: Whole[], tl: Timeline, from: Whole, key: string): Whole | "now" | null {
   const i = frames.indexOf(from);
   if (key === "ArrowLeft") return frames[Math.max(i - 1, 0)];
   if (key === "ArrowRight") return frames[Math.min(i + 1, frames.length - 1)];

@@ -78,6 +78,22 @@ describe("asOf", () => {
     ["dependencies", (p: ItemDetail) => expect(p.dependencies ?? []).toEqual([])],
     ["step", (p: ItemDetail) => expect(p.step ?? null).toBeNull()],
   ])("leaves no live value in %s", (_field, check) => check(past));
+  // The frame's own value, where today's is different: each fails if `asOf` keeps the live one.
+  it("takes the frame's status, pending gate and chain, not today's", () => {
+    const today = { ...live, pending_gate: "final_review", chain_definition: { template_id: "today", nodes: [{ id: "today_only" }] } as never };
+    const g = resolve([frame(6, T(6), { status: "needs_human", pending_gate: "plan_approval", chain: { template_id: "then", nodes: [{ id: "plan" }] } })])[0];
+    const p = asOf(today, g);
+    expect(p.status).toBe("needs_human");
+    expect(p.pending_gate).toBe("plan_approval");
+    expect(p.chain_definition).toEqual({ template_id: "then", nodes: [{ id: "plan" }] });
+    expect(p.effective_chain).toEqual(p.chain_definition);
+  });
+  // The header's clock counts from `started_at`: a past moment before it must not read an elapsed time from today's start.
+  it.each([["after the frame: it had not started", 10 * 60_000, true], ["before the frame: the start stands", -10 * 60_000, false]])("the item's started_at %s", (_n, offset, cleared) => {
+    const g = resolve([frame(5, T(3))])[0];
+    const startedAt = new Date(g.atMs + offset).toISOString();
+    expect(asOf({ ...live, started_at: startedAt }, g).started_at).toBe(cleared ? null : startedAt);
+  });
   it("nulls the live started_at of a session still pending at that frame", () => {
     const g = resolve([frame(8, T(4), { worker_sessions: [{ id: "later", node_id: "verification", hook_point: "verification.checks.lint", round: 0, attempt: 1, status: "pending" }] })])[0];
     expect(asOf(live, g).worker_sessions[0]).toMatchObject({ id: "later", status: "pending", started_at: null });

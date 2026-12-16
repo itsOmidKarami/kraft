@@ -54,7 +54,7 @@ at its size on screen, so text reads at its real size.
 | `run.gif`, `run.mp4` | 1280×800, 1600×1000 | one item filed, through its gates to the final review, about 22 s | README (the GIF) |
 | `gate.png` | 1440×700 | the review page of the item at `final_review`, its review brief rendered | README, the real chain, review a change |
 | `item.png` | 1440×700 | that item's page with `final_review` selected in the graph and the inspector, and the time bar under the graph | docs home (cropped), web UI › Item page |
-| `time-bar.png` | 1440×700 | the same item's page with the time bar moved to its start: the folded stretch, the send-back mark, Back to now, and the sentence that says there are no actions | not shown yet |
+| `time-bar.png` | 1440×760 | the same item's page with the time bar moved to its start: the folded stretch, the send-back mark, Back to now, and the sentence that says there are no actions | not shown yet |
 | `review.png` | 1440×700 | that item's review page, a must-fix comment being written on lines Old 2 – new 2 | docs home (cropped), web UI › Review page, review a change |
 | `search.png` | 1440×700 | Ctrl/⌘K with `caching` typed, over the board | not shown yet |
 | `analytics.png` | 1440×660 | the Analytics page | README, web UI › Analytics |

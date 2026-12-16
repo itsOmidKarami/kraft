@@ -57,6 +57,15 @@ describe("TimeBar", () => {
     const segs = [...container.querySelectorAll(".tb-seg.tb-working")];
     expect(segs.map((s) => s.classList.contains("tb-alt"))).toEqual([false, true]);
   });
+  it("alternates the tint over three adjacent visits: light, dark, light", () => {
+    widthOf(600);
+    const three = timelineOf(
+      [frame(1, at(0)), frame(2, at(10)), frame(3, at(20)), frame(4, at(30))],
+      { visits: ["a", "b", "c"].map((n, i) => ({ node_id: n, number: 1, of: 1, send_back: false, open: false, ...span(at(i * 10), at(i * 10 + 10), i + 1, i + 2), segments: [{ kind: "working" as const, ...span(at(i * 10), at(i * 10 + 10), i + 1, i + 2) }], marks: [], idle: [] })) },
+    );
+    const { container } = render(<TimeBar {...props({ timeline: three, frames: resolve(three.frames), end: ms(30) })} />);
+    expect([...container.querySelectorAll(".tb-seg")].map((s) => s.classList.contains("tb-alt"))).toEqual([false, true, false]);
+  });
   it("names a name only on a block 74 px wide or more", () => {
     widthOf(200);
     render(<TimeBar {...props()} />);
@@ -97,7 +106,7 @@ describe("TimeBar", () => {
     expect(container.querySelector(".timebar-head")).toBeNull();
   });
   it.each([
-    ["ArrowLeft", 3, 2], ["ArrowRight", 3, 4], ["Home", 3, 1], ["PageUp", 4, 3],
+    ["ArrowLeft", 3, 2], ["ArrowRight", 2, 3], ["Home", 3, 1], ["PageUp", 4, 3],
   ])("%s with focus moves to the frame at seq %i → %i", async (key, from, to) => {
     widthOf(600);
     const onMove = vi.fn();
@@ -105,6 +114,24 @@ describe("TimeBar", () => {
     screen.getByRole("slider").focus();
     await userEvent.keyboard(`{${key}}`);
     expect(onMove).toHaveBeenCalledWith(expect.objectContaining({ seq: to }));
+  });
+  it.each([["ArrowRight", 3], ["ArrowRight", 4]])("%s from seq %i lands on the newest frame, which is now: Back to now, not a look at it", async (key, from) => {
+    widthOf(600);
+    const onNow = vi.fn(), onMove = vi.fn();
+    render(<TimeBar {...props({ moment: { seq: from, ms: ms(0) }, onNow, onMove })} />);
+    screen.getByRole("slider").focus();
+    await userEvent.keyboard(`{${key}}`);
+    expect(onNow).toHaveBeenCalledTimes(1);
+    expect(onMove).not.toHaveBeenCalled();
+  });
+  it.each(["altKey", "metaKey", "ctrlKey"])("leaves %s with an arrow to the browser: it neither moves the bar nor is swallowed", (mod) => {
+    widthOf(600);
+    const onMove = vi.fn(), onNow = vi.fn();
+    render(<TimeBar {...props({ moment: { seq: 3, ms: ms(0) }, onMove, onNow })} />);
+    // `fireEvent` answers false when the handler called `preventDefault`.
+    for (const key of ["ArrowLeft", "ArrowRight", "Home", "End"]) expect(fireEvent.keyDown(screen.getByRole("slider"), { key, [mod]: true })).toBe(true);
+    expect(onMove).not.toHaveBeenCalled();
+    expect(onNow).not.toHaveBeenCalled();
   });
   it("End goes to now, and a key without focus does nothing", async () => {
     widthOf(600);

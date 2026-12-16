@@ -173,6 +173,8 @@ test("item: the same item's page, its gate selected", async ({ page }) => {
 });
 
 test("time-bar: the item page at a past moment, with no actions and the folded stretch", async ({ page }) => {
+  // From 720 px high the bar shows its words (the clock, the event and the summary); a shorter window moves them to the tooltip.
+  await page.setViewportSize({ width: 1440, height: 760 });
   const id = await gateItem(page);
   await page.goto(`./work-items/${id}`);
   await page.getByRole("slider", { name: "Time bar" }).focus();

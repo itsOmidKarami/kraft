@@ -141,13 +141,19 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   }, [ticking]);
   // At a past moment every clock on the page reads that moment, not today.
   const clock = past && moment ? moment.ms : now;
+  // The bar's right edge when nothing is held: an ended item ends at its last event, a running one at now (snapped).
+  const endOf = (frames: { atMs: number }[], at: number) => (ENDED.has(raw.display_status ?? "") ? (frames.at(-1)?.atMs ?? at) : snapEnd(at));
+  // What a click opened at one moment is not shown at another (the viewers hide while looking): drop it, so it does not
+  // pop up when the person comes back to now.
+  const closeViewers = () => { setArtifact(false); setProduced(null); setRoundNote(null); };
   const move = (m: Moment) => {
-    if (!held && loaded.state === "ready") setHeld({ timeline: loaded, end: snapEnd(Date.now()) });
+    if (!held && loaded.state === "ready") setHeld({ timeline: loaded, end: endOf(loaded.frames, Date.now()) });
     setMoment(m);
   };
   const toNow = () => { setMoment(null); setHeld(null); };
+  const backToNow = () => { closeViewers(); toNow(); };
   // part 5: the node view follows the moment; until then entering one returns the page to now.
-  useEffect(() => { if (place.node) toNow(); // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (place.node) { if (moment) closeViewers(); toNow(); } // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [place.node]);
   // The page outside the workspace reads the past item from the store.
   useEffect(() => {
@@ -284,7 +290,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const PAST_TABS = ["overview", "config"];
   const pastTab = looking && !PAST_TABS.includes(tab) ? "overview" : tab;
   const pane = paneContent({
-    item: shown, version, events, now: clock, policy, graph: graph.nodes, sel, level: state.level, tab: pastTab, reload, pick, editBudget: editBudget && !looking, setEditBudget, docs, round, scope: place.scope,
+    item: shown, version, events, now: clock, policy, graph: graph.nodes, sel, level: state.level, tab: pastTab, reload, pick, editBudget, setEditBudget, docs, round, scope: place.scope,
     focus: (node) => dispatch({ type: "focus", node }),
     pass: place.pass,
     // A History row of a gate opens the gate's view on that round: from the chain overview too, which has no `?pass=` of its own.
@@ -439,10 +445,10 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
           frames={bar.frames}
           moment={moment}
           // A running item's now is snapped to 30 s: its blocks rescale twice a minute, not every second, so they do not shift.
-          end={held?.end ?? (ENDED.has(raw.display_status ?? "") ? (bar.frames.at(-1)?.atMs ?? now) : snapEnd(now))}
+          end={held?.end ?? endOf(bar.frames, now)}
           newEvents={held && loaded.state === "ready" ? loaded.timeline.events_total + loaded.timeline.children_events_total - (held.timeline.timeline.events_total + held.timeline.timeline.children_events_total) : 0}
           onMove={move}
-          onNow={toNow}
+          onNow={backToNow}
         />
       )}
       {adding && draft && <AddNodeMenu at={adding.at} seam={adding.seam} onClose={() => setAdding(null)} />}

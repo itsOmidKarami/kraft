@@ -86,6 +86,8 @@ export function asOf(live: ItemDetail, f: Whole): ItemDetail {
     ...live,
     status: f.status as ItemDetail["status"], current_node_id: f.current_node_id, retry_at: f.retry_at, archived_at: f.archived_at, updated_at: f.at,
     ended_at: ["done", "cancelled", "archived"].includes(f.display_status) ? live.ended_at : null,
+    // The item's clock counts from its first node: before that moment it had not started (today's `started_at` is later).
+    started_at: live.started_at && Date.parse(live.started_at) <= f.atMs ? live.started_at : null,
     display_status: f.display_status as ItemDetail["display_status"], stop: (f.stop as unknown as WorkItemStop | null) ?? null, pending_gate: f.pending_gate, summary: f.summary as never,
     takeover: f.takeover as never, queued: f.queued as never,
     gate_rounds: withReviewKeys(f.gate_rounds), node_passes: f.node_passes as never, skipped_paths: f.skipped_paths,
