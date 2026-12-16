@@ -9,6 +9,7 @@ from support.worktree import make_item
 from kraft import item_paths
 from kraft.acp import launch as acp_launch
 from kraft.adapters import subprocess as sp
+from kraft.remote import local_link
 from kraft.worker import backends
 
 SANDBOX = {"kind": "remote"}
@@ -133,3 +134,38 @@ async def test_a_wrapped_launch_leaves_no_env_literal_in_the_session_log(
     log = files.log.read_text()
     assert "canary-9f3a" not in log
     assert '"agent":[' in log and str(acp_support.FAKE) in log
+
+
+@pytest.mark.parametrize("runs_driver", [True, False], ids=["acp-launch", "cli-launch"])
+async def test_only_a_driver_launch_gets_control_pipes_and_attached_stdin(
+    database, run_dirs, tmp_path, backend, runs_driver
+):
+    """The two are one switch: a launch that runs the driver gets both, any other neither."""
+    spawned = []
+    jobs = local_link.current().jobs
+    real = jobs.spawn
+
+    def spy(key, argv, **kw):
+        spawned.append(kw.get("control", False))
+        return real(key, argv, **kw)
+
+    jobs.spawn = spy
+    if runs_driver:
+        status, _, _ = await _run(database, run_dirs, tmp_path)
+    else:
+        await make_item(database, str(tmp_path / "repo"))
+        status = await sp.run_task(
+            database,
+            run_dirs,
+            session_id="s1",
+            work_item_id="w1",
+            node_id="build",
+            hook_point="build.main.a",
+            cwd=tmp_path,
+            cmd=["/bin/sh", "-c", "true"],
+            sandbox=SANDBOX,
+            poll_s=0.02,
+        )
+    assert status == "done"
+    assert spawned == [runs_driver]
+    assert backend.wrap_kw[0].get("acp", False) is runs_driver
