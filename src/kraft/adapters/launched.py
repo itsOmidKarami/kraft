@@ -73,13 +73,21 @@ class Launched:
         self.stop.set()
         self.watcher.join(timeout=2)
 
-    async def teardown(self, *, cancelled: bool = False, turn_sid: str | None = None) -> None:
+    async def teardown(
+        self,
+        *,
+        cancelled: bool = False,
+        turn_sid: str | None = None,
+        turn_log: Path | None = None,
+    ) -> None:
         """Every way out of the poll loop ends with this, past stopping the watcher.
         `cancelled`: the poll loop was cancelled (a pause, a skip, a stop). `turn_sid`: the
         row of the turn the session ended on, when it is not the launch's own (an open agent's
-        later turn): the pause it reads and the usage it keeps are that turn's."""
+        later turn): the pause it reads and the usage it keeps are that turn's. `turn_log`:
+        that turn's log, which the usage is read from; the launch's own log is only turn 1's."""
         db, session_id, work_item_id = self.db, self.session_id, self.work_item_id
         turn_sid = turn_sid or session_id
+        turn_log = turn_log or self.log_path
         proc, backend, run = self.proc, self.backend, self.run
         # A paused row means a human interrupted this session and `_terminate`
         # SIGINT'd it rather than SIGTERM'ing it, so the agent CLI would flush
@@ -164,7 +172,7 @@ class Launched:
                 lambda c: store.record_pause_usage(
                     c,
                     turn_sid,
-                    _usage.read(self.log_path, self.result_path, self.reader),
+                    _usage.read(turn_log, self.result_path, self.reader),
                     self.reader,
                     work_item_id=work_item_id,
                 )
@@ -302,6 +310,19 @@ class Launched:
             await db.write(lambda c: store.session_status(c, turn_sid, work_item_id=work_item_id))
             == SessionStatus.PAUSED
         ):
+            # `teardown` records a pause's usage too, from the same log, and does not run for a
+            # turn the supervisor ends by its log (a Stop that cancels and leaves the agent open):
+            # both writers are guarded on the row still being paused, so whichever comes second
+            # writes the same numbers.
+            await db.write(
+                lambda c: store.record_pause_usage(
+                    c,
+                    turn_sid,
+                    _usage.read(log, result_path, reader),
+                    reader,
+                    work_item_id=work_item_id,
+                )
+            )
             return "paused"
         if self.oom is not None:
             status = await _sp.record_oom_kill(db, work_item_id, turn_sid, log, self.oom, status)

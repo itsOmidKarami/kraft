@@ -208,17 +208,26 @@ async def test_a_stop_on_a_later_turn_reads_the_turn_row_not_the_launch_row(data
     assert status == "paused"
 
 
-async def test_a_stop_on_a_later_turn_keeps_that_turns_usage_on_its_row(database, tmp_path):
-    """`teardown` reads the pause from the turn's row and writes the usage the stop interrupted
-    there, and never on the launch's own row."""
+@pytest.mark.parametrize("through", ["teardown", "finish_turn"])
+async def test_a_stop_on_a_later_turn_keeps_that_turns_usage_on_its_row(
+    database, tmp_path, through
+):
+    """The usage a stop interrupted is read from that turn's own log and written on its row,
+    never the launch's (turn 1's): `teardown` for a turn the supervisor winds down, `finish_turn`
+    for one it ends by the log with the agent still open."""
     await _two_turns(database, tmp_path, paused="s2")
     leader = subprocess.Popen(["sleep", "30"], start_new_session=True)  # `teardown` reaps it
     launch = _launched(tmp_path, None, (), pgid=leader.pid, start=None)
     launch.db, launch.proc, launch.reader = database, leader, "claude-stream-json"
-    launch.log_path.write_text(_RESULT_LINE + "\n")
+    launch.log_path.write_text(_RESULT_LINE.replace("7", "3") + "\n")  # turn 1's own log
+    turn_log = tmp_path / "s2.log"
+    turn_log.write_text(_RESULT_LINE + "\n")
 
     try:
-        await launch.teardown(cancelled=False, turn_sid="s2")
+        if through == "teardown":
+            await launch.teardown(cancelled=False, turn_sid="s2", turn_log=turn_log)
+        else:
+            assert await launch.finish_turn("s2", turn_log, returncode=0) == "paused"
     finally:
         with contextlib.suppress(OSError):
             os.killpg(leader.pid, signal.SIGKILL)

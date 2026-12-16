@@ -412,7 +412,11 @@ class Supervisor:
         await self.db.write(lambda c: store.agents.mark_closing(c, self.wid))
         await self._ask_to_leave()
         await asyncio.to_thread(launch.stop_watcher)
-        await launch.teardown(cancelled=False, turn_sid=turn.sid if turn else None)
+        await launch.teardown(
+            cancelled=False,
+            turn_sid=turn.sid if turn else None,
+            turn_log=turn.log if turn else None,
+        )
         if _sp.server_is_stopping():
             return self._leave_for_stop()
         if turn is not None:
