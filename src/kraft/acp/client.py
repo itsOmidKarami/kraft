@@ -816,16 +816,22 @@ class Client:
 
     async def _watch_control(self, control: DriverChannel) -> None:
         """The worker's frames. Only `close` is acted on in this part: it ends the agent. The rest
-        belong to the multi-prompt driver. EOF is not `close` here: it means the worker went away,
-        and a one-shot launch the next worker adopts must finish its prompt."""
+        belong to the multi-prompt driver. EOF is `close` for an open agent (`spec.open`) and
+        nothing for a one-shot launch: there it means the worker went away, and the next worker
+        adopts a launch that must finish its prompt."""
         async for frame in control.frames():
             kind = frame.get("t")
             if kind == "close":
-                self.closed = self.terminated = True
-                control.emit({"t": "gone", "why": "close"})
-                await self.end()
+                await self._close(control)
                 return
             self.emit(log.event("control_ignored", frame=str(kind)))
+        if self.spec.open:
+            await self._close(control)
+
+    async def _close(self, control: DriverChannel) -> None:
+        self.closed = self.terminated = True
+        control.emit({"t": "gone", "why": "close"})
+        await self.end()
 
     async def _run(self) -> int:
         self.emit(log.event("starting", agent=self.spec.logged_agent_argv or self.spec.agent_argv))
@@ -833,6 +839,11 @@ class Client:
             return self.fail("the agent argv is itself a Kraft ACP client", config=True)
         if not self.spec.agent_argv:
             return self.fail("the launch names no agent command", config=True)
+        # A `close` the worker wrote before this driver started is in the pipe: let the watcher
+        # read it, so no agent is spawned only to be ended.
+        await asyncio.sleep(0)
+        if self.closed:
+            return TERMINATED_EXIT
         try:
             if self.spec.started_marker:
                 with suppress(OSError):

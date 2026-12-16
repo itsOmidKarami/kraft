@@ -50,10 +50,13 @@ def test_the_driver_says_hello_first_and_turn_end_last(tmp_path, flags, reader_g
     assert (tmp_path / "result.json").exists() is (code == 0)  # turn_end comes after the result
 
 
-@pytest.mark.parametrize("how", ["close", "eof"])
-def test_close_frame_ends_the_agent_and_eof_does_not(tmp_path, how):
+@pytest.mark.parametrize("how", ["close", "eof", "eof-open"])
+def test_close_frame_ends_the_agent_and_eof_does_not_unless_open(tmp_path, how):
     ends = ControlEnds()
-    with client_process(tmp_path, "slow" if how == "close" else "", control=ends) as proc:
+    fields = {"open": True} if how == "eof-open" else {}
+    with client_process(
+        tmp_path, "" if how == "eof" else "slow,exit_on_eof", control=ends, **fields
+    ) as proc:
         if how == "eof":
             ends.eof()  # the worker went away before the prompt: the prompt still finishes
         else:
@@ -62,12 +65,33 @@ def test_close_frame_ends_the_agent_and_eof_does_not(tmp_path, how):
             while not any(m.get("method") == "session/prompt" for m in recorded(tmp_path)):
                 assert time.monotonic() < deadline, "the turn never started"
                 time.sleep(0.05)
-            ends.send({"t": "close"})
+            if how == "close":
+                ends.send({"t": "close"})
+            else:
+                ends.eof()  # an open agent's EOF is `close`
         frames = ends.read()
         code = proc.wait(30)
     if how == "eof":
         assert code == 0 and frames[-1]["code"] == 0
     else:
+        # `terminated` keeps the exit a stop, and a stop is no failed result: without it the
+        # agent's own exit would read as an exit before the prompt was answered.
         assert code == 143
         assert {"t": "gone", "why": "close"} in frames
         assert frames[-1]["t"] == "turn_end" and frames[-1]["code"] == 143
+        assert (tmp_path / "result.json").exists() is False or _result(tmp_path)[
+            "status"
+        ] != "failed"
+
+
+def test_a_close_before_the_agent_spawns_spawns_none(tmp_path):
+    ends = ControlEnds()
+    ends.send({"t": "close"})  # in the pipe before the driver exists
+    marker = tmp_path / "started"
+    with client_process(tmp_path, control=ends, started_marker=str(marker)) as proc:
+        frames = ends.read()
+        code = proc.wait(30)
+    assert code == 143
+    assert [f["t"] for f in frames] == ["hello", "gone", "turn_end"]
+    assert not marker.exists() and recorded(tmp_path) == []  # no agent was ever started
+    assert not (tmp_path / "result.json").exists()
