@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from support.agent_asks import GATE, PLAN, grant_gate, listening_to, seed_gate
@@ -324,3 +325,28 @@ async def test_no_krafts_review_after_a_hand_back(database, run_dirs, monkeypatc
         agent_asks.install(None)
     row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
     assert auto_check_due(row, GATE, _events(database), POLICY) is False
+
+
+@pytest.mark.parametrize(
+    ("auto_gate", "listening", "held"),
+    [
+        pytest.param(False, True, False, id="auto-gate-off-sends"),
+        pytest.param(True, False, False, id="no-listening-grantee-sends"),
+        pytest.param(True, True, True, id="listening-grantee-holds"),
+    ],
+)
+async def test_holds_page(database, run_dirs, auto_gate, listening, held):
+    await seed_gate(database, run_dirs)
+    await database.write(
+        lambda c: c.execute("UPDATE work_items SET auto_gate = ?", (int(auto_gate),))
+    )
+    await grant_gate(database)
+    (ev,) = [e for e in _events(database) if e["type"] == "gate_requested"]
+    st = SimpleNamespace(
+        db=database,
+        listening=listening_to() if listening else Listening(),
+        notifier=SimpleNamespace(
+            config={"events": ["gate_requested", "agent_ask_handed_to_person"]}
+        ),
+    )
+    assert agent_asks.holds_page(st, ev) is held

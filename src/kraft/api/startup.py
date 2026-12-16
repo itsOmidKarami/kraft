@@ -589,6 +589,7 @@ async def _lifespan(app: FastAPI):
         ),
     )
     await notifier.start(cursor=notify_cursor)
+    notifier.hold = partial(agent_asks.holds_page, app.state)
     database.set_on_commit(lambda: (broadcaster.notify(), indexer.notify(), notifier.notify()))
     app.state.broadcaster = broadcaster
     app.state.notifier = notifier

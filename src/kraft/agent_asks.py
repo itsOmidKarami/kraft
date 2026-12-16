@@ -429,3 +429,28 @@ async def open_gate_ask(
         return None
     listening.wake(result[1])
     return result[0]
+
+
+def holds_page(st, ev: dict) -> bool:
+    """Whether a `gate_requested` page waits: an agent listening with a grant
+    for the gate will be asked, and a hand-back is subscribed, so the person
+    still hears if the agent lets it go."""
+    if ev["type"] != GateEvent.REQUESTED:
+        return False
+    if AgentEvent.ASK_HANDED_TO_PERSON not in (st.notifier.config.get("events") or []):
+        return False
+    listening = getattr(st, "listening", None)
+    gate = ev["payload"].get("gate")
+    if listening is None or not gate:
+        return False
+
+    def matched(c) -> bool:
+        row = _row(c, ev["work_item_id"])
+        if row is None or not row["auto_gate"]:
+            return False
+        node = _gate_node(row, gate)
+        if node is None or node.chain_finalized:
+            return False
+        return match(c, row, kind="gate_review", gate=gate, listening=listening) is not None
+
+    return st.db.read(matched)
