@@ -78,6 +78,7 @@ export const SHOWN_OF_RUN = 2;
 export const STATE_WORD: Record<ChatState, string> = {
   taken_over: "taken over",
   read_only: "read-only",
+  asking: "asking",
   working: "working",
   closing: "closing",
   not_started: "not started",
@@ -89,8 +90,9 @@ export const STATE_WORD: Record<ChatState, string> = {
 
 /** Whether the chat takes a message at all: a takeover or a closed door has no composer. */
 export const hasComposer = (state: ChatState) => state !== "taken_over" && state !== "read_only" && state !== "closing";
-/** Whether Send works now: not while a turn runs or a message waits to start (the draft is kept). */
-export const sendsNow = (state: ChatState) => hasComposer(state) && state !== "working" && state !== "not_started";
+/** Whether Send works now: not while a turn runs, waits on an answer from the person, or a message waits to start
+ *  (the draft is kept). */
+export const sendsNow = (state: ChatState) => hasComposer(state) && state !== "working" && state !== "asking" && state !== "not_started";
 
 /** What an idle open agent says of its own end: how long it has before it closes by itself. */
 export function closesIn(closesAt: string | null | undefined, now: number): string | null {

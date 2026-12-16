@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { elapsed, usd } from "../../format";
-import type { ChatRecord, ChatTurn, ItemChat } from "../../types";
+import type { ChatAsk, ChatRecord, ChatTurn, ItemChat } from "../../types";
 import { useLogLinesAt } from "../item/useLogLines";
 import { mod, sendOnModEnter } from "../keys";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { LinkButton } from "../ui/LinkButton";
+import { AskCard } from "./AskCard";
+import { deviceId } from "./device";
 import { loadDraft, saveDraft } from "./drafts";
 import { capLine, closesIn, closingLine, timeline, COLLAPSE_AT, entries, settled, hasComposer, live, sendsNow, SHOWN_OF_RUN, STATE_WORD, type Entry } from "./model";
 import "./chat.css";
@@ -22,6 +24,8 @@ export interface ChatActions {
   dismiss: (record: number) => Promise<Outcome>;
   /** Raises the cap a refused message names; absent where the host has no such door. */
   raise?: (record: number, usd: number | null) => Promise<Outcome>;
+  /** Allows or denies one tool call the agent asked about, once: the ask's own digest goes with the answer. */
+  answer: (ask: ChatAsk, allow: boolean) => Promise<Outcome>;
   /** Read the chat again after an action of its own. */
   reload: () => void;
 }
@@ -96,7 +100,7 @@ export function Chat({ chat, act, logUrl, heldBy, itemId, onClose, pinned, boxRe
   const follow = useFollow();
   const waiting = chat.records.find((r) => r.state === "waiting") ?? null;
   const ended = chat.records.filter((r) => r.state !== "waiting");
-  const now = useTick(chat.state === "working" || chat.state === "not_started" || chat.state === "your_turn" || chat.state === "closing");
+  const now = useTick(chat.state === "working" || chat.state === "not_started" || chat.state === "your_turn" || chat.state === "closing" || chat.state === "asking");
   const since = chat.since ? elapsed(now - Date.parse(chat.since)) : null;
 
   // New turns, records or a new state move the view as streamed text does.
@@ -183,7 +187,7 @@ export function Chat({ chat, act, logUrl, heldBy, itemId, onClose, pinned, boxRe
             if (s.kind === "divider") return <p key={`d${i}`} className="chat-divider" role="separator">{s.text}</p>;
             if (s.kind === "turn") {
               const t = s.turn;
-              return <TurnView key={t.session_id ?? `m${t.thread}.${t.turn}.${t.at}`} turn={t} logUrl={logUrl} running={t === runningTurn || (chat.state !== "working" && live(t))} newest={t === newestDone} since={t === runningTurn ? since : null} onStop={stop} busy={busy} />;
+              return <TurnView key={t.session_id ?? `m${t.thread}.${t.turn}.${t.at}`} turn={t} logUrl={logUrl} running={t === runningTurn || (chat.state !== "working" && live(t))} newest={t === newestDone} since={t === runningTurn ? since : null} onStop={stop} busy={busy} now={now} phone={!!pinned} act={act} />;
             }
             const r = s.record;
             return (
@@ -224,7 +228,7 @@ export function Chat({ chat, act, logUrl, heldBy, itemId, onClose, pinned, boxRe
           <div className="chat-acts">
             <Button variant="primary" disabled={!ready} onClick={() => send(draft, false, true)}>Send</Button>
             <Button disabled={!ready} onClick={() => send(draft, true, true)}>Send in a new thread</Button>
-            <span className="chat-hint">{chat.state === "your_turn" ? [closesIn(chat.closes_at, now), pinned ? null : `${mod("↵")} sends`].filter(Boolean).join(" · ") : sendsNow(chat.state) ? (pinned ? null : `${mod("↵")} sends`) : chat.state === "working" ? "Kept until the agent's turn ends" : "Kept until your message starts or is withdrawn"}</span>
+            <span className="chat-hint">{chat.state === "your_turn" ? [closesIn(chat.closes_at, now), pinned ? null : `${mod("↵")} sends`].filter(Boolean).join(" · ") : sendsNow(chat.state) ? (pinned ? null : `${mod("↵")} sends`) : chat.state === "working" ? "Kept until the agent's turn ends" : chat.state === "asking" ? "Kept until you answer the agent" : "Kept until your message starts or is withdrawn"}</span>
           </div>
         </div>
       )}
@@ -250,7 +254,7 @@ function Facts({ chat }: { chat: ItemChat }) {
 const statusWord = (s: ChatTurn["status"]) => (s == null ? "didn't start" : s === "done" ? null : s.replace(/_/g, " "));
 
 /** One message and the agent's answer under it. */
-function TurnView({ turn, logUrl, running, newest, since, onStop, busy }: { turn: ChatTurn; logUrl: (s: string) => string; running: boolean; newest: boolean; since: string | null; onStop: () => void; busy: boolean }) {
+function TurnView({ turn, logUrl, running, newest, since, onStop, busy, now, phone, act }: { turn: ChatTurn; logUrl: (s: string) => string; running: boolean; newest: boolean; since: string | null; onStop: () => void; busy: boolean; now: number; phone: boolean; act: ChatActions }) {
   // Once its log is read (while it ran, as the newest, or opened), a turn keeps it shown when a newer turn starts.
   const [read, setRead] = useState(false);
   if ((running || newest) && !read) setRead(true);
@@ -266,6 +270,7 @@ function TurnView({ turn, logUrl, running, newest, since, onStop, busy }: { turn
       <div className="chat-answer">
         {log && reads ? <Streamed url={logUrl(log)} running={running} answer={turn.answer} /> : !running && turn.answer && <p className="chat-text">{turn.answer}</p>}
         {log && !reads && <LinkButton mono aria-expanded={false} onClick={() => setRead(true)}>▸ Show what it did</LinkButton>}
+        {turn.asks?.map((a) => <AskCard key={a.id} ask={a} now={now} device={deviceId()} phone={phone} answer={act.answer} reload={act.reload} />)}
         {running && (
           // The log around it is the live region, and the clock ticks every second: only "working" is read out.
           <p className="chat-working">

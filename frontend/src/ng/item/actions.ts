@@ -28,6 +28,9 @@ export const act = {
   dismissMessage: (id: string, message: number) => post(`${at(id)}/chat/messages/${message}`, undefined, "DELETE"),
   /** Raises the cap a refused message names, without retrying the item. */
   raiseForMessage: (id: string, message: number, budgetUsd: number | null) => post<{ id: string; budget_usd: number; message_id: number }>(`${at(id)}/budget/raise`, { message_id: message, budget_usd: budgetUsd }),
+  /** Allows or denies one tool call an agent asked about. `sha` is the digest of the arguments the card showed. */
+  answerAsk: (id: string, ask: string, allow: boolean, device: string, sha: string) =>
+    post<{ id: string; state: string }>(`${at(id)}/asks/${encodeURIComponent(ask)}/answer`, { allow, device, sha }),
   archive: (id: string) => post(`${at(id)}/archive`),
   restore: (id: string) => post(`${at(id)}/restore`),
   duplicate: (id: string) => post<{ id: string; duplicate_warning?: string }>(`${at(id)}/duplicate`),
