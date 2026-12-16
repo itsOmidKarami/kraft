@@ -1,5 +1,5 @@
 import pytest
-from support.store_fixtures import mk_item
+from support.store_fixtures import mk_item, pause_w1
 
 from kraft import events, store
 from kraft.vocab import ChainEvent, GateEvent, WorkItemEvent
@@ -522,3 +522,139 @@ async def test_a_rounds_review_and_threads(database, evs, threads, reviews, draf
 async def test_a_rejections_verdict_rides_on_its_round(database, evs, expected):
     found = await rounds_of(database, evs)
     assert [r["verdict"] for r in found["g"]] == expected
+
+
+def _approve_g(c):
+    store.approve_gate(c, "w1", "g")
+
+
+def _request_g_again(c):
+    events.append(c, "w1", GateEvent.REQUESTED, {"gate": "g", "node_id": "g"})
+
+
+def _resumed(c):
+    events.append(c, "w1", WorkItemEvent.RESUMED, {})
+
+
+def _stopped_w1(c):
+    # A resume that stopped before asking again: `needs_human`, a boundary since the request.
+    store.mark_needs_human(c, "w1", "g", "crashed", kind=StopKind.INFRA)
+
+
+def _queue_w1_behind_w2(c):
+    store.queue_follow_up(c, "w1", "w2")
+
+
+@pytest.mark.parametrize(
+    ("before", "between", "write", "bump_round", "expect", "refused"),
+    [
+        pytest.param([], [], "approve", 0, True, None, id="current-approve-writes"),
+        pytest.param([], [], "reject", 0, True, None, id="current-reject-writes"),
+        pytest.param(
+            [], [_approve_g], "approve", 0, True, "person_decided", id="a-person-decided-first"
+        ),
+        pytest.param(
+            [], [_request_g_again], "approve", 0, True, "stale", id="asked-again-is-stale"
+        ),
+        pytest.param([], [], "approve", 1, True, "stale", id="another-round-is-stale"),
+        pytest.param([], [pause_w1], "approve", 0, True, "stopped", id="paused-approve"),
+        pytest.param([], [pause_w1], "reject", 0, True, "stopped", id="paused-reject"),
+        pytest.param(
+            [], [_queue_w1_behind_w2], "approve", 0, True, "stopped", id="queued-for-a-checkout"
+        ),
+        pytest.param(
+            [],
+            [pause_w1, _resumed, _stopped_w1],
+            "approve",
+            0,
+            True,
+            "stopped",
+            id="paused-and-stopped-again",
+        ),
+        pytest.param(
+            [pause_w1, _resumed],
+            [],
+            "approve",
+            0,
+            True,
+            None,
+            id="a-boundary-before-the-request-is-not-stale",
+        ),
+        pytest.param(
+            [], [pause_w1], "approve", 0, False, None, id="no-expectation-writes-over-a-pause"
+        ),
+    ],
+)
+async def test_a_verdict_writes_only_over_its_own_request(
+    database, before, between, write, bump_round, expect, refused
+):
+    await mk_item(database)
+    await mk_item(database, "w2")
+    await database.write(lambda c: store.request_gate(c, "w1", "g", "g"))
+    if before:
+        # A run boundary, then the gate asked for again: the request the verdict is about.
+        await database.write(lambda c: [f(c) for f in before])
+        await database.write(lambda c: store.request_gate(c, "w1", "g", "g"))
+    rnd, seq = database.read(lambda c: store.gate_request(c, "w1", "g"))
+    for f in between:
+        await database.write(f)
+    last = database.read(lambda c: c.execute("SELECT MAX(seq) FROM events").fetchone()[0])
+    status = database.read(
+        lambda c: c.execute("SELECT status FROM work_items WHERE id = 'w1'").fetchone()[0]
+    )
+    kw = {"expect_round": rnd + bump_round, "expect_requested_seq": seq} if expect else {}
+
+    def do_write(c):
+        if write == "approve":
+            return store.approve_gate(c, "w1", "g", **kw)
+        return store.reject_gate(c, "w1", "g", "n", reopen=True, node="g", **kw)
+
+    def types_after():
+        return [e["type"] for e in database.read(lambda c: events.read_after(c, last, "w1"))]
+
+    if refused:
+        with pytest.raises(store.GateNotPending) as exc:
+            await database.write(do_write)
+        assert exc.value.reason == refused
+        assert types_after() == []
+        assert (
+            database.read(
+                lambda c: c.execute("SELECT status FROM work_items WHERE id = 'w1'").fetchone()[0]
+            )
+            == status
+        )
+    else:
+        await database.write(do_write)
+        written = GateEvent.APPROVED if write == "approve" else GateEvent.REJECTED
+        assert written in types_after()
+
+
+@pytest.mark.parametrize(
+    ("kw", "payload"),
+    [
+        pytest.param(
+            {
+                "agent": {"harness": "claude-code", "name": None, "session": None},
+                "ask_id": "ask_000000000001",
+            },
+            {
+                "gate": "g",
+                "by": "human",
+                "agent": {"harness": "claude-code", "name": None, "session": None},
+                "ask_id": "ask_000000000001",
+            },
+            id="both-given",
+        ),
+        pytest.param({}, {"gate": "g", "by": "human"}, id="neither-given"),
+    ],
+)
+async def test_an_approval_records_its_agent_and_ask_only_when_given(database, kw, payload):
+    await mk_item(database)
+    await database.write(lambda c: store.request_gate(c, "w1", "g", "g"))
+    await database.write(lambda c: store.approve_gate(c, "w1", "g", **kw))
+    approved = [
+        e
+        for e in database.read(lambda c: events.read_after(c, 0, "w1"))
+        if e["type"] == GateEvent.APPROVED
+    ]
+    assert approved[-1]["payload"] == payload

@@ -23,6 +23,7 @@ from support.gate_review import (  # noqa: F401 -- autouse
     _seed_at_gate,
     _stub_review,
     _stub_walk,
+    _types,
 )
 from support.harness import fake_harness_home, git, write
 from support.taking import _spec
@@ -212,10 +213,6 @@ def _spy_snapshots(monkeypatch, calls: list, *, result=...):
 def _copies(run_dirs):
     """What is left in any session's copy of the branch."""
     return list((run_dirs.base / item_paths.ITEMS / "w1" / "sessions").glob("*/copy/*"))
-
-
-def _types(database):
-    return [e["type"] for e in database.read(lambda c: events.read_after(c, 0, "w1"))]
 
 
 def _sessions(database):

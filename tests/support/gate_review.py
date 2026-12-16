@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from kraft import executor, gate_review, item_paths, store
+from kraft import events, executor, gate_review, item_paths, store
 from kraft import policy as _policy
 from kraft.executor import walk
 from kraft.templates.environment import WorkItemTarget
@@ -150,3 +150,7 @@ def _stub_walk(monkeypatch, calls, status="completed"):
         return status
 
     monkeypatch.setattr("kraft.executor.walk.run_once", fake_run_once)
+
+
+def _types(database):
+    return [e["type"] for e in database.read(lambda c: events.read_after(c, 0, "w1"))]

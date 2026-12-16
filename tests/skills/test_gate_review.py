@@ -413,34 +413,6 @@ async def test_no_review_unless_both_knobs_are_on(
     assert reviewed == []
 
 
-@pytest.mark.parametrize(
-    ("verdict", "note"), [("reject", "send it back"), ("approve", "")], ids=["reject", "approve"]
-)
-async def test_a_human_decision_taken_during_the_review_wins(
-    monkeypatch, database, run_dirs, verdict, note
-):
-    """The agent worked for minutes and a person approved the gate meanwhile.
-    The verdict was computed against state that no longer exists, so it is
-    dropped rather than written on top of the human's decision, whichever
-    way it went."""
-    calls = []
-
-    async def fake_review(db, run_dirs, *, work_item_id, **kw):
-        await db.write(lambda c: store.approve_gate(c, work_item_id, "human_review_approval"))
-        return verdict, note
-
-    monkeypatch.setattr(gate_review, "review", fake_review)
-    _stub_walk(monkeypatch, calls)
-
-    status = await _review_from_gate(database, run_dirs, auto_gate=True)
-    assert status == "active"  # what the human's approval left behind
-    assert calls == []  # the walk was not re-entered
-    types = [e["type"] for e in database.read(lambda c: events.read_after(c, 0, "w1"))]
-    assert "gate_rejected" not in types
-    assert types.count("gate_approved") == 1
-    assert types[-1] == "gate_auto_review_discarded"
-
-
 async def test_an_agent_fixed_verdict_is_recorded_as_fixed(monkeypatch, database, run_dirs):
     """Kraft-s7c04.16. `by: agent` alone cannot tell a reviewer that rejected
     from one that repaired the worktree and committed -- and those differ: a

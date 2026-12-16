@@ -31,3 +31,8 @@ def mk_item(database, wid="w1"):
             chain_definition=CHAIN,
         )
     )
+
+
+def pause_w1(c):
+    """A person's pause of `w1`, as a write."""
+    store.pause_work_item(c, "w1", [])

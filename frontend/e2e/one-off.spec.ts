@@ -21,7 +21,13 @@ test("design a one-off chain on the new-item page, approve it and create the ite
   await page.getByRole("button", { name: "Create paused" }).click();
   const review = page.getByRole("dialog", { name: /Approve this chain/ });
   await expect(review.getByText("run k6 against staging")).toBeVisible();
-  const sent = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/work-items");
+  // The page also POSTs a debounced dry-run preview to /api/work-items?dry_run=1
+  // whenever the chain changes. It carries one_off_chain but never approve_one_off,
+  // so match only the real create, or this races the preview under load.
+  const sent = page.waitForRequest((r) => {
+    const u = new URL(r.url());
+    return r.method() === "POST" && u.pathname === "/api/work-items" && !u.searchParams.has("dry_run");
+  });
   await review.getByRole("button", { name: "Approve and create" }).click();
   const body = (await sent).postDataJSON();
   expect(body.approve_one_off).toMatch(/^[0-9a-f]{64}$/);
