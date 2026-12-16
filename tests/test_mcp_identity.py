@@ -51,7 +51,9 @@ def test_no_tool_schema_offers_the_context():
     listed_tools = asyncio.run(mcp.build().list_tools())
     for tool in listed_tools:
         assert "kraft_ctx" not in tool.input_schema.get("properties", {}), tool.name
-    status = next(t for t in listed_tools if t.name == "list_work_items").input_schema["properties"]["status"]
+    status = next(t for t in listed_tools if t.name == "list_work_items").input_schema[
+        "properties"
+    ]["status"]
     assert "enum" in status["anyOf"][0]
 
 

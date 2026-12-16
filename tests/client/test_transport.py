@@ -444,7 +444,11 @@ def test_a_workers_session_id_is_sent_beside_shell_detection(plain_env):
 
 @pytest.mark.parametrize(
     ("extra", "sent_client"),
-    [({}, None), ({"KRAFT_CLIENT": "cli"}, "cli"), ({"CLAUDE_CODE_CHILD_SESSION": "1"}, "agent-shell")],
+    [
+        ({}, None),
+        ({"KRAFT_CLIENT": "cli"}, "cli"),
+        ({"CLAUDE_CODE_CHILD_SESSION": "1"}, "agent-shell"),
+    ],
     ids=["alone", "with-cli-client", "in-a-shell"],
 )
 def test_kraft_agent_is_sent_as_it_is(plain_env, extra, sent_client):

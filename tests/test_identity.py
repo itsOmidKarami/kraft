@@ -21,7 +21,15 @@ from kraft.identity import AgentIdentity
         ("ééé", ""),
         ("a" * 10_000, "a" * 40),
     ],
-    ids=["mcp-name", "shell-label", "unknown", "punctuation", "header-smuggling", "nothing-left", "too-long"],
+    ids=[
+        "mcp-name",
+        "shell-label",
+        "unknown",
+        "punctuation",
+        "header-smuggling",
+        "nothing-left",
+        "too-long",
+    ],
 )
 def test_slug(label, want):
     got = identity.slug(label)
@@ -31,7 +39,11 @@ def test_slug(label, want):
 
 @pytest.mark.parametrize(
     "ident",
-    [AgentIdentity("claude-code"), AgentIdentity("codex", "rev-1"), AgentIdentity("claude-code", "rev-1", "3f2a-9c")],
+    [
+        AgentIdentity("claude-code"),
+        AgentIdentity("codex", "rev-1"),
+        AgentIdentity("claude-code", "rev-1", "3f2a-9c"),
+    ],
     ids=["harness", "named", "full"],
 )
 def test_parse_reads_what_format_writes(ident):
@@ -78,12 +90,18 @@ def test_no_header_is_no_identity(value):
 @pytest.mark.parametrize(
     ("agent", "words"),
     [
-        ({"harness": "claude-code", "name": None, "session": None}, "an assistant that says it is Claude Code"),
+        (
+            {"harness": "claude-code", "name": None, "session": None},
+            "an assistant that says it is Claude Code",
+        ),
         (
             {"harness": "claude-code", "name": "payments-reviewer", "session": "s"},
             "payments-reviewer (says it is Claude Code)",
         ),
-        ({"harness": "my-client", "name": None, "session": None}, "an assistant that says it is My Client"),
+        (
+            {"harness": "my-client", "name": None, "session": None},
+            "an assistant that says it is My Client",
+        ),
     ],
     ids=["nameless", "named", "unknown-harness"],
 )

@@ -493,12 +493,14 @@ def skip_node(
     session_ids: list[str] | None = None,
     tips: dict | None = None,
     next_node_id: str | None = None,
+    agent: dict | None = None,
 ) -> None:
     """Advance past `node_id` (its own gate `gate`, if it has one and that is
     what is being bypassed) without running or approving it.
 
     `tips` is the head a person passes skipping the chain's final gate
     (`reviewed_head.pin_for`): what the merge may push, as an approval's.
+    `agent` is the coding agent the caller names (`api.deps.Caller`).
 
     `next_node_id` moves the cursor past the skipped node in the same write that
     records `node_skipped`, so the skip is durable when it returns: a pause or a
@@ -539,6 +541,7 @@ def skip_node(
             "gate": gate,
             "note": note,
             **({"tips": tips} if tips is not None else {}),
+            **({"agent": agent} if agent else {}),
         },
     )
     if next_node_id is not None:

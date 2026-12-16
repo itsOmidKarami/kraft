@@ -382,9 +382,7 @@ async def approve_gate(wid: str, gate: str, request: Request, body: GateApprove 
             # door's check closed the gate, and the approval would land over its re-run.
             if store.gate_waiting(c, wid) != gate:
                 return None
-            return store.approve_gate(
-                c, wid, gate, by=who.by, tips=tips, agent=who.agent_payload()
-            )
+            return store.approve_gate(c, wid, gate, by=who.by, tips=tips, agent=who.agent_payload())
 
         approval = await st.db.write(approve)
         if approval is None:

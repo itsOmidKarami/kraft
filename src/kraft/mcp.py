@@ -94,7 +94,9 @@ def _learns_the_harness(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awai
 
     @functools.wraps(fn)
     async def tool(*args: Any, kraft_ctx: Context | None = None, **kwargs: Any) -> Any:
-        if "KRAFT_AGENT" not in os.environ and (harness := identity.slug(_client_name(kraft_ctx) or "")):
+        if "KRAFT_AGENT" not in os.environ and (
+            harness := identity.slug(_client_name(kraft_ctx) or "")
+        ):
             os.environ["KRAFT_AGENT"] = identity.format(identity.AgentIdentity(harness))
         return await fn(*args, **kwargs)
 

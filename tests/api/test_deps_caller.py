@@ -18,10 +18,19 @@ CC = AgentIdentity("claude-code")
     ("headers", "want"),
     [
         ({"x-kraft-session-id": "w/s"}, Caller("agent", None, "w/s")),
-        ({"x-kraft-session-id": "w/s", "x-kraft-agent": "harness=claude-code"}, Caller("agent", None, "w/s")),
-        ({"x-kraft-session-id": "w/s", "x-kraft-agent": "harness=Bad Value"}, Caller("agent", None, "w/s")),
+        (
+            {"x-kraft-session-id": "w/s", "x-kraft-agent": "harness=claude-code"},
+            Caller("agent", None, "w/s"),
+        ),
+        (
+            {"x-kraft-session-id": "w/s", "x-kraft-agent": "harness=Bad Value"},
+            Caller("agent", None, "w/s"),
+        ),
         ({"x-kraft-agent": "harness=claude-code"}, Caller("assistant", CC, None)),
-        ({"x-kraft-agent": "harness=claude-code", "x-kraft-client": "cli"}, Caller("assistant", CC, None)),
+        (
+            {"x-kraft-agent": "harness=claude-code", "x-kraft-client": "cli"},
+            Caller("assistant", CC, None),
+        ),
         ({"x-kraft-client": "mcp"}, Caller("assistant", None, None)),
         ({"x-kraft-client": "agent-shell"}, Caller("assistant", None, None)),
         ({"x-kraft-client": "cli"}, Caller("human", None, None)),
@@ -51,7 +60,9 @@ def test_a_malformed_agent_header_is_refused():
 
 
 def test_a_queued_start_keeps_the_callers_agent():
-    saved = deps.caller_headers(start_queue._request(None, {"x-kraft-agent": "harness=claude-code"}))
+    saved = deps.caller_headers(
+        start_queue._request(None, {"x-kraft-agent": "harness=claude-code"})
+    )
     assert deps.caller(start_queue._request(None, saved)).agent == CC
     with pytest.raises(HTTPException):  # refused at the door, never saved
         deps.caller_headers(start_queue._request(None, {"x-kraft-agent": "harness="}))

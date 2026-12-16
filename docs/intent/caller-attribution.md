@@ -68,3 +68,9 @@ origin: src/kraft/store/work_items.py §resume_work_item
 WHEN a `work_item_resumed` is recorded `by: agent`, the auto-escalation count and the unplanned-touches metric SHALL treat it as the machinery acting, not a person.
 enforced-by: tests/executor/test_escalation.py::test_auto_dispatch_count_resets_only_when_a_human_acts[resumed-by-an-agent], tests/test_analytics.py::test_who_cleared_a_gate_decides_whether_it_was_a_human_touch[an-agents-resume-is-not]
 origin: src/kraft/analytics.py §_resolved_without_human
+
+## REQ actions-record-the-callers-agent
+
+WHEN a work item is filed, paused, skipped, cancelled, completed by hand, reviewed or a thread of it is resolved by a caller that names an agent, the system SHALL record that agent on the event.
+enforced-by: tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[create], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[duplicate], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[pause], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[skip], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[cancel], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[complete], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[submit-review], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[resolve-thread]
+origin: src/kraft/api/deps.py §Caller

@@ -108,6 +108,10 @@ def create_work_item(
     budget_set: bool = False,
     budget_usd: float | None = None,
     node_overrides: dict[str, dict] | None = None,
+    #: Who filed it, as `api.deps.Caller` reads the door's caller, and the agent
+    #: it names. None from a door with no caller (auto-intake, a trigger, a slice).
+    filed_by: str | None = None,
+    agent: dict | None = None,
     #: The item's own policy override, already validated against its chain
     #: (`MaterializedChain.with_item_policy`); stored as `set_policy_override`
     #: stores it.
@@ -196,6 +200,10 @@ def create_work_item(
         payload["bead_id"] = bead_id
         if bead_priority is not None:
             payload["priority"] = bead_priority
+    if filed_by:
+        payload["filed_by"] = filed_by
+    if agent:
+        payload["agent"] = agent
     events.append(conn, id, WorkItemEvent.CREATED, payload)
     if one_off_approval:
         events.append(conn, id, SettingsEvent.ONE_OFF_CHAIN_APPROVED, one_off_approval)
@@ -939,6 +947,7 @@ def end_work_item(
     reason: str,
     *,
     session_ids: list[str] | None = None,
+    agent: dict | None = None,
 ) -> None:
     """End an item by an operator's explicit `complete` or `cancel`
     (`manual-completion-is-an-explicit-work-item-terminal-action`,
@@ -947,7 +956,8 @@ def end_work_item(
     One write: the running sessions are marked `paused` before the caller
     signals them (`pause_work_item`'s ordering), the status leaves the running
     set for good -- which is what stops the walk at its next node -- and the
-    audit event carries the reason and the node the item stood on.
+    audit event carries the reason, the node the item stood on, and the coding
+    agent the caller names (`api.deps.Caller`).
     """
     ending, audit, ordinary = MANUAL_ENDS[action]
     now = _now()
@@ -962,7 +972,12 @@ def end_work_item(
         "SELECT current_node_id FROM work_items WHERE id = ?", (work_item_id,)
     ).fetchone()[0]
     conn.execute(ending, (now, work_item_id))
-    events.append(conn, work_item_id, audit, {"reason": reason, "node_id": node_id})
+    events.append(
+        conn,
+        work_item_id,
+        audit,
+        {"reason": reason, "node_id": node_id, **({"agent": agent} if agent else {})},
+    )
     events.append(conn, work_item_id, ordinary, {})
 
 
@@ -1079,8 +1094,15 @@ def restore_work_item(conn: sqlite3.Connection, work_item_id: str) -> None:
     events.append(conn, work_item_id, WorkItemEvent.RESTORED, {})
 
 
-def pause_work_item(conn: sqlite3.Connection, work_item_id: str, session_ids: list[str]) -> None:
-    """Mark the item and its killed sessions paused (02 §10.2).
+def pause_work_item(
+    conn: sqlite3.Connection,
+    work_item_id: str,
+    session_ids: list[str],
+    *,
+    agent: dict | None = None,
+) -> None:
+    """Mark the item and its killed sessions paused (02 §10.2). `agent` is the
+    coding agent a caller's pause names (`api.deps.Caller`).
 
     The log files are left alone: a paused attempt's output is still the record
     of what it managed to do before a human stopped it.
@@ -1096,7 +1118,8 @@ def pause_work_item(conn: sqlite3.Connection, work_item_id: str, session_ids: li
         (now, work_item_id),
     ):
         return
-    events.append(conn, work_item_id, WorkItemEvent.PAUSE_REQUESTED, {"sessions": session_ids})
+    payload = {"sessions": session_ids, **({"agent": agent} if agent else {})}
+    events.append(conn, work_item_id, WorkItemEvent.PAUSE_REQUESTED, payload)
     _pause_sessions(conn, work_item_id, session_ids, now)
 
 
