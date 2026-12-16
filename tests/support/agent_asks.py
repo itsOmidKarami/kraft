@@ -55,3 +55,65 @@ async def fixture_open_ask(database, run_dirs, clock: Clock, **grant_cols):
     lst = listening_to(clock=clock)
     ask_id = await agent_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
     return lst, database.read(lambda c: agent_asks.ask_of(c, ask_id))
+
+
+#: The headers of `HOLDER`, the agent session the API tests seat at a gate.
+AGENT = {"X-Kraft-Agent": "harness=claude-code; name=reviewer; session=s1"}
+OTHER = {"X-Kraft-Agent": "harness=claude-code; name=reviewer; session=s2"}
+WORKER = {"X-Kraft-Session-Id": "w1/abc123"}
+
+
+def at_gate(client, repo, gate="plan_approval", *, plan=PLAN, title="Secret title") -> str:
+    """A default-chain item stopped at `gate`, its document on disk."""
+    import sqlite3
+
+    from kraft import store
+    from support.api import _orchestrator_db, _paused
+
+    wid = _paused(client, repo, chain_template="default", title=title)
+    with _orchestrator_db() as c, c:
+        c.row_factory = sqlite3.Row
+        c.execute("UPDATE work_items SET current_node_id = ? WHERE id = ?", (gate, wid))
+        store.request_gate(c, wid, gate, gate)
+    if plan is not None:
+        run_dirs = client.app.state.run_dirs
+        path = item_paths.path_of(run_dirs, wid, item_paths.document_name(wid, "plan"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(plan)
+    return wid
+
+
+def seat_agent(client, wid, gate="plan_approval", **grant_cols) -> str:
+    """Grant `HOLDER` the gate, hear it, and open the ask: its id."""
+    import json
+    import sqlite3
+
+    from kraft import agent_asks
+    from support.api import _orchestrator_db
+    from support.roles import NOW
+
+    row = {
+        "id": "gr_seeded",
+        "name": "reviewer",
+        "harness": "claude-code",
+        "session": None,
+        "kind": "gate_review",
+        "gates": json.dumps([f"*:{gate}"]),
+        "scope": "all",
+        "decides": 0,
+        "granted_at": NOW.isoformat(),
+        "uses": 0,
+    } | grant_cols
+    with _orchestrator_db() as c, c:
+        c.row_factory = sqlite3.Row
+        c.execute(
+            f"INSERT INTO agent_grants ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+            tuple(row.values()),
+        )
+    st = client.app.state
+    st.listening.heard(HOLDER)
+    ask_id = client.portal.call(
+        lambda: agent_asks.open_gate_ask(st.db, st.run_dirs, wid, gate, listening=st.listening)
+    )
+    assert ask_id is not None
+    return ask_id

@@ -22,8 +22,8 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 
+from kraft import agent_asks, update
 from kraft import config as config_mod
-from kraft import update
 from kraft.api import apidocs, deps, item_ids, perimeter
 from kraft.api.startup import lifespan
 
@@ -60,9 +60,11 @@ SENTENCE_ERROR = "kraft_sentence"
 # declared after `_authenticate` (session/bearer), after `_spa_navigation`
 # (the SPA-shell fast path) -- see `perimeter._perimeter`'s own docstring.
 # `_frame_guard` only adds response headers, and goes last so that even a
-# refusal from `_perimeter` carries them. `whole_work_item_id` is declared
-# first, so it runs innermost: only a caller the others admitted learns
-# whether the start of an id matches anything.
+# refusal from `_perimeter` carries them. `whole_work_item_id` runs inside the
+# perimeter and auth: only a caller they admitted learns whether the start of
+# an id matches anything. `note_caller` is declared first, so it runs
+# innermost: only an admitted call counts its agent session as listening.
+app.middleware("http")(agent_asks.note_caller)
 app.middleware("http")(item_ids.whole_work_item_id)
 app.middleware("http")(perimeter._spa_navigation)
 app.middleware("http")(perimeter._authenticate)
