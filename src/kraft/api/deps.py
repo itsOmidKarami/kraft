@@ -500,7 +500,9 @@ async def hold(tasks: list[asyncio.Task], coro, *, db=None, wid: str | None = No
     for it) and a cancel while waiting (a pause, a restart) closes `coro` unrun: the start it
     carries is already durable (`store.skip_node` moves the cursor), so nothing is lost. With
     `db` and `wid`, an open agent still `closing` once the tasks are done (its close failed)
-    holds the walk back with the error, not lets it run."""
+    holds the walk back with the error, not lets it run. That error reaches the walk's guard, not
+    a client: the request that started the walk has already answered, and the guard stops the item
+    with "Couldn't stop the agent", which fails closed."""
     try:
         done, _ = await asyncio.wait(tasks)
         for t in done:

@@ -168,26 +168,28 @@ def test_a_door_closes_an_idle_open_agent_and_stops_or_refuses_a_working_one(
 
 
 @pytest.mark.parametrize(
-    ("door", "state", "body", "answer", "full_board"),
+    ("door", "state", "body", "answer", "claim"),
     [
-        ("resume", "paused", {"steers": {"no/such/path": "x"}}, 422, False),
-        ("resume", "paused_walk_live", {}, 409, False),
-        ("resume", "paused", {}, 200, True),
-        ("skip", "paused", {"path": "no/such/path"}, 422, False),
-        ("skip", "paused", {"path": "spec_approval"}, 409, False),
-        ("retry", "failed", {}, 200, True),
+        ("resume", "paused", {"steers": {"no/such/path": "x"}}, 422, ""),
+        ("resume", "paused_walk_live", {}, 409, ""),
+        ("resume", "paused", {}, 200, "full-board"),
+        ("resume", "paused", {}, 409, "one-off-pending"),
+        ("skip", "paused", {"path": "no/such/path"}, 422, ""),
+        ("skip", "paused", {"path": "spec_approval"}, 409, ""),
+        ("retry", "failed", {}, 200, "full-board"),
     ],
     ids=[
         "resume-bad-steer",
         "resume-walk-live",
         "resume-queued",
+        "resume-one-off-unapproved",
         "skip-bad-path",
         "skip-other-node",
         "retry-queued",
     ],
 )
 def test_a_refused_door_leaves_an_idle_open_agent_open(
-    client, repo, monkeypatch, door, state, body, answer, full_board
+    client, repo, monkeypatch, door, state, body, answer, claim
 ):
     """No refusal after a close: a door closes the agent only once nothing cheap can refuse it,
     and a request that only queues (a full board) starts nothing yet. Either way the person's
@@ -207,9 +209,15 @@ def test_a_refused_door_leaves_an_idle_open_agent_open(
     wid = _in_state(client, repo, row)
     if row.get("walk"):
         client.portal.call(_spawn_never_returning, client.app, wid)
-    if full_board:
+    if claim == "full-board":
         monkeypatch.setattr(store, "active_count", lambda c: 99)
     db = client.app.state.db
+    if claim == "one-off-pending":
+        # a one-off chain nobody approved: the claim refuses it, so nothing may close first
+        client.portal.call(
+            db.write,
+            lambda c: c.execute("UPDATE work_items SET one_off_pending = 1 WHERE id = ?", (wid,)),
+        )
     rec = AgentRecord(
         work_item_id=wid,
         thread=1,
