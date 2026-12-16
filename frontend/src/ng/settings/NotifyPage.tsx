@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Monitor, Send, Webhook } from "lucide-react";
 import * as api from "../../api";
-import { enabledEvents, isEnabled, NOTIFY_EVENTS, notificationText, requestPermission, setEnabled as setBrowserEnabled, setEvents as setBrowserEvents } from "../../browserNotify";
+import { BROWSER_EVENTS, enabledEvents, isEnabled, NOTIFY_EVENTS, notificationText, requestPermission, setEnabled as setBrowserEnabled, setEvents as setBrowserEvents } from "../../browserNotify";
 import { ago } from "../../format";
 import type { Notify } from "../../types";
 import { Inspector } from "../graph/Inspector";
@@ -262,7 +262,7 @@ export function NotifyPage() {
 
   const eventRows = (on: string[], toggle: (id: string) => void, who: string) => (
     <ul className="set-events nt-events">
-      {NOTIFY_EVENTS.map((e) => (
+      {(who === "webhook" ? NOTIFY_EVENTS : BROWSER_EVENTS).map((e) => (
         <li key={e.id} className="set-event">
           <span className="set-event-text"><span>{eventMeaning(e.label)}</span><code className="set-hint is-mono">{e.id}</code></span>
           <Switch label={`${eventMeaning(e.label)} (${who})`} checked={on.includes(e.id)} onChange={() => toggle(e.id)} />

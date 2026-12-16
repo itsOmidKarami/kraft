@@ -19,6 +19,8 @@ const EMPTY: Record<string, [number, unknown]> = {
   "GET /sessions": [200, { sessions: [] }],
   "GET /theme": [200, { palette: "nocturne", mode: "dark", density: "compact", board: { group_by: "status", show_done: 5, open_in: "peek" }, surface: "graphite", accent: "none", colour_amount: "subtle", derived: false }],
   "GET /update": [200, { installed: "1.4.0", latest: "1.4.0", channel: "stable", behind: false, checked_at: null }],
+  "GET /agents/role-requests": [200, { requests: [] }],
+  "GET /agents/grants": [200, { grants: [] }],
   "GET /health": [200, { status: "ok", invalid_templates: {}, invalid_policy: [], bind: "127.0.0.1", port: 8765 }],
 };
 const pattern = (route: string) => new RegExp(`^${route.replace(/:[^/]+/g, "[^/]+")}/?$`);

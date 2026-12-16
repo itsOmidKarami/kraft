@@ -5,11 +5,15 @@ import { withBase } from "./ng/base";
 /** The states Kraft is blocked on a person. Anything else gets muted
  *  within a week, and a muted channel is the same as no channel. Shared
  *  between here and NotifyPage.tsx's webhook "what notifies" section. */
-export const NOTIFY_EVENTS: { id: EventType; label: string }[] = [
+export const NOTIFY_EVENTS: { id: EventType; label: string; webhookOnly?: true }[] = [
   { id: "gate_requested", label: "a decision is waiting" },
   { id: "work_item_needs_human", label: "stopped — gate wait or cap breach" },
   { id: "work_item_storage_held", label: "held: worktrees over the storage limit" },
+  // A page with no work item behind it: the webhook sends it, a browser alert has no item title to show.
+  { id: "agent_role_requested", label: "an agent asks for a role", webhookOnly: true },
 ];
+/** The events a browser alerts for: every one but the webhook's own. */
+export const BROWSER_EVENTS = NOTIFY_EVENTS.filter((e) => !e.webhookOnly);
 
 const STORAGE_KEY = "kraft.browserNotify.enabled";
 
@@ -38,11 +42,11 @@ const EVENTS_KEY = "kraft.browserNotify.events";
 export function enabledEvents(): string[] {
   try {
     const stored = JSON.parse(localStorage.getItem(EVENTS_KEY) ?? "null");
-    if (Array.isArray(stored)) return NOTIFY_EVENTS.map((e) => e.id).filter((id) => stored.includes(id));
+    if (Array.isArray(stored)) return BROWSER_EVENTS.map((e) => e.id).filter((id) => stored.includes(id));
   } catch {
     // An unreadable value is the default.
   }
-  return NOTIFY_EVENTS.map((e) => e.id);
+  return BROWSER_EVENTS.map((e) => e.id);
 }
 
 export function setEvents(ids: string[]): void {
@@ -68,7 +72,7 @@ export function maybeNotify(ev: KraftEvent, title: string, family?: string | nul
   if (!isEnabled()) return;
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   if (!document.hidden) return;
-  const event = NOTIFY_EVENTS.find((e) => e.id === ev.type);
+  const event = BROWSER_EVENTS.find((e) => e.id === ev.type);
   if (!event || !enabledEvents().includes(event.id)) return;
 
   const text = notificationText(event, title);

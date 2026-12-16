@@ -291,6 +291,16 @@ describe("ng NotifyPage", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  it("offers an agent's role request to the webhook only", async () => {
+    stubNotification("granted");
+    setup();
+    await open("Webhook");
+    expect(screen.getByRole("switch", { name: "An agent asks for a role (webhook)" })).toBeInTheDocument();
+    await open("This browser");
+    expect(screen.getByRole("switch", { name: "A decision is waiting (this browser)" })).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "An agent asks for a role (this browser)" })).toBeNull();
+  });
+
   it("shows a test alert on this device when allowed", async () => {
     const { shown } = stubNotification("granted") as { shown: { title: string }[] };
     setup();

@@ -8,9 +8,12 @@ export const ON_THE_WHOLE_CHANGE = "On the whole change";
  *  (the tag's "MUST FIX"), both in `review/Thread.tsx`: those are other places' words on purpose. */
 export const LABEL_WORD: Record<ThreadLabel, string> = { must_fix: "must-fix", question: "question", nit: "nit" };
 
+/** A harness slug in words: "claude-code" is Claude Code, any other slug title-cased. */
+export const harnessName = (slug: string): string => (slug === "claude-code" ? "Claude Code" : slug.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" "));
+
 /** A recorded agent, in `kraft.identity.describe`'s words: it says who it is, and Kraft can't check. */
 export function agentWho(a: AgentRecord): string {
-  const harness = a.harness === "claude-code" ? "Claude Code" : a.harness.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  const harness = harnessName(a.harness);
   return a.name ? `${a.name} (says it is ${harness})` : `an assistant that says it is ${harness}`;
 }
 

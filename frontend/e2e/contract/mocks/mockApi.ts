@@ -957,6 +957,8 @@ export function mockServer(S: Scenario, opts: MockOptions = {}): MockServer & { 
     const fg = forges(method, p, req.json());
     if (fg) return fg[0] === 204 ? { status: 204 } : json(fg[1], fg[0]);
     if (p === "/workers" && method === "GET") return json({ workers: WORKERS_FIXTURE.map(onBoard) });
+    if (p === "/agents/role-requests" && method === "GET") return json({ requests: [] });
+    if (p === "/agents/grants" && method === "GET") return json({ grants: [] });
     // The Add, Edit, Remove and rotate-token answers, plausible and not kept: the list reads the fixture again.
     if (p === "/workers" && method === "POST") {
       const b = req.json() ?? {};

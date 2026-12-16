@@ -123,6 +123,7 @@ const ALLOWED = [
   "analytics/sharedWords", // wording both layouts show, one source
   "shell/health", // olderServer and useHealth: the restart banner over the board, one test for both layouts
   "shell/KraftDefaultBanner", // useKraftDefault: the drift line over the phone board, one hook for both layouts
+  "agents/", // useAgents, actions, words and the approval form: one form for the desktop dialog and the phone sheet
 ];
 
 const ng = join(dirname(fileURLToPath(import.meta.url)), "..");
