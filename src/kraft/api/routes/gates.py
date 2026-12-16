@@ -698,6 +698,7 @@ async def _ask_verdict(
                         policy=st.policy,
                         steer=note if verdict == "reject" else None,
                         steer_source="outside_review" if verdict == "reject" else "human",
+                        steer_agent=ask["agent"]["name"] if verdict == "reject" else None,
                         launch=deps.launch(st, row["repo"]),
                         on_approve=deps._on_approve(st),
                     ),

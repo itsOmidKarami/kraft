@@ -78,7 +78,7 @@ origin: src/kraft/api/deps.py §Caller
 ## REQ kraft-reviewer-readers-skip-outside-agents
 
 WHEN a gate decision is recorded `by: agent` with an `agent`, the system SHALL NOT read it as Kraft's own reviewer's: no reviewer verdict on its round, no `gate_review` steer source, and not "passed on its own".
-enforced-by: tests/store/test_gates.py::test_a_rounds_reviewer_verdict[an-outside-agents-decision-is-no-reviewer], tests/store/test_gates.py::test_an_outside_agents_rejection_note_is_a_persons_steer[an-outside-agents-note-is-a-persons-steer], tests/store/test_gates.py::test_a_rejection_held_for_the_checkout_queues_its_steer_source[an-outside-agents-rejection-is-no-reviewers], tests/console/test_item_chain.py::test_a_gate_node_says_waiting_or_every_decision_in_the_servers_words[an-outside-agent-is-named-not-passed-on-its-own]
+enforced-by: tests/store/test_gates.py::test_a_rounds_reviewer_verdict[an-outside-agents-decision-is-no-reviewer], tests/store/test_gates.py::test_an_outside_agents_rejection_note_is_its_own_steer_source[an-outside-agents-note-is-its-opinion], tests/store/test_gates.py::test_a_rejection_held_for_the_checkout_queues_its_steer_source[an-outside-agents-rejection-is-outside-review], tests/console/test_item_chain.py::test_a_gate_node_says_waiting_or_every_decision_in_the_servers_words[an-outside-agent-is-named-not-passed-on-its-own]
 origin: src/kraft/store/gates.py §gate_rounds
 
 ## REQ malformed-kraft-agent-is-left-off

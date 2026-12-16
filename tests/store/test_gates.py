@@ -259,26 +259,38 @@ async def test_a_round_names_the_agent_that_decided_it(database, decided, by, ag
     assert (r["by"], r["agent"]) == (by, agent)
 
 
+#: An outside agent that named itself (`kraft.identity`), as an ask records it.
+NAMED = CC | {"name": "payments-reviewer", "session": "s1"}
+
+
 @pytest.mark.parametrize(
-    ("payload", "source"),
+    ("payload", "source", "agent"),
     [
-        ({"by": "agent"}, "gate_review"),
-        ({"by": "agent", "agent": CC}, "human"),
+        ({"by": "agent"}, "gate_review", None),
+        ({"by": "agent", "agent": NAMED}, "outside_review", "payments-reviewer"),
     ],
-    ids=["kraft-reviewers-note", "an-outside-agents-note-is-a-persons-steer"],
+    ids=["kraft-reviewers-note", "an-outside-agents-note-is-its-opinion"],
 )
-async def test_an_outside_agents_rejection_note_is_a_persons_steer(database, payload, source):
+async def test_an_outside_agents_rejection_note_is_its_own_steer_source(
+    database, payload, source, agent
+):
+    """A person who pauses and resumes the item gets the note back with the
+    source that wrote it: an outside agent's is its fenced opinion."""
     await mk_item(database)
     await database.write(
         lambda c: events.append(c, "w1", GateEvent.REJECTED, {"gate": "g", "note": "n", **payload})
     )
     assert database.read(lambda c: store.steer_source(c, "w1", "n")) == source
+    assert database.read(lambda c: store.steer_agent(c, "w1")) == agent
 
 
 @pytest.mark.parametrize(
     ("agent", "queued"),
-    [(None, {"steer_source": "gate_review"}), (CC, {})],
-    ids=["kraft-reviewers-rejection", "an-outside-agents-rejection-is-no-reviewers"],
+    [
+        (None, {"steer_source": "gate_review"}),
+        (NAMED, {"steer_source": "outside_review", "steer_agent": "payments-reviewer"}),
+    ],
+    ids=["kraft-reviewers-rejection", "an-outside-agents-rejection-is-outside-review"],
 )
 async def test_a_rejection_held_for_the_checkout_queues_its_steer_source(
     database, monkeypatch, agent, queued

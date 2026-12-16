@@ -2088,6 +2088,7 @@ async def _dispatch_task_in(
     # truthiness: `Steer.__bool__` is about having text left, and `take()`
     # has just emptied it.
     note_source = steer.source if steer is not None else "human"
+    note_agent = steer.agent if steer is not None else None
     note = steer.take(task.path) if steer else None
     # A task with a `skill:` already states its own job, so it must not also be
     # told to implement the work item from the plan. A task without one is the
@@ -2296,6 +2297,7 @@ async def _dispatch_task_in(
                     instruction=instruction + tried.note,
                     note=note,
                     note_source=note_source,
+                    note_agent=note_agent,
                     time_cap=time_cap,
                     runner=slot.runner if slot is not None else group_runner or runner,
                     placed_claim=slot.held if slot is not None else None,
@@ -2584,6 +2586,7 @@ async def _launch_agent(
     instruction: str,
     note,
     note_source: str,
+    note_agent: str | None,
     time_cap,
     runner: str | None = None,
     placed_claim=None,
@@ -2699,6 +2702,7 @@ async def _launch_agent(
                     note,
                     run_dirs=run_dirs,
                     source=note_source,
+                    agent=note_agent,
                 )
                 if note
                 else ""
@@ -3275,7 +3279,7 @@ async def run_recovery(
         # it -- leaving it undelivered here would deliver it twice
         # (Kraft-s7c04.58 covers the two-hook case this single Steer cannot
         # serve).
-        repair_steer = Steer(f"{steer.take()}\n\n{context}", source=steer.source)
+        repair_steer = Steer(f"{steer.take()}\n\n{context}", source=steer.source, agent=steer.agent)
     else:
         repair_steer = Steer(context, source="seeded")
     verdict, h_failed, h_excs = await measure_node(

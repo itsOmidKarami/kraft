@@ -1379,6 +1379,7 @@ async def continue_held(wid: str, body: dict, request: Request) -> None:
                         policy=st.policy,
                         steer=steer,
                         steer_source=body.get("steer_source", "human"),
+                        steer_agent=body.get("steer_agent"),
                         launch=deps.launch(st, row["repo"]),
                         on_approve=deps._on_approve(st),
                     ),
@@ -1713,6 +1714,11 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
             if rewind is not None and rewind["note"]
             else st.db.read(lambda c: store.steer_source(c, wid, steer))
         )
+        steer_agent = (
+            st.db.read(lambda c: store.steer_agent(c, wid))
+            if steer_source == "outside_review"
+            else None
+        )
         start_index = None
         if rewind is not None:
             steer = "\n\n".join(filter(None, [rewind["note"], steer]))
@@ -1809,6 +1815,7 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
                         # any; otherwise the note the next agent launch takes.
                         steer=None if targets else steer,
                         steer_source=steer_source,
+                        steer_agent=steer_agent,
                         steer_to=targets,
                         launch=deps.launch(st, row["repo"]),
                         on_approve=deps._on_approve(st),

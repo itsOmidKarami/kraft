@@ -418,7 +418,12 @@ def reject_gate(
             set_steer(conn, work_item_id, note)
         # Kraft's reviewer's note is not a person's steer (`walk.run`'s
         # `steer_source`). `by: agent` with an `agent` is an outside agent's.
-        source = {"steer_source": "gate_review"} if by == "agent" and agent is None else {}
+        if by == "agent" and agent is None:
+            source = {"steer_source": "gate_review"}
+        elif by == "agent":
+            source = {"steer_source": "outside_review", "steer_agent": agent.get("name")}
+        else:
+            source = {}
         hold_for_checkout(conn, work_item_id, holder, {"node": node, **source})
     return holder
 
@@ -439,12 +444,23 @@ def steer_source(conn: sqlite3.Connection, work_item_id: str, steer: str | None)
     """Who wrote `steer`, the item's pending steer (`walk.run`'s
     `steer_source`): `gate_review` when it is the note of an agent's rejection
     the item still sits on (a re-run `reject_gate` held for the checkout),
-    `human` otherwise. Read off the rejection itself, so a person who pauses
-    the held item and resumes it does not make the agent's note theirs. A
-    rejection that names an outside `agent` is not Kraft's reviewer's."""
+    `outside_review` when that rejection names an outside `agent`, `human`
+    otherwise. Read off the rejection itself, so a person who pauses the held
+    item and resumes it does not make the agent's note theirs."""
     rejected = last_rejection(conn, work_item_id)
-    by_agent = rejected is not None and rejected.get("by") == "agent" and not rejected.get("agent")
-    return "gate_review" if steer and by_agent and rejected.get("note") == steer else "human"
+    if not steer or rejected is None or rejected.get("by") != "agent":
+        return "human"
+    if rejected.get("note") != steer:
+        return "human"
+    return "outside_review" if rejected.get("agent") else "gate_review"
+
+
+def steer_agent(conn: sqlite3.Connection, work_item_id: str) -> str | None:
+    """The outside agent's name on the rejection the item sits on, for its
+    `outside_review` steer."""
+    rejected = last_rejection(conn, work_item_id)
+    agent = (rejected or {}).get("agent")
+    return agent.get("name") if rejected and rejected.get("by") == "agent" and agent else None
 
 
 def last_rejection(conn: sqlite3.Connection, work_item_id: str) -> dict | None:

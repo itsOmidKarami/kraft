@@ -311,3 +311,17 @@ def test_without_ask_id_the_gate_routes_act_as_today(client, repo):
     ]
     assert p["by"] == "assistant"
     assert "ask_id" not in p
+
+
+def test_an_outside_agents_rejection_steers_as_outside_review(client, repo, _no_walk):
+    """The direct door: the re-run carries the note as the agent's opinion
+    (the held door and a person's resume are `tests/store/test_gates.py`'s)."""
+    wid = at_gate(client, repo)
+    ask_id = advising_grant(client, wid)
+    assert reject_with_note(client, wid, ask_id).status_code == 200
+    (run,) = _no_walk
+    assert (run["steer"], run["steer_source"], run["steer_agent"]) == (
+        "the migration is missing",
+        "outside_review",
+        "reviewer",
+    )
