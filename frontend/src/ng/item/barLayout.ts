@@ -164,10 +164,14 @@ export function stepFrame(frames: Whole[], tl: Timeline, from: Whole, key: strin
   if (key === "Home") return frames[0];
   if (key === "End") return "now";
   if (key !== "PageUp" && key !== "PageDown") return null;
+  const last = tl.visits.length - 1;
   const cur = tl.visits.findIndex((v) => v === visitAt(tl, from.seq));
   // ES2022 has no `findLastIndex`: the newest visit that began at or before `from`.
-  let here = cur;
-  if (here < 0) for (let k = 0; k < tl.visits.length; k++) if (tl.visits[k].start_seq <= from.seq) here = k;
-  const to = tl.visits[Math.min(Math.max(here + (key === "PageDown" ? 1 : -1), 0), tl.visits.length - 1)];
+  let began = -1;
+  for (let k = 0; k <= last; k++) if (tl.visits[k].start_seq <= from.seq) began = k;
+  const down = key === "PageDown";
+  // Inside a visit a page moves to its neighbour; between visits, up is the visit just left and down the next one.
+  const target = cur >= 0 ? cur + (down ? 1 : -1) : down ? began + 1 : began;
+  const to = tl.visits[Math.min(Math.max(target, 0), last)];
   return to ? (frames.find((f) => f.seq >= to.start_seq) ?? from) : from;
 }
