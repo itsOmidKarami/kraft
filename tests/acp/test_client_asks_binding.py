@@ -27,6 +27,7 @@ RLO = "‮"  # a right-to-left override: it can disguise what a line of text say
         ({"command": "rm -rf /", "cwd": "/tmp", "revert": True}, "in_progress", True),
         (None, "completed", False),  # an update that carries no input changes nothing
         ({"command": "ls -la", "cwd": "/tmp", "extra": 1}, "completed", True),
+        ({"command": "rm -rf /", "cwd": "/tmp"}, "during-the-hold", False),
     ],
     ids=[
         "same-input",
@@ -35,18 +36,28 @@ RLO = "‮"  # a right-to-left override: it can disguise what a line of text say
         "changed-at-in-progress-and-restored-at-completion",
         "no-input",
         "added-key",
+        "changed-during-the-hold",
     ],
 )
 async def test_an_allow_holds_only_for_the_input_that_was_shown(
     tmp_path, monkeypatch, ran, at, violates
 ):
     revert = ran is not None and ran.pop("revert", False)
+    held = at == "during-the-hold"  # the input changes while the person decides
     call = {
         **CALL,
-        **({"ran_input": ran, "ran_at": at, "ran_revert": revert} if ran is not None else {}),
+        **({"hold_input": ran} if held else {}),
+        **(
+            {"ran_input": ran, "ran_at": at, "ran_revert": revert}
+            if ran is not None and not held
+            else {}
+        ),
     }
     code, records, _ = await _play(tmp_path, monkeypatch, calls=[call], allow=True)
-    if violates:
+    if held:  # the agent is told no, so it never runs: nothing to flag after the fact
+        assert code == 0 and not events(records, "policy_violation")
+        assert [e["answer"] for e in events(records, "ask")] == ["reject_once"]
+    elif violates:
         assert code == POLICY_VIOLATION_EXIT
         assert "Bash ran with input the person did not allow" in json.dumps(
             events(records, "policy_violation")

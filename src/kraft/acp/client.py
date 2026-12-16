@@ -630,9 +630,10 @@ class Client:
             return False, message, got
         return False, f"Kraft's permission gate is {behavior}: {message}", {}
 
-    def may_ask(self, options: list) -> bool:
+    def may_ask(self, call: dict, options: list) -> bool:
         """Could a person be asked, and answer? The switch is on, the entry allows it, the control
-        channel is there and still read, and the agent offers an `allow_once` to answer with."""
+        channel is there and still read, the call has an id to bind the answer to, and the agent
+        offers an `allow_once` to answer with."""
         control = self.control
         return bool(
             asks.ENABLED
@@ -641,13 +642,14 @@ class Client:
             and not getattr(control, "dead", False)
             and self.ts.asks.listening
             and not self.closed
+            and isinstance(call.get("toolCallId"), str)
             and wire.select_option(options, ("allow_once",)) is not None
         )
 
     async def decide_ask(self, call: dict, options: list, rid) -> tuple[bool, str]:
         """`decide`, except a call the gate calls askable goes to the person (never the
         backstop's: it has no ask to put)."""
-        text = asks.canonical(call.get("rawInput")) if self.may_ask(options) else None
+        text = asks.canonical(call.get("rawInput")) if self.may_ask(call, options) else None
         if text is None:
             return await self.decide(call)
         allow, why, got = await self._decide(call, ask=True)
@@ -739,6 +741,8 @@ class Client:
             for held in self.ts.asks.of_request(rid):  # (a pause or the turn's end ended it first)
                 self.end_ask(held.id, "withdrawn")
             self.emit(log.event("ask_withdrawn", tool=call.get("title") or call.get("kind")))
+            if isinstance(cid, str):
+                self.ts.asks.discard(cid)
             self.verdict(cid, "deny")  # a call that then runs anyway is a violation
             await self.send(wire.result(rid, {"outcome": {"outcome": "cancelled"}}))
             return
@@ -748,6 +752,13 @@ class Client:
         if allow and option is None:  # only an *_always on offer: never take it
             allow, why = False, "the agent offered no allow_once option"
             option = wire.select_option(options, ("reject_once",))
+        if isinstance(cid, str):
+            now = (self.ts.calls.get(cid) or {}).get("rawInput")
+            if allow and not self.ts.asks.accept(cid, now):  # it changed while the person decided
+                allow, why = False, "the call's input changed while the person decided"
+                option = wire.select_option(options, ("reject_once",))
+            if not allow:
+                self.ts.asks.discard(cid)
         tool = self.tool(info)
         self.verdict(cid, "allow" if allow else "deny", tool.names)
         if option and not allow:

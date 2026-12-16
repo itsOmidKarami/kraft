@@ -76,7 +76,16 @@ async def test_an_askable_ask_goes_out_as_a_frame_and_the_answer_is_the_option(
 
 @pytest.mark.parametrize(
     "case",
-    ["dark", "entry-off", "only-always", "no-control", "dead-control", "not-askable", "no-input"],
+    [
+        "dark",
+        "entry-off",
+        "only-always",
+        "no-control",
+        "dead-control",
+        "not-askable",
+        "no-input",
+        "id-not-a-string",
+    ],
 )
 async def test_a_call_that_cannot_be_answered_is_rejected_as_today_and_sends_no_frame(
     tmp_path, monkeypatch, case
@@ -92,7 +101,13 @@ async def test_a_call_that_cannot_be_answered_is_rejected_as_today_and_sends_no_
         monkeypatch,
         "only_always,ask_all" if case == "only-always" else "ask_all",
         ask=gate,
-        calls=[{**CALL, "input": {}} if case == "no-input" else CALL],
+        calls=[
+            {**CALL, "input": {}}
+            if case == "no-input"
+            else {**CALL, "id": 5}
+            if case == "id-not-a-string"
+            else CALL
+        ],
         policy=True,
         allowlist=True,
         tool_names=TOOLS,
@@ -105,7 +120,7 @@ async def test_a_call_that_cannot_be_answered_is_rejected_as_today_and_sends_no_
 
     assert not [f for f in control.sent if f["t"] == "ask"]
     assert all(("ask" in kw) == (case == "not-askable") for _, kw in seen)  # said, and refused
-    assert _option(tmp_path) in ("no", "cancelled")  # never allowed
+    assert _option(tmp_path, 5 if case == "id-not-a-string" else "c1") in ("no", "cancelled")
 
 
 async def test_a_backstop_never_asks(tmp_path, monkeypatch):

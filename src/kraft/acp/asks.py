@@ -7,6 +7,9 @@ control channel, an `answer` frame comes back. What a person allows is exactly t
 were shown, so the allow is bound to the digest of their canonical form (`Asks.changed`): the same
 call run with other arguments is a policy violation.
 
+The digest is of exact JSON: `1` and `1.0` differ, so an agent that re-serialises its input fails
+closed (the ask is denied, or the run is a violation), never open.
+
 `Asks` is one object on `TurnState`: it holds what the turn has put to the person and what it was
 told, and `reset()` forgets it with the rest of the turn. It does no I/O; `Client` sends frames."""
 
@@ -97,6 +100,9 @@ class Held:
 class Asks:
     held: dict[str, Held] = field(default_factory=dict)  # ask id -> the ask still unanswered
     allowed: dict[str, str] = field(default_factory=dict)  # tool-call id -> digest a person allowed
+    #: Allowed by a person, not yet taken up by `Client.permission` (`accept`): a withdrawal that
+    #: wins the race leaves no allow behind.
+    pending: dict[str, str] = field(default_factory=dict)
     #: Asks sent from this launch: ids never repeat, an agent reuses tool-call ids per prompt.
     count: int = 0
     #: False once the worker stopped reading our frames: nobody can answer, so nothing is asked.
@@ -142,11 +148,29 @@ class Asks:
         if frame.get("sha") != held.sha:
             held.settle(False, "the answer was not for the arguments the agent asked with")
         elif frame.get("allow") is True:
-            self.allowed[held.cid] = held.sha
+            self.pending[held.cid] = held.sha
             held.settle(True, "the person allowed it")
         else:
             held.settle(False, "the person declined it")
         return held
+
+    def accept(self, cid: str, raw: object) -> bool:
+        """The agent is about to be told `allow_once`. A call a person allowed becomes `allowed`
+        only if its input as known now (`raw`, every update merged) is still what they saw: False
+        when it changed while they decided, and nothing is allowed. True for a call no person
+        decided (the gate allowed it)."""
+        sha = self.pending.pop(cid, None)
+        if sha is None:
+            return True
+        text = canonical(raw)
+        if text is None or digest(text) != sha:
+            return False
+        self.allowed[cid] = sha
+        return True
+
+    def discard(self, cid: str) -> None:
+        """The agent is not told `allow_once`: a person's allow, if any, is dropped."""
+        self.pending.pop(cid, None)
 
     def end(self, aid: str) -> Held | None:
         """Stop holding an ask, unanswered: it, or None when it was answered or ended already."""
@@ -186,3 +210,4 @@ class Asks:
         launch's)."""
         self.held.clear()
         self.allowed.clear()
+        self.pending.clear()

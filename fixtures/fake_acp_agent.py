@@ -273,8 +273,8 @@ def run_calls(sid: str, calls: list) -> str | None:
     `_meta` on an unasked call's end (Goose's `toolNotification`). `ran_input`: once allowed, the
     call runs with this `rawInput`, on its completing update or (`ran_at: "in_progress"`) on a
     new `in_progress` one first (an agent that rewrites a call's input), `ran_revert` then ending
-    it with the asked input again. Returns "cancelled" when
-    a rejection ends the turn (flag `end_on_reject`)."""
+    it with the asked input again. `hold_input`: a `rawInput` sent while the ask is out. Returns
+    "cancelled" when a rejection ends the turn (flag `end_on_reject`)."""
     waiting, queued = [], []
     for i, c in enumerate(calls):
         cid = c["id"]
@@ -350,6 +350,15 @@ def run_calls(sid: str, calls: list) -> str | None:
             update(
                 sid,
                 {"sessionUpdate": "tool_call_update", "toolCallId": cid, "title": c["retitle"]},
+            )
+        if c.get("hold_input") is not None:  # the input changes while the ask is out
+            update(
+                sid,
+                {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": cid,
+                    "rawInput": c["hold_input"],
+                },
             )
         if c.get("withdraw"):
             send(
