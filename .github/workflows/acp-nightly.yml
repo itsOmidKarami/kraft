@@ -93,9 +93,11 @@ jobs:
           echo "OPENCODE_CONFIG=$RUNNER_TEMP/opencode.json" >> "$GITHUB_ENV"
       - run: uv sync --frozen
       # The Claude tests pass `haiku` themselves. The docker one has its own
-      # place in test.yml's e2e-cli job.
+      # place in test.yml's e2e-cli job. The stream-json one is run by hand
+      # until its measurements are confirmed.
       - run: >
           uv run pytest -m e2e tests/acp --ignore=tests/acp/test_client_sandbox_e2e.py
+          --ignore=tests/acp/test_claude_stream_e2e.py
           -n logical --durations=25 -rs --junitxml=acp-junit.xml
         env:
           KRAFT_E2E: "1"

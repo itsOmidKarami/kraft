@@ -90,6 +90,10 @@ KNOWN = (
     # loads anyway, for an in-place launch in a copy of the checkout, whose
     # folder-keyed servers the copy's folder does not get.
     "extra_mcp_config",
+    # Kraft fills it, never a task: the flags that make the CLI read its prompts from stdin as
+    # stream-json lines, for a launch that runs Kraft's driver (`stdin_prompt` in `build_argv`).
+    # A launch with no driver never gets it, so declaring it changes no other launch.
+    "stream_input",
 )
 
 #: Without these three, no agent dispatch can be built at all.
@@ -951,8 +955,14 @@ def build_argv(
     options: dict[str, str | tuple[str, ...]] | None = None,
     resume: str | None = None,
     extra: tuple[str, ...] = (),
+    stdin_prompt: bool = False,
 ) -> list[str]:
     """One command line for one dispatch.
+
+    `stdin_prompt`: the launch runs Kraft's driver, which writes every prompt to the CLI's
+    stdin. The `stream_input` flags are then added, and `prompt` is emitted without its value
+    (`-p`), for a harness that declares `stream_input` and no other. Without it `stream_input`
+    is never emitted and `prompt` is unchanged.
 
     Order is `capabilities:` declaration order, after the command prefix --
     the file reads as the command line it builds. A capability the harness
@@ -962,6 +972,7 @@ def build_argv(
     """
     opts = dict(options or {})
     resuming = bool(resume) and h.supports("resume")
+    stdin_prompt = stdin_prompt and "stream_input" in h.capabilities  # only what declares it
 
     prefix = list(h.command_resume if resuming and h.command_resume else h.command)
     if resuming and h.command_resume:
@@ -985,7 +996,14 @@ def build_argv(
             if not resuming or h.command_resume:
                 continue  # absent, or already in the prefix
             value: str | tuple[str, ...] | None = resume
+        elif name == "stream_input":
+            if not stdin_prompt:
+                continue
+            value = ""
         elif name == "prompt":
+            if stdin_prompt:
+                argv += [f for f in cap.argv if "{value}" not in f]
+                continue
             value = prompt_value
         elif name == "context":
             value = context if cap.channel == "system_prompt" else None

@@ -60,7 +60,7 @@ class OpenRig:
                 node_id="escalate",
                 hook_point="escalate",
                 cwd=self.tmp_path,
-                cmd=open_driver_argv(script),
+                cmd=kw.pop("cmd", None) or open_driver_argv(script),
                 reader=reader,
                 require_result_file=True,
                 open_agent=spec,

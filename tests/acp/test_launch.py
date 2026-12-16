@@ -130,6 +130,7 @@ def test_the_launch_spec_names_a_marker_and_a_sandbox_rewrite_keeps_the_unwrappe
     )
     path = Path(argv[-1])
     assert launch.read_spec(path).started_marker == str(launch.marker_path(files))
+    assert launch.read_spec(path).protocol == "acp"  # the default: every older spec reads as ACP
     assert launch.marker_path(files).name == "acp-started"
     launch.rewrite_agent(path, ["docker", "run", "-i", "img", "agent", "acp"])
     launch.rewrite_agent(path, ["docker", "run", "-i", "-e", "X=1", "img", "agent", "acp"])
@@ -138,6 +139,22 @@ def test_the_launch_spec_names_a_marker_and_a_sandbox_rewrite_keeps_the_unwrappe
         "agent",
         "acp",
     ]
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+
+
+def test_a_claude_driver_spec_holds_the_protocol_the_stream_argv_and_open(tmp_path):
+    files = SimpleNamespace(instruction=tmp_path / "instruction.md", result=tmp_path / "r.json")
+    argv = launch.claude_command(
+        H, files=files, agent_argv=["claude", "-p", "--input-format", "stream-json"], cwd=tmp_path
+    )
+    path = Path(argv[-1])
+    spec = launch.read_spec(path)
+    assert argv[-2] == "--spec"
+    assert spec.protocol == "claude-stream-json"
+    assert spec.open is True  # the worker's EOF means `close`
+    assert spec.agent_argv == ["claude", "-p", "--input-format", "stream-json"]
+    assert (spec.prompt, spec.context) == ("", "")
+    assert spec.started_marker == str(launch.marker_path(files))
     assert oct(path.stat().st_mode & 0o777) == "0o600"
 
 

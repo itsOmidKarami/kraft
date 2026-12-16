@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from kraft.acp import tools
-from kraft.acp.spec import LaunchSpec
+from kraft.acp.spec import CLAUDE_STREAM_JSON, LaunchSpec
 
 
 def client_prefix() -> list[str]:
@@ -187,6 +187,31 @@ def command(
     )
     spec.started_marker = str(marker_path(files))
     path: Path = files.instruction.with_name("acp-launch.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_whole(path, spec.model_dump_json().encode(), 0o600)
+    return [*client_prefix(), "--spec", str(path)]
+
+
+def claude_command(h, *, files, agent_argv, cwd) -> list[str]:
+    """Write the spec of a Claude agent kept open (`kraft.acp.claude_driver`) and return the
+    driver's command. `agent_argv` is `build_argv(..., stdin_prompt=True)`: the prompts, the
+    first included, reach the agent as `message` frames, so the spec carries none, and the
+    context rides on the agent's own flag. The spec is `0600` in the session's folder, as an
+    ACP launch's is."""
+    from kraft.worker.ca import write_whole
+
+    spec = LaunchSpec(
+        protocol=CLAUDE_STREAM_JSON,
+        agent_argv=list(agent_argv),
+        cwd=str(cwd),
+        prompt="",
+        context="",
+        result_path=str(files.result),
+        harness_id=h.id,
+        open=True,
+        started_marker=str(marker_path(files)),
+    )
+    path: Path = files.instruction.with_name("claude-launch.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     write_whole(path, spec.model_dump_json().encode(), 0o600)
     return [*client_prefix(), "--spec", str(path)]

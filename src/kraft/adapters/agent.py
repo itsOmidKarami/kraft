@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import os
@@ -47,6 +48,7 @@ from kraft.worker.worktree_read import open_dir_no_symlinks
 
 if TYPE_CHECKING:
     from kraft.remote.hub import Claim
+    from kraft.supervisor import OpenSpec
 
 logger = logging.getLogger(__name__)
 
@@ -551,6 +553,26 @@ def _profile_in(task: AgentTask, table: HarnessProfileTable, namespace: str) -> 
     return next(n for n in names if n is not None and n.startswith(f"{namespace}:"))
 
 
+def _last_envelope(lines: list[str], reader: str) -> object:
+    """The log's closing envelope: its last line, except that Claude's stream-json may end in
+    trailers after the `result` (an open agent's log: `kraft.acp.claude_driver.TRAILER_TYPES`),
+    so its last `result` line is the envelope, and the last line only when it has none."""
+
+    def parse(line: str) -> object:
+        try:
+            return json.loads(line)
+        except (json.JSONDecodeError, RecursionError):
+            return None
+
+    if reader == "claude-stream-json":
+        for line in reversed(lines):
+            if '"result"' in line:
+                obj = parse(line)
+                if isinstance(obj, dict) and obj.get("type") == "result":
+                    return obj
+    return parse(lines[-1])
+
+
 def _envelope_is_error(
     _base_status: str, log_path: Path, _returncode: int, reader: str | None
 ) -> str:
@@ -566,10 +588,7 @@ def _envelope_is_error(
         return _base_status
     if not lines:
         return _base_status
-    try:
-        envelope = json.loads(lines[-1])
-    except (json.JSONDecodeError, RecursionError):
-        return _base_status
+    envelope = _last_envelope(lines, reader)
     if isinstance(envelope, dict) and envelope.get("is_error") is True:
         return "failed"
     return _base_status
@@ -1223,6 +1242,10 @@ async def _run_agent_task(
     #: More host paths a sandboxed launch mounts read-only: the snapshots a
     #: reader names (`kraft.outputs`).
     extra_ro: tuple[str, ...] = (),
+    #: Keep the agent open (`kraft.supervisor`), its `prompt` left for this call to fill. Only
+    #: a local launch of a harness that declares `stream_input` is kept open; any other
+    #: launch ignores it and runs once, as ever.
+    open_agent: OpenSpec | None = None,
 ) -> str:
     runner = None if runner == "local" else runner
     # An update holds the moment: no session starts until the server restarts.
@@ -1607,6 +1630,7 @@ async def _run_agent_task(
             text = json.dumps({"mcpServers": servers})
             await asyncio.to_thread(write_whole, handed, text.encode(), 0o600)
             options["extra_mcp_config"] = str(handed)
+    driver_spec: Path | None = None
     if h.kind == "acp":
         cmd = _acp.command(
             h,
@@ -1622,6 +1646,15 @@ async def _run_agent_task(
             deny_tools=deny_tools,
         )
     else:
+        keeps_open = (
+            open_agent is not None
+            and not runner
+            and h.supports("stream_input")
+            and log_reader(h) == "claude-stream-json"  # the one log the driver speaks
+            # Context folded into the prompt would be lost: the prompt is the driver's first
+            # message, not argv.
+            and h.capabilities["context"].channel == "system_prompt"
+        )
         cmd = _harness.build_argv(
             h,
             command=command or None,
@@ -1630,7 +1663,14 @@ async def _run_agent_task(
             resume=resume_session_id,
             options=options,
             extra=(*hook_argv, *rules_argv),
+            stdin_prompt=keeps_open,
         )
+        if keeps_open:
+            # Kraft's driver runs the agent: the first prompt is its first `message`, final
+            # only here (bounded, with the resumed-files note).
+            cmd = _acp.claude_command(h, files=files, agent_argv=cmd, cwd=cwd)
+            open_agent = dataclasses.replace(open_agent, prompt=task_instruction)
+            driver_spec = Path(cmd[-1])
     if codex_hook is not None:
         codex_hook["at"] = cmd.index(_MACHINE_HOOK_FLAGS)
         del cmd[codex_hook["at"]]
@@ -1755,6 +1795,11 @@ async def _run_agent_task(
         runner=runner,
         codex_hook=codex_hook,
         placed_claim=placed_claim,
+        **(
+            {"driver": True, "driver_spec": driver_spec, "open_agent": open_agent}
+            if driver_spec
+            else {}
+        ),
     )
     if borrows:
         await inplace.check_task(db, run_dirs, item_row, Path(cwd), node_id, hook_point)

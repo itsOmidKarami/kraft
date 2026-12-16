@@ -1,6 +1,9 @@
 """`run_task` for an ACP launch in a sandbox: the backend wraps the agent the client spawns, never
 the client itself (ACP part 3)."""
 
+import shlex
+import sys
+
 import pytest
 from support import acp as acp_support
 from support.fake_backend import Remote
@@ -169,3 +172,49 @@ async def test_only_a_driver_launch_gets_control_pipes_and_attached_stdin(
     assert status == "done"
     assert spawned == [runs_driver]
     assert backend.wrap_kw[0].get("acp", False) is runs_driver
+
+
+@pytest.mark.parametrize("wrapped_before", [False, True], ids=["fresh", "spec-already-wrapped"])
+async def test_a_claude_driver_launch_wraps_only_the_agent_and_keeps_the_driver_outside(
+    database, run_dirs, tmp_path, backend, wrapped_before
+):
+    """The driver's reader is the agent's log reader, not "acp": its spec file (`driver_spec`)
+    is what the sandbox wraps and the probe checks, and the driver itself stays the command."""
+    await make_item(database, str(tmp_path / "repo"))
+    files = item_paths.session_files(run_dirs, "w1", "s1")
+    files.folder.mkdir(parents=True, exist_ok=True)
+    agent = ["claude", "-p", "--input-format", "stream-json"]
+    path = acp_support.spec(
+        tmp_path,
+        at=files.instruction.with_name("claude-launch.json"),
+        protocol="claude-stream-json",
+        agent_argv=agent if not wrapped_before else ["env", "K=V", *agent],
+        logged_agent_argv=agent if wrapped_before else None,
+        result_path=str(files.result),
+    )
+    driver = [sys.executable, "-c", "pass"]  # stands in for `kraft admin acp-client`
+    await sp.run_task(
+        database,
+        run_dirs,
+        session_id="s1",
+        work_item_id="w1",
+        node_id="build",
+        hook_point="build.main.a",
+        cwd=tmp_path,
+        cmd=driver,
+        sandbox=SANDBOX,
+        reader="claude-stream-json",
+        driver=True,
+        driver_spec=path,
+        poll_s=0.02,
+    )
+    assert backend.probed == "claude"
+    assert backend.wrap_kw[0]["acp"] is True  # the sandbox keeps the driver's stdin attached
+    wrapped = acp_launch.read_spec(path)
+    assert wrapped.agent_argv[0] == "env" and wrapped.agent_argv[2:] == agent
+    assert wrapped.logged_agent_argv == agent
+    assert wrapped.protocol == "claude-stream-json"
+    row = database.read(
+        lambda c: c.execute("SELECT command, acp FROM worker_sessions WHERE id = 's1'").fetchone()
+    )
+    assert row["command"] == shlex.join(driver) and not row["acp"]  # a driver is not an ACP row

@@ -573,6 +573,33 @@ def _cumulative(log_path: Path, cli: str) -> Usage | None:
     return from_envelope(last)
 
 
+#: The event of the `kraft` line the Claude driver writes into a turn's log when that turn's
+#: running totals did not rise (`claude_driver.Driver.check_totals`): they are then not
+#: cumulative, and subtracting the earlier turn's would give this one zero.
+TOTALS_REGRESSED = "totals_regressed"
+
+
+def _totals_regressed(log_path: Path) -> bool:
+    """Whether the driver found this log's running totals not to rise over the turn before."""
+    try:
+        with log_path.open() as fh:
+            return any(f'"{TOTALS_REGRESSED}"' in line and _is_regression_note(line) for line in fh)
+    except OSError:
+        return False
+
+
+def _is_regression_note(line: str) -> bool:
+    try:
+        obj = json.loads(line)
+    except (json.JSONDecodeError, RecursionError):
+        return False
+    return (
+        isinstance(obj, dict)
+        and obj.get("type") == "kraft"
+        and obj.get("event") == TOTALS_REGRESSED
+    )
+
+
 def net_of_earlier(
     own: Usage, log_path: Path, earlier_log: Path, cli: str, reader: str = "claude-stream-json"
 ) -> tuple[Usage, bool]:
@@ -611,6 +638,10 @@ def net_of_earlier(
             return _cumulative(path, cli)
         return from_envelope(READERS[reader].envelope(path))
 
+    if reader == "claude-stream-json" and _totals_regressed(log_path):
+        # The totals are not running totals, so there is no earlier spend to subtract: this
+        # turn's cost is unknown, as for an earlier log with no totals, and never zero.
+        return replace(own, cost_usd=None), True
     mine, before = cumulative(log_path), cumulative(earlier_log)
     if mine is None:
         return own, False

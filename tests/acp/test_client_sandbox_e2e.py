@@ -55,3 +55,29 @@ def test_the_clients_gate_address_is_not_in_a_real_containers_environment(tmp_pa
     assert ran.returncode == 0, ran.stderr
     assert "424242-canary" not in ran.stdout and "KRAFT_PORT" not in ran.stdout
     assert "KRAFT_RESULT_PATH=/x/result.json" in ran.stdout  # a name that does cross, so this reads
+
+
+def test_a_claude_stream_conversation_runs_through_docker_run_i(tmp_path, python_image):
+    """The Claude driver stays outside the container; only the agent's argv is wrapped, and the
+    stream (a message in, a `result` out) crosses `docker run -i`."""
+    from support.claude_stream import FAKE as STREAM_FAKE
+    from support.claude_stream import DriverRig, lines
+
+    result = tmp_path / "result.json"
+    result.touch()
+    wrapped = docker.docker_argv(
+        ["python3", str(STREAM_FAKE), "{}"],
+        tmp_path,
+        {"kind": "docker", "image": python_image},
+        None,
+        interactive=True,
+        ro_paths=[STREAM_FAKE],
+        result_path=result,
+        rw_files=[result],
+    )
+    with DriverRig(tmp_path, argv=wrapped, grace_s=20.0) as rig:
+        log = rig.message()
+        rig.wait("turn_end", timeout=120)
+        rig.ends.send({"t": "close"})
+        rig.drain()
+    assert [o["type"] for o in lines(log)] == ["system", "result"]

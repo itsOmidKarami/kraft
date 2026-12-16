@@ -1210,6 +1210,10 @@ class Client:
 
 
 async def _launch(spec: LaunchSpec) -> int:
+    if spec.protocol == "claude-stream-json":
+        from kraft.acp import claude_driver  # imports this module: not at the top
+
+        return await claude_driver.launch(spec)
     control = await open_from_env()  # first: it removes the control variable from `os.environ`
     return await Client(spec, sys.stdout, control=control).run()
 
