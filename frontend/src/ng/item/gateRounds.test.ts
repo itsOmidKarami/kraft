@@ -29,10 +29,11 @@ describe("byWord", () => {
 
   const cc = { harness: "claude-code", name: null, session: null };
   it.each([
-    ["an assistant that names its harness", "assistant"],
-    ["an outside agent, not Kraft's own reviewer", "agent"],
-  ] as const)("%s is named", (_, by) => {
-    expect(byWord({ by, agent: cc })).toBe("an assistant that says it is Claude Code");
+    ["an assistant that names its harness", "assistant", null, "assistant"],
+    ["an outside agent is not Kraft's own reviewer", "agent", null, "assistant"],
+    ["a named agent goes by its name", "agent", "payments-reviewer", "payments-reviewer"],
+  ] as const)("%s", (_, by, name, word) => {
+    expect(byWord({ by, agent: { ...cc, name } })).toBe(word);
   });
 });
 

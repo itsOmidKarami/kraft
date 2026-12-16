@@ -1,6 +1,6 @@
 import { localTime } from "../../format";
 import type { GateRound, ReviewOutcome, RoundThread } from "../../types";
-import { agentWho, LABEL_WORD } from "../review/sharedWords";
+import { LABEL_WORD } from "../review/sharedWords";
 import { cursorOf } from "./cursor";
 import type { Rounds } from "./nodeGraph";
 import type { ItemDetail } from "./useItem";
@@ -22,10 +22,11 @@ export function isPastRound(item: ItemDetail, gate: string, picked?: number): bo
   return picked !== undefined && picked < all.length && all.some((r) => r.n === picked);
 }
 
-/** Who decided, in the one set of words every view uses: the agent by name when the call named one, never "auto", which
- *  is Kraft's own reviewer. A round that was skipped, closed or is waiting names nobody. */
+/** Who decided, in the one set of words every view uses, short enough for a graph label: an agent the call named goes by
+ *  its name, else "assistant", and never "auto", which is Kraft's own reviewer (the history line says the harness). A
+ *  round that was skipped, closed or is waiting names nobody. */
 export function byWord(r: Pick<GateRound, "by" | "agent">): string | null {
-  if (r.agent) return agentWho(r.agent);
+  if (r.agent) return r.agent.name ?? "assistant";
   const by = r.by;
   if (by === "human") return "you";
   if (by === "assistant") return "assistant";
