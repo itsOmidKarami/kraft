@@ -362,3 +362,148 @@ def test_a_quiet_stretch_goes_on_when_a_node_is_entered_while_the_item_stays_pau
     ]
     (stretch,) = build(evs)["quiet"]
     assert (stretch["kind"], stretch["start_seq"], stretch["end_seq"]) == ("paused", 1, 4)
+
+
+def _without_the_new_fields(evs):
+    """What an item filed before PR 1 left in its log: no `work_item_state_recorded`, no
+    `status` on `work_item_created`, no `to` or `cursor` on `gate_rejected`, no `to` on
+    `work_item_dequeued`."""
+    dropped = {
+        "work_item_created": ("status",),
+        "gate_rejected": ("to", "cursor"),
+        "work_item_dequeued": ("to",),
+    }
+    out = []
+    for e in evs:
+        if e["type"] == "work_item_state_recorded":
+            continue
+        payload = {k: v for k, v in e["payload"].items() if k not in dropped.get(e["type"], ())}
+        out.append({**e, "payload": payload})
+    return out
+
+
+def _recorded(seq, status, node="build", *, stop_kind=None, retry_at=None, by="claim_for_run"):
+    return ev(
+        seq,
+        "work_item_state_recorded",
+        {"status": status, "stop_kind": stop_kind, "node_id": node, "retry_at": retry_at, "by": by},
+        at=seq * 10 + 0.001,
+    )
+
+
+def _shown(evs):
+    last = full(evs)[-1]
+    return {"status": last["status"], "current_node_id": last["current_node_id"]}
+
+
+def _at_build(status):
+    return {"status": status, "current_node_id": "build"}
+
+
+STOP = ev(4, "work_item_needs_human", {"node_id": "build", "reason": "boom", "kind": "failed"})
+
+# id: (events, what the page shows with the new fields, what an old item shows)
+OLD_ITEMS = {
+    # the next event settles these: the same answer with and without the new fields
+    "claimed-by-resume": (
+        [CREATED, _recorded(2, "active"), ev(3, "work_item_resumed", at=20.002)],
+        {"status": "active", "current_node_id": "build"},
+        {"status": "active", "current_node_id": None},
+    ),
+    "wait-reentered-then-the-node-starts": (
+        [
+            *START,
+            ev(4, "work_item_waiting", {"node_id": "build", "retry_at": "2999"}),
+            _recorded(5, "active", by="mark_reentered"),
+            ev(6, "node_started", {"node_id": "build"}),
+        ],
+        _at_build("active"),
+        _at_build("active"),
+    ),
+    "rejection-reopened": (
+        [
+            *START,
+            ev(4, "gate_requested", {"gate": "review", "node_id": "review"}),
+            ev(
+                5,
+                "gate_rejected",
+                {
+                    "gate": "review",
+                    "note": "n",
+                    "node": "build",
+                    "by": "human",
+                    "to": "active",
+                    "cursor": None,
+                },
+            ),
+        ],
+        _at_build("active"),
+        _at_build("active"),
+    ),
+    "filed-queued-then-started": (
+        [
+            ev(1, "work_item_created", {"title": "t", "repo": "r", "status": "queued"}),
+            ev(2, "work_item_queued", {"verb": "start", "from": "paused"}),
+            _recorded(3, "active"),
+            ev(4, "work_item_resumed", at=40.002),
+        ],
+        {"status": "active", "current_node_id": "build"},
+        {"status": "active", "current_node_id": None},
+    ),
+    # where the new fields carry the answer: an old item shows the earlier state till the next event
+    "take-queued-put-back-to-paused": (
+        [
+            *START,
+            ev(4, "pause_requested", {"sessions": []}),
+            ev(5, "work_item_queued", {"verb": "resume", "from": "paused"}),
+            _recorded(6, "paused", by="take_queued"),
+            ev(7, "work_item_dequeued", {"why": "paused", "detail": "", "to": "paused"}, at=60.002),
+        ],
+        _at_build("paused"),
+        _at_build("queued"),
+    ),
+    "take-queued-put-back-to-needs-human": (
+        [
+            *START,
+            STOP,
+            ev(5, "work_item_queued", {"verb": "retry", "from": "needs_human"}),
+            _recorded(6, "needs_human", stop_kind="failed", by="take_queued"),
+            ev(
+                7,
+                "work_item_dequeued",
+                {"why": "paused", "detail": "", "to": "needs_human"},
+                at=60.002,
+            ),
+        ],
+        _at_build("needs_human"),
+        _at_build("queued"),
+    ),
+    "one-off-chain-approved": (
+        [
+            ev(1, "work_item_created", {"title": "t", "repo": "r", "status": "paused"}),
+            ev(
+                2, "work_item_needs_human", {"node_id": None, "reason": "changed", "kind": "config"}
+            ),
+            _recorded(3, "paused", None, by="approve_one_off"),
+            ev(4, "one_off_chain_approved", {}, at=30.002),
+        ],
+        {"status": "paused", "current_node_id": None},
+        {"status": "needs_human", "current_node_id": None},
+    ),
+    "chain-loaded": (
+        [CREATED, ev(2, "chain_loaded", {}), _recorded(3, "paused", by="load_chain")],
+        _at_build("paused"),
+        {"status": "paused", "current_node_id": None},
+    ),
+    "stood-at-the-restart-node": (
+        [*START, STOP, _recorded(5, "needs_human", "plan", stop_kind="failed", by="stand_at")],
+        {"status": "needs_human", "current_node_id": "plan"},
+        _at_build("needs_human"),
+    ),
+}
+
+
+@pytest.mark.parametrize(("evs", "now_", "old"), OLD_ITEMS.values(), ids=OLD_ITEMS)
+def test_without_the_new_fields_the_fold_shows_what_an_old_item_shows(evs, now_, old):
+    assert _shown(evs) == now_
+    assert _shown(_without_the_new_fields(evs)) == old
