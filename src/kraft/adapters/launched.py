@@ -66,6 +66,8 @@ class Launched:
     started: bool = False
     capped: bool = False
     hit: caps.Hit | None = None
+    #: The remote run's cap a turn has already taken (`finish_turn`).
+    run_cap_taken: dict | None = None
 
     def stop_watcher(self) -> None:
         self.stop.set()
@@ -207,9 +209,12 @@ class Launched:
         rate_limit_key, cidfile = self.rate_limit_key, self.cidfile
         if runner is not None:
             from kraft.remote import runs as _remote_runs
-        if run is not None and run.capped and not self.capped:
-            # the machine's own cap fired first
-            self.capped, self.hit = True, caps.Hit(**run.capped)
+        if run is not None and run.capped and run.capped is not self.run_cap_taken:
+            # the machine's own cap fired first. The run keeps its cap for good, so each cap is
+            # taken once, by the turn it stopped: a later turn does not inherit it.
+            self.run_cap_taken = run.capped
+            if not self.capped:
+                self.capped, self.hit = True, caps.Hit(**run.capped)
         # `capped` and `hit` are one turn's: the next turn of an open agent starts clear.
         capped, hit = self.capped, self.hit
         self.capped, self.hit = False, None
