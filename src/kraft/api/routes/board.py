@@ -711,20 +711,6 @@ async def list_work_items(request: Request):
     return {"items": [_item(r) for r in rows], "cursor": cursor}
 
 
-#: Which `slices` count a child's stored status falls in.
-_SLICE_COUNT = {
-    WorkItemStatus.COMPLETED: "done",
-    WorkItemStatus.NEEDS_HUMAN: "needs_you",
-    WorkItemStatus.PAUSED: "paused",
-    WorkItemStatus.ACTIVE: "running",
-    WorkItemStatus.WAITING: "running",
-    WorkItemStatus.RATE_LIMITED: "running",
-    WorkItemStatus.QUEUED: "queued",
-    WorkItemStatus.BLOCKED: "queued",
-    WorkItemStatus.ABANDONED: "dropped",
-}
-
-
 def _child_views(c, children: list[dict]) -> list[dict]:
     """Each child as its parent's list row and detail show it, with its cost:
     `usage_rollup`'s total, summed for every child in one query. The caller
@@ -780,16 +766,8 @@ def slices_summary(row, children: list, taken: set[str] | frozenset = frozenset(
         return None
     state = store.GroupState.from_json(row["group_state"]) if row["group_state"] else None
     generation = state.generation if state is not None else None
-    counts = dict.fromkeys(("done", "needs_you", "paused", "running", "queued", "dropped"), 0)
-    total = 0
-    for kid in children:
-        if generation is not None and kid["slice_generation"] != generation:
-            continue
-        total += 1
-        # A slice a person has taken over needs no one else: it counts as running.
-        shown = "running" if kid["id"] in taken else None
-        counts[shown or _SLICE_COUNT.get(WorkItemStatus(kid["status"]), "running")] += 1
-    return {**counts, "total": total} if total else None
+    kept = [k for k in children if generation is None or k["slice_generation"] == generation]
+    return item_rules.slice_counts(kept, taken)
 
 
 #: A group's stored phase (`store.GroupState.phase`) as its views name it.
