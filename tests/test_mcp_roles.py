@@ -145,6 +145,9 @@ def _coord(scope, **cols):
         "scope": scope,
         "work_item_id": None,
         "repo": None,
+        "harness": "claude-code",
+        "name": "r",
+        "session": None,
     } | cols
 
 
@@ -189,6 +192,18 @@ COORD = [
     ),
     ("revoked-coordinator", _coord("all"), ("pause_work_item", {"work_item_id": "w1"}), False),
     (
+        "session-grant-this-session",
+        _coord("all", session="s1"),
+        ("pause_work_item", {"work_item_id": "w1"}),
+        True,
+    ),
+    (
+        "session-grant-other-session",
+        _coord("all", session="s2"),
+        ("pause_work_item", {"work_item_id": "w1"}),
+        False,
+    ),
+    (
         "gate-review-grant-lifts-nothing",
         _coord("all", kind="gate_review"),
         ("pause_work_item", {"work_item_id": "w1"}),
@@ -227,3 +242,30 @@ def test_a_coordinator_grant_lifts_role_mode_on_what_it_covers(
         with pytest.raises(ToolError, match="asked Kraft for a role"):
             asyncio.run(mcp.build().call_tool(tool, args))
         assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("grant", "taken"),
+    [
+        (_coord("all"), True),
+        (_coord("all", session="s1"), True),
+        (_coord("all", session="s2"), False),
+        (_coord("all", name="boss"), False),
+        (_coord("all", harness="codex"), False),
+    ],
+    ids=["own-agent-grant", "own-session-grant", "other-session", "other-name", "other-harness"],
+)
+def test_reading_a_role_request_takes_only_this_sessions_grant(monkeypatch, grant, taken):
+    async def read(rid):
+        return (
+            {"id": rid, "kind": "coordinator", "status": "approved", "grant": grant}
+            | {k: grant[k] for k in ("harness", "name")}
+            | {"session": grant["session"] or "s9"}
+        )
+
+    monkeypatch.setattr(client, "get_role_request", read)
+    monkeypatch.setattr(mcp, "_role", _role())
+    monkeypatch.setenv("KRAFT_AGENT", "harness=claude-code; name=r; session=s1")
+    asyncio.run(mcp.build().call_tool("get_role_request", {"request_id": "rr_x"}))
+    assert (grant in mcp._role["grants"]) is taken
+    assert os.environ["KRAFT_AGENT"] == "harness=claude-code; name=r; session=s1"

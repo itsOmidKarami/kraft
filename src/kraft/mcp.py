@@ -168,7 +168,12 @@ async def _role_refusal(tool: str, kwargs: dict) -> str | None:
     revoke takes effect at once."""
     if _role is None or tool in ROLE_MODE_TOOLS:
         return None
-    held = [g for g in _role["grants"] if g["kind"] == "coordinator"]
+    me = _role["identity"]
+    held = [
+        g
+        for g in _role["grants"]
+        if g["kind"] == "coordinator" and g["session"] in (None, me["session"])
+    ]
     if held:
         live = {g["id"] for g in (await client.list_grants())["grants"]}
         for grant in held:
@@ -193,13 +198,27 @@ def _role_mode(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any
 
 
 def _hold(asked: dict, kind: str, grant: dict | None) -> None:
-    """Enter role mode as `asked` (the identity Kraft answered), keeping any grant."""
+    """Enter role mode as `asked`, the identity `request_role` answered, keeping any grant."""
     global _role
     os.environ["KRAFT_AGENT"] = identity.format(identity.AgentIdentity(**asked))
     if _role is None:
         _role = {"identity": asked, "kind": kind, "grants": []}
     _role["identity"] = asked
-    if grant is not None and all(g["id"] != grant["id"] for g in _role["grants"]):
+    _take(grant)
+
+
+def _take(grant: dict | None) -> None:
+    """Keep a grant made to this session or to its agent, and no one else's:
+    a request id is readable by any caller, so reading one must not hand over
+    another agent's grant."""
+    if grant is None or _role is None:
+        return
+    me = _role["identity"]
+    if (grant["harness"], grant["name"]) != (me["harness"], me["name"]):
+        return
+    if grant["session"] is not None and grant["session"] != me["session"]:
+        return
+    if all(g["id"] != grant["id"] for g in _role["grants"]):
         _role["grants"].append(grant)
 
 
@@ -313,8 +332,7 @@ def build() -> MCPServer:
         24 hours)."""
         answer = await client.get_role_request(request_id)
         if answer.get("grant") and not answer["grant"].get("revoked_at"):
-            asked = {k: answer[k] for k in ("harness", "name", "session")}
-            _hold(asked, answer["kind"], answer["grant"])
+            _take(answer["grant"])
         return answer
 
     @server.tool()
