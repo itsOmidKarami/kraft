@@ -123,6 +123,27 @@ def test_the_cost_of_two_launches_in_one_log_is_summed_per_agent_session(tmp_pat
     assert u.cost_usd == pytest.approx(cost)
 
 
+def _turn_log(before=None, **fields):
+    """The `session` line an open agent's later turn opens with."""
+    base = {} if before is None else {"cost_before": before}
+    return log.event("session", session_id="s", model="big", turn=2, **base, **fields)
+
+
+@pytest.mark.parametrize(
+    ("lines", "cost"),
+    [
+        ([_turn_log(0.25), _update(cost=_usd(0.5))], 0.25),
+        ([_turn_log(), _update(cost=_usd(0.5))], 0.5),
+        ([_turn_log(0.5), _update(cost=_usd(0.25))], 0.0),
+        ([_turn_log(0.25), _update("other", cost=_usd(0.5))], 0.5),
+    ],
+    ids=["the-turns-own-spend", "no-baseline-counts-it-all", "floored-at-zero", "another-session"],
+)
+def test_an_open_turns_cost_is_its_sessions_last_cost_less_its_baseline(tmp_path, lines, cost):
+    u = usage.from_envelope(READER.envelope(_write(tmp_path, *lines, _turn(**FULL))))
+    assert u.cost_usd == cost
+
+
 @pytest.mark.parametrize(
     "lines",
     [
@@ -177,6 +198,9 @@ def _prompt(id_=3):
             (10, None, None),
         ),
         ([_prompt(), _update(sid="other", cost=_usd(0.4))], (0, None, None)),
+        ([_turn_log(0.4), _prompt(), _update(cost=_usd(0.4))], (0, None, None)),
+        ([_turn_log(0.4), _prompt()], (0, None, None)),
+        ([_turn_log(0.25), _prompt(), _update(cost=_usd(0.5))], (0, "big", 0.25)),
         (
             [_prompt(3), _update(cost=_usd(0.4)), _turn(3, **FULL), _prompt(4)]
             + [_update(cost=_usd(0.4))],
@@ -191,6 +215,9 @@ def _prompt(id_=3):
         "answered-with-tokens-and-no-cost-keeps-its-model",
         "an-earlier-turns-cost-does-not-cover-a-cut-off-continuation",
         "another-sessions-cost-does-not-cover-a-cut-off-turn",
+        "a-cost-no-higher-than-the-turns-baseline-does-not-cover-it",
+        "no-cost-at-all-after-a-baseline-is-unknown-spend",
+        "a-cost-above-the-baseline-is-the-turns-own-and-covers-it",
         "a-cost-sent-again-unchanged-does-not-cover-a-cut-off-turn",
     ],
 )

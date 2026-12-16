@@ -1198,6 +1198,9 @@ def _rate_limit_antigravity(log_path: Path) -> RateLimitInfo | None:
 _ACP_MODEL = "\x00model"
 #: `seen` keys `cost:<session id>`: the last `usage_update` cost of each agent session in the log.
 _ACP_COST = "cost:"
+#: `seen` keys `base:<session id>`: the cost an open agent's `session` line names as already spent
+#: (`cost_before`), taken off that session's cost: the turn's log counts the turn's own spend.
+_ACP_BASE = "base:"
 #: Marks the envelope `_envelope_acp` builds, so `from_envelope` can tell it from a CLI's.
 ACP_ENVELOPE = "kraft_acp_envelope"
 #: Set on an ACP envelope whose last turn was cut off before the agent answered.
@@ -1224,6 +1227,14 @@ def _acp_turn(block: dict) -> Usage:
     )
 
 
+def _netted(cost: float | None, base: Usage | None) -> float | None:
+    """A session's last cost less the baseline its log names, never below 0; no baseline, the
+    cost as it is."""
+    if cost is None or base is None or base.cost_usd is None:
+        return cost
+    return max(0.0, cost - base.cost_usd)
+
+
 def _stream_acp(lines: Iterable[str], seen: dict[str, Usage]) -> Usage | None:
     """An ACP session log (`kraft.acp.log`): each prompt response's usage block, summed over
     every launch the log holds, and the last `usage_update` cost of each agent session
@@ -1241,12 +1252,16 @@ def _stream_acp(lines: Iterable[str], seen: dict[str, Usage]) -> Usage | None:
             model = rec.get("model")
             if isinstance(model, str) and model:
                 seen[_ACP_MODEL] = Usage(model=model)
+            base, sid = rec.get("cost_before"), rec.get("session_id")
+            if isinstance(base, int | float) and not isinstance(base, bool) and sid is not None:
+                seen[f"{_ACP_BASE}{sid}"] = Usage(cost_usd=float(base))
             continue
         sent = rec.get("msg") if rec.get("dir") == "to_agent" else None
         if isinstance(sent, dict) and sent.get("method") == "session/prompt":
             launch = seen.get(_ACP_LAUNCH, Usage()).tokens_in
             sid = str((sent.get("params") or {}).get("sessionId"))
-            before = seen.get(f"{_ACP_COST}{sid}")
+            # no cost in this log yet: the turn starts from its baseline, if its log names one
+            before = seen.get(f"{_ACP_COST}{sid}") or seen.get(f"{_ACP_BASE}{sid}")
             # `model` holds the prompt's session, `cost_usd` that session's running cost then
             seen[f"{_ACP_UNANSWERED}{launch}:{sent.get('id')}"] = Usage(
                 model=sid, cost_usd=before.cost_usd if before else None
@@ -1281,7 +1296,11 @@ def _stream_acp(lines: Iterable[str], seen: dict[str, Usage]) -> Usage | None:
                     cost_usd=float(cost["amount"])
                 )
     turns = [u for k, u in seen.items() if k.startswith("turn:")]
-    costs = [u.cost_usd for k, u in seen.items() if k.startswith(_ACP_COST)]
+    costs = [
+        _netted(u.cost_usd, seen.get(f"{_ACP_BASE}{k[len(_ACP_COST) :]}"))
+        for k, u in seen.items()
+        if k.startswith(_ACP_COST)
+    ]
     model = seen.get(_ACP_MODEL)
     if not turns and not costs:
         return None
