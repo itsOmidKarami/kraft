@@ -80,8 +80,8 @@ def claude_argv(
     at = argv.index("--permission-prompt-tool")
     del argv[at : at + 2]
     argv += ["--setting-sources", "", "--strict-mcp-config"]
-    if bash:  # the interrupt probes run a slow command, which -p asks leave for
-        argv += ["--allowedTools", "Bash"]
+    if bash:  # the interrupt probes run `sleep`, which -p asks leave for (and nothing else)
+        argv += ["--allowedTools", "Bash(sleep:*)"]
     path = os.environ.get("PATH", "")
     return ["/usr/bin/env", "-i", f"PATH={path}", f"HOME={home}", f"ANTHROPIC_API_KEY={key}", *argv]
 

@@ -48,7 +48,13 @@ def test_an_open_launch_runs_the_driver_only_where_the_harness_streams_its_input
     if not keeps_open:
         assert "open_agent" not in seen and "driver" not in seen
         assert "--input-format" not in seen["cmd"]
-        assert any("do the thing" in a for a in seen["cmd"])  # the prompt is in argv, with context
+        # the prompt is in argv: after the context only where the harness folds it into the prompt
+        match = (
+            (lambda a: "do the thing" in a)
+            if harnesses
+            else (lambda a: a.startswith("do the thing"))
+        )
+        assert any(match(a) for a in seen["cmd"])
         return
     assert seen["driver"] is True and seen["cmd"][-2:] == ["--spec", str(seen["driver_spec"])]
     assert "do the thing" in seen["open_agent"].prompt  # filled, with the resumed-files note
