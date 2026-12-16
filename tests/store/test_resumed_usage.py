@@ -248,3 +248,62 @@ async def test_a_resumed_codex_thread_is_netted_by_codex_s_reader(database, tmp_
     await codex_turn("b", 160, 14)
 
     assert _spent(database, "b") == (60, 4, None)
+
+
+async def test_an_open_acp_turn_s_cost_is_netted_once(database, tmp_path):
+    """The ACP reader nets an open turn's cost by the `cost_before` its own log names, so the
+    store, which nets running totals again for a reader that has them, must not net it twice."""
+    from kraft.acp import log
+
+    def usd(amount):
+        return {"amount": amount, "currency": "USD"}
+
+    def update(amount):
+        return log.message(
+            "from_agent",
+            {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": "acp-s",
+                    "update": {"sessionUpdate": "usage_update", "cost": usd(amount)},
+                },
+            },
+        )
+
+    result = log.message(
+        "from_agent",
+        {"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "end_turn", "usage": {}}},
+    )
+
+    async def acp_turn(sid, *lines, paused=False):
+        path = tmp_path / f"{sid}.log"
+        path.write_text("".join(x + "\n" for x in lines))
+        await database.write(
+            lambda c: store.create_session(
+                c,
+                id=sid,
+                work_item_id="w1",
+                node_id="implementation",
+                hook_point="escalation",
+                log_path=str(path),
+                result_path=str(tmp_path / f"{sid}.json"),
+            )
+        )
+        if paused:
+            await database.write(lambda c: store.pause_work_item(c, "w1", [sid]))
+        seen = _usage.read(path, tmp_path / f"{sid}.json", "acp")
+        await database.write(
+            lambda c: store.session_exited(
+                c, sid, "done", None, seen, reader="acp", work_item_id="w1"
+            )
+        )
+
+    session = log.event("session", session_id="acp-s", model="m", turn=1)
+    later = log.event("session", session_id="acp-s", model="m", turn=2, cost_before=0.5)
+    await acp_turn("a", session, update(0.5), result, paused=True)
+    await acp_turn("b", later, update(0.8), result)
+
+    costs = [_spent(database, sid)[2] for sid in ("a", "b")]
+    assert costs == [pytest.approx(0.5), pytest.approx(0.3)]
+    assert sum(costs) == pytest.approx(0.8)
