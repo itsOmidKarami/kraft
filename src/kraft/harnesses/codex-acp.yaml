@@ -7,7 +7,9 @@
 #
 # NOT SAFE FOR AN OPEN AGENT. Measured: after `session/new` and after a session's first turn the
 # adapter writes `session/update`s no prompt started (`available_commands_update`,
-# `session_info_update` with a title), which strict idle policing ends the agent for.
+# `session_info_update` with a title). Kraft's open client was measured ending the agent for the
+# first; it ends an open agent for any such output, so the second would end it too. Open agents
+# aren't on yet; this entry is for one-shot turns until they let such updates through.
 id: codex-acp
 kind: acp
 command: [codex-acp]
@@ -15,7 +17,8 @@ command: [codex-acp]
 # no cost anywhere: `usage_update` carries only `used` and `size`. A dollar cap refuses on this entry.
 reports: [tokens]
 # Measured: `session/new` offers the config options `model` (`gpt-5.6-terra` by default, `gpt-6-luna`,
-# `gpt-5.6-luna`) and, only once a model is chosen, `reasoning_effort` (`low` to `max`). A model id
+# `gpt-5.6-luna`) and, only once a model is chosen, `reasoning_effort` (`low` to `max`). So a task
+# that sets an effort must also set a model: with no model, `effort` isn't offered and is refused. A model id
 # with the effort in brackets (`gpt-6-luna[low]`) is refused by `session/set_config_option`.
 options:
   model: { config: model }
