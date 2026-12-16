@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -121,3 +122,46 @@ def test_700_events_of_a_busy_item_fit_in_a_megabyte():
     chain = {"nodes": [{"id": "plan"}, {"id": "build"}, {"id": "review"}]}
     body = timeline.build(evs, chain=chain, now=t0 + timedelta(days=1))
     assert len(json.dumps(body)) < 1_000_000
+
+
+def test_the_cache_is_bounded_by_the_events_it_holds_and_not_only_by_how_many_items(
+    client, repo, monkeypatch
+):
+    """A body grows with its item's events, so 64 big ones would be several hundred megabytes.
+    The oldest answers are dropped to stay inside the budget, and one that is over it alone is
+    answered and not kept."""
+    a, b = _item(client, repo), _paused_item(client, repo, wid="w2")
+    sizes = [client.get(f"/api/work-items/{w}/timeline").json()["events_total"] for w in (a, b)]
+    cache = client.app.state.timeline_cache
+    cache.clear()
+    monkeypatch.setattr(route, "_CACHE_EVENTS", sum(sizes) - 1)  # room for one of them, not both
+    client.get(f"/api/work-items/{a}/timeline")
+    client.get(f"/api/work-items/{b}/timeline")
+    assert list(cache) == [b]  # `a` was the oldest
+    cache.clear()
+    monkeypatch.setattr(route, "_CACHE_EVENTS", sizes[1])  # `b` fits, `a` does not
+    client.get(f"/api/work-items/{b}/timeline")
+    assert client.get(f"/api/work-items/{a}/timeline").status_code == 200
+    assert list(cache) == [b]  # `a` is answered and not kept, and `b` is not dropped for it
+
+
+def test_the_payloads_are_decoded_and_folded_off_the_event_loop(client, repo, monkeypatch):
+    """`events.decode` JSON-decodes every payload of the item: on a big item that is the
+    request's longest stretch, and on the loop it would stall every other request. (The
+    connection stays on the loop's thread: sqlite refuses another.)"""
+    wid = _item(client, repo)
+    on_loop = []
+
+    def running_loop() -> bool:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        return True
+
+    real = events.decode
+    monkeypatch.setattr(
+        route.events, "decode", lambda rows: on_loop.append(running_loop()) or real(rows)
+    )
+    assert client.get(f"/api/work-items/{wid}/timeline").status_code == 200
+    assert on_loop == [False]
