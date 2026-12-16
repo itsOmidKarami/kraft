@@ -340,7 +340,7 @@ async def prepare(
         # The gate, or the cap stop, the decision was made on: a retry or a release since
         # may have closed it.
         if gt is not None and takeover_gate.gate_of(conn, current, nodes) != (gt.gate, gt.pending):
-            raise TakeoverRefused(still_stopping)
+            raise TakeoverRefused(_GATE_CLOSED)
         # Another in-place item in the same checkout, taken over or working: the
         # person's session and the other one would edit one folder at once. The
         # takeover first, so it says so; the lease below counts it too.
@@ -499,6 +499,7 @@ def _warnings(cwd: Path, lock) -> list[str]:
     return out
 
 
+_GATE_CLOSED = "the gate this takeover was decided on has closed; run `kraft item takeover` again"
 _AGENT_RUNNING = "the agent is still running (pid {pid}): quit it, or kill it, then release again"
 
 

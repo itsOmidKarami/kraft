@@ -47,19 +47,33 @@ def test_an_acp_entry_declares_only_what_the_agent_cannot_tell():
     assert not h.supports("model") and not h.supports("effort")
 
 
-def test_an_acp_entry_takes_an_interactive_block_for_takeover():
-    """Takeover resumes the ACP session id in the agent's own CLI (`kraft item takeover`)."""
+@pytest.mark.parametrize(
+    ("block_extra", "prompt_argv"),
+    [
+        pytest.param({}, [], id="plain"),
+        pytest.param(
+            {"system_prompt": {"cli": ["--append-system-prompt", "{value}"]}},
+            ["--append-system-prompt", "X"],
+            id="with-system-prompt",
+        ),
+    ],
+)
+def test_an_acp_entry_takes_an_interactive_block_for_takeover(block_extra, prompt_argv):
+    """Takeover resumes the ACP session id in the agent's own CLI (`kraft item takeover`);
+    a block with no `system_prompt` key ignores the seed a gate takeover offers."""
     block = {
         "command": ["claude"],
         "resume": {"cli": ["--resume", "{value}"]},
         "session_file": "~/.claude/projects/*/{value}.jsonl",
+        **block_extra,
     }
     h = harness.Harness.from_mapping({**ACP, "interactive": block}, where="t")
     assert h.interactive.command == ("claude",)
-    assert harness.build_interactive_argv(h, session_id="U", resume="X") == [
+    assert harness.build_interactive_argv(h, session_id="U", resume="X", system_prompt="X") == [
         "claude",
         "--resume",
         "X",
+        *prompt_argv,
     ]
 
 

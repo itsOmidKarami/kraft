@@ -49,7 +49,7 @@ WHEN the item's task ran on a `kind: acp` harness whose entry declares
 CLI, resuming the session id Kraft's ACP client logged, outside that client
 and its permission gate, and SHALL record the new session for the next resume
 as it does for a `kind: cli` harness.
-enforced-by: tests/test_takeover.py::test_prepare_forks_an_acp_session_in_the_agents_own_cli[claude-acp], tests/test_takeover.py::test_prepare_forks_an_acp_session_in_the_agents_own_cli[pi-acp], tests/test_takeover_release.py::test_release_records[acp-forked-and-written], tests/test_takeover_release.py::test_release_records[pi-acp-forked-and-written], tests/test_takeover_release.py::test_release_records[pi-acp-quit-before-a-turn], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[acp-forks], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[pi-acp-forks], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[pi-acp-fresh], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[opencode-acp], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[opencode-acp], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[goose-acp], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[goose-acp], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[cline-acp], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[cline-acp], tests/acp/test_entry.py::test_an_acp_entry_takes_an_interactive_block_for_takeover
+enforced-by: tests/test_takeover.py::test_prepare_forks_an_acp_session_in_the_agents_own_cli[claude-acp], tests/test_takeover.py::test_prepare_forks_an_acp_session_in_the_agents_own_cli[pi-acp], tests/test_takeover_release.py::test_release_records[acp-forked-and-written], tests/test_takeover_release.py::test_release_records[pi-acp-forked-and-written], tests/test_takeover_release.py::test_release_records[pi-acp-quit-before-a-turn], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[acp-forks], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[pi-acp-forks], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[pi-acp-fresh], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[opencode-acp], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[opencode-acp], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[goose-acp], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[goose-acp], tests/test_harnesses_interactive.py::test_interactive_argv_for_claude[cline-acp], tests/test_takeover.py::test_prepare_continues_the_workers_session_in_place_when_the_agent_cannot_fork[cline-acp], tests/acp/test_entry.py::test_an_acp_entry_takes_an_interactive_block_for_takeover[plain], tests/acp/test_entry.py::test_an_acp_entry_takes_an_interactive_block_for_takeover[with-system-prompt]
 origin: src/kraft/harness.py §Harness._from_acp
 
 ## REQ takeover-frees-a-lock-whose-cli-is-gone
@@ -286,3 +286,31 @@ from the hand-back path with the hand-back steer only when the branch moved and 
 kept or waited on, and SHALL NOT retry otherwise.
 enforced-by: tests/cli/test_item_takeover.py::test_exit_at_a_gate[clean-moved], tests/cli/test_item_takeover.py::test_exit_at_a_gate[commit], tests/cli/test_item_takeover.py::test_exit_at_a_gate[stash], tests/cli/test_item_takeover.py::test_exit_at_a_gate[keep], tests/cli/test_item_takeover.py::test_exit_at_a_gate[unchanged], tests/cli/test_item_takeover.py::test_exit_at_a_gate[must-fix-wait], tests/cli/test_item_takeover.py::test_exit_at_a_gate[must-fix-hand-back-anyway], tests/cli/test_item_takeover.py::test_exit_at_a_gate[no-terminal], tests/cli/test_item_takeover.py::test_exit_at_a_gate[no-terminal-with-files], tests/cli/test_item_takeover.py::test_exit_at_a_gate[commit-refused], tests/cli/test_item_takeover.py::test_a_refused_hand_back_retry_leaves_the_stop, tests/cli/test_item_takeover.py::test_exit_at_a_gate_on_ctrl_c_takes_the_defaults, tests/cli/test_item_takeover.py::test_the_sigint_handler_is_back_before_the_exit_questions, tests/cli/test_item_takeover.py::test_an_exit_not_at_a_gate_asks_nothing, tests/cli/test_item_takeover.py::test_release_flag_names_the_hand_back_retry, tests/cli/test_takeover_exit.py::test_stash_to_ref_keeps_the_changes_off_the_branch, tests/cli/test_takeover_exit.py::test_commit_all_moves_the_tip
 origin: src/kraft/cli/item.py §_cmd_takeover
+
+## REQ takeover-refuses-a-closed-gate-by-name
+
+WHEN the gate a takeover was decided on has closed before the lock is taken, the system SHALL
+refuse with a message that says the gate closed.
+enforced-by: tests/test_takeover_gate.py::test_prepare_refuses_a_gate_that_closed_between_the_decision_and_the_lock
+origin: src/kraft/takeover.py §prepare
+
+## REQ takeover-stash-keeps-every-stash
+
+WHEN a person stashes uncommitted changes at exit, the system SHALL keep them under a ref no
+earlier stash used.
+enforced-by: tests/cli/test_takeover_exit.py::test_a_second_stash_keeps_the_first
+origin: src/kraft/cli/takeover_exit.py
+
+## REQ takeover-no-lock-release-claims-nothing
+
+WHEN a takeover's CLI exit finds no lock held, it SHALL say the takeover was already released
+and not that the branch did not move.
+enforced-by: tests/cli/test_item_takeover.py::test_exit_at_a_gate[no-lock], tests/test_takeover_release.py::test_a_release_with_no_lock_changes_nothing_and_reports_no_outcome
+origin: src/kraft/cli/item.py §_after_a_gate_takeover
+
+## REQ takeover-seed-quotes-only-the-current-review-note
+
+WHEN seeding a gate takeover, the system SHALL quote a gate-review note only if it is newer than
+the gate's newest rejection.
+enforced-by: tests/test_takeover_gate.py::test_seed_quotes_a_gate_review_note_only_when_newer_than_the_rejection[note-before-the-rejection], tests/test_takeover_gate.py::test_seed_quotes_a_gate_review_note_only_when_newer_than_the_rejection[note-after-the-rejection]
+origin: src/kraft/takeover_gate.py §seed

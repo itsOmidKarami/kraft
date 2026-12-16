@@ -255,7 +255,7 @@ def _ask_before_leaving_a_gate(wid: str, cwd: str) -> dict:
     shown = ", ".join(files[:10]) + (f" and {len(files) - 10} more" if len(files) > 10 else "")
     print(f"uncommitted changes: {shown}")
     answer = takeover_exit.ask(
-        "[c]ommit them, [s]tash them to refs/kraft/takeover/<id>, or [k]eep them here "
+        "[c]ommit them, [s]tash them under refs/kraft/takeover/, or [k]eep them here "
         "(nothing is handed back)?",
         "csk",
         "k",
@@ -286,7 +286,13 @@ def _after_a_gate_takeover(wid: str, began: dict, ended: dict, exit_: dict) -> N
         print(f"warning: {warning}")
     for note in exit_["notes"]:
         print(note)
-    if ended.get("outcome") != "moved":
+    outcome = ended.get("outcome")
+    if outcome is None:
+        print(
+            "this takeover was already released elsewhere; "
+            f"`kraft view show {wid}` says where the item is"
+        )
+    elif outcome != "moved":
         print(f"nothing was handed back: the branch didn't move, so {gate} still waits")
     elif exit_["kept"]:
         print("you kept uncommitted changes, so nothing was handed back")

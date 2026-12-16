@@ -194,24 +194,27 @@ def _line(text: str | None) -> str:
 
 
 def _newest(
-    conn: sqlite3.Connection, wid: str, kind: str, gate: str, *, with_note=False
-) -> dict | None:
+    conn: sqlite3.Connection, wid: str, kind: str, gate: str, *, with_note=False, after_seq=0
+) -> tuple[int, dict] | None:
     extra = " AND json_extract(payload, '$.note') IS NOT NULL" if with_note else ""
     row = conn.execute(
-        "SELECT payload FROM events WHERE work_item_id = ? AND type = ? "
+        "SELECT seq, payload FROM events WHERE work_item_id = ? AND type = ? AND seq > ? "
         f"AND json_extract(payload, '$.gate') = ?{extra} ORDER BY seq DESC LIMIT 1",
-        (wid, kind, gate),
+        (wid, kind, after_seq, gate),
     ).fetchone()
-    return json.loads(row["payload"]) if row is not None else None
+    return (row["seq"], json.loads(row["payload"])) if row is not None else None
 
 
 def seed(conn: sqlite3.Connection, work_item_id: str, gate: str) -> str:
     """What a person would otherwise look up, for the session's system prompt: the
-    gate's newest rejection, each open must-fix thread and the gate review's note,
-    one quoted line each. Quoted for reference, never as instructions: a thread can
-    carry a forge bot's or an outsider's words. "" when there is nothing to quote."""
+    gate's newest rejection, each open must-fix thread and the gate review's note (when
+    newer than that rejection), one quoted line each. Quoted for reference, never as
+    instructions: a thread can carry a forge bot's or an outsider's words. "" when there
+    is nothing to quote."""
     entries: list[str] = []
-    if (rejected := _newest(conn, work_item_id, GateEvent.REJECTED, gate)) is not None:
+    rejection = _newest(conn, work_item_id, GateEvent.REJECTED, gate)
+    if rejection is not None:
+        rejected = rejection[1]
         if line := _line(rejected.get("note")):
             entries.append(f'Rejection by {_plain(rejected.get("by") or "a reviewer")}: "{line}"')
     open_ids = set(store.open_must_fix(conn, work_item_id))
@@ -222,9 +225,12 @@ def seed(conn: sqlite3.Connection, work_item_id: str, gate: str) -> str:
         where = "the whole change" if where == "(whole change)" else _plain(where)
         body = thread["comments"][0]["body"] if thread["comments"] else ""
         entries.append(f'Must-fix thread {thread["id"]} at {where}: "{_line(body)}"')
+    since = rejection[0] if rejection else 0
     if (
-        skipped := _newest(conn, work_item_id, GateEvent.AUTO_REVIEW_SKIPPED, gate, with_note=True)
-    ) is not None and (line := _line(skipped.get("note"))):
+        skipped := _newest(
+            conn, work_item_id, GateEvent.AUTO_REVIEW_SKIPPED, gate, with_note=True, after_seq=since
+        )
+    ) is not None and (line := _line(skipped[1].get("note"))):
         entries.append(f'Gate review: "{line}"')
     if not entries:
         return ""
