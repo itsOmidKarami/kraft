@@ -2,6 +2,7 @@ import type { KraftEvent } from "../../types";
 import type { EventType } from "../../types/vocab.generated";
 import { elapsed } from "../../format";
 import { gateName, mrRefText, nameOf, queuedVerbWords, waitingForCheckout } from "../board/rowText";
+import { byAgent } from "../review/sharedWords";
 import { taskName } from "./paths";
 
 type Nodes = Parameters<typeof nameOf>[0];
@@ -45,12 +46,14 @@ export function eventLine(e: KraftEvent, nodes?: Nodes, before?: KraftEvent): st
   const gate = p.gate ? gateName(nodes, s(p.gate)) : at;
   // A merge request's number with its forge's sign (`mrRefText`); a missing
   // number keeps the old `!` alone, as the line read before.
+  // The coding agent the caller named (`deps.Caller`), as it says it is.
+  const by = byAgent(p);
   const mrRef = (n: unknown) => (n != null ? mrRefText({ number: Number(n), url: typeof p.url === "string" ? p.url : null }) : "!");
   switch (e.type) {
-    case "work_item_created": return "filed";
+    case "work_item_created": return `filed${by}`;
     case "node_started": return `${at} started`;
     case "node_completed": return `${at} finished`;
-    case "node_skipped": return `${at} skipped`;
+    case "node_skipped": return `${at} skipped${by}`;
     // A start, in the past tense: the list keeps it after the session ended, and "is running" read as live (R12b-12).
     case "worker_session_started": return p.hook_point ? `${taskName(s(p.hook_point))} started on ${at}` : `a session started on ${at}`;
     // Activity's words for a session's end with no exit, and a paused task's resume; recent() tells these by the session.
@@ -63,8 +66,8 @@ export function eventLine(e: KraftEvent, nodes?: Nodes, before?: KraftEvent): st
       return path.includes(".") ? `${taskName(path)} skipped on ${nameOf(nodes, head)}` : `${nameOf(nodes, head)} skipped`;
     }
     case "gate_requested": return `${gate} is waiting for you`;
-    case "gate_approved": return `${gate} · ${p.by === "agent" || p.by === "kraft" ? "passed on its own" : "approved by you"}`;
-    case "gate_rejected": return `${gate} · rejected${p.note ? `: ${cut(s(p.note), 50)}` : ""}`;
+    case "gate_approved": return `${gate} · ${by ? `approved${by}` : p.by === "agent" || p.by === "kraft" ? "passed on its own" : "approved by you"}`;
+    case "gate_rejected": return `${gate} · rejected${by}${p.note ? `: ${cut(s(p.note), 50)}` : ""}`;
     case "gate_superseded": return `${gate} · closed by a ${p.by === "takeover" ? "takeover" : "retry"}`;
     // A checks-first reviewer's outcome; any other skip reason keeps the type's own words.
     case "gate_auto_review_skipped":
@@ -78,8 +81,8 @@ export function eventLine(e: KraftEvent, nodes?: Nodes, before?: KraftEvent): st
     case "fix_cycle_finished": return `${at} · fix loop round ${Number(p.cycle ?? 0) + 1}${p.committed === true ? " · the fix committed a change" : p.committed === false ? " · the fix changed nothing" : ""}`;
     case "work_item_needs_human": return `stopped${node ? ` at ${at}` : ""}: ${cut(s(p.reason).replace(/^needs_context:\s*/, ""), 240)}`;
     case "escalation_message": return `escalation${node ? ` on ${at}` : ""}: ${cut(s(p.message), 240)}`;
-    case "pause_requested": return "paused";
-    case "work_item_resumed": return "resumed";
+    case "pause_requested": return `paused${by}`;
+    case "work_item_resumed": return `resumed${by}`;
     case "work_item_retried": return `retried${node ? ` ${at}` : ""}`;
     // The walk stopped before any agent took the steer (`walk._report_if_undelivered`).
     case "steer_undelivered": return `steer not delivered${p.steer ? `: ${cut(s(p.steer), 240)}` : ""}`;
@@ -89,10 +92,10 @@ export function eventLine(e: KraftEvent, nodes?: Nodes, before?: KraftEvent): st
       const wait = waitingForCheckout(p);
       return `queued to ${queuedVerbWords(s(p.verb))}${wait ? ` · ${wait}` : ""}`;
     }
-    case "work_item_cancelled": return "cancelled";
+    case "work_item_cancelled": return `cancelled${by}`;
     case "work_item_completed": return "finished";
     // Mark complete: the reason is said nowhere else. The `work_item_completed` after it still reads "finished".
-    case "work_item_manually_completed": return `marked complete${p.reason ? `: ${cut(s(p.reason), 240)}` : ""}`;
+    case "work_item_manually_completed": return `marked complete${by}${p.reason ? `: ${cut(s(p.reason), 240)}` : ""}`;
     case "work_item_abandoned": return "abandoned";
     case "work_item_archived": return p.kept_branch ? `archived · kept ${s(p.kept_branch)}: ${s(p.unpushed_commits)} unpushed commit${p.unpushed_commits === 1 ? "" : "s"}` : "archived";
     case "work_item_restored": return "restored";

@@ -14,13 +14,14 @@ import enum
 import os
 import re
 import ssl
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 import httpx
 
-from kraft import auth, config
+from kraft import auth, config, identity
 from kraft.paths import config_dir, default_run_dir
 
 if TYPE_CHECKING:
@@ -154,19 +155,72 @@ AGENT_SHELL_VARIABLES = (
 )
 
 
-def agent_shell() -> bool:
-    """True when this process runs under a coding agent's shell (see `AGENT_SHELL_VARIABLES`)."""
-    return any(name in os.environ for name, _harness, _source in AGENT_SHELL_VARIABLES)
+def agent_shell() -> str | None:
+    """The harness whose shell this process runs under (see `AGENT_SHELL_VARIABLES`), or None."""
+    return next(
+        (harness for name, harness, _source in AGENT_SHELL_VARIABLES if name in os.environ), None
+    )
+
+
+def _caller_headers() -> dict[str, str]:
+    """The headers that say who is calling (`api.deps.caller`), the same to a
+    local server and a remote one."""
+    headers = {}
+    session_id = os.environ.get("KRAFT_SESSION_ID")
+    if session_id:
+        # Lets a route exempt the caller's own session from a check that
+        # would otherwise block it on itself -- e.g. `retry`'s
+        # `escalation_running` guard against the very escalation turn
+        # calling it (`kraft.executor.gates.auto_escalate_stuck`).
+        headers["X-Kraft-Session-Id"] = session_id
+    shell = agent_shell()
+    # An explicit KRAFT_CLIENT wins (honour-system escape hatch, documented only in the CLI
+    # docs page, never in an error); else an agent's shell is tagged; else nothing is sent.
+    explicit = os.environ.get("KRAFT_CLIENT")
+    client = explicit or ("agent-shell" if shell else None)
+    if client:
+        # Which front door this call came in by, so a route can tell an agent's
+        # decision from a person's (Kraft-s7c04.43). The bearer token cannot:
+        # it is attached to every call this module makes, so a human typing
+        # `kraft item approve` carries the same credential an MCP client does.
+        # The MCP server sets `KRAFT_CLIENT` in `mcp.serve_stdio`; a call from a
+        # coding agent's shell is tagged `agent-shell` by `agent_shell`.
+        headers["X-Kraft-Client"] = client
+    # KRAFT_AGENT is the MCP server's (`mcp._learns_the_harness`) or a caller's own. A
+    # person who set KRAFT_CLIENT to be recorded as themselves gets no harness from the shell.
+    agent = _kraft_agent()
+    if not agent and shell and not explicit:
+        agent = identity.format(identity.AgentIdentity(identity.slug(shell)))
+    if agent:
+        headers[identity.HEADER] = agent
+    return headers
+
+
+_warned_kraft_agent: set[str] = set()
+
+
+def _kraft_agent() -> str | None:
+    """`KRAFT_AGENT`, or None when it is unset or malformed. The API answers 400
+    to a malformed header, which would make every call fail, `admin health`
+    included; so a bad value is left off, with one warning per value."""
+    value = os.environ.get("KRAFT_AGENT")
+    try:
+        return value if identity.parse(value) else None
+    except ValueError as exc:
+        if value not in _warned_kraft_agent:
+            _warned_kraft_agent.add(value)
+            print(f"kraft: KRAFT_AGENT is ignored: {exc}", file=sys.stderr)
+        return None
 
 
 def http() -> httpx.AsyncClient:
     """A configured client. Module-level so tests can point it at the ASGI app."""
     if (remote := target()) is not None:
-        # The session cookie only: the mcp-token on this machine belongs to this
+        # The session cookie, never the mcp-token: that belongs to this
         # machine's server. No redirects, so the cookie never reaches another host.
         return httpx.AsyncClient(
             base_url=remote.base,
-            headers=session_headers(remote),
+            headers={**session_headers(remote), **_caller_headers()},
             timeout=30,
             follow_redirects=False,
         )
@@ -175,24 +229,7 @@ def http() -> httpx.AsyncClient:
     token = auth.read_mcp_token(run_dir)
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    session_id = os.environ.get("KRAFT_SESSION_ID")
-    if session_id:
-        # Lets a route exempt the caller's own session from a check that
-        # would otherwise block it on itself -- e.g. `retry`'s
-        # `escalation_running` guard against the very escalation turn
-        # calling it (`kraft.executor.gates.auto_escalate_stuck`).
-        headers["X-Kraft-Session-Id"] = session_id
-    # An explicit KRAFT_CLIENT wins (honour-system escape hatch, documented only in the CLI
-    # docs page, never in an error); else an agent's shell is tagged; else nothing is sent.
-    client = os.environ.get("KRAFT_CLIENT") or ("agent-shell" if agent_shell() else None)
-    if client:
-        # Which front door this call came in by, so a route can tell an agent's
-        # decision from a person's (Kraft-s7c04.43). The bearer token above
-        # cannot: it is attached to every call this module makes, so a human
-        # typing `kraft item approve` carries the same credential an MCP client
-        # does. The MCP server sets `KRAFT_CLIENT` in `mcp.serve_stdio`; a call
-        # from a coding agent's shell is tagged `agent-shell` by `agent_shell`.
-        headers["X-Kraft-Client"] = client
+    headers.update(_caller_headers())
     return httpx.AsyncClient(base_url=base_url(), headers=headers, timeout=30)
 
 

@@ -208,44 +208,9 @@ async def _revise(st, row, gate: str, *, viewer: bool, seen: str | None) -> str 
     return None
 
 
-#: `X-Kraft-Client` values that mean a coding agent, not a person: the MCP server tags itself
-#: `mcp`; the `kraft` CLI tags a call from an agent's shell `agent-shell` (client.transport).
-ASSISTANT_CLIENTS = ("mcp", "agent-shell")
-
-
 def _decided_by(request: Request) -> str:
-    """Which of three kinds of caller made this gate decision (Kraft-s7c04.43).
-
-    A gate exists to record who decided, and this route recorded everyone as a
-    person -- it took `by="human"` from `store.gates`' default, so the MCP
-    approve/reject tools an agent calls landed here indistinguishable from a
-    human clicking Approve. `analytics.py` branches on `by` to decide whether a
-    run boundary was real human oversight, so the error ran in the
-    safe-looking direction: an agent clearing its own gate read as supervision.
-
-    Three values, because there are three callers and only one is a person:
-
-    * `agent` -- a Kraft worker. `X-Kraft-Session-Id` comes from
-      `KRAFT_SESSION_ID`, set only at `adapters.agent`'s dispatch, so its
-      presence means a session Kraft itself launched. Checked first: a worker
-      reaching the API through MCP carries both headers, and what it *is*
-      outranks how it connected.
-    * `assistant` -- a session reaching Kraft through the MCP server
-      (`mcp.serve_stdio` tags its own process) or a `kraft` CLI call from a
-      coding agent's shell (`client.transport.agent_shell`). Not a worker
-      deciding about its own artifact, and not a person either.
-    * `human` -- a browser, or `kraft item approve` typed at a person's own
-      terminal.
-
-    Deliberately not keyed on the MCP bearer token: `client.transport.http`
-    attaches it to every call it makes, CLI included, so it cannot tell an
-    agent from a person at all.
-    """
-    if request.headers.get("x-kraft-session-id"):
-        return "agent"
-    if request.headers.get("x-kraft-client") in ASSISTANT_CLIENTS:
-        return "assistant"
-    return "human"
+    """`agent`, `assistant` or `human`: see `deps.caller`."""
+    return deps.caller(request).by
 
 
 _STOPPED_AFTER_APPROVAL = (
@@ -325,6 +290,7 @@ async def approve_gate(wid: str, gate: str, request: Request, body: GateApprove 
     pass `head` to approve exactly that revision."""
     when_free.refuse_if_claimed()
     st = request.app.state
+    who = deps.caller(request)
     deps.forbid_self_action(st, request, wid, escalation_may=False)
     await deps.refuse_if_taken_over(st, wid)
     row = deps._live_work_item_row(st, wid)
@@ -416,7 +382,7 @@ async def approve_gate(wid: str, gate: str, request: Request, body: GateApprove 
             # door's check closed the gate, and the approval would land over its re-run.
             if store.gate_waiting(c, wid) != gate:
                 return None
-            return store.approve_gate(c, wid, gate, by=_decided_by(request), tips=tips)
+            return store.approve_gate(c, wid, gate, by=who.by, tips=tips, agent=who.agent_payload())
 
         approval = await st.db.write(approve)
         if approval is None:
@@ -475,6 +441,7 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
     """
     when_free.refuse_if_claimed()
     st = request.app.state
+    who = deps.caller(request)
     deps.forbid_self_action(st, request, wid, escalation_may=False)
     await deps.refuse_if_taken_over(st, wid)
     row = deps._live_work_item_row(st, wid)
@@ -535,7 +502,8 @@ async def reject_gate(wid: str, gate: str, body: GateReject, request: Request):
                 gate=gate,
                 note=body.note,
                 node=body.node,
-                by=_decided_by(request),
+                by=who.by,
+                agent=who.agent_payload(),
                 # A person only ever rejects; `fixed` is a gate-reviewer verdict and
                 # has no door here (Kraft-s7c04.16).
                 verdict="reject",

@@ -557,11 +557,23 @@ def test_a_paused_session_s_time_reaches_the_node_and_the_totals(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("by", "touches"),
-    [("assistant", 1), ("agent", 0)],
-    ids=["an-assistant-is-a-human-touch", "a-worker-agent-is-not"],
+    ("event", "by", "touches"),
+    [
+        ("gate_approved", "assistant", 1),
+        ("gate_approved", "agent", 0),
+        ("work_item_resumed", "agent", 0),
+        ("work_item_resumed", "human", 1),
+        ("work_item_resumed", None, 1),
+    ],
+    ids=[
+        "an-assistant-is-a-human-touch",
+        "a-worker-agent-is-not",
+        "an-agents-resume-is-not",
+        "a-persons-resume-is-a-touch",
+        "resumed-before-by-was-recorded",
+    ],
 )
-def test_who_cleared_a_gate_decides_whether_it_was_a_human_touch(tmp_path, by, touches):
+def test_who_cleared_a_gate_decides_whether_it_was_a_human_touch(tmp_path, event, by, touches):
     """Kraft-s7c04.43 added a third `by` value, and the tempting change is to
     treat `assistant` like `agent` here. It is the wrong change. `agent` is
     Kraft's own gate auto-review -- the machinery unblocking itself, the run
@@ -580,7 +592,7 @@ def test_who_cleared_a_gate_decides_whether_it_was_a_human_touch(tmp_path, by, t
                     "capped": {"cycles": 2, "attempts": 3},
                 },
             ),
-            ("gate_approved", {"gate": "human_review_approval", "by": by}),
+            (event, _decided(event, by)),
         ],
     )
     try:
@@ -588,6 +600,12 @@ def test_who_cleared_a_gate_decides_whether_it_was_a_human_touch(tmp_path, by, t
     finally:
         conn.close()
     assert t["unplanned_touches_per_item"] == touches
+
+
+def _decided(event: str, by: str | None) -> dict:
+    """The payload of a gate approval or a resume; no `by` key when `by` is None."""
+    payload = {"gate": "human_review_approval"} if event == "gate_approved" else {"steer": None}
+    return payload if by is None else {**payload, "by": by}
 
 
 def _v1_item(conn, wid, resolved, *, created):

@@ -232,11 +232,15 @@ def _resolved_without_human(item_events: list[sqlite3.Row], stop_index: int) -> 
         if t == WorkItemEvent.RETRIED and payload.get("escalated"):
             return True
         # `== "agent"` and deliberately not `in ("agent", "assistant")`
-        # (Kraft-s7c04.43). `agent` is Kraft's own gate auto-review -- the
-        # machinery unblocking itself, nobody paged. An `assistant` cleared the
-        # gate because a person told it to, so a person was paged and this is
-        # the touch the metric exists to count.
-        if t in (GateEvent.APPROVED, GateEvent.REJECTED) and payload.get("by") == "agent":
+        # (Kraft-s7c04.43). `agent` is Kraft's own gate auto-review or a
+        # worker's resume -- the machinery unblocking itself, nobody paged. An
+        # `assistant` acted because a person told it to, so a person was paged
+        # and this is the touch the metric exists to count. A resume recorded
+        # before `by` was is a person's.
+        if (
+            t in (GateEvent.APPROVED, GateEvent.REJECTED, WorkItemEvent.RESUMED)
+            and payload.get("by") == "agent"
+        ):
             return True
         return False
     return False

@@ -10,6 +10,7 @@ import textwrap
 
 from rich.text import Text
 
+from kraft import identity
 from kraft.console import pulse, words
 
 #: A node's mark by its state; a running item's current node spins instead.
@@ -203,12 +204,19 @@ def _decisions(node_id: str, events: list[dict], now: float) -> list[str]:
     for e in reversed(events):
         p = e.get("payload") or {}
         if e.get("type") in ("gate_approved", "gate_rejected") and p.get("gate") == node_id:
-            if e["type"] == "gate_approved":
+            who = identity.describe(p["agent"]) if isinstance(p.get("agent"), dict) else ""
+            if e["type"] == "gate_approved" and who:
+                said = f"approved by {who}"
+            elif e["type"] == "gate_approved":
                 said = (
                     "passed on its own" if p.get("by") in ("agent", "kraft") else "approved by you"
                 )
             else:
-                said = "changes requested" + (f": {p['note']}" if p.get("note") else "")
+                said = (
+                    "changes requested"
+                    + (f" by {who}" if who else "")
+                    + (f": {p['note']}" if p.get("note") else "")
+                )
         elif e.get("type") == "node_skipped" and e.get("node_id") == node_id:
             said = "skipped"
         else:

@@ -603,6 +603,8 @@ async def create_work_item(body: NewWorkItem, request: Request, dry_run: bool = 
             auto_gate=body.auto_gate,
             implements_beads=body.implements_beads,
             skip_nodes=frozenset(body.skip_nodes),
+            filed_by=(who := deps.caller(request)).by,
+            agent=who.agent_payload(),
             budget_set="budget_usd" in body.model_fields_set,
             budget_usd=body.budget_usd,
             # A `null` field drops it on a PATCH; at intake there is nothing to drop.
@@ -894,6 +896,8 @@ async def duplicate_work_item(wid: str, request: Request):
             else None,
             in_place_by=in_place_by,
             one_off_chain=one.record if one is not None else None,
+            filed_by=(who := deps.caller(request)).by,
+            agent=who.agent_payload(),
         )
     except Exception as exc:  # noqa: BLE001 -- executor.intake raises several unrelated types
         raise HTTPException(502, f"intake failed: {exc}") from exc

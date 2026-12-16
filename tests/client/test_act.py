@@ -39,7 +39,7 @@ def test_resume_starts_a_paused_item(wired, tmp_path, monkeypatch):
     assert item["status"] == "active"
     # The log records the stripped steer, the way the board and `view events` read it.
     assert [e["payload"] for e in evts if e["type"] == "work_item_resumed"] == [
-        {"steer": "go left"}
+        {"steer": "go left", "by": "human"}
     ]
     assert [(w["work_item_id"], w["steer"]) for w in walks] == [(created["id"], "go left")]
 

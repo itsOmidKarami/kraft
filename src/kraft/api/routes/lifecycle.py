@@ -995,7 +995,8 @@ async def pause_work_item(wid: str, request: Request):
     ids = [s["id"] for s in sessions]
     # mark first, then signal: the adapter checks the row when its child dies, and
     # a SIGTERM that lands before the row is paused would resolve as 'failed'
-    await st.db.write(lambda c: store.pause_work_item(c, wid, ids))
+    agent = deps.caller(request).agent_payload()
+    await st.db.write(lambda c: store.pause_work_item(c, wid, ids, agent=agent))
     # Before the cancel below ends a message's slot wait, which would say only
     # that its start was cancelled.
     await _return_messages(st, wid, chat.PAUSED)
@@ -1781,7 +1782,10 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
                 )
             )
             await st.db.write(lambda c: store.set_base_ref(c, wid, new_base))
-        await st.db.write(lambda c: store.resume_work_item(c, wid, steer))
+        who = deps.caller(request)
+        await st.db.write(
+            lambda c: store.resume_work_item(c, wid, steer, by=who.by, agent=who.agent_payload())
+        )
         # Every paused agent task gets the steer, or its own; a steer left
         # through `/steer` stands in for the one this request did not type.
         targets = {p: t or steer for p, t in (steer_to or {}).items()}
@@ -2951,6 +2955,7 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
             await _return_messages(st, wid, chat.SKIPPED)
             note = (body.note or "").strip() or None
             session_ids = [s["id"] for s in sessions]
+            agent = deps.caller(request).agent_payload()
             # mark first, then signal: same race pause_work_item guards against —
             # a SIGTERM landing before the row says 'paused' resolves as 'failed'.
             await st.db.write(
@@ -2965,6 +2970,7 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
                     next_node_id=node_ids[node_index + 1]
                     if node_index + 1 < len(node_ids)
                     else None,
+                    agent=agent,
                 )
             )
             for s in sessions:
@@ -3279,7 +3285,10 @@ async def _end_work_item(request: Request, wid: str, action: str, reason: str):
             await st.db.write(lambda c: store.pin_head(c, wid, head))
     if not sessions:
         await deps.close_open_agent(st, wid, idle_only=False)  # before anything is written
-    await st.db.write(lambda c: store.end_work_item(c, wid, action, reason, session_ids=ids))
+    agent = deps.caller(request).agent_payload()
+    await st.db.write(
+        lambda c: store.end_work_item(c, wid, action, reason, session_ids=ids, agent=agent)
+    )
     await _return_messages(st, wid, chat.ended(action))
     for s in sessions:
         _terminate(s["pid"], started=s["pid_start_time"])

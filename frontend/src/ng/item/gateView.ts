@@ -44,7 +44,7 @@ export function gateView(item: ItemDetail, gate: ChainNode, now: number, sel: Se
   const outcome = round?.reviewer;
   const sentTo = round?.outcome === "rejected" ? round.sent_to : null;
   const to = sentTo ?? rejectTarget(nodes, gate.id);
-  const who = round && byWord(round.by);
+  const who = round && byWord(round);
   // Ended only: the pending round holds threads too (the ones being made now), and has no review to show yet.
   const reviewed = !!round?.ended_at && isReviewRound(round);
   const summary = round?.review?.summary ?? "";

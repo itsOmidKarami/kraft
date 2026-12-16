@@ -57,3 +57,8 @@ origin: src/kraft/console/app.py
 The web UI SHALL show a session label that starts with `Kraft ` as given, capped at 60 characters.
 enforced-by: frontend/src/ua.test.ts::parseUserAgent › shows a Kraft client's own label as given and caps it at 60 characters
 origin: frontend/src/ua.ts
+
+## REQ remote-client-says-who-is-calling
+WHERE the client was given `--server`, the system SHALL send the same `X-Kraft-Client`, `X-Kraft-Agent` and `X-Kraft-Session-Id` it sends to a local server.
+enforced-by: tests/client/test_transport.py::test_a_remote_client_says_who_is_calling[plain], tests/client/test_transport.py::test_a_remote_client_says_who_is_calling[agent-shell], tests/client/test_transport.py::test_a_remote_client_says_who_is_calling[worker]
+origin: src/kraft/client/transport.py §http

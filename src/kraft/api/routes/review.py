@@ -154,7 +154,7 @@ class CommentIn(BaseModel):
 
 
 def _refuse_agents(request: Request) -> None:
-    if request.headers.get("x-kraft-session-id"):
+    if deps.caller(request).worker_session:
         raise HTTPException(403, "worker agents reply through POST /threads/{id}/replies")
 
 
@@ -353,7 +353,8 @@ async def _set_state(tid: str, request: Request, state: str):
     row = _thread_or_404(st, tid)
     if st.db.read(lambda c: store.is_draft_thread(c, tid)):
         raise HTTPException(409, "a draft thread has nothing to resolve yet")
-    await st.db.write(lambda c: store.set_thread_state(c, tid, state))
+    agent = deps.caller(request).agent_payload()
+    await st.db.write(lambda c: store.set_thread_state(c, tid, state, agent=agent))
     return _one(st, row["work_item_id"], tid)
 
 
@@ -454,9 +455,13 @@ async def _submit(st, request: Request, row, gate: str | None, body: ReviewIn):
         except Exception:
             await st.db.write(lambda c: store.unrecord_review(c, rid))
             raise
-        await st.db.write(lambda c: store.publish_review(c, rid))
+        await st.db.write(
+            lambda c: store.publish_review(c, rid, agent=deps.caller(request).agent_payload())
+        )
         return result
-    await st.db.write(lambda c: store.publish_review(c, rid))
+    await st.db.write(
+        lambda c: store.publish_review(c, rid, agent=deps.caller(request).agent_payload())
+    )
     if gate is None:
         # Nothing pending to reply for: no gate, no reply agent to launch.
         return {
@@ -627,7 +632,9 @@ async def _request_changes_now(st, request, row, body, head, base):
         await st.db.write(lambda c: store.cancel_rewind(c, wid, rid))
         await st.db.write(lambda c: store.unrecord_review(c, rid))
         raise
-    await st.db.write(lambda c: store.publish_review(c, rid))
+    await st.db.write(
+        lambda c: store.publish_review(c, rid, agent=deps.caller(request).agent_payload())
+    )
     return {
         "review_id": rid,
         "outcome": ReviewOutcome.REQUEST_CHANGES,
