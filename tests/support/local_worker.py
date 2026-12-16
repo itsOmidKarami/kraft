@@ -151,7 +151,8 @@ _DRIVER_PRELUDE = (
 def driver_argv(script: str) -> list[str]:
     """A shell script standing in for the driver: `say '<json>'` writes a frame to the worker,
     `read x <&$IN` takes one from it."""
-    return ["/bin/sh", "-c", _DRIVER_PRELUDE + script]
+    # bash, not /bin/sh: dash (Linux's sh) takes only one-digit descriptors in `>&$OUT`.
+    return ["bash", "-c", _DRIVER_PRELUDE + script]
 
 
 def open_fds() -> int:
