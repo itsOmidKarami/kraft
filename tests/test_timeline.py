@@ -3,55 +3,12 @@ stretches and ticks, over hand-built logs (no database)."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import pytest
+from support.timeline_fold import CREATED, START, T0, build, ev, full, session
 
 from kraft import timeline
-
-T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
-NOW = T0 + timedelta(days=1)
-CHAIN = {
-    "nodes": [
-        {"id": "plan"},
-        {"id": "build"},
-        {"id": "review", "gate_after": "review"},
-        {"id": "ship"},
-    ]
-}
-
-
-def ev(seq, type_, payload=None, *, at=None):
-    """An event `seq` stamped `at` seconds after T0 (default: ten seconds per seq)."""
-    when = T0 + timedelta(seconds=seq * 10 if at is None else at)
-    return {"seq": seq, "type": type_, "payload": payload or {}, "created_at": when.isoformat()}
-
-
-def build(evs, now=NOW):
-    return timeline.build(evs, chain=CHAIN, now=now)
-
-
-def full(evs, now=NOW):
-    return timeline.expand(build(evs, now)["frames"])
-
-
-def session(seq, sid, node, hook, *, round=0, attempt=1):
-    return ev(
-        seq,
-        "worker_session_created",
-        {
-            "session_id": sid,
-            "node_id": node,
-            "hook_point": hook,
-            "round": round,
-            "attempt": attempt,
-            "thread": 1,
-        },
-    )
-
-
-CREATED = ev(1, "work_item_created", {"title": "t", "repo": "r", "status": "paused"})
-START = [CREATED, ev(2, "work_item_resumed"), ev(3, "node_started", {"node_id": "build"})]
 
 
 def test_a_session_is_pending_then_running_then_its_exit_status():
@@ -666,7 +623,16 @@ def test_a_frame_that_changes_none_of_the_heavy_keys_sends_none_of_them():
     where they changed, the first frame carrying all of them."""
     evs = [*START, session(4, "s1", "build", "build.main.work"), ev(5, "pause_requested", {})]
     first, *_, created, paused = build(evs)["frames"]
-    heavy = {"gate_rounds", "node_passes", "skipped_paths", "worker_sessions"}
+    heavy = {
+        "gate_rounds",
+        "node_passes",
+        "skipped_paths",
+        "chain",
+        "node_overrides",
+        "policy_override",
+        "agent_overrides",
+        "worker_sessions",
+    }
     assert heavy <= set(first)
     assert "worker_sessions" in created and not heavy & set(paused)
     assert paused["status"] == "paused"  # a frame, not a dropped repeat

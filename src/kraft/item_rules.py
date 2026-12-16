@@ -6,7 +6,7 @@ disagree on a rule. Nothing here reads a database, a file or the wall clock."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 
 from kraft.vocab import (
@@ -172,6 +172,32 @@ def display_status(
     if escalated:
         return DisplayStatus.ESCALATED
     return DisplayStatus.FAILED if stop_kind in FAILURE_KINDS else DisplayStatus.NEEDS_YOU
+
+
+#: Which `slices` count a child's stored status falls in.
+SLICE_COUNT = {
+    WorkItemStatus.COMPLETED: "done",
+    WorkItemStatus.NEEDS_HUMAN: "needs_you",
+    WorkItemStatus.PAUSED: "paused",
+    WorkItemStatus.ACTIVE: "running",
+    WorkItemStatus.WAITING: "running",
+    WorkItemStatus.RATE_LIMITED: "running",
+    WorkItemStatus.QUEUED: "queued",
+    WorkItemStatus.BLOCKED: "queued",
+    WorkItemStatus.ABANDONED: "dropped",
+}
+
+
+def slice_counts(children: Sequence[Mapping], taken: Collection[str] = frozenset()) -> dict | None:
+    """`{done, needs_you, paused, running, queued, dropped, total}` over a parent's children of its
+    current generation (each a mapping with `id` and `status`), or None for none. `taken` is the
+    ids of the children a person has taken over: such a slice needs no one else and counts as
+    running."""
+    counts = dict.fromkeys(("done", "needs_you", "paused", "running", "queued", "dropped"), 0)
+    for kid in children:
+        shown = "running" if kid["id"] in taken else None
+        counts[shown or SLICE_COUNT.get(WorkItemStatus(kid["status"]), "running")] += 1
+    return {**counts, "total": len(children)} if children else None
 
 
 def legacy_needs_human_kind(payload: dict | None) -> str:

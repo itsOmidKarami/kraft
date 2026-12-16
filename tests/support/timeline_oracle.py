@@ -37,6 +37,23 @@ def _sessions(sessions: list[dict]) -> list[dict]:
     ]
 
 
+def _kids(children: list[dict] | None) -> list[dict] | None:
+    return (
+        None
+        if children is None
+        else [
+            {
+                **{
+                    k: c[k]
+                    for k in ("id", "slice_key", "status", "current_node_id", "display_status")
+                },
+                "taken_over": c["takeover"] is not None,
+            }
+            for c in children
+        ]
+    )
+
+
 def project_detail(d: dict) -> dict:
     return {
         "status": d["status"],
@@ -54,6 +71,12 @@ def project_detail(d: dict) -> dict:
         "node_passes": d["node_passes"],
         "skipped_paths": d["skipped_paths"],
         "summary": d["summary"],
+        "chain": d["chain_definition"],
+        "node_overrides": d["node_overrides"],
+        "policy_override": d["policy_override"],
+        "agent_overrides": d["agent_overrides"],
+        "slices": d["slices"],
+        "children": _kids(d["children"]),
     }
 
 
@@ -74,6 +97,12 @@ def project_frame(f: dict) -> dict:
         "node_passes": f["node_passes"],
         "skipped_paths": f["skipped_paths"],
         "summary": f["summary"],
+        "chain": f["chain"],
+        "node_overrides": f["node_overrides"],
+        "policy_override": f["policy_override"],
+        "agent_overrides": f["agent_overrides"],
+        "slices": f.get("slices"),
+        "children": _kids(f.get("children")),
     }
 
 

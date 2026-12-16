@@ -5,12 +5,12 @@ fields a frame holds (`support.timeline_oracle` lists them and what is left out)
 Known, deliberate differences: a takeover in the past comes from its events, while the live
 page reads the lock's process, so the takeover row takes the lock with this process's own pid;
 `skipped` on a fanned-out (`each_repository`) task keys by repository live, which no event
-carries; a slice parent's `display_status` is its own in a frame (`slices=None`) and the
-slices' in the live detail; `queued` and `paused_by_parent` are shown only while their status
-holds (the database keeps them until something clears them; `paused_by_parent` is not on the
-detail at all). Chain revision, fork and slice-group rows are PR 3's."""
+carries; `queued` and `paused_by_parent` are shown only while their status holds (the database
+keeps them until something clears them; `paused_by_parent` is not on the detail at all)."""
 
 from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from support.api import _poll_events, _post_default, _take_lock
@@ -18,7 +18,10 @@ from support.harness import make_item, v1_chain, v1_node, v1_task
 from support.pidfile import this_pid
 from support.timeline_oracle import project_detail, project_frame, settled
 
-from kraft import events, store
+from kraft import events, store, timeline
+from kraft.store.slices import ChildRow
+from kraft.templates import revision
+from kraft.templates.forks import ChainPath
 
 NODES = [
     v1_node("build", tasks=[v1_task("work")]),
@@ -37,10 +40,11 @@ def _claim(c, w, *from_statuses):
 class Drive:
     """A harness item in the client's own database, and the writes that move it."""
 
-    def __init__(self, client, repo):
+    def __init__(self, client, repo, nodes=NODES):
         st = client.app.state
         self.client = client
-        chain = v1_chain(NODES, repo=repo)
+        self.repo = repo
+        chain = v1_chain(nodes, repo=repo)
         self.it = client.portal.call(
             lambda: make_item(st.db, st.run_dirs, chain, "build", repo=repo, wid="w1")
         )
@@ -48,6 +52,9 @@ class Drive:
 
     def write(self, fn):
         self.client.portal.call(self.client.app.state.db.write, lambda c: fn(c, self.id))
+
+    def write_on(self, wid, fn):
+        self.client.portal.call(self.client.app.state.db.write, lambda c: fn(c, wid))
 
     def session(self, sid, path, status=None, **kw):
         self.client.portal.call(lambda: self.it.session(sid, path, status, **kw))
@@ -201,6 +208,74 @@ def _takeover(d):
     yield
 
 
+WRAP = [*NODES, v1_node("wrap", tasks=[v1_task("w")])]  # build, review (gate), ship, wrap
+
+
+def _revise_away(c, w, node, at="build"):
+    """The revision `_revise` applies at a chain-revision gate: `node` skipped, recorded with its
+    diff and the chain it replaced (`store.revise_chain`)."""
+    row = c.execute("SELECT * FROM work_items WHERE id = ?", (w,)).fetchone()
+    chain = store.materialized_chain_of(row)
+    changes = revision.ChangeSet.model_validate(
+        {"rationale": "r", "skip": [{"node": node, "evidence": "e"}]}
+    )
+    revised = revision.revise(chain, changes, at=at, library=None)
+    payload = {"gate": "review", "diff": revision.diff(chain.chain, revised.chain)}
+    store.revise_chain(
+        c, w, revised.to_json(), payload, seen=(row["materialized_chain"], row["run_chain"])
+    )
+
+
+def _fork_from(c, w, path="build"):
+    row = c.execute("SELECT * FROM work_items WHERE id = ?", (w,)).fetchone()
+    store.fork_run(c, w, ChainPath.parse(store.materialized_chain_of(row), path), by_person=True)
+
+
+def _chain_revision(d):
+    d.write(lambda c, w: _revise_away(c, w, "ship"))
+    yield
+    d.write(lambda c, w: store.enter_node(c, w, "build"))
+    yield
+
+
+def _fork(d):
+    d.session("s1", WORK, "done")
+    yield
+    d.write(lambda c, w: _fork_from(c, w))
+    yield
+    d.write(lambda c, w: store.enter_node(c, w, "build"))
+    yield
+
+
+def _child(d, key):
+    return ChildRow(
+        id=f"c{key}",
+        title=f"w1 · slice {key}",
+        slice_key=key,
+        materialized_chain=d.it.chain.to_json(),
+        base_ref="abc123",
+        attachments=[],
+        repo=str(d.repo),
+    )
+
+
+def _slice_group(d):
+    group = store.GroupState(group="slices", generation=1)
+    d.write(lambda c, w: store.file_children(c, w, group, [_child(d, 1), _child(d, 2)]))
+    yield
+    d.write_on("c1", lambda c, w: _claim(c, w, "paused"))
+    d.write_on("c1", lambda c, w: store.enter_node(c, w, "build"))
+    yield
+    d.write_on("c1", lambda c, w: store.mark_needs_human(c, w, "build", "boom", kind="failed"))
+    yield  # a slice that needs you: the parent shows needs_you
+    d.write_on("c1", lambda c, w: _claim(c, w, "needs_human"))
+    d.write_on("c2", lambda c, w: _claim(c, w, "paused"))
+    yield
+    again = store.GroupState(group="slices", generation=2)
+    d.write(lambda c, w: store.file_children(c, w, again, [_child(d, 3)]))
+    yield  # a later generation: the parent's children are the new ones
+
+
 SCENARIOS = {
     "send-back": _send_back,
     "needs-you-stop": _needs_you,
@@ -213,19 +288,22 @@ SCENARIOS = {
     "escalation-no-session-row": _escalation_without_a_session_row,
     "escalation-running-session": _escalation_with_a_running_session,
     "waiting-with-a-reason-then-reentered": _waiting_with_a_reason_then_reentered,
+    "chain-revision": _chain_revision,
+    "fork": _fork,
+    "slice-group": _slice_group,
 }
 
 
-@pytest.mark.parametrize("scenario", SCENARIOS.values(), ids=SCENARIOS)
-def test_the_last_frame_equals_the_item_detail_after_every_step(client, repo, scenario):
-    drive = Drive(client, repo)
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_the_last_frame_equals_the_item_detail_after_every_step(client, repo, name):
+    drive = Drive(client, repo, nodes=WRAP if name == "chain-revision" else NODES)
 
     def same():
         detail, frame = settled(client, drive.id)
         assert project_frame(frame) == project_detail(detail)
 
     same()  # as filed, before any step
-    for _ in scenario(drive):
+    for _ in SCENARIOS[name](drive):
         same()
 
 
@@ -246,3 +324,36 @@ def test_the_last_frame_equals_the_item_detail_at_every_gate_of_a_walked_item(cl
     assert r.status_code == 200, r.text
     _poll_events(client, wid, "gate_requested", count=3)
     _same(client, wid)  # at plan_approval
+
+
+def test_the_chain_as_it_stood_across_a_revision_a_fork_and_another_revision(
+    client, repo, monkeypatch
+):
+    """Pins the chain as it stood, which the last-frame oracle cannot, and the `changes` the real
+    writers leave. `events.append` stamps `created_at` with `events._now`, and writes
+    milliseconds apart fold into one frame (`WRITE_GAP` is 50 ms), so each event is put five
+    seconds after the last."""
+    tick = iter(range(100_000))
+    t0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    monkeypatch.setattr(
+        events, "_now", lambda: (t0 + timedelta(seconds=5 * next(tick))).isoformat()
+    )
+    drive = Drive(client, repo, nodes=WRAP)
+
+    def ids(f):
+        return [n["id"] for n in f["chain"]["nodes"]]
+
+    drive.write(lambda c, w: _revise_away(c, w, "ship"))  # build, review, ship, wrap -> no ship
+    drive.write(lambda c, w: _fork_from(c, w))  # the fork's copy: the same three
+    drive.write(lambda c, w: _revise_away(c, w, "wrap"))  # after the fork: run_chain is revised
+    body = client.get(f"/api/work-items/{drive.id}/timeline").json()
+    chains = [ids(f) for f in timeline.expand(body["frames"])]
+    # each chain once, in the order it stood
+    changed = [c for n, c in enumerate(chains) if n == 0 or c != chains[n - 1]]
+    assert changed == [
+        ["build", "review", "ship", "wrap"],
+        ["build", "review", "wrap"],
+        ["build", "review"],
+    ]
+    assert [c["kind"] for c in body["changes"]] == ["revision", "fork", "revision"]
+    assert body["gaps"] == []  # every change recorded what it replaced

@@ -192,6 +192,11 @@ def test_a_remote_update_marks_the_release_or_takes_the_mark_back(
         await pilot.press("2", "U")
         if asked:
             await console.until(pilot, lambda: isinstance(app.screen, Confirm))
+            # The screen is pushed before its children are mounted: wait for each.
+            await console.until(
+                pilot,
+                lambda: all(app.screen.query(f"#{i}") for i in ("question", "yes", "listing")),
+            )
             await console.until(
                 pilot, lambda: asked in str(app.screen.query_one("#question").render())
             )

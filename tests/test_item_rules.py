@@ -120,3 +120,59 @@ def test_a_waiting_event_ends_the_stop_before_it_and_is_one_itself_when_it_says_
     stop, escalated = item_rules.stop_episode(evs, "waiting", lambda sid: None, T0)
     assert (stop or {}).get("reason") == stop_reason
     assert escalated is False
+
+
+@pytest.mark.parametrize(
+    ("statuses", "taken", "expected"),
+    [
+        ([], (), None),
+        (
+            ["completed", "needs_human", "paused"],
+            (),
+            {
+                "done": 1,
+                "needs_you": 1,
+                "paused": 1,
+                "running": 0,
+                "queued": 0,
+                "dropped": 0,
+                "total": 3,
+            },
+        ),
+        (
+            ["needs_human"],
+            ("k0",),
+            {
+                "done": 0,
+                "needs_you": 0,
+                "paused": 0,
+                "running": 1,
+                "queued": 0,
+                "dropped": 0,
+                "total": 1,
+            },
+        ),
+        (
+            ["waiting", "rate_limited", "blocked", "abandoned"],
+            (),
+            {
+                "done": 0,
+                "needs_you": 0,
+                "paused": 0,
+                "running": 2,
+                "queued": 1,
+                "dropped": 1,
+                "total": 4,
+            },
+        ),
+    ],
+    ids=[
+        "no-children",
+        "one-of-each",
+        "a-taken-over-slice-counts-as-running",
+        "waiting-counts-as-running-blocked-as-queued",
+    ],
+)
+def test_slice_counts(statuses, taken, expected):
+    kids = [{"id": f"k{i}", "status": s} for i, s in enumerate(statuses)]
+    assert item_rules.slice_counts(kids, set(taken)) == expected
