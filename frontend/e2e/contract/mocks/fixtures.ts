@@ -194,6 +194,8 @@ export interface ItemBundle {
   chat?: ChatRecord[];
   /** A finished escalation turn's final answer, by session: what its log's reader concludes (`chat_view._answer`). */
   answers?: Record<string, string>;
+  /** The item's open agent (`open_agents`): idle while no turn runs, `closing_at` once it is being closed. None in every sample (no agent stays open yet). */
+  agent?: { closing_at: string | null; last_turn_at: string | null; created_at: string };
 }
 
 /** The tasks whose agent hands work to sub-agents (Claude Code's Agent tool, `subagents.py`): the implementer, which the

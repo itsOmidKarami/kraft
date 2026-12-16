@@ -8,7 +8,7 @@ import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { LinkButton } from "../ui/LinkButton";
 import { loadDraft, saveDraft } from "./drafts";
-import { capLine, timeline, COLLAPSE_AT, entries, settled, hasComposer, live, sendsNow, SHOWN_OF_RUN, STATE_WORD, type Entry } from "./model";
+import { capLine, closesIn, timeline, COLLAPSE_AT, entries, settled, hasComposer, live, sendsNow, SHOWN_OF_RUN, STATE_WORD, type Entry } from "./model";
 import "./chat.css";
 
 /** An action's outcome, as the caller's API gives it: ok with its body, or the server's words for why not. */
@@ -96,7 +96,7 @@ export function Chat({ chat, act, logUrl, heldBy, itemId, onClose, pinned, boxRe
   const follow = useFollow();
   const waiting = chat.records.find((r) => r.state === "waiting") ?? null;
   const ended = chat.records.filter((r) => r.state !== "waiting");
-  const now = useTick(chat.state === "working" || chat.state === "not_started");
+  const now = useTick(chat.state === "working" || chat.state === "not_started" || chat.state === "your_turn");
   const since = chat.since ? elapsed(now - Date.parse(chat.since)) : null;
 
   // New turns, records or a new state move the view as streamed text does.
@@ -208,6 +208,7 @@ export function Chat({ chat, act, logUrl, heldBy, itemId, onClose, pinned, boxRe
             </article>
           )}
           {chat.state === "failed" && <p className="chat-end is-bad" role="status">Failed{chat.why ? `: ${chat.why}` : "."}</p>}
+          {chat.state === "closing" && <p className="chat-end" role="status">{chat.why ?? "Closing the agent…"}</p>}
           {chat.state === "read_only" && <p className="chat-end" role="status">Read-only{chat.why ? `: ${chat.why}` : "."}</p>}
           {chat.state === "taken_over" && <p className="chat-end" role="status">{heldBy ?? "A person has taken this item over."} The chat takes no message until it is handed back.</p>}
         </Grew.Provider>
@@ -217,13 +218,13 @@ export function Chat({ chat, act, logUrl, heldBy, itemId, onClose, pinned, boxRe
       {chat.cap && <p className="chat-cap">{capLine(chat.cap)}</p>}
       {hasComposer(chat.state) && (
         <div className="chat-composer">
-          <textarea ref={boxRef} aria-label="Message to the agent" className="chat-box" rows={pinned ? 2 : 3} placeholder="Write to the agent…" value={draft}
+          <textarea ref={boxRef} aria-label="Message to the agent" className="chat-box" rows={pinned ? 2 : 3} placeholder={chat.state === "your_turn" ? "Reply to the agent…" : "Write to the agent…"} value={draft}
             onChange={(e) => setDraft(e.target.value)} onKeyDown={sendOnModEnter(() => send(draft, false, true), ready)} />
           {error && <p className="chat-error" role="alert">{error}</p>}
           <div className="chat-acts">
             <Button variant="primary" disabled={!ready} onClick={() => send(draft, false, true)}>Send</Button>
             <Button disabled={!ready} onClick={() => send(draft, true, true)}>Send in a new thread</Button>
-            <span className="chat-hint">{sendsNow(chat.state) ? (pinned ? null : `${mod("↵")} sends`) : chat.state === "working" ? "Kept until the agent's turn ends" : "Kept until your message starts or is withdrawn"}</span>
+            <span className="chat-hint">{chat.state === "your_turn" ? [closesIn(chat.closes_at, now), pinned ? null : `${mod("↵")} sends`].filter(Boolean).join(" · ") : sendsNow(chat.state) ? (pinned ? null : `${mod("↵")} sends`) : chat.state === "working" ? "Kept until the agent's turn ends" : "Kept until your message starts or is withdrawn"}</span>
           </div>
         </div>
       )}

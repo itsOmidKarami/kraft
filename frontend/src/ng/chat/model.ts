@@ -79,16 +79,26 @@ export const STATE_WORD: Record<ChatState, string> = {
   taken_over: "taken over",
   read_only: "read-only",
   working: "working",
+  closing: "closing",
   not_started: "not started",
   refused: "refused",
   failed: "failed",
+  your_turn: "your turn",
   closed: "closed",
 };
 
 /** Whether the chat takes a message at all: a takeover or a closed door has no composer. */
-export const hasComposer = (state: ChatState) => state !== "taken_over" && state !== "read_only";
+export const hasComposer = (state: ChatState) => state !== "taken_over" && state !== "read_only" && state !== "closing";
 /** Whether Send works now: not while a turn runs or a message waits to start (the draft is kept). */
 export const sendsNow = (state: ChatState) => hasComposer(state) && state !== "working" && state !== "not_started";
+
+/** What an idle open agent says of its own end: how long it has before it closes by itself. */
+export function closesIn(closesAt: string | null | undefined, now: number): string | null {
+  if (!closesAt) return null;
+  const left = Date.parse(closesAt) - now;
+  if (Number.isNaN(left)) return null;
+  return left <= 0 ? "Closing soon" : `Closes in ${Math.max(1, Math.ceil(left / 60000))} min`;
+}
 
 /** A turn that has not ended. */
 export const live = (t: ChatTurn) => t.status === "running" || t.status === "pending";
