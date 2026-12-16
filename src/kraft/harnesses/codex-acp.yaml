@@ -18,7 +18,7 @@ command: [codex-acp]
 reports: [tokens]
 # Measured: `session/new` offers the config options `model` (`gpt-5.6-terra` by default, `gpt-6-luna`,
 # `gpt-5.6-luna`) and, only once a model is chosen, `reasoning_effort` (`low` to `max`). So a task
-# that sets an effort must also set a model: with no model, `effort` isn't offered and is refused. A model id
+# that sets an effort should set a model too: an effort with no model chosen wasn't tried. A model id
 # with the effort in brackets (`gpt-6-luna[low]`) is refused by `session/set_config_option`.
 options:
   model: { config: model }
