@@ -6,6 +6,7 @@ save, and `kraft admin doctor`. Each problem names the task, the list's source
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,11 +14,12 @@ import pytest
 import yaml
 from fastapi import HTTPException
 
-from kraft import doctor, harness
+from kraft import doctor, harness, policy
 from kraft.api.routes import harnesses as harnesses_route
 from kraft.executor import fallback
 from kraft.templates.environment import HarnessProfileTable, TemplateEnvironmentError
 from kraft.templates.library import TemplateLibrary
+from kraft.yamlload import safe_load
 
 HARNESSES = {"claude": {"provider": "claude"}, "codex": {"provider": "codex"}}
 PROFILES = {
@@ -151,3 +153,23 @@ def test_a_task_fallback_candidate_on_an_acp_harness_is_unavailable():
     with pytest.raises(fallback.Unavailable, match="no rate-limit signal"):
         fallback.refuse_acp_fallback(SimpleNamespace(harness="fake-acp"), hs)
     fallback.refuse_acp_fallback(SimpleNamespace(harness="claude"), hs)  # no raise
+
+
+def test_no_shipped_default_names_an_acp_profile():
+    """Bundling an ACP entry makes it available, never the default: nothing the
+    shipped config selects without being told (the escalation harness, a profile's
+    provider, a library task's `harness:`) names a `kind: acp` harness."""
+    acp = {name for name, h in harness.load(None).valid.items() if h.kind == "acp"}
+    assert {"opencode-acp", "pi-acp", "codex-acp"} <= acp  # the pin means nothing over an empty set
+    config = Path(__file__).resolve().parents[1] / "config"
+    named = {policy.DEFAULT_ESCALATION_HARNESS}
+    for spec in safe_load((config / "harnesses.yaml").read_text())["harnesses"].values():
+        named.add(spec["provider"])
+    for path in config.rglob("*.yaml"):
+        named.update(
+            re.findall(
+                r"^\s*-?\s*(?:harness|escalation_harness): *([\w-]+)", path.read_text(), re.M
+            )
+        )
+    assert named, "the scan found nothing to check"
+    assert named & acp == set()
