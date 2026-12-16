@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_21de6873a9ac10e5_common_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-16 09:14 +0000
+            created at 2026-12-16 10:08 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -1493,12 +1493,12 @@
     <p class="pln"><span class="n"><a id="t1411" href="#t1411">1411</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t1412" href="#t1412">1412</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1413" href="#t1413">1413</a></span><span class="t"><span class="key">def</span> <span class="nam">_kept_local_steps</span><span class="op">(</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">int</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t1414" href="#t1414">1414</a></span><span class="t">    <span class="str">&quot;&quot;&quot;How many local steps a clean stop leaves running: the `local` row&#x27;s `slots_used`. 0 when</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t1415" href="#t1415">1415</a></span><span class="t"><span class="str">    the server does not say.&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t1414" href="#t1414">1414</a></span><span class="t">    <span class="str">&quot;&quot;&quot;How many local steps a clean stop leaves running: the `local` row&#x27;s `slots_used`, less the</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t1415" href="#t1415">1415</a></span><span class="t"><span class="str">    open agents&#x27; turns a stop ends (`ends_at_stop`). 0 when the server does not say.&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1416" href="#t1416">1416</a></span><span class="t">    <span class="key">try</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1417" href="#t1417">1417</a></span><span class="t">        <span class="nam">workers</span> <span class="op">=</span> <span class="nam">asyncio</span><span class="op">.</span><span class="nam">run</span><span class="op">(</span><span class="nam">asyncio</span><span class="op">.</span><span class="nam">wait_for</span><span class="op">(</span><span class="nam">client</span><span class="op">.</span><span class="nam">list_workers</span><span class="op">(</span><span class="op">)</span><span class="op">,</span> <span class="nam">timeout</span><span class="op">=</span><span class="nam">_LIST_TIMEOUT</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1418" href="#t1418">1418</a></span><span class="t">        <span class="nam">local</span> <span class="op">=</span> <span class="nam">next</span><span class="op">(</span><span class="nam">w</span> <span class="key">for</span> <span class="nam">w</span> <span class="key">in</span> <span class="nam">workers</span><span class="op">[</span><span class="str">&quot;workers&quot;</span><span class="op">]</span> <span class="key">if</span> <span class="nam">w</span><span class="op">[</span><span class="str">&quot;name&quot;</span><span class="op">]</span> <span class="op">==</span> <span class="str">&quot;local&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t1419" href="#t1419">1419</a></span><span class="t">        <span class="key">return</span> <span class="nam">int</span><span class="op">(</span><span class="nam">local</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&quot;slots_used&quot;</span><span class="op">)</span> <span class="key">or</span> <span class="num">0</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t1419" href="#t1419">1419</a></span><span class="t">        <span class="key">return</span> <span class="nam">max</span><span class="op">(</span><span class="num">0</span><span class="op">,</span> <span class="nam">int</span><span class="op">(</span><span class="nam">local</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&quot;slots_used&quot;</span><span class="op">)</span> <span class="key">or</span> <span class="num">0</span><span class="op">)</span> <span class="op">-</span> <span class="nam">int</span><span class="op">(</span><span class="nam">local</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&quot;ends_at_stop&quot;</span><span class="op">)</span> <span class="key">or</span> <span class="num">0</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1420" href="#t1420">1420</a></span><span class="t">    <span class="key">except</span> <span class="nam">Exception</span><span class="op">:</span>  <span class="com"># noqa: BLE001 -- a count that cannot be had is not worth stopping for</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1421" href="#t1421">1421</a></span><span class="t">        <span class="key">return</span> <span class="num">0</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t1422" href="#t1422">1422</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -2604,7 +2604,7 @@
             <a class="nav" href="z_21de6873a9ac10e5_common_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-16 09:14 +0000
+            created at 2026-12-16 10:08 +0000
         </p>
     </div>
 </footer>
