@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from support.open_agent import agent_record, fixture_open_agent  # noqa: F401 -- the fixture
 from support.remote import until
+from support.sessions import tokens_in
 
 from kraft import caps, events, open_agents, proc_identity, store, supervisor, usage
 from kraft.adapters import subprocess as sp
@@ -479,14 +480,6 @@ async def test_a_close_the_agents_own_life_caused_is_noted_for_the_chat(
     assert [e["payload"] for e in noted if e["type"] == "open_agent_closed"] == [{"reason": reason}]
 
 
-def _tokens(database, sid):
-    return database.read(
-        lambda c: c.execute(
-            "SELECT tokens_in FROM worker_sessions WHERE id = ?", (sid,)
-        ).fetchone()[0]
-    )
-
-
 async def test_cancel_turn_sends_one_frame_and_leaves_the_agent_open_with_the_turns_usage(
     open_agent, database
 ):
@@ -501,7 +494,7 @@ async def test_cancel_turn_sends_one_frame_and_leaves_the_agent_open_with_the_tu
     assert await asyncio.wait_for(sup.cancel_turn(), 10) is True
 
     assert await asyncio.wait_for(turn.done, 5) == "paused"
-    assert _row(database, "t2") == "paused" and _tokens(database, "t2") == 7
+    assert _row(database, "t2") == "paused" and tokens_in(database, "t2") == 7
     assert sup.state == supervisor.IDLE and await sup.launch.alive()
     assert turn.log.read_text().count('"subtype": "control_seen"') == 1
     assert sup.close_reason is None

@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 from support.fake_backend import Remote
+from support.sessions import tokens_in
 from support.worktree import make_item
 
 from kraft import caps, ids, item_paths, store
@@ -184,14 +185,6 @@ def _events(database, kind) -> list[dict]:
     return [json.loads(r["payload"]) for r in rows]
 
 
-def _tokens_in(database, sid) -> int | None:
-    return database.read(
-        lambda c: c.execute(
-            "SELECT tokens_in FROM worker_sessions WHERE id = ?", (sid,)
-        ).fetchone()[0]
-    )
-
-
 _RESULT_LINE = json.dumps({"type": "result", "subtype": "success", "usage": {"input_tokens": 7}})
 
 
@@ -233,7 +226,7 @@ async def test_a_stop_on_a_later_turn_keeps_that_turns_usage_on_its_row(
             os.killpg(leader.pid, signal.SIGKILL)
         leader.wait()
 
-    assert (_tokens_in(database, "s2"), _tokens_in(database, "s1")) == (7, None)
+    assert (tokens_in(database, "s2"), tokens_in(database, "s1")) == (7, None)
 
 
 async def test_a_turn_that_left_a_job_running_fails_on_its_own_row(database, tmp_path, run_dirs):

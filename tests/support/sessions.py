@@ -61,3 +61,12 @@ async def _adopted(
     task = asyncio.ensure_future(exit_path or asyncio.Event().wait())
     app.state.tasks[ids.qualified(wid, session_id)] = task
     return task
+
+
+def tokens_in(database, sid) -> int | None:
+    """The input tokens recorded on session `sid`'s row."""
+    return database.read(
+        lambda c: c.execute(
+            "SELECT tokens_in FROM worker_sessions WHERE id = ?", (sid,)
+        ).fetchone()[0]
+    )
