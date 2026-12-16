@@ -69,11 +69,16 @@ def test_role_mode_leaves_only_reads():
         "compare_changes",
         "request_role",
         "get_role_request",
+        "get_inbox",
+        "get_ask",
+        "wait_for_inbox",
     }
     assert mcp.ROLE_MODE_TOOLS <= ALL_TOOLS
 
 
-@pytest.mark.parametrize("tool", sorted(ALL_TOOLS - mcp.ROLE_MODE_TOOLS))
+#: `decline_ask` always names its ask, so a role session may always call it
+#: (`tests/test_mcp_asks.py` pins the replies).
+@pytest.mark.parametrize("tool", sorted(ALL_TOOLS - mcp.ROLE_MODE_TOOLS - {"decline_ask"}))
 def test_a_role_session_is_refused_every_other_tool(tool, monkeypatch):
     calls = _record_every_client_call(monkeypatch)
     monkeypatch.setattr(mcp, "_role", _role())
