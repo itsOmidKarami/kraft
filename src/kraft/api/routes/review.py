@@ -13,7 +13,7 @@ from fastapi import HTTPException, Query, Request
 from pydantic import BaseModel, field_validator, model_validator
 
 from kraft import config as config_mod
-from kraft import escalate, executor, inplace, review_reply, store, when_free
+from kraft import executor, inplace, review_reply, store, when_free
 from kraft import review as review_mod
 from kraft.api import api_router, deps
 from kraft.api.routes import board, lifecycle
@@ -236,6 +236,7 @@ async def _quote(st, row, body: ThreadIn, anchor: str) -> str | None:
     if not worktree.is_dir():
         return None
     try:
+        await stops.close_idle_agent_first(st.db, row, deps.launch(st, row["repo"]))
         stops.refuse_live_sandboxed_session(
             st.db, row, deps.launch(st, row["repo"]), what="a quote"
         )
@@ -506,10 +507,11 @@ async def _start_reply(st, request: Request, row, gate: str, nodes) -> dict:
         )
         return {"reply_agent": False, **held}
     headers = deps.caller_headers(request)
+    # The reply agent works in the item's worktree: an idle chat agent there goes first, here and
+    # not in the task below, where a close that times out would be nobody's 409.
+    await deps.close_open_agent(st, wid, idle_only=True)
 
     async def reply() -> None:
-        # The reply agent works in the item's worktree: an idle chat agent there goes first.
-        await escalate.close_idle_agent(st.db, st.run_dirs, wid)
         try:
             await review_reply.run(
                 st.db, st.run_dirs, work_item_id=wid, gate=gate, nodes=nodes, launch=launch
@@ -681,7 +683,7 @@ async def agent_reply(tid: str, body: ReplyIn, request: Request):
     # (`deps.caller_ref`), but should two rows ever share one, it names neither.
     callers = deps.caller_sessions(st, request)
     session = callers[0] if len(callers) == 1 else None
-    if session is None:
+    if session is None or session["node_id"] is None:  # no node: no author to write
         raise HTTPException(403, "only a Kraft worker session can reply to a thread")
     row = _thread_or_404(st, tid)
     if row["work_item_id"] != session["work_item_id"]:

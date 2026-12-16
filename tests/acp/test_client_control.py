@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import time
 
@@ -50,10 +51,14 @@ def test_the_driver_says_hello_first_and_turn_end_last(tmp_path, flags, reader_g
     assert (tmp_path / "result.json").exists() is (code == 0)  # turn_end comes after the result
 
 
-@pytest.mark.parametrize("how", ["close", "eof"])
+@pytest.mark.parametrize("how", ["close", "close-exits-0", "eof", "eof-open"])
 def test_close_frame_ends_the_agent_and_eof_does_not(tmp_path, how):
+    """`close-exits-0`: an agent that exits 0 once its stdin closes, answering nothing, would
+    fail the launch were `terminated` not set by `close`."""
     ends = ControlEnds()
-    with client_process(tmp_path, "slow" if how == "close" else "", control=ends) as proc:
+    fields = {"open": True} if how == "eof-open" else {}
+    flags = {"eof": "", "close-exits-0": "slow,exit_on_eof"}.get(how, "slow")
+    with client_process(tmp_path, flags, control=ends, **fields) as proc:
         if how == "eof":
             ends.eof()  # the worker went away before the prompt: the prompt still finishes
         else:
@@ -62,7 +67,10 @@ def test_close_frame_ends_the_agent_and_eof_does_not(tmp_path, how):
             while not any(m.get("method") == "session/prompt" for m in recorded(tmp_path)):
                 assert time.monotonic() < deadline, "the turn never started"
                 time.sleep(0.05)
-            ends.send({"t": "close"})
+            if how.startswith("close"):
+                ends.send({"t": "close"})
+            else:
+                ends.eof()  # an open agent's EOF is `close`
         frames = ends.read()
         code = proc.wait(30)
     if how == "eof":
@@ -71,3 +79,71 @@ def test_close_frame_ends_the_agent_and_eof_does_not(tmp_path, how):
         assert code == 143
         assert {"t": "gone", "why": "close"} in frames
         assert frames[-1]["t"] == "turn_end" and frames[-1]["code"] == 143
+        if (tmp_path / "result.json").exists():
+            assert _result(tmp_path)["status"] != "failed"
+
+
+def test_a_close_before_the_agent_spawns_spawns_none(tmp_path):
+    ends = ControlEnds()
+    ends.send({"t": "close"})  # in the pipe before the driver exists
+    marker = tmp_path / "started"
+    with client_process(tmp_path, control=ends, started_marker=str(marker)) as proc:
+        frames = ends.read()
+        code = proc.wait(30)
+    assert code == 143
+    assert [f["t"] for f in frames] == ["hello", "gone", "turn_end"]
+    assert not marker.exists() and recorded(tmp_path) == []  # no agent was ever started
+    assert not (tmp_path / "result.json").exists()
+
+
+async def test_a_close_read_while_the_agent_spawns_ends_it_before_its_prompt(tmp_path, monkeypatch):
+    """The `close` lands while `create_subprocess_exec` is awaited: `end()` then found no process
+    and returned, and the agent went on to run its whole turn."""
+    import asyncio
+
+    from support.acp import spec
+
+    from kraft.acp.client import CLIENT_ENV, TERMINATED_EXIT, Client
+    from kraft.acp.spec import LaunchSpec
+
+    class Channel:
+        def __init__(self) -> None:
+            self.queue: asyncio.Queue = asyncio.Queue()
+            self.sent: list[dict] = []
+
+        def emit(self, frame: dict) -> None:
+            self.sent.append(frame)
+
+        async def frames(self):
+            while (frame := await self.queue.get()) is not None:
+                yield frame
+
+        async def aclose(self) -> None:
+            pass
+
+    for name, value in {
+        "KRAFT_FAKE_ACP": "",
+        "KRAFT_FAKE_ACP_RECORD": str(tmp_path / "rec"),
+        "KRAFT_RESULT_PATH": str(tmp_path / "result.json"),
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv(CLIENT_ENV, raising=False)
+    channel = Channel()
+    real = asyncio.create_subprocess_exec
+
+    async def spawn(*args, **kwargs):
+        channel.queue.put_nowait({"t": "close"})
+        for _ in range(5):  # the watcher reads it and ends the agent, which is not yet there
+            await asyncio.sleep(0)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    client = Client(
+        LaunchSpec.model_validate_json(spec(tmp_path).read_text()), io.StringIO(), control=channel
+    )
+
+    code = await asyncio.wait_for(client.run(), 20)
+
+    assert code == TERMINATED_EXIT
+    assert client.proc is not None and client.proc.returncode is not None
+    assert not any(m.get("method") == "session/prompt" for m in recorded(tmp_path))

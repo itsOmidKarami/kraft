@@ -59,6 +59,15 @@ def _guard(db, row, launch: LaunchContext | None, worktree: Path) -> str | None:
     return None
 
 
+async def close_idle_agent(db, row, launch: LaunchContext | None) -> None:
+    """Before a snapshot: an idle open agent in the item's sandbox is closed, so host git may
+    read the worktree. The snapshot itself refuses while one is open or a turn runs."""
+    try:
+        await stops.close_idle_agent_first(db, row, launch)
+    except RuntimeError:
+        pass  # the snapshot's own guard names it, and the caller reads that as unreadable
+
+
 def _read(cwd: Path, *, branch: str | None = None) -> tuple[str | None, str | None, str | None]:
     if branch is not None:
         # A person's own checkout: their edits mid-step are not the step's

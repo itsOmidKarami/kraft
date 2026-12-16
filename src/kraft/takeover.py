@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from kraft import escalate, events, item_paths, proc_identity, store
+from kraft import escalate, events, item_paths, open_agents, proc_identity, store
 from kraft import harness as _harness
 from kraft import usage as _usage
 from kraft.adapters import agent as _agent
@@ -278,26 +278,8 @@ async def prepare(
     cwd = cwd_of(db, run_dirs, row)
     if not cwd.is_dir():
         raise TakeoverRefused(f"this work item's worktree is not on disk ({cwd})")
-    branch = store.branch_for(row)
-    tip = await asyncio.to_thread(_tip_of, cwd, branch)
-    minted = str(uuid.uuid4())
-    warnings = (
-        [w]
-        if h.permission_hook == "cursor"
-        and (w := await asyncio.to_thread(_hook_install.broken_cursor_hook, cwd))
-        else []
-    )
-    argv = _harness.build_interactive_argv(
-        h, session_id=minted, resume=resumed[1] if resumed else None
-    )
-    resumed_from = resumed[0] if resumed else None
-    in_place = not h.interactive.fork
-    if in_place:
-        provider_id = resumed[1] if resumed else None
-    else:
-        provider_id = minted if h.interactive.session_id is not None else None
 
-    def take(conn: sqlite3.Connection) -> None:
+    def refuse(conn: sqlite3.Connection) -> None:
         current = conn.execute("SELECT status FROM work_items WHERE id = ?", (wid,)).fetchone()
         if current is None or current["status"] != status:
             raise TakeoverRefused(
@@ -321,6 +303,36 @@ async def prepare(
         if (holder := store.checkout_holder(conn, wid)) is not None:
             title = store.checkout_reason(conn, holder)["held_by_title"]
             raise TakeoverRefused(f"the checkout is in use by {title}; try again when it stops")
+
+    # Every refusal `take` will make, asked before the agent is closed: a takeover that is refused
+    # leaves the person's idle agent open.
+    db.read(refuse)
+    try:
+        # An idle open agent (an unsandboxed one: a sandboxed item is refused above) goes first.
+        await open_agents.close(db, wid, idle_only=True, timeout=open_agents.CLOSE_WAIT_S)
+    except open_agents.AgentCloseTimeout as exc:
+        raise TakeoverRefused(still_stopping) from exc
+    branch = store.branch_for(row)
+    tip = await asyncio.to_thread(_tip_of, cwd, branch)
+    minted = str(uuid.uuid4())
+    warnings = (
+        [w]
+        if h.permission_hook == "cursor"
+        and (w := await asyncio.to_thread(_hook_install.broken_cursor_hook, cwd))
+        else []
+    )
+    argv = _harness.build_interactive_argv(
+        h, session_id=minted, resume=resumed[1] if resumed else None
+    )
+    resumed_from = resumed[0] if resumed else None
+    in_place = not h.interactive.fork
+    if in_place:
+        provider_id = resumed[1] if resumed else None
+    else:
+        provider_id = minted if h.interactive.session_id is not None else None
+
+    def take(conn: sqlite3.Connection) -> None:
+        refuse(conn)
         store.take_takeover_lock(
             conn,
             wid,

@@ -1311,6 +1311,8 @@ async def auto_escalate_stuck(
         return status
     if escalate.escalation_running(db, work_item_id) is not None:
         return status
+    if db.read(lambda c: store.agents.get(c, work_item_id)) is not None:
+        return status  # an open agent is the person's to talk to: Kraft sends no turn beside it
     if _person_wrote(evts):
         # A person is talking to the agent: Kraft doesn't send its own turn
         # into the conversation. Recorded once, like the skips below.

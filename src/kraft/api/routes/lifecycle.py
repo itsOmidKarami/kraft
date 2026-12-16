@@ -24,6 +24,7 @@ from kraft import (
     inplace,
     item_paths,
     node_runs,
+    open_agents,
     outputs,
     reviewed_head,
     start_queue,
@@ -303,6 +304,18 @@ def _kill_orphans_under(worktree: Path) -> list[int]:
     return killed
 
 
+async def _close_agent_unless_queued(st, wid: str, limit: int, *, idle_only: bool) -> None:
+    """Close the item's open agent just before a claim, unless the claim will queue: with a holder
+    of the checkout or a full board nothing starts yet, and the replay closes it. A door calls this
+    after every refusal it has, so a refused request leaves the person's agent open."""
+    if (
+        st.db.read(lambda c: store.checkout_holder(c, wid))
+        or st.db.read(store.active_count) >= limit
+    ):
+        return
+    await deps.close_open_agent(st, wid, idle_only=idle_only)
+
+
 async def _stop_live_sessions(
     st, wid: str, *, pause_item: bool = True, gate: str | None = None, status: str | None = None
 ) -> list[str]:
@@ -355,6 +368,11 @@ async def _stop_live_sessions(
                 await st.db.write(lambda c, sid=sid: store.stop_escalation_session(c, wid, sid))
         for s in sessions:
             _terminate(s["pid"], started=s["pid_start_time"])
+        # The turn's pid is the shared driver, not the sandbox: the agent follows by its key.
+        open_agents.begin_close(st.db, wid)
+    else:
+        # An idle open agent is no session, and a door acting on the item closes it first.
+        await deps.close_open_agent(st, wid, idle_only=False)
     if overtaken:
         raise HTTPException(409, f"gate {gate!r} is not pending" if gate else TAKEN_FIRST)
     if pause_item:
@@ -688,6 +706,7 @@ async def abandon_work_item(wid: str, request: Request, body: AbandonWorkItem | 
         await _end_family(request, row, "abandon", reason or "the parent was abandoned")
     # Sessions a restart adopted, still leaving: not into what goes.
     await deps.end_adopted(st, wid)
+    await deps.close_open_agent(st, wid, idle_only=False)
     # An already-abandoned item is a cancelled one (cancel stores `abandoned`
     # and keeps everything) or a second call: either way it is reclaimed
     # again, without a second `work_item_abandoned`. A second call finds
@@ -778,6 +797,7 @@ async def _archive_one(app, row, by: str, *, reason: str | None = None) -> dict:
             return {"worktree_removed": False, "archived_by": current and current["archived_by"]}
         # Sessions a restart adopted, still leaving: not into what goes.
         await deps.end_adopted(st, wid)
+        await deps.close_open_agent(st, wid, idle_only=False)
         repo, branch = Path(row["repo"]), store.branch_for(row)
         members = _connected_members(st, row)
         in_place = inplace.is_in_place(row)
@@ -980,6 +1000,8 @@ async def pause_work_item(wid: str, request: Request):
     await _return_messages(st, wid, chat.PAUSED)
     for s in sessions:
         _terminate(s["pid"], started=s["pid_start_time"])
+    if sessions:
+        open_agents.begin_close(st.db, wid)  # the driver is dying: the agent goes with it
     if store.group_unjoined(row):
         await slices_mod.pause_family(
             st.db, wid, by=_decided_by_caller(request), cancel=_family_cancel(request.app)
@@ -1649,6 +1671,7 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
         return held
     if storage.holds(st, wid):
         return await queued_answer(request, wid, "resume", body, from_statuses)
+    await _close_agent_unless_queued(st, wid, limit, idle_only=True)  # after every refusal above
     async with stops.claimed_or_stopped(
         st.db,
         wid,
@@ -2116,6 +2139,9 @@ async def _retry(wid: str, body: Retry, request: Request):
     # characters of a session from before per-item ids.
     caller = deps.caller_ref(request)
     caller_session_id = caller[1] if caller is not None and caller[0] in (None, wid) else None
+    if caller_session_id is not None:
+        # An open agent's calls carry its launch id: the turn it runs is the caller.
+        caller_session_id = st.db.read(lambda c: store.agents.turn_of(c, wid, caller_session_id))
     running = escalate.escalation_running(st.db, wid)
     # A session still at work with no walk behind it: a gate's reviewer a
     # restart adopted runs as its own task, never the item's, so neither
@@ -2278,6 +2304,8 @@ async def _retry(wid: str, body: Retry, request: Request):
         return held
     if storage.holds(st, wid):
         return await queued_answer(request, wid, "retry", asked, admitting(Verb.RETRY))
+    # An idle open agent goes just before the claim, as a stranger's turn did above.
+    await _close_agent_unless_queued(st, wid, limit, idle_only=False)
     async with stops.claimed_or_stopped(
         st.db,
         wid,
@@ -2834,6 +2862,9 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
 
         if refused := head_refusal(st, row, node_id, body.head, verb="skipping"):
             raise HTTPException(409, refused)
+        # After every cheap refusal, and before the branch is pinned: closing the agent syncs its
+        # sandbox's branch out, which can move the tips the pin reads.
+        await deps.close_open_agent(st, wid, idle_only=True)
         sessions = st.db.read(lambda c: store.running_sessions_for_node(c, wid))
         # A person passing the final gate passes the head as it stands
         # (`kraft.reviewed_head`; None for any other node). An agent still at
@@ -2933,7 +2964,7 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
                 # sync and sweep in the worktree. The walk holds the slot meanwhile, so every door
                 # sees it, and starts once they have left. A pause cancels it; the cursor
                 # (`skip_node`) already stands past the skipped node.
-                run = deps.hold(exiting, run)
+                run = deps.hold(exiting, run, db=st.db, wid=wid)
             try:
                 deps.spawn(request.app, wid, deps.guard(st.db, wid, run))
             except deps.AlreadyRunning:
@@ -2987,6 +3018,7 @@ async def _skip_within_node(st, request: Request, wid: str, row, target: ChainPa
             f"path: {target.path!r} is not inside the node the item stands on "
             f"({row['current_node_id']!r})",
         )
+    await deps.close_open_agent(st, wid, idle_only=True)  # after the refusal above
     note = (note or "").strip() or None
     sessions = st.db.read(lambda c: store.running_sessions_under(c, wid, target.path))
     session_ids = [s["id"] for s in sessions]
@@ -3223,6 +3255,8 @@ async def _end_work_item(request: Request, wid: str, action: str, reason: str):
         head = git_read(inplace.item_folder(st.run_dirs, row), "rev-parse", "HEAD")
         if head:
             await st.db.write(lambda c: store.pin_head(c, wid, head))
+    if not sessions:
+        await deps.close_open_agent(st, wid, idle_only=False)  # before anything is written
     agent = deps.caller(request).agent_payload()
     await st.db.write(
         lambda c: store.end_work_item(c, wid, action, reason, session_ids=ids, agent=agent)
@@ -3230,6 +3264,8 @@ async def _end_work_item(request: Request, wid: str, action: str, reason: str):
     await _return_messages(st, wid, chat.ended(action))
     for s in sessions:
         _terminate(s["pid"], started=s["pid_start_time"])
+    if sessions:
+        open_agents.begin_close(st.db, wid)
     # Bounded, as pause's is: the status is already terminal, so a walk that
     # outlives the wait stops at its next node on its own.
     await deps.cancel(request.app, wid, timeout=deps.CANCEL_TIMEOUT)
@@ -3270,6 +3306,10 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
     running = escalate.escalation_running(st.db, wid)
     if running is not None:
         raise HTTPException(409, f"an escalation turn ({running}) is already running")
+    if st.db.read(lambda c: store.agents.get(c, wid)) is not None:
+        # Delivering a message to an open agent is the chat's own (a later part): until then
+        # the door neither starts a second agent beside it nor closes it.
+        raise HTTPException(409, "an agent is open on this item")
     # One message waits at a time: it holds the door, except to its own replay.
     waiting = st.db.read(lambda c: chat.waiting(c, wid))
     if body.message_id is not None and (waiting is None or waiting["id"] != body.message_id):
@@ -3497,6 +3537,7 @@ async def stop_escalation(wid: str, request: Request):
     )
     await st.db.write(lambda c: store.stop_escalation_session(c, wid, running, by_person=True))
     _terminate(row and row["pid"], started=row and row["pid_start_time"])
+    open_agents.begin_close(st.db, wid)  # an open agent's turn: the driver is dying with it
     return {"id": wid, "session_id": running, "status": WorkItemStatus.PAUSED}
 
 

@@ -259,17 +259,41 @@ async def _stopped_while_running(run, database, sid, *, stopping, before=None, *
 
 
 @pytest.mark.parametrize(
-    ("stopping", "pause", "kept"),
+    ("stopping", "pause", "kept", "agent"),
     [
-        ({}, False, True),
-        ({"keep_local": False}, False, False),
-        ({}, True, False),
-        (None, False, False),
+        ({}, False, True, None),
+        ({"keep_local": False}, False, False, None),
+        ({}, True, False, None),
+        (None, False, False, None),
+        # An open agent's turn (or its launch session) is killed at a stop, not kept.
+        ({}, False, False, "turn"),
+        ({}, False, False, "launch"),
     ],
-    ids=["kept", "now-stops-it", "paused-by-a-person", "not-stopping-a-cancel-is-a-stop"],
+    ids=[
+        "kept",
+        "now-stops-it",
+        "paused-by-a-person",
+        "not-stopping-a-cancel-is-a-stop",
+        "open-agents-turn",
+        "open-agents-launch",
+    ],
 )
-async def test_clean_stop_keep_rule(run, database, stopping, pause, kept):
+async def test_clean_stop_keep_rule(run, database, stopping, pause, kept, agent):
     from kraft import store
+    from kraft.store.agents import AgentRecord
+
+    if agent:
+        rec = AgentRecord(
+            work_item_id="w1",
+            thread=1,
+            job_ref="j",
+            launch_session_id="s1" if agent == "launch" else "launch-1",
+            launch_key={"qualified": "x"},
+            policy_hash="h",
+            harness="claude",
+            current_turn_sid="s1" if agent == "turn" else None,
+        )
+        await database.write(lambda c: store.agents.create(c, rec))
 
     async def pause_it():
         await database.write(lambda c: store.pause_work_item(c, "w1", ["s1"]))

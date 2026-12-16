@@ -256,6 +256,49 @@ async def test_prepare_refuses(item_on, monkeypatch, setup, kwargs, chain, statu
 
 
 @pytest.mark.parametrize(
+    ("setup", "message"),
+    [
+        (_no_worktree, "worktree is not on disk"),
+        (_worker_alive, "last session is still stopping"),
+    ],
+    ids=["no-worktree", "live-worker"],
+)
+async def test_a_refused_takeover_leaves_an_idle_open_agent_open(item_on, setup, message):
+    """No refusal after a close: every refusal `prepare` makes comes before it closes the
+    person's idle agent."""
+    from kraft import open_agents
+    from kraft.store.agents import AgentRecord
+
+    closed = []
+
+    class _Closer:
+        async def close(self, rec):
+            closed.append(rec.work_item_id)
+
+    it = await _item(item_on)
+    await setup(it, None)
+    rec = AgentRecord(
+        work_item_id=it.id,
+        thread=1,
+        job_ref="j",
+        launch_session_id="launch-1",
+        launch_key={"qualified": "x"},
+        policy_hash="h",
+        harness="claude",
+    )
+    await it.database.write(lambda c: store.agents.create(c, rec))
+    open_agents.install(_Closer())
+    try:
+        with pytest.raises(takeover.TakeoverRefused, match=message):
+            await _prepare(it)
+    finally:
+        open_agents.install(None)
+
+    assert closed == []
+    assert it.database.read(lambda c: store.agents.get(c, it.id)) is not None
+
+
+@pytest.mark.parametrize(
     ("status", "setup", "message"),
     [
         ("active", None, "the checkout is in use by the parser; try"),

@@ -117,6 +117,8 @@ export interface Machine {
   /** The ssh host Kraft connects to; null for a dial-in machine and the local worker. */
   ssh: string | null;
   slots_used: number;
+  /** The local worker's steps in `slots_used` that a stop ends (open agents mid-turn); absent on a machine. */
+  ends_at_stop?: number;
   /** The limit in use: the lower of `workers.yaml`'s and the machine's own. Null for the local
    * worker without a `local: capacity:`. */
   capacity: number | null;

@@ -19,9 +19,11 @@ from kraft import (
     executor,
     inplace,
     mr_poller,
+    open_agents,
     rate_limit_retry,
     start_queue,
     storage,
+    supervisor,
     waits,
     when_free,
 )
@@ -413,6 +415,15 @@ async def _lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001 -- a leftover never refuses the boot
         logger.exception("could not remove the throwaway rebase worktrees in %s", run_dirs.scratch)
 
+    # An open agent does not survive a restart: killed through its launch key and its running
+    # turn settled as failed before reap_stopped and reattach see the turn's row, or `hold()`
+    # would record a second job for a process that is still going.
+    open_agents.install(supervisor.SupervisorCloser(database, run_dirs))
+    try:
+        await open_agents.kill_all_at_startup(database, run_dirs)
+    except Exception:  # noqa: BLE001 -- never a refused boot
+        logger.exception("could not kill the open agents a stop left")
+
     try:
         for pid in await reattach.reap_stopped(database):
             logger.info("stopped the process group %s a stopped session left running", pid)
@@ -648,10 +659,21 @@ async def _lifespan(app: FastAPI):
         stop_now = run_dirs.stop_now.exists()
         run_dirs.stop_now.unlink(missing_ok=True)
         _subprocess.server_stopping(keep_local=not stop_now)
+        # Overlapping the walk cancel: the agents' groups are killed at once, their sandboxes
+        # closed inside a short budget. The records stay for the next start to settle.
+        agents_killed = asyncio.create_task(open_agents.kill_at_stop(database, run_dirs))
         tasks = list(app.state.tasks.values())
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            await agents_killed
+        except Exception:  # noqa: BLE001 -- a stop goes on
+            logger.exception("could not kill the open agents at stop")
+        # Their supervisors saw their agents die with the server stopping, and settle and delete
+        # nothing; joined here, before the database closes.
+        await supervisor.stop_all()
+        open_agents.install(None)
         # After the walks: a cancelled walk stops its own git and aborts what
         # it left. Ended before that, a `git rebase` read as a conflict.
         _builtins.end_running_git_groups()

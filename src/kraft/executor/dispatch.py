@@ -2425,6 +2425,7 @@ async def sweep_stragglers(
     # the worktree under the sweep. The last task of the step to finish
     # sweeps for all of them.
     try:
+        await stops.close_idle_agent_first(db, work_item_row, launch)
         stops.refuse_live_sandboxed_session(db, work_item_row, launch, what="the straggler sweep")
     except RuntimeError as exc:
         await db.write(
@@ -2618,6 +2619,7 @@ async def _launch_agent(
         # The package is read off the worktree with host git, which must not
         # race a sandboxed co-task still writing it (Kraft-69rwp).
         try:
+            await stops.close_idle_agent_first(db, work_item_row, launch)
             stops.refuse_live_sandboxed_session(
                 db, work_item_row, launch, what="the review package"
             )
@@ -2958,6 +2960,7 @@ async def measure_node(
                 await inplace.take(
                     db, run_dirs, row, attachments=entry.attachments_of(row), walk=True
                 )
+        await _read_only.close_idle_agent(db, row, launch)
         return _read_only.snapshot(db, row, launch, worktree)
 
     async def _settle(tasks, step: ResolvedStep, *, retry: bool = False) -> list:

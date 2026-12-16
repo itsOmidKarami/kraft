@@ -91,3 +91,36 @@ def test_a_session_route_names_one_session(client, tmp_path, method, path, statu
         assert "use /work-items/{wid}/sessions/{sid}" in r.json()["detail"]
     for other in {W1, W2} - {owner}:
         assert permissions.events_of(client, "permission_decision", wid=other) == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [
+        ("POST", f"/api/work-items/{W1}/sessions/launch1/permission", 200),
+        ("POST", f"/api/work-items/{W1}/sessions/launch1/permission-hook", 200),
+        ("GET", f"/api/work-items/{W1}/sessions/launch1/log", 404),
+    ],
+    ids=["permission", "permission-hook", "log"],
+)
+def test_an_open_agents_launch_id_stands_for_its_turn_on_the_permission_routes_only(
+    client, tmp_path, method, path, status
+):
+    """The agent's calls carry its launch id, which has no row: a permission ask is the
+    running turn's, recorded on it. The log routes keep asking for the launch id's own row."""
+    from support.escalate_api import _sql
+
+    _sessions(tmp_path)
+    _sql(
+        "INSERT INTO open_agents (work_item_id, thread, job_ref, launch_session_id, launch_key, "
+        "current_turn_sid, policy_hash, harness, created_at) "
+        "VALUES (?, 1, 'j', 'launch1', '{}', 'def456', 'h', 'claude', 't')",
+        W1,
+    )
+    body = _HOOK if path.endswith("-hook") else _ASK if method == "POST" else None
+
+    r = client.request(method, path, json=body)
+
+    assert r.status_code == status, r.text
+    if status == 200:
+        [event] = permissions.events_of(client, "permission_decision", wid=W1)
+        assert event["session_id"] == "def456"

@@ -34,10 +34,14 @@ _SESSION_COLUMNS = "id, work_item_id, node_id, hook_point, log_path, status"
 NESTED_ROUTE = "use /work-items/{wid}/sessions/{sid}"
 
 
-def _session_row(st, wid: str, sid: str):
+def _session_row(st, wid: str, sid: str, *, as_turn: bool = False):
     """Session `sid` of work item `wid`, both matched whole. `wid` is whole
     by the time a handler runs (`api.item_ids`, which rewrites only the path
-    segment after `/work-items/`, never `{sid}`)."""
+    segment after `/work-items/`, never `{sid}`). `as_turn`: `sid` may be an open agent's
+    launch id, which stands for the turn it runs (`store.agents.turn_of`): the permission
+    routes ask for it, the log routes read the launch id's own row."""
+    if as_turn:
+        sid = st.db.read(lambda c: store.agents.turn_of(c, wid, sid))
     row = st.db.read(
         lambda c: c.execute(
             f"SELECT {_SESSION_COLUMNS} FROM worker_sessions WHERE work_item_id = ? AND id = ?",
@@ -280,7 +284,9 @@ async def permission_request(wid: str, sid: str, body: PermissionAsk, request: R
     Every decision appends an event. That is the whole point -- it is the only
     way the orchestrator ever learns what a worker decided it was allowed to do.
     """
-    return await _permission(request.app.state, _session_row(request.app.state, wid, sid), body)
+    return await _permission(
+        request.app.state, _session_row(request.app.state, wid, sid, as_turn=True), body
+    )
 
 
 @api_router.post("/worker-sessions/{sid}/permission")
@@ -377,7 +383,7 @@ async def permission_hook(wid: str, sid: str, body: HookCall, request: Request):
     holds an allowlist (what sets `KRAFT_PERMISSION_FAIL_CLOSED` on a host
     launch), or cannot be resolved at all -- not knowing is not a grant."""
     return await _permission_hook(
-        request.app.state, _session_row(request.app.state, wid, sid), body
+        request.app.state, _session_row(request.app.state, wid, sid, as_turn=True), body
     )
 
 

@@ -26,7 +26,7 @@ T = TypeVar("T")
 
 _STOP = object()
 
-SCHEMA_VERSION = 65
+SCHEMA_VERSION = 66
 
 _SCHEMA_TEMPLATE = """
 CREATE TABLE work_items (
@@ -478,6 +478,29 @@ CREATE TABLE chat_messages (
 );
 
 CREATE INDEX idx_chat_messages_item ON chat_messages(work_item_id, id)
+;
+
+CREATE TABLE open_agents (
+  work_item_id      TEXT PRIMARY KEY REFERENCES work_items(id),
+  thread            INTEGER NOT NULL,
+  -- the local worker's job key (ids.session_ref)
+  job_ref           TEXT NOT NULL,
+  -- the fixed KRAFT_SESSION_ID the agent's calls carry
+  launch_session_id TEXT NOT NULL,
+  -- LaunchKey.to_json()
+  launch_key        TEXT NOT NULL,
+  -- worker_sessions.sandbox kind, NULL for none
+  sandbox           TEXT,
+  egress            INTEGER NOT NULL DEFAULT 0,
+  -- the running turn's session id, NULL while idle
+  current_turn_sid  TEXT,
+  -- NULL = open, set = closing since then
+  closing_at        TEXT,
+  policy_hash       TEXT NOT NULL,
+  harness           TEXT NOT NULL,
+  created_at        TEXT NOT NULL,
+  last_turn_at      TEXT
+)
 """
 
 #: The DDL with the vocabulary filled in. A placeholder, not an f-string: the
@@ -1567,6 +1590,31 @@ SELECT rowid, id, work_item_id, node_id, hook_point, pid, pid_start_time, log_pa
   created_at   TEXT NOT NULL
 )""",
         "CREATE INDEX idx_chat_messages_item ON chat_messages(work_item_id, id)",
+    ],
+    # An item's open agent: one record while its sandboxed escalation agent lives
+    # between turns. Additive; nothing writes one until the agent chat opens it.
+    65: [
+        """CREATE TABLE open_agents (
+  work_item_id      TEXT PRIMARY KEY REFERENCES work_items(id),
+  thread            INTEGER NOT NULL,
+  -- the local worker's job key (ids.session_ref)
+  job_ref           TEXT NOT NULL,
+  -- the fixed KRAFT_SESSION_ID the agent's calls carry
+  launch_session_id TEXT NOT NULL,
+  -- LaunchKey.to_json()
+  launch_key        TEXT NOT NULL,
+  -- worker_sessions.sandbox kind, NULL for none
+  sandbox           TEXT,
+  egress            INTEGER NOT NULL DEFAULT 0,
+  -- the running turn's session id, NULL while idle
+  current_turn_sid  TEXT,
+  -- NULL = open, set = closing since then
+  closing_at        TEXT,
+  policy_hash       TEXT NOT NULL,
+  harness           TEXT NOT NULL,
+  created_at        TEXT NOT NULL,
+  last_turn_at      TEXT
+)""",
     ],
 }
 

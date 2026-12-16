@@ -22,7 +22,7 @@ from support.dispatch import _dispatch_one
 from support.harness import ALLOW_FILE, NO_SETUP_LAUNCH, entry_of, git
 
 from kraft import store
-from kraft.executor import dispatch, walk
+from kraft.executor import dispatch, stops, walk
 from kraft.executor.context import CONFIG_ERROR, LaunchContext
 
 #: With `network:`: a claude-shaped agent is refused a sandbox without one.
@@ -418,3 +418,39 @@ async def test_an_old_layout_member_stops_an_escalations_self_retry_before_the_r
     assert status == "needs_human"
     assert f"{_DRIFT} libs/a are not" in _reason(it.events())
     assert refreshed == [] and not it.events("work_item_retried")
+
+
+@_SANDBOXED
+async def test_a_sync_host_git_guard_refuses_an_open_agent_a_caller_did_not_close(
+    item_on, sandboxed
+):
+    """The backstop for a caller that never awaited `close_idle_agent_first`: an open-agent
+    record on a sandboxed item refuses (it can still write the worktree), and an unsandboxed
+    item is never refused."""
+    from kraft.store.agents import AgentRecord
+
+    it = await _item(item_on, {"id": "t", "kind": "subprocess", "command": "true"}, sandboxed)
+    rec = AgentRecord(
+        work_item_id=it.id,
+        thread=1,
+        job_ref="j",
+        launch_session_id="launch-1",
+        launch_key={"qualified": "x"},
+        policy_hash="h",
+        harness="claude",
+    )
+    await it.database.write(lambda c: store.agents.create(c, rec))
+    launch = LaunchContext(
+        repo_entry=entry_of({"sandbox": _SANDBOX}) if sandboxed else NO_SETUP_LAUNCH.repo_entry
+    )
+
+    def guard():
+        stops.refuse_live_sandboxed_session(it.database, it.row(), launch, what="the diff")
+
+    if sandboxed:
+        with pytest.raises(
+            RuntimeError, match="the diff is available once work item .* agent closes"
+        ):
+            guard()
+    else:
+        guard()

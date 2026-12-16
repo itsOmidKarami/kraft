@@ -60,6 +60,7 @@ BLIND: tuple[tuple[str, bool], ...] = (
     ("tests/support/fake_agent.py", False),
     ("tests/support/fake_reviewer.py", False),
     ("tests/support/fake_codex_app_server.py", False),
+    ("tests/support/open_driver.py", False),
     # Copied into a repo and run by its own test command.
     ("tests/support/sample_repo", False),
     ("plugins/kraft", False),

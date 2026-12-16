@@ -299,6 +299,30 @@ def test_agent_reply_takes_its_author_from_the_session(client, gated):
 
 
 @_REVIEW
+def test_an_open_agent_replies_as_the_items_current_node(client, gated):
+    """Its launch id has no session row, so the caller is made up: it needs an author (the
+    column is NOT NULL), the node an escalation turn's own row names."""
+    from support.escalate_api import _sql
+
+    tid = _new_thread(client, gated).json()["id"]
+    client.post(f"/api/work-items/{gated}/gates/chain_review/review", json={"outcome": "comment"})
+    _sql(
+        "INSERT INTO open_agents (work_item_id, thread, job_ref, launch_session_id, "
+        "launch_key, policy_hash, harness, created_at) "
+        "VALUES (?, 1, 'j', 'launch1', '{}', 'h', 'claude', 't')",
+        gated,
+    )
+    node = client.get(f"/api/work-items/{gated}").json()["current_node_id"]
+    r = client.post(
+        f"/api/threads/{tid}/replies",
+        json={"body": "done", "claim": "fixed"},
+        headers={"x-kraft-session-id": f"{gated}/launch1"},
+    )
+    assert r.status_code == 201, r.text
+    assert node and r.json()["author"] == node
+
+
+@_REVIEW
 def test_reply_door_refuses_humans_and_other_items(client, gated, repo):
     tid = _new_thread(client, gated).json()["id"]
     assert client.post(f"/api/threads/{tid}/replies", json={"body": "x"}).status_code == 403
