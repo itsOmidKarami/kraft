@@ -725,6 +725,55 @@ def _unfinished_jobs_claude(log_path: Path) -> list[str]:
     return at_turn_end
 
 
+def _complete_lines_after(log_path: Path, offset: int) -> Iterable[tuple[int, str]]:
+    """Each whole line (newline-ended) of the log from byte `offset`, with the offset just past
+    it. A half-written last line is not yet a line."""
+    try:
+        with open(log_path, "rb") as fh:
+            fh.seek(offset)
+            data = fh.read()
+    except OSError:
+        return
+    pos = offset
+    for raw in data.split(b"\n")[:-1]:
+        pos += len(raw) + 1
+        yield pos, raw.decode(errors="replace")
+
+
+def _scan_claude(log_path: Path, offset: int) -> tuple[int | None, int]:
+    """The offset just past the first `type: "result"` line from `offset`: Claude Code
+    writes one at the end of each turn, and a session that goes on writes the next turn's
+    lines after it. With it, the offset to scan from next time when there is none yet: the
+    end of the last whole line looked at."""
+    cursor = offset
+    for end, line in _complete_lines_after(log_path, offset):
+        cursor = end
+        try:
+            obj = json.loads(line)
+        except (json.JSONDecodeError, RecursionError):
+            continue
+        if isinstance(obj, dict) and obj.get("type") == "result":
+            return end, cursor
+    return None, cursor
+
+
+def _scan_acp(log_path: Path, offset: int) -> tuple[int | None, int]:
+    """The offset just past the first client `turn_end` event (`acp.log.TURN_END`) from
+    `offset`, and the cursor as `_scan_claude` gives it.
+
+    `stop` is not the end: a rejected tool logs `stop`, then (after the client has settled,
+    which can take seconds) `continuing`, and the prompt goes on, so no look at the log can
+    tell a `stop` that ends the turn from one that does not. The open-mode driver writes
+    `turn_end` once it will not prompt again, and that line alone ends the turn."""
+    cursor = offset
+    for end, line in _complete_lines_after(log_path, offset):
+        cursor = end
+        rec = next(_acp_log.records([line]), None)
+        if rec is not None and rec.get("dir") == "client" and rec.get("event") == _acp_log.TURN_END:
+            return end, cursor
+    return None, cursor
+
+
 def _json_lines(lines: Iterable[str]) -> Iterable[dict]:
     """Each line that decodes to a JSON object; anything else is skipped."""
     for line in lines:
@@ -1413,6 +1462,20 @@ class Reader:
     #: A finished turn's final answer, as its log says it, or None: a schema
     #: Kraft reads no answer from shows the turn's session summary instead.
     answer: Callable[[Path], str | None] = lambda _log_path: None
+    #: Where the turn that began at byte `offset` of the log ended, as the offset just past its
+    #: last line, or None while it has not. The log decides a turn's end, never a control
+    #: frame. None for every offset on a schema that marks no turn's end. `turn_scan` also
+    #: returns the offset to look from next time (the end of the last whole line it read), so
+    #: a caller that looks every tick reads each line once; a later call with that offset names
+    #: the same end as one with the first.
+    turn_scan: Callable[[Path, int], tuple[int | None, int]] = lambda _log_path, offset: (
+        None,
+        offset,
+    )
+
+    def turn_end(self, log_path: Path, offset: int) -> int | None:
+        """`turn_scan`'s end alone: where the turn that began at `offset` ended, or None."""
+        return self.turn_scan(log_path, offset)[0]
 
 
 READERS: dict[str, Reader] = {
@@ -1424,6 +1487,7 @@ READERS: dict[str, Reader] = {
         session_id=_session_id_claude,
         unfinished_jobs=_unfinished_jobs_claude,
         answer=_answer_claude,
+        turn_scan=_scan_claude,
     ),
     "codex-json": Reader(
         name="codex-json",
@@ -1493,6 +1557,7 @@ READERS: dict[str, Reader] = {
         session_id=_session_id_acp,
         running_totals=False,
         answer=_answer_acp,
+        turn_scan=_scan_acp,
     ),
 }
 

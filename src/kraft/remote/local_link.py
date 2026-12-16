@@ -330,11 +330,22 @@ class _Row:
                 said = text
             await asyncio.sleep(poll_s)
 
-    def release(self, key: str) -> None:
+    def release_slot(self, key: str) -> None:
+        """Give back the slot (and test group) `key` holds, and nothing else: an open agent's
+        session goes on after the step that took the slot ends, so its control stays known."""
         self._held.discard(key)
-        self._control.pop(key, None)
         for group in [g for g, k in self._groups.items() if k == key]:
             del self._groups[group]
+
+    def forget(self, key: str) -> None:
+        """Forget whether the worker holds `key` with its control pipes: its session is over."""
+        self._control.pop(key, None)
+
+    def release(self, key: str) -> None:
+        """The slot back and the session forgotten: what a step does when its session ends
+        with it. An open agent's step ends with `release_slot`; its supervisor `forget`s."""
+        self.release_slot(key)
+        self.forget(key)
 
     def adopt(self, key: str, group: str | None = None) -> None:
         """A slot for a session running before a restart: counted whatever the limit says, and

@@ -36,6 +36,10 @@ class LaunchSpec(BaseModel):
     handshake_timeout_s: float = 120.0
     line_limit: int = LINE_LIMIT
     harness_id: str = ""
+    #: An open agent's driver (`kraft.open_agents`): the worker's EOF on the control channel
+    #: means `close`, as the frame format says. Off for a one-shot launch, whose prompt must
+    #: finish when the worker goes away and the next one adopts it.
+    open: bool = False
     #: Written before the agent is spawned: the client got as far as running the sandbox command.
     started_marker: str | None = None
     #: What the log shows as the agent: the argv before a sandbox wrapped it (the wrapped one

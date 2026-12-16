@@ -485,13 +485,6 @@ def test_a_stop_now_marker_ends_the_local_sessions_a_clean_stop_keeps(
     assert not marker.exists()
 
 
-@pytest.fixture
-def client_factory(tmp_path, monkeypatch):
-    from support.api import _client
-
-    return lambda: _client(tmp_path, monkeypatch)
-
-
 _TWO_DEFAULTS = (
     "accounts:\n"
     "  a: {forge: github, web_url: 'https://github.com', default_for_host: true}\n"

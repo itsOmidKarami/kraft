@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 import threading
@@ -10,9 +11,16 @@ import time
 
 import psutil
 import pytest
-from support.local_worker import RunningWorker, bare_env, driver_argv, kill_group
+from support.local_worker import (
+    RunningWorker,
+    bare_env,
+    driver_argv,
+    kill_group,
+    open_driver_argv,
+)
 from support.remote import until
 
+from kraft.adapters import subprocess as sp
 from kraft.remote import local_link, local_serve, protocol
 from kraft.remote.local_jobs import LocalJobs
 from kraft.remote.local_link import DirectLink, LocalLink, LocalProc
@@ -586,6 +594,66 @@ async def test_a_released_session_is_forgotten_and_an_empty_subscription_list_go
         await other.aclose()
         assert "w/s" not in link._subscriptions
     finally:
+        kill_group(proc.pid)
+
+
+async def test_releasing_a_slot_keeps_the_control_an_open_agent_still_has(driver_link, tmp_path):
+    link, *_ = driver_link
+    proc = await _driver(link, tmp_path, "sleep 30")
+    try:
+        assert link.take("w/s") and link._held == {"w/s"}
+        link.release_slot("w/s")
+        assert link._held == set() and link.has_control("w/s")
+        link.forget("w/s")
+        assert not link.has_control("w/s")
+    finally:
+        kill_group(proc.pid)
+
+
+@pytest.mark.parametrize("ends", ["close", "exit"])
+async def test_the_stand_in_open_driver_runs_a_turn_into_its_own_log_and_then_ends(
+    driver_link, tmp_path, ends
+):
+    link, *_ = driver_link
+    sub = link.subscribe("w/s")
+    log = tmp_path / "launch.log"
+    log.write_bytes(b"")
+    script = [{"lines": [{"type": "assistant"}], **({"exit": 3} if ends == "exit" else {})}]
+    proc = await link.spawn(
+        "w/s",
+        sp._wrap_with_exit_file(open_driver_argv(script), tmp_path / "x.exit"),
+        cwd=str(tmp_path),
+        env={**bare_env(), "KRAFT_RESULT_PATH": str(tmp_path / "result.json")},
+        log_path=log,
+        exit_path=tmp_path / "x.exit",
+        control=True,
+    )
+
+    async def frames_until(kind):
+        seen = []
+        while not seen or seen[-1]["t"] != kind:
+            seen.append((await asyncio.wait_for(anext(sub), 5))["body"])
+        return seen
+
+    try:
+        assert (await frames_until("hello"))[-1]["v"] == 1
+        turn_log = tmp_path / "turn1.log"
+        assert await link.send("w/s", {"t": "message", "turn": 1, "log": str(turn_log)}) == (
+            True,
+            None,
+        )
+        end = (await frames_until("turn_end"))[-1]
+        assert (end["turn"], end["stop"], end["code"]) == (1, "end_turn", 0)
+        kinds = [json.loads(x).get("type") for x in turn_log.read_text().splitlines()]
+        assert kinds == ["system", "assistant", "result"]  # its own log, session line first
+        assert log.read_text() == ""  # the launch's log took none of it
+        if ends == "close":
+            await link.send("w/s", {"t": "close"})
+            assert {"t": "gone", "why": "close"} in await frames_until("gone")
+        await until(lambda: proc.poll() is not None)
+        assert proc.poll() == (3 if ends == "exit" else 0)
+    finally:
+        await sub.aclose()
         kill_group(proc.pid)
 
 

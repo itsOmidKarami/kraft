@@ -3,16 +3,21 @@ it left and forgets nothing of the session."""
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import signal
+import subprocess
 import threading
+from dataclasses import asdict
 from types import SimpleNamespace
 
 import psutil
 import pytest
 from support.fake_backend import Remote
+from support.worktree import make_item
 
-from kraft import ids
+from kraft import caps, ids, item_paths, store
 from kraft.adapters import subprocess as sp
 from kraft.adapters.launched import Launched
 from kraft.worker import refstore
@@ -149,3 +154,130 @@ async def test_a_launch_is_alive_by_its_backend_or_else_its_process_group(
 
     assert await launch.alive() is alive
     assert fake.touched == (["alive"] if how.startswith("sandboxed") else [])
+
+
+async def _two_turns(database, tmp_path, *, paused: str | None = None):
+    """Rows for the launch's own turn `s1` and later ones; `paused` was stopped by a person."""
+    await make_item(database, "/r")
+    for sid in ("s1", "s2", "s3"):
+        await database.write(
+            lambda c, sid=sid: store.create_session(
+                c,
+                id=sid,
+                work_item_id="w1",
+                node_id="n1",
+                hook_point="work",
+                log_path=str(tmp_path / f"{sid}.log"),
+                result_path=str(tmp_path / f"{sid}.json"),
+            )
+        )
+    if paused:
+        await database.write(lambda c: store.stop_escalation_session(c, "w1", paused))
+
+
+def _events(database, kind) -> list[dict]:
+    rows = database.read(
+        lambda c: c.execute(
+            "SELECT payload FROM events WHERE work_item_id = 'w1' AND type = ?", (kind,)
+        ).fetchall()
+    )
+    return [json.loads(r["payload"]) for r in rows]
+
+
+def _tokens_in(database, sid) -> int | None:
+    return database.read(
+        lambda c: c.execute(
+            "SELECT tokens_in FROM worker_sessions WHERE id = ?", (sid,)
+        ).fetchone()[0]
+    )
+
+
+_RESULT_LINE = json.dumps({"type": "result", "subtype": "success", "usage": {"input_tokens": 7}})
+
+
+async def test_a_stop_on_a_later_turn_reads_the_turn_row_not_the_launch_row(database, tmp_path):
+    """An open agent's turn 2 has its own row: a Stop writes that row `paused`, so
+    `finish_turn` must read it there, and not the launch row, which still reads running."""
+    await _two_turns(database, tmp_path, paused="s2")
+    launch = _launched(tmp_path, None, ())
+    launch.db = database
+    (tmp_path / "log").write_text("")
+
+    status = await launch.finish_turn("s2", tmp_path / "log", returncode=0)
+
+    assert status == "paused"
+
+
+async def test_a_stop_on_a_later_turn_keeps_that_turns_usage_on_its_row(database, tmp_path):
+    """`teardown` reads the pause from the turn's row and writes the usage the stop interrupted
+    there, and never on the launch's own row."""
+    await _two_turns(database, tmp_path, paused="s2")
+    leader = subprocess.Popen(["sleep", "30"], start_new_session=True)  # `teardown` reaps it
+    launch = _launched(tmp_path, None, (), pgid=leader.pid, start=None)
+    launch.db, launch.proc, launch.reader = database, leader, "claude-stream-json"
+    launch.log_path.write_text(_RESULT_LINE + "\n")
+
+    try:
+        await launch.teardown(cancelled=False, turn_sid="s2")
+    finally:
+        with contextlib.suppress(OSError):
+            os.killpg(leader.pid, signal.SIGKILL)
+        leader.wait()
+
+    assert (_tokens_in(database, "s2"), _tokens_in(database, "s1")) == (7, None)
+
+
+async def test_a_turn_that_left_a_job_running_fails_on_its_own_row(database, tmp_path, run_dirs):
+    """`fail_abandoned_jobs` names the turn's row, not the launch's."""
+    await _two_turns(database, tmp_path)
+    launch = _launched(tmp_path, None, ())
+    launch.db, launch.reader, launch.run_dirs = database, "claude-stream-json", run_dirs
+    launch.files = item_paths.session_files(run_dirs, "w1", "s1")
+    launch.require_result_file = True
+    launch.result_path.write_text('{"status": "done"}')
+    call = {
+        "type": "assistant",
+        "message": {
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": "tu1",
+                    "name": "Bash",
+                    "input": {"command": "sleep 600", "run_in_background": True},
+                }
+            ]
+        },
+    }
+    log = tmp_path / "s2.log"
+    log.write_text(json.dumps(call) + "\n" + _RESULT_LINE + "\n")
+
+    status = await launch.finish_turn("s2", log, returncode=0)
+
+    assert status == "failed"
+    assert [e["session_id"] for e in _events(database, "background_jobs_abandoned")] == ["s2"]
+
+
+@pytest.mark.parametrize("armed_by", ["the-supervisor", "the-remote-run"])
+async def test_a_time_cap_is_one_turns_and_names_its_row(database, tmp_path, run_dirs, armed_by):
+    """The cap that stopped a turn is on that turn's row and event, and the next turn, which a
+    person's Stop pauses, starts clear of it: neither the launch's flags nor a remote run's
+    standing cap carry over."""
+    await _two_turns(database, tmp_path)
+    launch = _launched(tmp_path, None, ())
+    launch.db, launch.run_dirs = database, run_dirs
+    hit = caps.Hit("work", "time_cap_minutes", 5, 0.0)
+    if armed_by == "the-supervisor":
+        launch.capped, launch.hit = True, hit
+    else:
+        launch.run = SimpleNamespace(capped=asdict(hit))
+    log = tmp_path / "s2.log"
+    log.write_text("")
+
+    assert await launch.finish_turn("s2", log, returncode=0) == caps.TIME_CAPPED
+    assert [e["session_id"] for e in _events(database, "time_cap_reached")] == ["s2"]
+    assert database.read(lambda c: store.session_status(c, "s2", work_item_id="w1")) == "capped_out"
+
+    await database.write(lambda c: store.stop_escalation_session(c, "w1", "s3"))
+    log3 = tmp_path / "s3.log"
+    log3.write_text("")
+    assert await launch.finish_turn("s3", log3, returncode=0) == "paused"

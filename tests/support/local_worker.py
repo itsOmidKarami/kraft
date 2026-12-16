@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import signal
+import sys
 from pathlib import Path
 
 import pytest
@@ -153,6 +155,11 @@ def driver_argv(script: str) -> list[str]:
     `read x <&$IN` takes one from it."""
     # bash, not /bin/sh: dash (Linux's sh) takes only one-digit descriptors in `>&$OUT`.
     return ["bash", "-c", _DRIVER_PRELUDE + script]
+
+
+def open_driver_argv(script: list[dict]) -> list[str]:
+    """`support/open_driver.py` as a driver: the script is one entry per message it is sent."""
+    return [sys.executable, str(Path(__file__).with_name("open_driver.py")), json.dumps(script)]
 
 
 def open_fds() -> int:

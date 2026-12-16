@@ -45,6 +45,7 @@ from kraft.worker.worktree_read import read_no_follow
 if TYPE_CHECKING:
     from kraft.config import RepoEntry
     from kraft.remote.hub import Claim
+    from kraft.supervisor import OpenSpec
 
 logger = logging.getLogger(__name__)
 
@@ -927,7 +928,14 @@ async def run_task(
             raise
     finally:
         if link is not None:
-            link.release(key)
+            from kraft import supervisor
+
+            # An open agent's session goes on after this step: its control is the supervisor's
+            # to forget when it closes.
+            if supervisor.owns(work_item_id, session_id):
+                link.release_slot(key)
+            else:
+                link.release(key)
         if held.claim is not None:
             from kraft.remote import launch as _launch
 
@@ -1069,7 +1077,16 @@ async def _run_task(
     concurrency_group: str | None = None,
     #: A test scope's wait for a machine ends with `StepAbandoned` once this returns true.
     abandon: Callable[[], bool] | None = None,
+    #: The command is Kraft's driver (it takes control pipes and keeps its sandbox's stdin), as
+    #: an ACP client does, though its reader is not ACP's.
+    driver: bool = False,
+    #: Open the agent (`kraft.supervisor`): once launched, the launch is handed to a supervisor
+    #: that keeps the agent running between turns, and this call returns the status of the first
+    #: turn, not of the agent. Local launches with a log reader only. Nothing ships with it yet.
+    open_agent: OpenSpec | None = None,
 ) -> str:
+    if open_agent is not None and (runner not in (None, "local") or reader is None):
+        raise ValueError("an open agent runs on the local worker and needs a log reader")
     held = held if held is not None else _Held()
     runner = None if runner == "local" else runner
     idle_s = IDLE_MINUTES * 60 if idle_limit and IDLE_MINUTES else None
@@ -1145,7 +1162,7 @@ async def _run_task(
     #: The launch runs Kraft's driver (the ACP client): the sandbox keeps its stdin attached, and
     #: the local worker gives it control pipes. Today only an ACP launch does; a launch that
     #: runs something else on the driver's seam keys on this, never on `reader`.
-    runs_driver = acp_spec is not None
+    runs_driver = acp_spec is not None or driver or open_agent is not None
     # What the agent is, never what an earlier wrap of this same spec left in the file.
     agent_argv = (agent.logged_agent_argv or agent.agent_argv) if agent else []
 
@@ -1382,6 +1399,11 @@ async def _run_task(
     # an early return, an exception, a cancel -- closes a route it opened;
     # once launched, the poll loop's `finally` below owns that.
     spawned = False
+    #: An open agent's subscription to its driver's frames, made before it is spawned; the
+    #: supervisor takes it over, or this call closes it.
+    sub = None
+    if open_agent is not None:
+        from kraft.remote import local_link
     try:
         if backend is not None:
             for store_ in refs or ():
@@ -1573,6 +1595,9 @@ async def _run_task(
                         stdin=subprocess.DEVNULL,
                     )
                 else:
+                    if open_agent is not None and (link := local_link.current()) is not None:
+                        # Before the spawn, or the driver's `hello` can be missed.
+                        sub = link.subscribe(ids.session_ref(work_item_id, session_id))
                     proc, time_cap = await _start_locally(
                         argv,
                         cwd=str(client_cwd or cwd),
@@ -1637,6 +1662,8 @@ async def _run_task(
     finally:
         if network and not spawned:
             await close_egress(backend, session_id, work_item_id=work_item_id)
+        if sub is not None and not spawned:
+            await sub.aclose()
     # The child owns the log fd, so it keeps writing across a Kraft restart — which
     # is the whole premise of reattach. A watcher thread therefore *tails the file*
     # rather than draining a pipe: piping through the parent would give the
@@ -1687,6 +1714,11 @@ async def _run_task(
         watcher=watcher,
     )
     cancelled = False  # the poll loop was cancelled: a pause, a skip, a stop
+    handed = False  # an open agent's supervisor owns the launch from here on
+
+    def hand_over() -> None:
+        nonlocal handed
+        handed = True
 
     try:
         launch.started = await db.write(
@@ -1700,6 +1732,16 @@ async def _run_task(
             # pause to signal. The `finally` below stops the child just
             # launched, as it does for a pause that cancels the poll loop.
             return SessionStatus.PAUSED
+        if open_agent is not None:
+            return await _open_the_agent(
+                launch,
+                sub,
+                open_agent,
+                ids.session_ref(work_item_id, session_id),
+                hand_over,
+                time_cap=time_cap,
+                idle_s=idle_s,
+            )
 
         # Poll instead of `await asyncio.to_thread(proc.wait)`: a blocked thread is
         # uncancellable, so on SIGTERM the executor task's cancel() could not
@@ -1763,14 +1805,90 @@ async def _run_task(
         # watcher thread, and its two open fds, for the rest of the server's
         # life. `finally` runs on that path too, so the watcher stops however
         # this function leaves the loop.
-        launch.stop_watcher()
-        # A launch whose session never read running leaves the `try` above
-        # with no await, so the cancel that stops it lands in here instead:
-        # retry's `_stop_live_sessions` writes each live session, then cancels
-        # the walk. Cut short at the first await below, nothing would kill the
-        # child or tear its sandbox down; it runs to its end, then the cancel.
-        if launch.started:
-            await launch.teardown(cancelled=cancelled)
-        else:
-            await uncancellable(launch.teardown(cancelled=cancelled))
+        if not handed:
+            launch.stop_watcher()
+            # A launch whose session never read running leaves the `try` above
+            # with no await, so the cancel that stops it lands in here instead:
+            # retry's `_stop_live_sessions` writes each live session, then cancels
+            # the walk. Cut short at the first await below, nothing would kill the
+            # child or tear its sandbox down; it runs to its end, then the cancel.
+            if launch.started:
+                await launch.teardown(cancelled=cancelled)
+            else:
+                await uncancellable(launch.teardown(cancelled=cancelled))
+            if sub is not None:
+                await sub.aclose()
     return await launch.finish_turn(session_id, log_path, returncode=proc.returncode)
+
+
+async def _open_the_agent(
+    launch,
+    sub,
+    spec: OpenSpec,
+    ref: str,
+    hand_over: Callable[[], None],
+    *,
+    time_cap: caps.Deadline | None,
+    idle_s: float | None,
+) -> str:
+    """Hand a launched driver to its supervisor and wait for the first turn, which is this
+    launch's own row. The supervisor, not this call, tears the agent down: this call's end
+    leaves it running. A cancel that is a stop (a pause, a skip, a person's Stop) asks the
+    supervisor to close and waits for it; a server stopping leaves the agent to the stop.
+
+    `hand_over` is called once the supervisor has started: until then the launch is the
+    caller's, and a failure or a cancel on the way (the record's write) is torn down there."""
+    from kraft import supervisor
+    from kraft.remote import local_link
+
+    link = local_link.current()
+    assert link is not None  # the spawn that made `sub` went through it
+    db, wid = launch.db, launch.work_item_id
+    rec = store.agents.AgentRecord(
+        work_item_id=wid,
+        thread=spec.thread,
+        job_ref=spec.job_ref,
+        launch_session_id=launch.session_id,
+        launch_key=launch.key.to_json(),
+        policy_hash=spec.policy_hash,
+        harness=spec.harness,
+        sandbox=launch.backend.kind if launch.backend is not None else None,
+        egress=bool(launch.network),
+        current_turn_sid=launch.session_id,
+    )
+    try:
+        await db.write(lambda c: store.agents.create(c, rec))
+        sup = supervisor.Supervisor(launch, rec, link, ref, sub, db)
+        sup.start()
+    except BaseException:
+        # A cancel can land after the write went through; a refused write (the item already has
+        # an agent) wrote nothing, and that agent's record is not ours to drop. A supervisor that
+        # could not start owns nothing yet: the record goes with the launch's own teardown.
+        await uncancellable(db.write(lambda c: _drop_own_record(c, wid, launch.session_id)))
+        raise
+    hand_over()
+    try:
+        turn = await sup.begin_turn(
+            launch.session_id, launch.log_path, spec.prompt, time_cap=time_cap, idle_s=idle_s
+        )
+        return await asyncio.shield(turn.done)
+    except asyncio.CancelledError:
+        if not server_is_stopping():
+            sup.request_close("cancelled")
+            await uncancellable(_closed(sup))
+        raise
+
+
+def _drop_own_record(c, wid: str, launch_session_id: str) -> None:
+    rec = store.agents.get(c, wid)
+    if rec is not None and rec.launch_session_id == launch_session_id:
+        store.agents.delete(c, wid)
+
+
+async def _closed(sup) -> None:
+    from kraft import supervisor
+
+    try:
+        await asyncio.wait_for(sup.closed.wait(), supervisor.soft_close_s(sup))
+    except TimeoutError:
+        logger.warning("open agent %s: still closing after its walk was cancelled", sup.wid)

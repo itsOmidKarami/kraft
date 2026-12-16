@@ -133,6 +133,11 @@ class KeyCloser:
         await kill_by_key(rec, db=self.db, run_dirs=self.run_dirs, wait_s=self.wait_s)
 
 
+class AgentLeftForStop(RuntimeError):
+    """The agent's supervisor left because the server is stopping: nothing was settled or
+    deleted, and the record stays for the next start. A close that raises it is not a failure."""
+
+
 async def _run(db, wid: str) -> None:
     """The one close for `wid`. Never raises (a task `deps.hold` awaits re-raises its
     exception): a failure is logged and leaves the record `closing`."""
@@ -145,6 +150,11 @@ async def _run(db, wid: str) -> None:
         await db.write(lambda c: store.agents.delete(c, wid))
     except asyncio.CancelledError:
         raise
+    except AgentLeftForStop:
+        logger.debug("open agent %s: left for the server's stop; the next start settles it", wid)
+        task = asyncio.current_task()
+        if task is not None:
+            _failed[wid] = (time.monotonic(), task)
     except Exception:
         logger.exception("open agent %s: could not be closed", wid)
         task = asyncio.current_task()
