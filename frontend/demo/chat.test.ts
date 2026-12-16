@@ -154,4 +154,16 @@ describe("an ask in the mock", () => {
     expect(chatOf(b).state).not.toBe("asking");
     expect(chatOf(b).turns.at(-1)!.asks![0]).toMatchObject({ state: "expired", decided_by: "stop" });
   });
+
+  it.each([
+    ["a retry", (T: any, id: string) => T.retry(id)],
+    ["a cancel", (T: any, id: string) => T.end(id, "cancel", "done with it")],
+    ["the turn's own exit", (T: any, id: string, b: any) => T.sessionExited(id, b.sessions.at(-1).id)],
+  ])("%s ends a pending ask with its turn, as the server's exit does: the chat stops asking and the item needs no one for it", (_n, end) => {
+    const { T, id, b } = asked();
+    end(T, id, b);
+    expect(chatOf(b).state).not.toBe("asking");
+    expect(chatOf(b).turns.at(-1)!.asks![0]).toMatchObject({ state: "expired", decided_by: "turn" });
+    expect(listRow(b).display_status).not.toBe("needs_you");
+  });
 });

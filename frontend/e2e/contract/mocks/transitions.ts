@@ -267,10 +267,15 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
     for (const s of live) cutOff(b, s);
     return live.map((s) => s.id);
   };
+  /** `store.asks.expire`: a turn's pending asks end with it, whichever road it left by, naming who decided. */
+  const endAsks = (b: ItemBundle, sid: string, by: "stop" | "turn") => {
+    for (const a of b.asks ?? []) if (a.session_id === sid && a.state === "pending") Object.assign(a, { state: "expired", decided_by: by, reason: by === "stop" ? "Stopped by you" : "the turn ended" });
+  };
   /** `s` marked paused, and, an agent's on an item with content, its log as it stood then: its first sub-agent still at
    *  work, the rest done inside the time it ran. */
   const cutOff = (b: ItemBundle, s: any) => {
     Object.assign(s, { status: "paused", exited_at: now() });
+    endAsks(b, s.id, "turn");
     const wall_ms = Math.max(0, Date.parse(s.exited_at) - Date.parse(s.started_at ?? s.created_at));
     if (b.content && isAgentSession(b.item.materialized_chain, s.hook_point, !!s.model)) b.logs[s.id] = logLines(s.id, 12, false, { content: b.content, hook: s.hook_point, status: "running", wall_ms });
   };
@@ -652,8 +657,7 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
       // the sessions); the event says a person stopped it, which the chat labels.
       Object.assign(b.sessions.find((y) => y.id === live.session_id), { status: "paused", exited_at: now() });
       append(id, "worker_session_paused", { session_id: live.session_id, stopped: "person" });
-      // `store.asks.expire`: a stopped turn's pending asks end with it, naming the Stop.
-      for (const a of b.asks ?? []) if (a.session_id === live.session_id && a.state === "pending") Object.assign(a, { state: "expired", decided_by: "stop", reason: "Stopped by you" });
+      endAsks(b, live.session_id, "stop");
       settle(it);
       return ok({ id, session_id: live.session_id, status: "paused" });
     },
@@ -833,6 +837,7 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
       // COALESCE: no summary leaves the one already recorded.
       if (summary) s.session_summary_ref = summary;
       Object.assign(s, { status, exited_at: at, wall_ms });
+      endAsks(b, sid, "turn");
       // `caps.running_time` reads the item's sessions again: this one's wall now counts, unless it was a forge wait.
       if (it.running_time) it.running_time = { ...it.running_time, running_s: runningS(it.materialized_chain, b.sessions) };
       if (!usage) {

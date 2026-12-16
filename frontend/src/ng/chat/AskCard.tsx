@@ -32,9 +32,9 @@ export function AskCard({ ask, now, device, phone, answer, reload }: Props) {
     setError(null);
     const r = await answer(ask, allow);
     setBusy(false);
-    if (!r.ok) setError(`${r.error} Reply to ask again.`);
+    if (!r.ok) setError(r.error);
     else setSheet(false);
-    // A refusal (409) means the ask was decided meanwhile: read it as it stands.
+    // A refusal (409) means the ask was decided meanwhile: the reload shows the card as it stands, and says by whom.
     reload();
   };
   if (!open) {

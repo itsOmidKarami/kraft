@@ -58,12 +58,18 @@ describe("an ask on a laptop", () => {
     expect(screen.getByRole("region", { name: "Agent chat" })).toHaveTextContent("Kept until you answer the agent");
   });
 
-  it("reads the chat again when the server refuses the answer, and says to reply again", async () => {
+  it("reads the chat again when the server refuses the answer, and the card then says how the ask ended", async () => {
     const a = actions({ answer: vi.fn(async () => ({ ok: false as const, error: "this ask is expired" })) });
-    show(undefined, a);
+    const pending = ask({ id: "a1", expires_at: soon() });
+    const { rerender } = show(asking(pending), a);
     await userEvent.click(screen.getByRole("button", { name: "Allow once" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("this ask is expired Reply to ask again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("this ask is expired");
     expect(a.reload).toHaveBeenCalled();
+    // The reload brings the ask as the server holds it: nobody answered in time.
+    rerender(<Chat chat={asking({ ...pending, state: "expired", decided_by: "timeout" })} act={a} logUrl={logUrl} />);
+    const card = screen.getByRole("article", { name: "Request to use Bash" });
+    expect(card).toHaveTextContent("Refused: nobody answered. Reply to ask again.");
+    expect(within(card).queryByRole("alert")).toBeNull();
   });
 });
 
