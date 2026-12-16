@@ -19,12 +19,13 @@ from support.acp import (
 DENY_BASH = {"policy": True, "always_deny": ["Bash"], "tool_names": {"execute": ["Bash"]}}
 
 
-def _prompts(tmp_path) -> list[dict]:
-    return [m["params"] for m in recorded(tmp_path) if m.get("method") == "session/prompt"]
+def _sent(tmp_path) -> list[dict]:
+    """The `session/prompt` requests the fake agent was sent, in order."""
+    return [m for m in recorded(tmp_path) if m.get("method") == "session/prompt"]
 
 
 def _texts(tmp_path) -> list[str]:
-    return [p["prompt"][0]["text"] for p in _prompts(tmp_path)]
+    return [m["params"]["prompt"][0]["text"] for m in _sent(tmp_path)]
 
 
 def test_two_messages_are_two_prompts_on_one_session(tmp_path):
@@ -32,14 +33,14 @@ def test_two_messages_are_two_prompts_on_one_session(tmp_path):
 
     assert code == 143
     assert [f["t"] for f in frames] == ["hello", "ready", "turn_end", "turn_end", "gone"]
-    assert frames[1]["session"] == _prompts(tmp_path)[0]["sessionId"]
+    assert frames[1]["session"] == _sent(tmp_path)[0]["params"]["sessionId"]
     assert frames[2:4] == [
         {"t": "turn_end", "turn": n, "stop": "end_turn", "code": 0} for n in (1, 2)
     ]
     assert frames[4] == {"t": "gone", "why": "close"}
     methods = [m.get("method") for m in recorded(tmp_path)]
     assert methods.count("session/new") == 1 and methods.count("session/prompt") == 2
-    assert len({p["sessionId"] for p in _prompts(tmp_path)}) == 1
+    assert len({m["params"]["sessionId"] for m in _sent(tmp_path)}) == 1
 
 
 @pytest.mark.parametrize(
@@ -142,7 +143,7 @@ def test_a_message_while_a_turn_runs_is_ignored_and_logged(tmp_path):
         ends.read(until="ready")
         ends.send(message(1, "one", tmp_path / "turn-1.log"))
         deadline = time.monotonic() + 30
-        while not _prompts(tmp_path):
+        while not _sent(tmp_path):
             assert time.monotonic() < deadline, "the turn never started"
             time.sleep(0.05)
         ends.send(message(2, "two", tmp_path / "turn-2.log"))
@@ -151,7 +152,7 @@ def test_a_message_while_a_turn_runs_is_ignored_and_logged(tmp_path):
         assert proc.wait(30) == 143
     ignored = events(log_records(tmp_path / "turn-1.log"), "control_ignored")
     assert [e["frame"] for e in ignored] == ["message"]
-    assert len(_prompts(tmp_path)) == 1 and not (tmp_path / "turn-2.log").exists()
+    assert len(_sent(tmp_path)) == 1 and not (tmp_path / "turn-2.log").exists()
     assert not any(f["t"] == "turn_end" for f in frames)
 
 
@@ -167,7 +168,7 @@ def test_a_close_or_eof_before_the_first_message_prompts_nothing(tmp_path, how):
         frames += ends.read(timeout=5)
         assert proc.wait(30) == 143
     assert [f["t"] for f in frames] == ["hello", "ready", "gone"]
-    assert not _prompts(tmp_path)
+    assert not _sent(tmp_path)
 
 
 @pytest.mark.parametrize(

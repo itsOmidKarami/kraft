@@ -3,8 +3,8 @@
 What Kraft's client does between the session and an ACP agent (on the server's machine, in a sandbox or on a remote machine).
 
 ## REQ acp-launch-is-one-session-and-one-prompt
-WHEN an ACP launch runs, the client SHALL open one session and send one `session/prompt`, then close the agent's stdin and end it, and SHALL exit 0 after a completed turn.
-enforced-by: tests/acp/test_client.py::test_one_launch_is_one_session_one_prompt_and_exit_zero
+WHERE an ACP launch is not open, the client SHALL open one session and send one `session/prompt`, then close the agent's stdin and end it, and SHALL exit 0 after a completed turn. WHERE it is open, it SHALL open one session and send one `session/prompt` per delivered message until it is closed.
+enforced-by: tests/acp/test_client.py::test_one_launch_is_one_session_one_prompt_and_exit_zero, tests/acp/test_client_open.py::test_two_messages_are_two_prompts_on_one_session
 origin: src/kraft/acp/client.py
 
 ## REQ acp-client-ends-an-agent-that-will-not-exit
@@ -168,8 +168,8 @@ enforced-by: tests/acp/test_client_e2e.py::test_the_backstop_catches_an_opencode
 origin: src/kraft/acp/client.py
 
 ## REQ acp-a-rejection-that-ends-the-turn-is-continued
-WHEN the agent ends a turn `cancelled` directly after the client answered `reject_once`, and neither a pause, a stop nor a violation caused it, the client SHALL send another `session/prompt` on the same session that names the rejected tool and the gate's reason and says the tool is not available in this task and that other calls that failed as declined when the turn ended were cancelled with it, not denied, and can be tried again; it SHALL do so at most `max_continuations` times per launch, and a pause SHALL still end the launch with 130.
-enforced-by: tests/acp/test_client_policy.py::test_a_rejection_that_ends_the_turn_is_continued_on_the_same_session_until_done, tests/acp/test_client_policy.py::test_a_pause_during_a_continuation_still_ends_130, tests/acp/test_client_policy.py::test_a_pause_that_lands_as_a_rejected_turn_ends_is_not_continued_past
+WHEN the agent ends a turn `cancelled` directly after the client answered `reject_once`, and neither a pause, a stop nor a violation caused it, the client SHALL send another `session/prompt` on the same session that names the rejected tool and the gate's reason and says the tool is not available in this task and that other calls that failed as declined when the turn ended were cancelled with it, not denied, and can be tried again; it SHALL do so at most `max_continuations` times per turn, and a pause SHALL still end the launch with 130.
+enforced-by: tests/acp/test_client_policy.py::test_a_rejection_that_ends_the_turn_is_continued_on_the_same_session_until_done, tests/acp/test_client_policy.py::test_a_pause_during_a_continuation_still_ends_130, tests/acp/test_client_policy.py::test_a_pause_that_lands_as_a_rejected_turn_ends_is_not_continued_past, tests/acp/test_client_open_reset.py::test_the_continuation_limit_is_per_turn
 origin: src/kraft/acp/client.py
 
 ## REQ acp-continuation-cap-is-a-stop-naming-the-tool-and-limit
@@ -253,11 +253,41 @@ enforced-by: tests/remote/test_local_serve.py::test_a_worker_restart_reports_no_
 origin: src/kraft/remote/local_serve.py
 
 ## REQ driver-reports-hello-and-turn-end
-The driver SHALL write `hello{v:1,pid}` first and `turn_end{turn,stop,code}` after its prompt, and SHALL end the agent on a `close` frame.
-enforced-by: tests/acp/test_client_control.py::test_the_driver_says_hello_first_and_turn_end_last[finished], tests/acp/test_client_control.py::test_the_driver_says_hello_first_and_turn_end_last[worker-stopped-reading], tests/acp/test_client_control.py::test_the_driver_says_hello_first_and_turn_end_last[agent-died], tests/acp/test_client_control.py::test_close_frame_ends_the_agent_and_eof_does_not[close], tests/acp/test_client_control.py::test_close_frame_ends_the_agent_and_eof_does_not[eof]
+The driver SHALL write `hello{v:1,pid}` first. A one-prompt driver SHALL write `turn_end{turn,stop,code}` after its prompt; an open driver SHALL write `turn_end{turn,stop,code}` after each message's turn, and none for a turn that ends the driver. Either SHALL end the agent on a `close` frame.
+enforced-by: tests/acp/test_open_driver_contract.py::test_an_open_driver_says_hello_then_a_turn_end_per_message_then_gone_on_close[acp-client], tests/acp/test_open_driver_contract.py::test_an_open_driver_says_hello_then_a_turn_end_per_message_then_gone_on_close[stand-in], tests/acp/test_client_open.py::test_a_violation_or_a_rejection_limit_ends_the_driver_with_no_turn_end[a-violation], tests/acp/test_client_open.py::test_a_violation_or_a_rejection_limit_ends_the_driver_with_no_turn_end[the-rejection-limit], tests/acp/test_client_control.py::test_the_driver_says_hello_first_and_turn_end_last[finished], tests/acp/test_client_control.py::test_the_driver_says_hello_first_and_turn_end_last[worker-stopped-reading], tests/acp/test_client_control.py::test_the_driver_says_hello_first_and_turn_end_last[agent-died], tests/acp/test_client_control.py::test_close_frame_ends_the_agent_and_eof_does_not[close], tests/acp/test_client_control.py::test_close_frame_ends_the_agent_and_eof_does_not[eof]
 origin: src/kraft/acp/client.py
 
 ## REQ control-frames-are-never-resent
 The system SHALL NOT resend a `send` or an `out` frame; a frame lost to a disconnect is visible as a seq gap, and the turn log is the truth.
 enforced-by: tests/remote/test_local_link.py::test_subscribe_survives_a_reconnect_and_sees_a_gap[direct], tests/remote/test_local_link.py::test_subscribe_survives_a_reconnect_and_sees_a_gap[local], tests/remote/test_local_link.py::test_send_after_disconnect_raises_closed[direct], tests/remote/test_local_link.py::test_send_after_disconnect_raises_closed[local]
 origin: src/kraft/remote/local_link.py
+
+## REQ acp-open-driver-prompts-once-per-message
+WHEN an open driver receives a `message` frame while idle, it SHALL send one `session/prompt` for it on the same session, and SHALL send the launch's context once per process; a `message` that arrives while a turn runs SHALL be ignored and logged.
+enforced-by: tests/acp/test_client_open.py::test_two_messages_are_two_prompts_on_one_session, tests/acp/test_client_open.py::test_the_context_is_sent_once_per_process_not_per_message[folded-into-the-first-prompt], tests/acp/test_client_open.py::test_the_context_is_sent_once_per_process_not_per_message[system-prompt-object], tests/acp/test_client_open.py::test_a_message_while_a_turn_runs_is_ignored_and_logged, tests/acp/test_client_open.py::test_a_close_or_eof_before_the_first_message_prompts_nothing[close], tests/acp/test_client_open.py::test_a_close_or_eof_before_the_first_message_prompts_nothing[eof]
+origin: src/kraft/acp/client.py
+
+## REQ acp-an-open-turn-ends-with-its-turn-end-event
+WHEN an open turn will not prompt again, the driver SHALL write a `turn_end` log event after the turn's continuation rounds, its checks and every policy event, as the last line of the turn's log (what the agent writes between turns is held for the next turn's log), and then the `turn_end` frame; WHEN the driver exits instead (a violation, the rejection limit, the agent gone), it SHALL write neither.
+enforced-by: tests/acp/test_client_open.py::test_every_turn_log_ends_with_its_turn_end[plain], tests/acp/test_client_open.py::test_every_turn_log_ends_with_its_turn_end[after-a-continuing-round], tests/acp/test_client_open.py::test_every_turn_log_ends_with_its_turn_end[stderr-between-turns], tests/acp/test_client_open.py::test_a_violation_or_a_rejection_limit_ends_the_driver_with_no_turn_end[a-violation], tests/acp/test_client_open.py::test_a_violation_or_a_rejection_limit_ends_the_driver_with_no_turn_end[the-rejection-limit], tests/acp/test_client_open_policing.py::test_output_while_a_check_is_in_flight_is_the_turns_and_the_check_ends_before_turn_end, tests/acp/test_client_open_policing.py::test_a_check_that_denies_after_the_prompt_answered_ends_the_driver_with_no_turn_end
+origin: src/kraft/acp/client.py
+
+## REQ acp-an-open-turn-forgets-the-last-turns-calls
+WHEN an open turn ends, the driver SHALL clear the tool-call verdicts, asks, checks and continuation count, and SHALL keep the record of calls that never ran, with what the agent said of them.
+enforced-by: tests/acp/test_client_open_reset.py::test_a_repeated_call_id_in_the_next_turn_is_judged_afresh[a-stale-deny-is-forgotten], tests/acp/test_client_open_reset.py::test_a_repeated_call_id_in_the_next_turn_is_judged_afresh[a-stale-allow-is-forgotten], tests/acp/test_client_open_reset.py::test_a_repeated_call_id_in_the_next_turn_is_judged_afresh[a-stale-check-is-forgotten], tests/acp/test_client_open_reset.py::test_a_call_a_turn_took_with_it_is_still_judged_when_its_end_arrives_later[a-late-failure-of-a-call-that-never-ran], tests/acp/test_client_open_reset.py::test_a_call_a_turn_took_with_it_is_still_judged_when_its_end_arrives_later[a-late-completion-is-still-checked], tests/acp/test_client_open_reset.py::test_the_continuation_limit_is_per_turn
+origin: src/kraft/acp/client.py
+
+## REQ acp-every-turn-log-opens-with-the-session-line
+WHEN an open turn begins, the driver SHALL write a `session` event naming the session and model as its log's first line (the first turn's, in the launch's own log, follows the `starting` line).
+enforced-by: tests/acp/test_client_open.py::test_a_later_turns_log_opens_with_the_session_line_naming_the_model, tests/acp/test_client_open.py::test_a_message_with_no_log_keeps_the_current_one_and_still_gets_its_session_line
+origin: src/kraft/acp/client.py
+
+## REQ acp-the-driver-kills-an-agent-that-speaks-unprompted
+WHILE no delivered prompt is in play, IF the agent writes any output, THEN the driver SHALL log `policy_violation` as the last line of the log, end the agent, send `gone{why:violation}` and exit 77; the output a turn's own check holds open is still the turn's.
+enforced-by: tests/acp/test_client_open_policing.py::test_an_agent_that_speaks_between_turns_is_ended_with_the_violation_last[a-notification], tests/acp/test_client_open_policing.py::test_an_agent_that_speaks_between_turns_is_ended_with_the_violation_last[a-stray-line], tests/acp/test_client_open_policing.py::test_an_agent_that_speaks_between_turns_is_ended_with_the_violation_last[an-answer], tests/acp/test_client_open_policing.py::test_output_while_a_check_is_in_flight_is_the_turns_and_the_check_ends_before_turn_end
+origin: src/kraft/acp/client.py
+
+## REQ acp-the-driver-kills-an-agent-that-answers-what-it-was-not-asked
+IF the agent of an open driver sends a response whose id the driver did not send or already answered, in a turn or between turns, THEN the driver SHALL do the same, except for the late answer to a request whose waiter gave up.
+enforced-by: tests/acp/test_client_open_policing.py::test_an_answer_to_a_request_not_made_or_already_answered_ends_the_agent_in_a_turn_too[unknown-never made], tests/acp/test_client_open_policing.py::test_an_answer_to_a_request_not_made_or_already_answered_ends_the_agent_in_a_turn_too[reuse-already answered], tests/acp/test_client_open_policing.py::test_a_late_answer_to_a_cancel_that_timed_out_is_not_a_violation, tests/acp/test_client_open_policing.py::test_a_late_answer_to_a_request_that_timed_out_is_not_a_violation
+origin: src/kraft/acp/client.py
