@@ -25,6 +25,26 @@ def load(name: str) -> harness.Harness:
     return harness.Harness.from_mapping(safe_load(path.read_text()), where=str(path), path=path)
 
 
+def _acp_entries() -> list:
+    """Every bundled `kind: acp` entry, and the claude, goose and cline examples under fixtures/."""
+    acp = (p for p in BUNDLED.glob("*.yaml") if safe_load(p.read_text()).get("kind") == "acp")
+    names = sorted(p.stem for p in acp)
+    names += ["claude-acp", "goose-acp", "cline-acp"]
+    return [pytest.param(n, id=n) for n in names]
+
+
+@pytest.mark.parametrize("name", _acp_entries())
+def test_a_shipped_acp_entry_sets_asks_false_unless_it_cannot_ask(name):
+    """Asking is bound to the input the person saw, so an entry sets `asks: false` until a
+    conformance run shows its input stable. `codex-acp` is the exception: it has no
+    `asks_everything`, so no call of it is ever put to a person."""
+    entry = load(name).acp
+    if name == "codex-acp":
+        assert entry.asks_everything is None
+    else:
+        assert entry.asks is False
+
+
 def test_the_claude_entry_asks_in_manual_mode_and_always_denies_monitor():
     h = load("claude-acp")
     entry = h.acp
