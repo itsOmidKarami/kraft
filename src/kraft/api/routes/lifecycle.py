@@ -3420,6 +3420,7 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
             cursor = st.db.read(lambda c: events.last_seq(c, wid))
             try:
                 handled = False
+                on_started = None
                 if agent is not None:
                     outcome = await delivery.deliver(
                         st.db,
@@ -3438,12 +3439,17 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
                             reason = left
                             return
                         if outcome.why == delivery.RULES:
-                            # The chat's divider, ahead of the message that starts the new agent.
-                            await st.db.write(
-                                lambda c: events.append(
-                                    c, wid, EscalationEvent.OPEN_AGENT_REOPENED, {"why": "rules"}
+                            # The chat's divider, written once the new agent's turn has begun
+                            # (a dispatch that refuses or queues leaves no new agent to note).
+                            async def on_started() -> None:
+                                await st.db.write(
+                                    lambda c: events.append(
+                                        c,
+                                        wid,
+                                        EscalationEvent.OPEN_AGENT_REOPENED,
+                                        {"why": "rules"},
+                                    )
                                 )
-                            )
                     elif outcome.kind == delivery.DECLINED and outcome.why == delivery.CLOSING:
                         kept = True  # still waiting: its close resubmits or returns it
                         _resubmit_when_closed(request, wid, mid, carried)
@@ -3464,6 +3470,7 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
                         launch=deps.launch(st, row["repo"]),
                         new_thread=body.new_thread,
                         chat_message_id=mid,
+                        on_started=on_started,
                     )
             except store.CheckoutBusy as exc:
                 # Taken since the check above: waits for it as if found then.

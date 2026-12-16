@@ -495,15 +495,16 @@ def test_a_retry_a_turn_asked_for_runs_only_once_its_agent_is_closed(
 
 
 @pytest.mark.parametrize(
-    ("why", "noted"),
-    [("rules", True), ("no supervisor", False)],
-    ids=["the-rules-changed", "nothing-holds-the-agent"],
+    ("why", "begins", "noted"),
+    [("rules", True, True), ("no supervisor", True, False), ("rules", False, False)],
+    ids=["the-rules-changed", "nothing-holds-the-agent", "the-new-turn-never-begins"],
 )
 def test_a_message_that_reopens_the_agent_under_changed_rules_says_so_in_the_chat(
-    client, repo, monkeypatch, why, noted
+    client, repo, monkeypatch, why, begins, noted
 ):
-    """The divider is the event, written once the old agent is gone and before the message
-    starts the new one; an agent nothing held reopens with no word of rules."""
+    """The divider is the event, written once the old agent is gone and the new one's turn has
+    begun; an agent nothing held reopens with no word of rules, and a dispatch that refuses
+    (it never calls `on_started`) leaves no divider for an agent that never came."""
     from kraft import delivery, escalate, events, open_agents, store
     from kraft.api import deps
     from kraft.store.agents import AgentRecord
@@ -513,9 +514,11 @@ def test_a_message_that_reopens_the_agent_under_changed_rules_says_so_in_the_cha
     async def deliver(*_a, **_k):
         return delivery.Outcome(delivery.REOPEN, why)
 
-    async def dispatch(*_a, **_k):
+    async def dispatch(*_a, on_started=None, **_k):
         order.append("dispatch")
-        return "done"
+        if begins and on_started is not None:
+            await on_started()
+        return "done" if begins else "refused"
 
     class _Closer:
         async def close(self, rec):
