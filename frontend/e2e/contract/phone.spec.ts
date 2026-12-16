@@ -45,7 +45,12 @@ test("phone: an agent's ask is a card that opens a full-screen sheet with the ar
   await expect.poll(() => S.bundles[id].events.some((e) => e.type === "agent_asking")).toBe(true);
   const seen = live.feed(S, id);
   const toast = page.locator(".ph-toast").filter({ hasText: "The agent is asking you" });
+  // On the chat screen the toast steps aside; Back to the item brings it, and it opens the chat again.
+  await expect(toast).toHaveCount(0);
+  await page.locator(".ph-back").click();
   await expect(toast).toBeVisible();
+  await toast.getByRole("button", { name: "Open the chat" }).click();
+  await expect(toast).toHaveCount(0);
   await chat.getByRole("button", { name: "Review and answer" }).click();
   const sheet = page.getByRole("dialog", { name: "Request to use Bash" });
   await expect(sheet.getByLabel("Arguments")).toContainText("just test tests/search");

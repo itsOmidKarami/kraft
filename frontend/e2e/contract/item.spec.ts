@@ -194,17 +194,24 @@ const ROWS: Row[] = [
       const card = chat.getByRole("article", { name: "Request to use Bash" });
       await expect(card).toContainText("The agent asks to use Bash");
       await expect(card.getByLabel("Arguments")).toContainText("just test tests/search");
-      // Asking: the draft is kept and Send is off, and the toast has no dismiss.
+      // Asking: the draft is kept and Send is off. The chat is open, so no toast covers it.
       await chat.getByLabel("Message to the agent").fill("while I wait");
       await expect(chat.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
       const toast = p.locator(".toast").filter({ hasText: "The agent is asking you" });
+      await expect(toast).toHaveCount(0);
+      // Closed, the toast is the way back: it has no dismiss and no timer, and opens the chat.
+      await chat.getByRole("button", { name: "Close the chat" }).click();
       await expect(toast).toBeVisible();
       await expect(toast.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+      await p.waitForTimeout(4500);
+      await expect(toast).toBeVisible();
+      await toast.getByRole("button", { name: "Open the chat" }).click();
+      await expect(card).toBeVisible();
+      await expect(toast).toHaveCount(0);
       await card.getByRole("button", { name: "Allow once" }).click();
       await expect(card).toContainText("Allowed once by this device");
       await expect(card.getByRole("button", { name: "Allow once" })).toHaveCount(0);
       live.feed(S, id, seen);
-      await expect(toast).toHaveCount(0);
       await expect(chat.getByLabel("Message to the agent")).toHaveValue("while I wait");
     },
   },

@@ -71,7 +71,7 @@
 .chat-ask.is-decided .chat-ask-input { max-height: 4.5em; color: var(--text-muted); }
 .chat-ask-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* The phone's sheet: the whole screen, the arguments taking the room. */
-.chat-sheet { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; padding: 14px 14px max(14px, env(safe-area-inset-bottom, 0px)); background: var(--bg); color: var(--text); overflow: hidden; }
+.chat-sheet { position: fixed; inset: 0; z-index: 120; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; padding: 14px 14px max(14px, env(safe-area-inset-bottom, 0px)); background: var(--bg); color: var(--text); overflow: hidden; }
 .chat-sheet:focus-visible { outline: none; }
 .chat-sheet-head { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .chat-sheet-head .chat-ask-head { flex: 1; min-width: 0; }

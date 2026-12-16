@@ -14,7 +14,7 @@ afterEach(() => { vi.useRealTimers(); useStore.setState({ workItems: {} }); });
 
 const rows = (...r: Partial<ReturnType<typeof item>>[]) => useStore.setState({ workItems: Object.fromEntries(r.map((x) => [x.id!, item(x)])) });
 const Where = () => <p data-testid="where">{useLocation().pathname + useLocation().search}</p>;
-const mount = (el: React.ReactNode) => render(<MemoryRouter>{el}<Where /></MemoryRouter>);
+const mount = (el: React.ReactNode, at = "/") => render(<MemoryRouter initialEntries={[at]}>{el}<Where /></MemoryRouter>);
 
 describe.each([["desktop", <Toaster key="d" />], ["phone", <PhoneToaster key="p" />]] as const)("the ask toast on the %s", (_n, toaster) => {
   it("stays for an item whose chat is asking, however long, and opens its chat", async () => {
@@ -26,6 +26,8 @@ describe.each([["desktop", <Toaster key="d" />], ["phone", <PhoneToaster key="p"
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Open the chat" }));
     expect(screen.getByTestId("where")).toHaveTextContent("/work-items/w1?chat=1");
+    // The chat is open now: the card is in front of the person, so the toast steps aside.
+    expect(screen.queryByText(/The agent is asking you/)).toBeNull();
   });
 
   it("goes when the chat's state moves on, and shows nothing for another state", () => {
@@ -34,6 +36,17 @@ describe.each([["desktop", <Toaster key="d" />], ["phone", <PhoneToaster key="p"
     expect(screen.getAllByText(/The agent is asking you/)).toHaveLength(1);
     act(() => useStore.setState({ workItems: { w1: item({ id: "w1", chat_state: "asking", chat: chat({ state: "working" }) }) } }));
     expect(screen.queryByText(/The agent is asking you/)).toBeNull();
+  });
+
+  it.each([
+    ["the chat's own address", "/work-items/w1?chat=1", false],
+    ["the Thread tab that opens it", "/work-items/w1/nodes/verify?tab=thread", false],
+    ["the item without its chat", "/work-items/w1", true],
+    ["another item's chat", "/work-items/w2?chat=1", true],
+  ])("keeps out of the way of an open chat: on %s it shows %s", (_n, at, shown) => {
+    rows({ id: "w1", chat_state: "asking" });
+    mount(toaster, at);
+    expect(screen.queryByText(/The agent is asking you/) !== null).toBe(shown);
   });
 
   it("is not crowded out by the toasts that are", () => {
