@@ -20,3 +20,4 @@ _Added in 2.1_
 - [Get notified when an item needs you](/guides/day-to-day/notifications): send a webhook or show a browser alert when an item waits at a gate or stops, and test it.
 - [Take over a stopped item](/guides/day-to-day/take-over-an-item): open a stopped item's agent session yourself, in its worktree, and hand the item back when you exit.
 - [Use Kraft from Herdr](/guides/day-to-day/herdr): see every live work item as a tab and a sidebar state in Herdr, and take one over from its tab.
+- [Agents in Kraft](/guides/day-to-day/agents-in-kraft): let an agent you run ask for a role, approve or reject it, and revoke what you granted.

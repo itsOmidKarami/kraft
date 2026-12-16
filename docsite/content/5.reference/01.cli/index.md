@@ -6,9 +6,9 @@ description: Every kraft verb, grouped by what it does, and found by what you wa
 ---
 
 `kraft` with no arguments starts the server. Every other command talks to a
-running server. Verbs live in four groups: `item` acts, `view` reads, `repo`
-manages repositories and their [worktrees](/concepts/vocabulary#worktree), and `admin` runs this machine's
-server. Typing an old flat verb (`kraft list`) prints where it moved.
+running server. Verbs live in five groups: `item` acts, `view` reads, `repo`
+manages repositories and their [worktrees](/concepts/vocabulary#worktree), `agent` holds agents' roles and
+grants, and `admin` runs this machine's server. Typing an old flat verb (`kraft list`) prints where it moved.
 `kraft console` opens the [terminal UI](/reference/console); `kraft console --server URL` opens it
 against a Kraft on another machine.
 
@@ -116,6 +116,17 @@ Each command links to its entry.
 
 `kraft item progress` and `kraft item reply` are [called by a worker](/reference/cli/item#verbs-a-worker-calls), not by you.
 
+### Agents' roles
+
+_Added in next_
+
+| I want to | Command |
+|---|---|
+| Ask Kraft for a role, as an agent | [`kraft agent request-role`](/reference/cli/agent#agent-request-role) |
+| Read whether a person approved it | [`kraft agent role-request`](/reference/cli/agent#agent-role-request) |
+| See the grants agents hold | [`kraft agent grants`](/reference/cli/agent#agent-grants) |
+| Revoke a grant | [`kraft agent revoke`](/reference/cli/agent#agent-revoke) |
+
 ## Output format
 
 Every read and action verb accepts `--json`, which prints the raw API payload.
@@ -201,3 +212,4 @@ in any shell `argcomplete` supports. Register it by adding
 - [Add-on verbs](/reference/cli/addon): collections, install, update, validate.
 - [Machine verbs](/reference/cli/worker): register and run machines.
 - [Forge verbs](/reference/cli/forge): name, edit, test forge accounts.
+- [Agent verbs](/reference/cli/agent): ask for a role, read the decision, list and revoke grants.
