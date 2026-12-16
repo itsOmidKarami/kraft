@@ -39,6 +39,18 @@ def test_the_board_sorts_as_the_web_does():
     assert [row["id"] for row in words.sort_rows(order["rows"])] == order["sorted"]
 
 
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        pytest.param("😀" * 40, "😀" * 34 + "…", id="emoji-counts-two-units-each"),
+        pytest.param("a" + "😀" * 40, "a" + "😀" * 34 + "…", id="emoji-after-ascii"),
+        pytest.param("😀" * 35, "😀" * 35, id="emoji-exactly-fits"),
+    ],
+)
+def test_cut_counts_utf16_units_as_the_web_does(text, expected):
+    assert words._cut(text, 70) == expected
+
+
 @pytest.mark.parametrize("scale", ["ago", "until"])
 def test_a_time_reads_as_on_the_web(scale):
     said = getattr(words, scale)

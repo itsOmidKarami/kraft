@@ -601,9 +601,22 @@ def _s(value: object) -> str:
 
 
 def _cut(text: str, n: int = 70) -> str:
-    # shortcut: counts code points where JavaScript counts UTF-16 units; they
-    # differ only past the Basic Multilingual Plane, at the cut.
-    return f"{text[: n - 1]}…" if len(text) > n else text
+    """`events.ts`'s `cut`: at most `n` UTF-16 units, the last one "…".
+
+    A character past the Basic Multilingual Plane takes two units, so it is
+    kept whole or dropped whole, never split into a lone surrogate.
+    """
+    units = sum(2 if ord(ch) > 0xFFFF else 1 for ch in text)
+    if units <= n:
+        return text
+    kept, budget = [], n - 1
+    for ch in text:
+        width = 2 if ord(ch) > 0xFFFF else 1
+        if width > budget:
+            break
+        budget -= width
+        kept.append(ch)
+    return "".join(kept) + "…"
 
 
 def _round(value: object) -> str:
