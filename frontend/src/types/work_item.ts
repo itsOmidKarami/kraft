@@ -464,6 +464,8 @@ export interface WorkItem {
   escalation_threads?: EscalationThread[];
   /** The chat's state, on the list rows (the detail sends the whole chat: `ItemDetail.chat`). */
   chat_state?: ChatState;
+  /** The whole chat, once the detail has been read into the store: its state is newer than the list's `chat_state`. */
+  chat?: ItemChat;
   worktree_path?: string;
   /** Whether `worktree_path` is on disk: false once it was reclaimed or
    *  deleted (and before the item first ran). On the list rows and the detail. */

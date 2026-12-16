@@ -20,10 +20,17 @@ describe("shouldReread", () => {
     ["review_submitted", true, true],
     // Labels on the merge request: nothing the tree shows.
     ["mr_labels_set", true, false],
+    ["agent_asking", true, true],
     ["node_completed", true, false],
     ["mr_labels_set", false, true],
     ["some_future_event", true, true],
   ])("shouldReread(%s, known=%s) is %s", (type, known, want) => expect(shouldReread(type, known)).toBe(want));
+
+  it.each([
+    ["an ask a person decided", { decided_by: "person" }, true],
+    ["a gate's own decision", { allow: true }, false],
+    ["a frame refused by policy", { decided_by: "policy" }, false],
+  ])("re-reads on a permission_decision only for %s", (_n, payload, want) => expect(shouldReread("permission_decision", true, payload)).toBe(want));
 
   it("re-reads on every event the web store re-reads on", () => {
     expect(REREAD_EVENTS.size).toBeGreaterThan(0);

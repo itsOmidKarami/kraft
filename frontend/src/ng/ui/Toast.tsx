@@ -1,3 +1,4 @@
+import { AskToasts } from "../chat/AskToasts";
 import { MAX_TOASTS, useToasts, type ToastAction, type ToastTone } from "./toastModel";
 import "./ui.css";
 
@@ -31,7 +32,7 @@ export function Toaster() {
   return (
     <div className="toasts" data-max={MAX_TOASTS}>
       {view("error")}
-      <div className="toasts-live" role="status" aria-live="polite">{view(undefined)}</div>
+      <div className="toasts-live" role="status" aria-live="polite">{view(undefined)}<AskToasts kind="desk" /></div>
     </div>
   );
 }

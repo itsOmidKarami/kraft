@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import * as api from "./api";
 import type { KraftEvent, WorkItem, WorkerSession } from "./types";
-import { REREAD_EVENTS } from "./rereadEvents";
+import { rereads } from "./rereadEvents";
 import { bindOffline } from "./writeGuard";
 
 export type Connection = "connecting" | "open" | "reconnecting";
@@ -158,7 +158,7 @@ export const useStore = create<State>((set, get) => ({
     const p = ev.payload as Record<string, any>;
     // The list's display_status and stop are the server's (B1); an event that
     // moves the status re-reads the row so the item header's "others need you" stays true.
-    if (REREAD_EVENTS.has(ev.type) && get().workItems[id]) queueMicrotask(() => { get().hydrateItem(id).catch(() => {}); });
+    if (rereads(ev) && get().workItems[id]) queueMicrotask(() => { get().hydrateItem(id).catch(() => {}); });
     set((s) => {
       const prevEvents = s.eventsByItem[id] ?? [];
       const base: Partial<State> = {

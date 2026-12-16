@@ -45,4 +45,16 @@ export const REREAD_EVENTS: ReadonlySet<EventType> = new Set<EventType>([
   // A must-fix thread resolved, reopened or sent with a review moves `must_fix_open`, and with it the approve door in `actions`.
   "thread_updated",
   "review_submitted",
+  // An agent put a tool call to the person: the chat goes to `asking` and the item counts under Needs you.
+  "agent_asking",
 ]);
+
+/** Whether an event moves what an item shows, so it is read again. The status-moving set, and a person's or the
+ *  clock's decision of an ask (its `decided_by` says who; a gate's own decision has none, and the desk's refusal by
+ *  `policy` never showed a card). Not every `permission_decision`: the gate writes one per tool call, a hot path. */
+export function rereads(ev: { type: string; payload?: unknown }): boolean {
+  if (REREAD_EVENTS.has(ev.type as EventType)) return true;
+  if (ev.type !== "permission_decision") return false;
+  const by = (ev.payload as { decided_by?: unknown } | null | undefined)?.decided_by;
+  return typeof by === "string" && by !== "" && by !== "policy";
+}

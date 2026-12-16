@@ -588,6 +588,7 @@ async def list_work_items(request: Request):
             pending.get(r["id"]),
             summary,
             taken_over=taken,
+            asking=r["id"] in doors["asking"],
         )
 
     kids_by_parent: dict[str, list] = {}
@@ -755,6 +756,7 @@ def _child_display_status(st, kid, taken: bool) -> DisplayStatus:
         escalated,
         pending,
         taken_over=taken,
+        asking=st.db.read(lambda c: store.asks.pending(c, kid["id"])),
     )
 
 
@@ -1517,6 +1519,7 @@ async def get_work_item(wid: str, request: Request):
         taken_over=taken,
     )
     agent = st.db.read(lambda c: store.agents.get(c, wid))
+    asking = st.db.read(lambda c: store.asks.pending(c, wid))
     state = chat_state(
         taken_over=taken,
         turn_live=escalation_live,
@@ -1526,7 +1529,7 @@ async def get_work_item(wid: str, request: Request):
         budget_held=held,
         last_turn=escalate.last_escalation_status(st.db, wid),
         agent=agent_fact(agent),
-        asking=st.db.read(lambda c: store.asks.pending(c, wid)),
+        asking=asking,
     )
     chat = chat_view.payload(
         st.db,
@@ -1706,6 +1709,7 @@ async def get_work_item(wid: str, request: Request):
             pending,
             slices,
             taken_over=taken,
+            asking=asking,
         ),
         # While a person has its session open (`kraft item takeover`): since when.
         "takeover": _takeover(row, taken),

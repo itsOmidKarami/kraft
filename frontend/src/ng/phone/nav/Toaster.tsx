@@ -1,3 +1,4 @@
+import { AskToasts } from "../../chat/AskToasts";
 import { useToasts } from "../../ui/toastModel";
 
 /** The phone's toaster (W17 brief A.6): the same `kraft:toast` event and the
@@ -21,7 +22,7 @@ export function Toaster() {
   return (
     <div className="ph-toasts">
       {view("error")}
-      <div className="ph-toasts-live" role="status" aria-live="polite">{view(undefined)}</div>
+      <div className="ph-toasts-live" role="status" aria-live="polite">{view(undefined)}<AskToasts kind="phone" /></div>
     </div>
   );
 }
