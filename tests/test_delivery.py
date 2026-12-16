@@ -309,3 +309,39 @@ async def test_a_turn_the_supervisor_cannot_begin_fails_and_closes_the_agent(
     assert [r["status"] for r in _turns(database)] == ["failed"]
     assert agent_record(database).current_turn_sid is None
     assert sup.link._held <= {sup.ref}
+
+
+async def test_a_turn_left_with_a_running_job_fails_and_closes_the_agent(
+    open_agent, database, monkeypatch
+):
+    """The job lives in the agent's sandbox, so the agent cannot stay open past a turn that left
+    one: the turn fails, and the agent is closing in the write that ends the turn."""
+    monkeypatch.setattr(supervisor, "POLL_S", 0.05)
+    command = "just test --no-testmon 2>&1 | tail -200"
+    call = {
+        "type": "assistant",
+        "message": {
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": "tu1",
+                    "name": "Bash",
+                    "input": {"command": command, "run_in_background": True},
+                }
+            ]
+        },
+    }
+    started = {
+        "type": "system",
+        "subtype": "task_started",
+        "task_id": "t1",
+        "tool_use_id": "tu1",
+        "description": command,
+        "is_backgrounded": True,
+    }
+    sup = await open_agent([{"lines": [call, started]}])
+
+    assert await asyncio.wait_for(sup.first, 5) == "failed"
+    await until(lambda: agent_record(database) is None)
+
+    assert sup.state == supervisor.CLOSED
