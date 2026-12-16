@@ -73,8 +73,8 @@ enforced-by: tests/adapters/test_agent_acp_status.py::test_a_logged_config_error
 origin: src/kraft/adapters/agent.py
 
 ## REQ acp-opencode-contract
-The system SHALL treat `opencode acp`'s answer to one turn as a `stopReason` plus a per-turn usage block whose parts sum to its `totalTokens`.
-enforced-by: tests/acp/test_client_e2e.py::test_opencode_acp_answers_one_turn_with_usage
+The system SHALL treat `opencode acp`'s answer to each prompt on one session as a `stopReason` plus a per-prompt usage block whose parts sum to its `totalTokens`, and its running cost as non-decreasing.
+enforced-by: tests/acp/test_client_e2e.py::test_opencode_acp_answers_one_turn_with_usage, tests/acp/test_client_e2e.py::test_opencode_cost_is_cumulative_across_prompts_on_one_session
 origin: src/kraft/acp/client.py
 
 ## REQ acp-no-policy-asks-are-allowed-locally
@@ -291,3 +291,13 @@ origin: src/kraft/acp/client.py
 IF the agent of an open driver sends a response whose id the driver did not send or already answered, in a turn or between turns, THEN the driver SHALL log `policy_violation`, end the agent, send `gone{why:violation}` and exit 77, and, in a turn, also write a `failed` result; it SHALL NOT, between turns, write one. The first late answer to a request whose waiter gave up is no violation; a second copy of it is. A launch that is not open ignores an answer nobody asked for.
 enforced-by: tests/acp/test_client_open_policing.py::test_an_answer_to_a_request_not_made_or_already_answered_ends_the_agent_in_a_turn_too[unknown-never made], tests/acp/test_client_open_policing.py::test_an_answer_to_a_request_not_made_or_already_answered_ends_the_agent_in_a_turn_too[reuse-already answered], tests/acp/test_client_open_policing.py::test_a_late_answer_to_a_cancel_that_timed_out_is_not_a_violation, tests/acp/test_client_open_policing.py::test_a_late_answer_to_a_request_that_timed_out_is_not_a_violation, tests/acp/test_client_open_policing.py::test_a_second_copy_of_a_late_answer_is_a_violation, tests/acp/test_client_open_policing.py::test_an_answer_nobody_asked_for_is_ignored_when_the_launch_is_not_open[unknown], tests/acp/test_client_open_policing.py::test_an_answer_nobody_asked_for_is_ignored_when_the_launch_is_not_open[reuse]
 origin: src/kraft/acp/client.py
+
+## REQ acp-cost-is-netted-per-turn
+WHEN an open turn begins after an earlier turn that ended with the session's cost known, the driver SHALL name the session's last cost at that earlier `turn_end` as `cost_before` on the turn's `session` event, so a cost that lands inside a turn is that turn's, and the reader SHALL count the turn's cost as the session's last cost less `cost_before`, never below 0. A launch with no `cost_before` (every launch that is not open, and an open process's first turn) SHALL be read as the session's whole cost.
+enforced-by: tests/acp/test_client_open.py::test_each_turns_session_line_names_the_cost_the_last_turn_ended_with, tests/acp/test_client_open.py::test_a_cost_that_lands_before_turn_end_is_in_the_next_turns_baseline, tests/acp/test_client_open.py::test_a_one_shot_launch_never_writes_a_baseline, tests/test_usage_acp.py::test_an_open_turns_cost_is_its_sessions_last_cost_less_its_baseline[the-turns-own-spend], tests/test_usage_acp.py::test_an_open_turns_cost_is_its_sessions_last_cost_less_its_baseline[no-baseline-counts-it-all], tests/test_usage_acp.py::test_an_open_turns_cost_is_its_sessions_last_cost_less_its_baseline[floored-at-zero], tests/test_usage_acp.py::test_an_open_turns_cost_is_its_sessions_last_cost_less_its_baseline[another-session]
+origin: src/kraft/acp/client.py, src/kraft/usage.py §_stream_acp
+
+## REQ acp-a-cut-off-turn-is-unknown-spend-in-its-own-log
+IF an open turn's prompt goes unanswered and the session's cost in the turn's log does not rise above its `cost_before`, THEN the turn SHALL be unknown spend, never $0.
+enforced-by: tests/test_usage_acp.py::test_a_turn_cut_off_before_its_answer_is_unknown_spend_never_priced_as_free[a-cost-no-higher-than-the-turns-baseline-does-not-cover-it], tests/test_usage_acp.py::test_a_turn_cut_off_before_its_answer_is_unknown_spend_never_priced_as_free[no-cost-at-all-after-a-baseline-is-unknown-spend]
+origin: src/kraft/usage.py §_envelope_acp

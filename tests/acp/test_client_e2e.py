@@ -3,7 +3,16 @@
 import json
 
 import pytest
-from support.acp import fake_gate, run_client, run_inprocess
+from support.acp import (
+    ControlEnds,
+    client_process,
+    events,
+    fake_gate,
+    log_records,
+    message,
+    run_client,
+    run_inprocess,
+)
 
 pytestmark = pytest.mark.e2e("opencode")
 
@@ -38,6 +47,46 @@ def test_opencode_acp_answers_one_turn_with_usage(tmp_path):
         assert sum(block.get(k, 0) for k in parts) == block["totalTokens"], json.dumps(block)
     session = next(r for r in recs if r.get("event") == "session")
     assert session["session_id"]
+
+
+def _last_cost(recs) -> float:
+    """The session's last reported USD cost in a turn's log."""
+    costs = [
+        u["cost"]["amount"]
+        for r in recs
+        if r["dir"] == "from_agent"
+        for u in [(r["msg"].get("params") or {}).get("update") or {}]
+        if u.get("sessionUpdate") == "usage_update" and u.get("cost", {}).get("currency") == "USD"
+    ]
+    assert costs, "the agent reported no cost"
+    return costs[-1]
+
+
+def test_opencode_cost_is_cumulative_across_prompts_on_one_session(tmp_path):
+    """Kraft nets an open turn's cost against the cost the last turn ended with
+    (`usage._stream_acp`), which holds only if `usage_update.cost` is the session's running
+    total: the second prompt's is no lower than the first's."""
+    ends = ControlEnds()
+    with client_process(
+        tmp_path,
+        control=ends,
+        open=True,
+        agent_argv=["opencode", "acp"],
+        context="",
+        options={},
+    ) as proc:
+        ends.read(until="ready", timeout=120)
+        for n in (1, 2):
+            ends.send(
+                message(n, "Reply with the single word ok. Use no tools.", tmp_path / f"t{n}")
+            )
+            ends.read(until="turn_end", timeout=300)
+        ends.send({"t": "close"})
+        ends.read(timeout=30)
+        proc.wait(60)
+    first, second = (log_records(tmp_path / f"t{n}") for n in (1, 2))
+    assert _last_cost(second) >= _last_cost(first) > 0
+    assert events(second, "session")[0]["cost_before"] == pytest.approx(_last_cost(first))
 
 
 TOOLS = {"read": ["Read"], "write": ["Write"], "edit": ["Edit"], "shell": ["Bash"]}
