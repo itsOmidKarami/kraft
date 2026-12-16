@@ -932,7 +932,7 @@
     "@types/node": "^20.0.0",
     "@types/vscode": "~1.90.0",
     "@types/ws": "^8.18.2",
-    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-cli": "^0.0.16",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^3.2.0",
     "esbuild": "^0.28.0",
