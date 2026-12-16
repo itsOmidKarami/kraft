@@ -388,6 +388,8 @@ async def test_undecided_leaves_the_gate_pending(monkeypatch, database, run_dirs
         lambda c: c.execute("SELECT status FROM work_items WHERE id = 'w1'").fetchone()
     )
     assert row["status"] == "needs_human"
+    last = database.read(lambda c: events.read_after(c, 0, "w1"))[-1]
+    assert (last["type"], last["payload"]["reason"]) == ("gate_auto_review_skipped", "undecided")
 
 
 @pytest.mark.parametrize("auto_gate,auto_escalate", [(False, True), (True, False), (False, False)])
@@ -411,15 +413,21 @@ async def test_no_review_unless_both_knobs_are_on(
     assert reviewed == []
 
 
-async def test_a_human_decision_taken_during_the_review_wins(monkeypatch, database, run_dirs):
+@pytest.mark.parametrize(
+    ("verdict", "note"), [("reject", "send it back"), ("approve", "")], ids=["reject", "approve"]
+)
+async def test_a_human_decision_taken_during_the_review_wins(
+    monkeypatch, database, run_dirs, verdict, note
+):
     """The agent worked for minutes and a person approved the gate meanwhile.
     The verdict was computed against state that no longer exists, so it is
-    dropped rather than written on top of the human's decision."""
+    dropped rather than written on top of the human's decision, whichever
+    way it went."""
     calls = []
 
     async def fake_review(db, run_dirs, *, work_item_id, **kw):
         await db.write(lambda c: store.approve_gate(c, work_item_id, "human_review_approval"))
-        return "reject", "send it back"
+        return verdict, note
 
     monkeypatch.setattr(gate_review, "review", fake_review)
     _stub_walk(monkeypatch, calls)
@@ -429,6 +437,7 @@ async def test_a_human_decision_taken_during_the_review_wins(monkeypatch, databa
     assert calls == []  # the walk was not re-entered
     types = [e["type"] for e in database.read(lambda c: events.read_after(c, 0, "w1"))]
     assert "gate_rejected" not in types
+    assert types.count("gate_approved") == 1
     assert types[-1] == "gate_auto_review_discarded"
 
 
@@ -549,6 +558,10 @@ async def test_approve_without_an_approval_door_leaves_the_gate_for_a_human(
     assert status == "awaiting_gate"
     assert calls == []
     assert executor.pending_gate(database, "w1") == "human_review_approval"
+    row = database.read(
+        lambda c: c.execute("SELECT status FROM work_items WHERE id = 'w1'").fetchone()
+    )
+    assert row["status"] == "needs_human"
 
 
 async def test_approve_parks_the_item_when_the_approval_refuses(monkeypatch, database, run_dirs):

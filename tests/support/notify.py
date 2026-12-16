@@ -10,12 +10,16 @@ import httpx
 from kraft import config, notify
 
 
-def _notifier(tmp_path, database, sends, *, answer=200, base_url=None, **kw):
+def _notifier(tmp_path, database, sends, *, answer=200, base_url=None, events=None, **kw):
     """A Notifier whose transport is a recording stub. `sends` collects
     (url, body) tuples; `answer` is what the endpoint does: a status code to
-    answer with, or an exception to raise."""
+    answer with, or an exception to raise. `events` is the subscription;
+    `None` saves the model's default."""
     cfg = tmp_path / "notify.yaml"
-    config.Notify(enabled=True, url="https://hook.invalid/t0ken", base_url=base_url).save(cfg)
+    fields = {"enabled": True, "url": "https://hook.invalid/t0ken", "base_url": base_url}
+    if events is not None:
+        fields["events"] = events
+    config.Notify(**fields).save(cfg)
 
     async def transport(request: httpx.Request) -> httpx.Response:
         sends.append((str(request.url), json.loads(request.content)))

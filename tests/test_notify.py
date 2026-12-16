@@ -283,6 +283,26 @@ async def test_fires_on_nothing_else_across_every_emitted_type(tmp_path, databas
     assert sends == []
 
 
+@pytest.mark.parametrize(
+    ("subscribed", "sent"),
+    [(["gate_approved"], ["gate_approved"]), ([], [])],
+    ids=["a-chosen-type-instead-of-the-defaults", "none"],
+)
+async def test_a_subscription_sends_its_types_and_no_others(tmp_path, database, subscribed, sent):
+    """`events` replaces the default pair, it doesn't add to it: a person who
+    subscribes to one other type stops hearing about the stops."""
+    await _seed_item(database)
+    sends: list = []
+    n = _notifier(tmp_path, database, sends, events=subscribed)
+    await n.start()
+    for t in ("gate_requested", "work_item_needs_human", "gate_approved"):
+        await database.write(lambda c, t=t: events.append(c, "w1", t, {}))
+    await _drain(database, n)
+    await n.stop()
+
+    assert [body["type"] for _, body in sends] == sent
+
+
 _FAMILY_STOP = {"reason": "family_budget"}
 
 
