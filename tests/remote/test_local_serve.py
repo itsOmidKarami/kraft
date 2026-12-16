@@ -19,6 +19,7 @@ from support.local_worker import (
 from support.remote import until
 
 from kraft.remote import local_serve
+from kraft.remote.local_jobs import LocalJobs
 
 
 def _spawn(key, argv, cwd, log, **extra):
@@ -323,3 +324,54 @@ async def test_a_worker_restart_reports_no_control(tmp_path):
         inbox.close()
         await t.close()
         await second.close()
+
+
+class _SlowTransport:
+    """A server connection that takes every frame and answers none until `gate` opens."""
+
+    def __init__(self) -> None:
+        self.gate, self.started = asyncio.Event(), 0
+
+    async def send(self, frame):
+        self.started += 1
+        await self.gate.wait()
+
+
+async def test_frames_to_a_slow_server_are_capped_in_flight_and_the_count_comes_back(tmp_path):
+    w = local_serve._Worker(LocalJobs(tmp_path / "state"), "2.3.0")
+    slow = _SlowTransport()
+    w._in_flight[slow] = 0
+    for seq in range(1, local_serve.OUT_IN_FLIGHT + 45):
+        w._out("w/s", seq, {"t": "x"})
+    await asyncio.sleep(0)
+    assert slow.started == local_serve.OUT_IN_FLIGHT  # the rest were dropped, not queued
+    slow.gate.set()
+    await until(lambda: w._in_flight[slow] == 0, 1)
+    slow.gate.clear()
+    w._out("w/s", 999, {"t": "x"})  # room again: a count that never came back would refuse it
+    await asyncio.sleep(0)
+    assert slow.started == local_serve.OUT_IN_FLIGHT + 1
+    slow.gate.set()
+    await asyncio.gather(*w._pushing)
+
+
+async def test_a_worker_that_stops_ends_its_drivers_control_pipe(tmp_path):
+    eof = tmp_path / "eof"
+    w = RunningWorker(tmp_path / "run", idle_exit_s=60)
+    await w.ready()
+    t = await connect(tmp_path / "run")
+    inbox = Inbox(t)
+    log = tmp_path / "log"
+    log.write_bytes(b"")
+    script = f"read x <&$IN || touch {eof}; sleep 30"
+    spawned = await inbox.ask(
+        _spawn("w/s", driver_argv(script), tmp_path, log, control=True), answer="spawned"
+    )
+    try:
+        await w.close()  # sessions run on, but the worker's ends of their pipes are let go
+        await until(eof.exists, 2)
+        assert eof.exists()
+    finally:
+        kill_group(spawned["pid"])
+        inbox.close()
+        await t.close()
