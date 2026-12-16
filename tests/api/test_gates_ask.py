@@ -317,3 +317,34 @@ def test_an_outside_agents_rejection_steers_as_outside_review(client, repo, _no_
         "outside_review",
         "reviewer",
     )
+
+
+def test_a_refused_verdict_never_stops_an_item_another_door_claimed(client, repo):
+    """A person's approval set the item active and its walk hasn't started yet:
+    the agent's late approve is refused and claims nothing, so it never stops
+    the item the person's door owns."""
+    wid = at_gate(client, repo)
+    ask_id = person_decided_first(client, wid)
+    assert approve(client, wid, ask_id).status_code == 409
+    assert _status_of(client, wid) == "active"
+
+
+def test_a_verdict_while_kraft_works_at_the_gate_is_refused_and_leaves_the_ask(
+    client, repo, monkeypatch
+):
+    """A reply at the gate is running (a person's comment): the agent is told
+    to try again, nothing is written, and its ask stays open."""
+    from kraft.api import deps
+
+    wid = at_gate(client, repo)
+    ask_id = deciding_grant_decides_gate(client, wid)
+    monkeypatch.setattr(deps, "task_is_live", lambda app, w: w == wid)
+    r = approve(client, wid, ask_id)
+    assert r.status_code == 409 and "try again" in r.json()["detail"]
+    assert read_db(client, lambda c: agent_asks.ask_of(c, ask_id))["outcome"] is None
+    decided = [
+        e
+        for e in read_db(client, lambda c: events.read_after(c, 0, wid))
+        if e["type"] in ("gate_approved", "gate_rejected")
+    ]
+    assert decided == []

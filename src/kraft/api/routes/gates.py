@@ -641,12 +641,18 @@ async def _ask_verdict(
         return deps.work_item_answer(st, wid) | {
             "ask": {"ask_id": ask_id, "outcome": "recommended"}
         }
+    # Kraft is working at the gate (a reply to a person's comment): the agent's
+    # verdict waits, rather than stop work a person started.
+    if deps.task_is_live(request.app, wid):
+        raise HTTPException(409, f"{ask_id}: Kraft is working on this gate now; try again shortly")
+    refused = False
     async with stops.claimed_or_stopped(
         st.db,
         wid,
         row["current_node_id"],
         reason="an agent's gate verdict cleared the gate but could not start a walk",
-        handed_off=lambda: deps.task_is_live(request.app, wid),
+        # A refused verdict claimed nothing: another door may own the item now.
+        handed_off=lambda: refused or deps.task_is_live(request.app, wid),
     ):
         outcome = await executor.apply_verdict(
             st.db,
@@ -665,6 +671,7 @@ async def _ask_verdict(
             **request_of,
         )
         if not outcome.applied:
+            refused = True
             return await _ask_refused(st, ask_id, outcome.reason)
         done = "approved" if verdict == "approve" else "rejected"
         await st.db.write(lambda c: agent_asks.close_ask(c, ask_id, done))

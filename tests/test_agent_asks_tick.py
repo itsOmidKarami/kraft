@@ -198,3 +198,25 @@ async def test_a_held_page_with_an_ask_or_a_decision_is_dropped_not_sent(databas
     st.notifier.held = {ev["seq"]: ev}
     await agent_asks.tick(st, agent_asks._epoch(ev["created_at"]) + 61)
     assert (st.notifier.released, st.notifier.held) == ([], {})
+
+
+async def test_one_bad_ask_stops_no_other_timer_nor_a_held_page(database, run_dirs, monkeypatch):
+    clock = Clock()
+    lst, ask = await fixture_open_ask(database, run_dirs, clock)
+    from support.agent_asks import seed_gate
+
+    await seed_gate(database, run_dirs, "w2")
+    (other,) = [
+        e
+        for e in database.read(lambda c: events.read_after(c, 0, "w2"))
+        if e["type"] == "gate_requested"
+    ]
+    st = SimpleNamespace(db=database, listening=lst, notifier=Notifier())
+    st.notifier.held = {other["seq"]: other}
+
+    def broken(*a, **k):
+        raise RuntimeError("a payload Kraft can't read")
+
+    monkeypatch.setattr(agent_asks, "_due", broken)
+    await agent_asks.tick(st, agent_asks._epoch(other["created_at"]) + 61)
+    assert st.notifier.released == [other["seq"]]

@@ -551,8 +551,11 @@ async def tick(st, now: float) -> list[str]:
             handed = outcome if outcome in _HANDED_ON_CLOSE else None
             return close_ask(c, ask_id, outcome, hand_back=handed)
 
-        if await st.db.write(act):
-            changed.append(ask["ask_id"])
+        try:
+            if await st.db.write(act):
+                changed.append(ask["ask_id"])
+        except Exception:  # noqa: BLE001 -- one ask Kraft can't read must not stop the others
+            logger.exception("agent ask tick failed for %s", ask["ask_id"])
     _sweep_held(st, now)
     return changed
 
