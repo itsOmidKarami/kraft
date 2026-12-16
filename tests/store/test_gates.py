@@ -1,5 +1,5 @@
 import pytest
-from support.store_fixtures import mk_item
+from support.store_fixtures import mk_item, pause_w1
 
 from kraft import events, store
 from kraft.vocab import ChainEvent, GateEvent, WorkItemEvent
@@ -466,10 +466,6 @@ def _request_g_again(c):
     events.append(c, "w1", GateEvent.REQUESTED, {"gate": "g", "node_id": "g"})
 
 
-def _pause_w1(c):
-    store.pause_work_item(c, "w1", [])
-
-
 def _resumed(c):
     events.append(c, "w1", WorkItemEvent.RESUMED, {})
 
@@ -495,14 +491,14 @@ def _queue_w1_behind_w2(c):
             [], [_request_g_again], "approve", 0, True, "stale", id="asked-again-is-stale"
         ),
         pytest.param([], [], "approve", 1, True, "stale", id="another-round-is-stale"),
-        pytest.param([], [_pause_w1], "approve", 0, True, "stopped", id="paused-approve"),
-        pytest.param([], [_pause_w1], "reject", 0, True, "stopped", id="paused-reject"),
+        pytest.param([], [pause_w1], "approve", 0, True, "stopped", id="paused-approve"),
+        pytest.param([], [pause_w1], "reject", 0, True, "stopped", id="paused-reject"),
         pytest.param(
             [], [_queue_w1_behind_w2], "approve", 0, True, "stopped", id="queued-for-a-checkout"
         ),
         pytest.param(
             [],
-            [_pause_w1, _resumed, _stopped_w1],
+            [pause_w1, _resumed, _stopped_w1],
             "approve",
             0,
             True,
@@ -510,7 +506,7 @@ def _queue_w1_behind_w2(c):
             id="paused-and-stopped-again",
         ),
         pytest.param(
-            [_pause_w1, _resumed],
+            [pause_w1, _resumed],
             [],
             "approve",
             0,
@@ -519,7 +515,7 @@ def _queue_w1_behind_w2(c):
             id="a-boundary-before-the-request-is-not-stale",
         ),
         pytest.param(
-            [], [_pause_w1], "approve", 0, False, None, id="no-expectation-writes-over-a-pause"
+            [], [pause_w1], "approve", 0, False, None, id="no-expectation-writes-over-a-pause"
         ),
     ],
 )

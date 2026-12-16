@@ -14,18 +14,16 @@ from support.gate_review import (  # noqa: F401 -- autouse
     _review_gates,
     _seed_at_gate,
     _stub_walk,
+    _types,
 )
 from support.harness import v1_item
+from support.store_fixtures import pause_w1
 
 from kraft import events, executor, gate_review, store
 from kraft.executor import walk
 from kraft.executor.gates import VerdictOutcome, apply_verdict
 
 GATE = "human_review_approval"
-
-
-def _pause(c):
-    store.pause_work_item(c, "w1", [])
 
 
 def _person_approves(c):
@@ -36,16 +34,12 @@ def _asked_again(c):
     events.append(c, "w1", "gate_requested", {"gate": GATE, "node_id": GATE})
 
 
-def _types(database):
-    return [e["type"] for e in database.read(lambda c: events.read_after(c, 0, "w1"))]
-
-
 @pytest.mark.parametrize(
     ("meanwhile", "verdict", "status", "reason"),
     [
-        pytest.param(_pause, "approve", "paused", "stopped", id="paused-approve"),
-        pytest.param(_pause, "reject", "paused", "stopped", id="paused-reject"),
-        pytest.param(_pause, "undecided", "paused", "stopped", id="paused-undecided"),
+        pytest.param(pause_w1, "approve", "paused", "stopped", id="paused-approve"),
+        pytest.param(pause_w1, "reject", "paused", "stopped", id="paused-reject"),
+        pytest.param(pause_w1, "undecided", "paused", "stopped", id="paused-undecided"),
         pytest.param(
             _person_approves,
             "reject",
@@ -107,7 +101,7 @@ async def _held_by_w2(database, run_dirs):
 
 
 async def _paused(database, run_dirs):
-    await database.write(_pause)
+    await database.write(pause_w1)
 
 
 def _index(row, node_id):
