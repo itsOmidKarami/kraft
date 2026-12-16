@@ -18,7 +18,7 @@ import dataclasses
 import json
 from pathlib import Path
 
-from kraft import events, ids, store
+from kraft import events, ids, open_agents, store
 from kraft import policy as _policy
 from kraft.config import git_read
 from kraft.executor import entry, stops
@@ -486,6 +486,8 @@ async def pause_family(db, parent_id: str, *, by: str, cancel=None) -> list[str]
             )
             for s in sessions:
                 _terminate(s["pid"], started=s["pid_start_time"])
+            if sessions:
+                open_agents.begin_close(db, cid)
             if cancel is not None:
                 await cancel(cid)
         await db.write(

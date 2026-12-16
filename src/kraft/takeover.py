@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from kraft import escalate, events, item_paths, proc_identity, store
+from kraft import escalate, events, item_paths, open_agents, proc_identity, store
 from kraft import harness as _harness
 from kraft import usage as _usage
 from kraft.adapters import agent as _agent
@@ -268,6 +268,11 @@ async def prepare(
     # `leaving`: a stopped session a restart adopted, its task still sweeping the worktree.
     if walk_running or wid in starting or leaving:
         raise TakeoverRefused(still_stopping)
+    try:
+        # An idle open agent (an unsandboxed one: a sandboxed item is refused above) goes first.
+        await open_agents.close(db, wid, idle_only=True, timeout=open_agents.CLOSE_WAIT_S)
+    except open_agents.AgentCloseTimeout as exc:
+        raise TakeoverRefused(still_stopping) from exc
     if escalate.escalation_running(db, wid):
         raise TakeoverRefused("an escalation is running on this item")
 

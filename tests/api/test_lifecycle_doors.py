@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -78,3 +79,89 @@ def test_a_door_takes_only_the_states_this_table_lists(client, repo, monkeypatch
                 client.portal.call(_cancel_task, client.app, ids.qualified(wid, "x1"))
             undo_spend(client)
     assert not wrong, f"{door} takes the wrong states:\n" + "\n".join(wrong)
+
+
+@pytest.mark.parametrize("turn", ["idle", "mid-turn"])
+@pytest.mark.parametrize(
+    ("door", "state", "stops_a_turn"),
+    [
+        ("retry", "failed", True),
+        ("approve", "gate", True),
+        ("reject", "gate", True),
+        ("skip", "paused", False),
+        ("resume", "paused", False),
+        ("cancel", "paused", True),
+        ("complete", "paused", True),
+        ("abandon", "paused", True),
+        ("takeover", "paused_agent", False),
+    ],
+)
+def test_a_door_closes_an_idle_open_agent_and_stops_or_refuses_a_working_one(
+    client, repo, monkeypatch, door, state, stops_a_turn, turn
+):
+    """The item-actions table for an open agent: idle, every door that acts in the worktree
+    closes it first and goes on; mid-turn, the doors that stop work stop the turn and the
+    agent follows (its turn's pid is the shared driver, not the sandbox), and resume, skip and
+    takeover refuse with the agent untouched."""
+    from kraft import open_agents, store
+    from kraft.api import deps
+    from kraft.api.routes import lifecycle
+    from kraft.store.agents import AgentRecord
+
+    closed: list[str] = []
+
+    class _Closer:
+        async def close(self, rec):
+            closed.append(rec.work_item_id)
+
+    client.portal.call(client.app.state.queue_task.cancel)
+    monkeypatch.setattr(lifecycle, "_terminate", lambda pid, **_: None)
+    spec = DOORS["doors"][door]
+    wid = _in_state(client, repo, DOORS["states"][state])
+    db = client.app.state.db
+
+    async def arrange():
+        rec = AgentRecord(
+            work_item_id=wid,
+            thread=1,
+            job_ref="j",
+            launch_session_id="launch-1",
+            launch_key={"qualified": "x"},
+            policy_hash="h",
+            harness="claude",
+            current_turn_sid="esc1" if turn == "mid-turn" else None,
+        )
+        if turn == "mid-turn":
+            await db.write(
+                lambda c: store.create_session(
+                    c,
+                    id="esc1",
+                    work_item_id=wid,
+                    node_id=DOORS["states"][state]["node"] or "implementation",
+                    hook_point="escalation",
+                    log_path="/l",
+                    result_path="/r",
+                )
+            )
+        await db.write(lambda c: store.agents.create(c, rec))
+        open_agents.install(_Closer())
+
+    client.portal.call(arrange)
+    try:
+        with monkeypatch.context() as spawn_closed:
+            spawn_closed.setattr(deps, "spawn", lambda app, w, coro: deps.discard(coro))
+            r = client.post(f"/api/work-items/{wid}/{spec['path']}", json=spec["body"])
+        client.portal.call(asyncio.sleep, 0.05)  # a begin_close task finishes
+
+        async def read():
+            return db.read(lambda c: store.agents.get(c, wid))
+
+        left = client.portal.call(read)
+    finally:
+        open_agents.install(None)
+    if turn == "mid-turn" and not stops_a_turn:
+        assert r.status_code == 409, r.text
+        assert closed == [] and left is not None
+    else:
+        assert r.status_code == 200, r.text
+        assert closed == [wid] and left is None
