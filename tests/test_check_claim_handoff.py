@@ -467,15 +467,16 @@ def _without_bracket(text: str, header: int, body_start: int, body_end: int) -> 
     return "\n".join(lines[: header - 1] + body + lines[body_end:])
 
 
-def test_there_are_thirteen_brackets_to_check():
+def test_there_are_fourteen_brackets_to_check():
     """So a bracket deleted outright cannot quietly shrink the sweep below. The
     tenth is `/skip`'s claim for a task or step skip (`_skip_within_node`); the
     eleventh is a gate's feedback bounce reopening the item mid-walk
     (`bounce_on_feedback`, review threads anywhere §1); the twelfth is the start
     queue going on with a gate decision held for its checkout (`continue_held`); the
     thirteenth is the start queue claiming a parent whose slices have all ended
-    (`slices.release_ready_parents`)."""
-    assert len(_brackets()) == 13
+    (`slices.release_ready_parents`); the fourteenth is an outside agent's
+    verdict on its ask (`gates._ask_verdict`)."""
+    assert len(_brackets()) == 14
 
 
 @pytest.mark.parametrize("index", range(13))
