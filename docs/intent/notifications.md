@@ -4,7 +4,7 @@ The webhook `notify.py` sends when a work item needs a person: which events it
 sends, and when it sends them.
 
 ## REQ notify-default-subscription-is-the-two-stops
-The system SHALL subscribe a `notify.yaml` that names no `events` to `gate_requested` and `work_item_needs_human` and to no other event type.
+The system SHALL subscribe a `notify.yaml` that names no `events` to `gate_requested`, `work_item_needs_human` and `agent_role_requested` and to no other event type.
 enforced-by: tests/test_notify.py::test_notify_yaml_loads_with_every_missing_key_defaulted[no-file], tests/test_notify.py::test_notify_yaml_loads_with_every_missing_key_defaulted[partial-file]
 origin: src/kraft/config.py §Notify
 
@@ -37,3 +37,8 @@ origin: src/kraft/notify.py §_should_send
 WHEN the notifier starts, it SHALL NOT send an event committed before its start cursor.
 enforced-by: tests/test_notify.py::test_startup_does_not_replay_events_older_than_the_process
 origin: src/kraft/notify.py §start
+
+## REQ role-request-page-ignores-drift-switch
+WHERE notifications are on with a webhook URL and `agent_role_requested` is in `events`, the notifier SHALL send a role request's page whether or not `kraft_default` is on.
+enforced-by: tests/test_notify_roles.py::test_a_role_request_notice_follows_the_events_list[subscribed], tests/test_notify_roles.py::test_a_role_request_notice_follows_the_events_list[kraft-default-off-still-sends], tests/test_notify_roles.py::test_a_role_request_notice_follows_the_events_list[not-subscribed]
+origin: src/kraft/notify.py §_send_notice
