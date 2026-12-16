@@ -1,16 +1,26 @@
-"""`kraft agent`: an agent asks Kraft for a role, and grants are listed and revoked.
+"""`kraft agent`: an agent asks Kraft for a role, reads and answers the asks
+it is given, and grants are listed and revoked.
 
-The same client functions as the MCP tools `request_role` and
-`get_role_request`. Approving and rejecting a request is a person's, in the
-web UI, so no verb here does it."""
+The same client functions as the MCP tools `request_role`,
+`get_role_request`, `get_inbox`, `get_ask` and `decline_ask`. Approving and
+rejecting a request is a person's, in the web UI, so no verb here does it."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+import os
+import re
+import sys
+import time
 
-from kraft import client, render
+from kraft import agent_asks, client, identity, render
 from kraft.cli import common
+from kraft.client import remote, transport
+
+#: The watcher gives up after this long without the server (edge case 12).
+RECONNECT_GIVE_UP_S = 120
 
 
 def _render_asked(r: dict) -> str:
@@ -91,6 +101,146 @@ def _cmd_revoke(ns: argparse.Namespace) -> None:
     common.emit(asyncio.run(client.revoke_grant(ns.id)), lambda g: f"revoked {g['id']}", ns.json)
 
 
+def _refused(sentence: str) -> transport.ClientError:
+    return transport.ClientError(f"kraft: {sentence}", kind=transport.Failure.REFUSED)
+
+
+def _speak_as(ns: argparse.Namespace) -> None:
+    """Set the identity (`--as`) and the server (`--server`) for this call."""
+    if ns.as_:
+        name, _, session = ns.as_.partition("/")
+        if not re.fullmatch(identity.NAME_PATTERN, name) or not re.fullmatch(
+            identity.SESSION_PATTERN, session
+        ):
+            raise _refused("--as: NAME/SESSION, as request_role returned them")
+        harness = identity.slug(transport.agent_shell() or "")
+        if not harness:
+            raise _refused(
+                "only an agent listens: run this from the agent's shell or its background monitor"
+            )
+        os.environ["KRAFT_AGENT"] = identity.format(identity.AgentIdentity(harness, name, session))
+    elif not os.environ.get("KRAFT_AGENT"):
+        raise _refused("--as NAME/SESSION: the name and session request_role returned")
+    if ns.server:
+        key = remote.normalize_url(ns.server)
+        token = remote.SessionStore(remote.sessions_path()).get(key)
+        if token is None:
+            raise _refused(f"not signed in to {key}: run `kraft console --server {key}` once")
+        transport.set_remote(remote.Target(key, token))
+
+
+def _print_frame(frame: dict, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(frame), flush=True)
+    elif (line := agent_asks.inbox_line(frame)) is not None:
+        print(line, flush=True)
+
+
+def _inbox_lines(box: dict) -> list[str]:
+    return [
+        agent_asks.ask_line(a["ask_id"], a["kind"], a["gate"], a["work_item"], a["answer_by"])
+        for a in box["asks"]
+    ] + [f"role {d['request_id']} {d['status']}" for d in box["role_decisions"]]
+
+
+async def follow(
+    *, after: int = 0, as_json: bool = False, clock=time.monotonic, sleep=asyncio.sleep
+) -> int:
+    """Print every new ask and decision until the server is gone for
+    `RECONNECT_GIVE_UP_S`: the exit code. Each (re)connect reads the inbox
+    first, for what has no seq, then streams from the last seq it saw."""
+    printed: set[str] = set()
+    last, first, lost, tries = after, True, None, 0
+    while True:
+        try:
+            box = await client.inbox()
+            lost, tries = None, 0
+            if as_json:
+                print(json.dumps(box), flush=True)
+            else:
+                for line in _inbox_lines(box):
+                    if line not in printed:
+                        printed.add(line)
+                        print(line, flush=True)
+            if first:
+                last, first = max(last, box["seq"]), False
+            async for frame in client.stream_events(last):
+                last = max(last, frame.get("seq") or 0)
+                line = agent_asks.inbox_line(frame)
+                if not as_json and line in printed:
+                    continue
+                if line is not None:
+                    printed.add(line)
+                _print_frame(frame, as_json)
+        except transport.ClientError:
+            pass
+        now = clock()
+        lost = now if lost is None else lost
+        if now - lost >= RECONNECT_GIVE_UP_S:
+            print(
+                f"kraft: lost the Kraft server at {transport.base_url()} for 2 minutes;"
+                " run `kraft agent inbox -f` again once it is back",
+                file=sys.stderr,
+            )
+            return 1
+        await sleep(min(2**tries, 15))
+        tries += 1
+
+
+def _cmd_inbox(ns: argparse.Namespace) -> None:
+    _speak_as(ns)
+    if ns.follow:
+        sys.exit(asyncio.run(follow(as_json=ns.json)))
+    box = asyncio.run(client.inbox(ns.wait or 0))
+    common.emit(box, lambda b: "\n".join(_inbox_lines(b)) or "nothing for you", ns.json)
+
+
+def _render_ask(a: dict) -> str:
+    lines = [
+        f"ask: {a['ask_id']}",
+        f"work item: {a['work_item']}",
+        f"gate: {a['gate']}",
+        f"artifact: {a['artifact'] or '-'}",
+        f"round: {a['round']}",
+        f"answer by: {a['answer_by']}",
+        f"decides: {'yes' if a['decides'] else 'no, it advises'}",
+        f"reply: {a['reply']}",
+        "",
+        a["instructions"],
+        "",
+        (a["document"] or {}).get("text") or "",
+    ]
+    for r in a["previous_rounds"]:
+        lines += ["", f"{r['verdict']} by {r['by']}:", r["note"]]
+    return "\n".join(lines)
+
+
+def _cmd_ask(ns: argparse.Namespace) -> None:
+    _speak_as(ns)
+    common.emit(asyncio.run(client.get_ask(ns.id)), _render_ask, ns.json)
+
+
+def _cmd_decline(ns: argparse.Namespace) -> None:
+    _speak_as(ns)
+    common.emit(
+        asyncio.run(client.decline_ask(ns.id, ns.note)),
+        lambda r: f"declined {r['ask_id']}",
+        ns.json,
+    )
+
+
+def _speaker(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--as",
+        dest="as_",
+        metavar="NAME/SESSION",
+        help="the agent and session request_role returned (needs an agent's shell)",
+    )
+    parser.add_argument(
+        "--server", metavar="URL", help="a remote Kraft, through the console's stored sign-in"
+    )
+
+
 def _add_agent(subs, common_parser: argparse.ArgumentParser) -> None:
     ask = subs.add_parser(
         "request-role",
@@ -124,3 +274,33 @@ def _add_agent(subs, common_parser: argparse.ArgumentParser) -> None:
     revoke = subs.add_parser("revoke", parents=[common_parser], help="revoke a grant")
     revoke.add_argument("id", help="the grant id, gr_...")
     revoke.set_defaults(func=_cmd_revoke)
+
+    inbox = subs.add_parser(
+        "inbox",
+        parents=[common_parser],
+        help="the asks and role decisions Kraft has for this agent session",
+    )
+    inbox.add_argument(
+        "-f",
+        "--follow",
+        action="store_true",
+        help="keep printing one line per new ask or decision (for a background monitor)",
+    )
+    inbox.add_argument(
+        "--wait", type=int, metavar="SECONDS", help="wait up to this long (at most 25)"
+    )
+    _speaker(inbox)
+    inbox.set_defaults(func=_cmd_inbox)
+
+    ask_cmd = subs.add_parser("ask", parents=[common_parser], help="read an ask, which takes it")
+    ask_cmd.add_argument("id", help="the ask id, ask_...")
+    _speaker(ask_cmd)
+    ask_cmd.set_defaults(func=_cmd_ask)
+
+    decline = subs.add_parser(
+        "decline", parents=[common_parser], help="decline an ask: the gate goes to the person"
+    )
+    decline.add_argument("id", help="the ask id, ask_...")
+    decline.add_argument("--note", help="why")
+    _speaker(decline)
+    decline.set_defaults(func=_cmd_decline)

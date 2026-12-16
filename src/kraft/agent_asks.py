@@ -797,3 +797,33 @@ def hear_stream(conn: sqlite3.Connection, listening: Listening, who: AgentIdenti
     if who.name is None:
         for name in store.session_names(conn, who.harness, who.session):
             listening.goes_by(AgentIdentity(who.harness, name, who.session))
+
+
+#: Outcomes the agent's own reply causes: `closed`. Any other is `withdrawn`.
+_OWN_OUTCOMES = frozenset({"approved", "rejected", "declined", "recommended"})
+
+
+def _clock(iso: str) -> str:
+    return datetime.fromisoformat(iso).astimezone().strftime("%H:%M")
+
+
+def ask_line(ask_id: str, kind: str, gate: str | None, wid: str, until: str) -> str:
+    what = f"gate {gate}" if kind == "gate_review" else kind
+    return f"ask {ask_id} {what} {wid} until {_clock(until)}"
+
+
+def inbox_line(frame: dict) -> str | None:
+    """The watcher's line for one event-stream frame, Kraft's strings only,
+    or None for a frame it doesn't print."""
+    kind, p = frame.get("type"), frame.get("payload") or {}
+    wid = frame.get("work_item_id")
+    if kind == "role_decided":
+        return f"role {p['request_id']} {p['status']}"
+    if kind == AgentEvent.ASK_STARTED:
+        return ask_line(p["ask_id"], p["kind"], p.get("gate"), wid, p["answer_by"])
+    if kind == AgentEvent.ASK_HANDED_TO_PERSON and p.get("reason") == "deadline":
+        return f"handed {p['ask_id']} {wid} deadline"
+    if kind == AgentEvent.ASK_CLOSED:
+        word = "closed" if p["outcome"] in _OWN_OUTCOMES else "withdrawn"
+        return f"{word} {p['ask_id']} {wid} {p['outcome']}"
+    return None
