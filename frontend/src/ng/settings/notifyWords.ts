@@ -44,7 +44,7 @@ export const CLEAR_URL_TITLE = "Clear the webhook URL?";
 export const CLEAR_URL_TEXT = "Removes the stored webhook and stops all sends.";
 export const PROGRESS_NOTE = "Progress events are deliberately not offered. A notifier that fires on progress gets muted, and a muted channel is the same as no channel at all.";
 /** An event id in words, for a chip or a list: the one map both layouts read. An id it does not know reads as itself. */
-export const EVENT_WORDS: Record<string, string> = { gate_requested: "Decision waiting", work_item_needs_human: "Stopped for you", work_item_storage_held: "Storage held", agent_role_requested: "Agent asks for a role" };
+export const EVENT_WORDS: Record<string, string> = { gate_requested: "Decision waiting", work_item_needs_human: "Stopped for you", work_item_storage_held: "Storage held", agent_asking: "Agent asking", agent_replied: "Agent replied", agent_role_requested: "Agent asks for a role" };
 export const eventWords = (id: string): string => EVENT_WORDS[id] ?? id;
 export const evLine = (ids: string[]): string => (ids.length ? ids.map(eventWords).join(", ") : "nothing");
 

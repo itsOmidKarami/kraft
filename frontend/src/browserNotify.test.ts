@@ -29,7 +29,11 @@ beforeEach(() => {
   Object.defineProperty(document, "hidden", { value: true, configurable: true });
 });
 
-afterEach(() => vi.restoreAllMocks());
+const realLocation = window.location;
+afterEach(() => {
+  vi.restoreAllMocks();
+  Object.defineProperty(window, "location", { value: realLocation, configurable: true });
+});
 
 describe("isEnabled/setEnabled", () => {
   it("defaults to disabled and persists via localStorage", () => {
@@ -155,12 +159,48 @@ describe("maybeNotify", () => {
   });
 });
 
+describe("the chat's events", () => {
+  it.each([
+    ["agent_asking", "the agent is asking you"],
+    ["agent_replied", "the agent replied"],
+  ] as const)("%s alerts by default and opens the chat, not the item", (type, body) => {
+    setEnabled(true);
+    maybeNotify(ev(type, { work_item_id: "w42" }), "My Item");
+    expect(FakeNotification.instances).toHaveLength(1);
+    const n = FakeNotification.instances[0];
+    expect(n.options.body).toBe(body);
+    expect(n.options.tag).toBe("w42:chat");
+    const href = vi.fn();
+    vi.stubGlobal("focus", vi.fn());
+    Object.defineProperty(window, "location", { value: { set href(v: string) { href(v); } }, configurable: true });
+    n.onclick?.();
+    expect(href).toHaveBeenCalledWith("/work-items/w42?chat=1");
+  });
+
+  it("a stop's alert still opens the item", () => {
+    setEnabled(true);
+    maybeNotify(ev("gate_requested", { work_item_id: "w42" }), "My Item");
+    const href = vi.fn();
+    vi.stubGlobal("focus", vi.fn());
+    Object.defineProperty(window, "location", { value: { set href(v: string) { href(v); } }, configurable: true });
+    FakeNotification.instances[0].onclick?.();
+    expect(href).toHaveBeenCalledWith("/work-items/w42");
+  });
+
+  it("can be switched off without touching the stops", () => {
+    setEnabled(true);
+    setEvents(["gate_requested"]);
+    maybeNotify(ev("agent_asking"), "My Item");
+    expect(FakeNotification.instances).toHaveLength(0);
+  });
+});
+
 describe("enabledEvents", () => {
   it("is every event until set, and an unreadable value is the default", () => {
-    expect(enabledEvents()).toEqual(["gate_requested", "work_item_needs_human", "work_item_storage_held"]);
+    expect(enabledEvents()).toEqual(["gate_requested", "work_item_needs_human", "work_item_storage_held", "agent_asking", "agent_replied"]);
     setEvents(["gate_requested"]);
     expect(enabledEvents()).toEqual(["gate_requested"]);
     localStorage.setItem("kraft.browserNotify.events", "{not json");
-    expect(enabledEvents()).toEqual(["gate_requested", "work_item_needs_human", "work_item_storage_held"]);
+    expect(enabledEvents()).toEqual(["gate_requested", "work_item_needs_human", "work_item_storage_held", "agent_asking", "agent_replied"]);
   });
 });

@@ -69,6 +69,16 @@ describe("Webhook channel (O.2)", () => {
     expect(screen.getByRole("img", { name: /^Preview: Add retry budget to the intake poller\. a decision is waiting/ })).toHaveTextContent(/http:\/\/192\.168\.1\.20:8765\/work-items\/[0-9abcdefghjkmnpqrstvwxyz]{8}$/);
   });
 
+  it("subscribing to the chat's events adds them to what the webhook sends", async () => {
+    stubNotification("default");
+    const put = serve();
+    channel("webhook", "?tab=config");
+    const asking = await screen.findByRole("switch", { name: /^The agent is asking you/ });
+    expect(asking).not.toBeChecked();
+    await userEvent.click(asking);
+    await waitFor(() => expect(put).toHaveBeenLastCalledWith({ events: ["gate_requested", "work_item_needs_human", "agent_asking"] }));
+  });
+
   it("each control sends only its own key", async () => {
     stubNotification("default");
     const put = serve();
@@ -230,6 +240,17 @@ describe("Browser alerts channel (O.2)", () => {
     await userEvent.click(gate);
     expect(gate).not.toBeChecked();
     expect(JSON.parse(localStorage.getItem("kraft.browserNotify.events") ?? "[]")).not.toContain("gate_requested");
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("lists the chat's two events, on in this browser, and off for the webhook until chosen", async () => {
+    stubNotification("granted");
+    const put = serve();
+    channel("browser", "?tab=config");
+    expect(await screen.findByRole("switch", { name: /^The agent is asking you/ })).toBeChecked();
+    expect(screen.getByRole("switch", { name: /^The agent replied/ })).toBeChecked();
+    expect(screen.getByText("Agent asking")).toBeInTheDocument();
+    expect(screen.getByText("Agent replied")).toBeInTheDocument();
     expect(put).not.toHaveBeenCalled();
   });
 
