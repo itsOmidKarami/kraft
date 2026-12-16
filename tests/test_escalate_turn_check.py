@@ -4,6 +4,8 @@ and a person's message that cannot start: refused, or withdrawn first."""
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import nullcontext
 
 import pytest
 from support.escalate import (
@@ -189,7 +191,11 @@ async def test_a_turn_on_a_repos_yaml_it_cannot_read_is_a_config_error_turn(data
     assert tuple(after) == tuple(before)
 
 
-@pytest.mark.parametrize("begins", [True, False], ids=["the-session-holds-the-checkout", "refused"])
+@pytest.mark.parametrize(
+    "begins",
+    ["yes", "refused", "fails-before-its-session", "note-raises"],
+    ids=["the-session-holds-the-checkout", "refused", "fails-before-its-session", "note-raises"],
+)
 async def test_on_started_is_awaited_only_for_a_turn_whose_session_began(
     monkeypatch, database, run_dirs, begins
 ):
@@ -198,8 +204,10 @@ async def test_on_started_is_awaited_only_for_a_turn_whose_session_began(
     from kraft.adapters import agent as _agent
 
     async def fake_run_agent_task(db, run_dirs, *, session_id, **kw):
-        if not begins:
+        if begins == "refused":
             raise _agent.LaunchRefused("no such harness")
+        if begins == "fails-before-its-session":
+            raise RuntimeError("the worker went away")
         await kw["on_session"]()
         log_path = kw["files"].log
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -212,14 +220,19 @@ async def test_on_started_is_awaited_only_for_a_turn_whose_session_began(
 
     async def on_started() -> None:
         started.append(1)
+        if begins == "note-raises":
+            raise sqlite3.OperationalError("database is locked")
 
-    await escalate.dispatch(
-        database,
-        run_dirs,
-        work_item_id="w1",
-        message="any update?",
-        launch=executor.LaunchContext(repo_entry=None, skills_dir=None),
-        on_started=on_started,
-    )
+    with pytest.raises(RuntimeError) if begins == "fails-before-its-session" else nullcontext():
+        status = await escalate.dispatch(
+            database,
+            run_dirs,
+            work_item_id="w1",
+            message="any update?",
+            launch=executor.LaunchContext(repo_entry=None, skills_dir=None),
+            on_started=on_started,
+        )
 
-    assert started == ([1] if begins else [])
+    assert started == ([1] if begins in ("yes", "note-raises") else [])
+    if begins == "note-raises":
+        assert status == "done"  # a note that cannot be written never fails the turn

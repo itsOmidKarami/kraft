@@ -15,6 +15,7 @@ import asyncio
 import dataclasses
 import hashlib
 import json
+import logging
 import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -35,6 +36,8 @@ from kraft.vocab import LIVE, ChainEvent, EscalationEvent, GateEvent, LimitEvent
 from kraft.vocab.sql import in_list
 from kraft.worker import callback as _callback
 from kraft.worker import steering as _steering
+
+logger = logging.getLogger(__name__)
 
 _SESSIONS = ".engineering/sessions"
 
@@ -933,11 +936,14 @@ async def _launch(
         time_cap = caps.Deadline(caps.monotonic() + hit.remaining_s, hit) if hit else None
     recorded = False
 
-    async def record() -> None:
+    async def record(*, began: bool = True) -> None:
         nonlocal recorded
         recorded = True
-        if on_started is not None:
-            await on_started()
+        if began and on_started is not None:
+            try:
+                await on_started()
+            except Exception:  # the caller's note never fails the turn it is about
+                logger.exception("escalation %s: on_started failed", session_id)
         await _record_message(
             db,
             work_item_id,
@@ -1015,7 +1021,7 @@ async def _launch(
         return await refuse(f"{exc}\n")  # a refused launch counts as a turn all the same
     except Exception:
         if not recorded:
-            await record()  # a refused launch counts as a turn all the same
+            await record(began=False)  # a refused launch counts as a turn all the same
         raise
 
     # The thread's own harness's reader: `inv.harness` is the provider the turn
