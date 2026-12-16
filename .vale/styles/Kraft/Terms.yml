@@ -16,3 +16,9 @@ swap:
   '(?<![\w./:-]|: )docker(?![\w./-])': Docker
   markdown: Markdown
   '(?<![\w.$/-])url(s)?(?![\w=:/-])': URL$1
+  '[Hh]and back path': hand-back path
+  '[Hh]and back retry': hand-back retry
+  '[Hh]and back stop': hand-back stop
+  '[Hh]and back steer': hand-back steer
+  '\b[Hh]andback\b': hand-back
+  '[Hh]anded-back': handed back
