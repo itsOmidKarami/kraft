@@ -59,7 +59,9 @@ WATCHER_JOIN_S = 2.0
 #: How long a `close` frame is given to end the agent before its group is signalled.
 CLOSE_FRAME_S = 2.0
 #: How long the driver gives an agent to answer `session/cancel` (`LaunchSpec.cancel_wait_s`),
-#: and the slack `cancel_turn` adds for the log to show the turn's end after it.
+#: and the slack `cancel_turn` adds for the log to show the turn's end after it. The supervisor
+#: holds no launch spec, so this is the class default: a launch built with another `cancel_wait_s`
+#: must change this in step, or `cancel_turn` closes the agent before the driver gives up.
 CANCEL_WAIT_S = LaunchSpec.model_fields["cancel_wait_s"].default
 CANCEL_SLACK_S = 2.0
 

@@ -3706,9 +3706,19 @@ async def stop_escalation(wid: str, request: Request):
             (wid, running),
         ).fetchone()
     )
-    await st.db.write(lambda c: store.stop_escalation_session(c, wid, running, by_person=True))
+    # Read the gate before the row is written paused: a turn that ended on its own meanwhile
+    # fails it and takes the plain path below. A turn that ends between this read and
+    # `cancel_turn` leaves a paused row and an idle agent, the outcome the person asked for.
     sup = supervisor.get(wid)
-    if sup is not None and sup.launch.reader == "acp" and sup.turn and sup.turn.sid == running:
+    cancels = (
+        sup is not None
+        and sup.launch.reader == "acp"
+        and sup.state == supervisor.TURN
+        and sup.turn is not None
+        and sup.turn.sid == running
+    )
+    await st.db.write(lambda c: store.stop_escalation_session(c, wid, running, by_person=True))
+    if cancels:
         # An open ACP agent: the turn is cancelled and the agent stays, "your turn" (spec §2).
         # Every other door, and every other harness's Stop, still ends the agent.
         await sup.cancel_turn()

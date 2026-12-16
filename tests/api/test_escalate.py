@@ -358,12 +358,16 @@ def test_resume_refuses_while_an_escalation_turn_is_running(client, repo):
     assert "running-turn" in r.json()["detail"]
 
 
-@pytest.mark.parametrize("held_by", ["no-supervisor", "claude-agent", "acp-agent"])
+@pytest.mark.parametrize(
+    "held_by",
+    ["no-supervisor", "claude-agent", "acp-agent", "acp-no-turn", "acp-other-sid", "acp-turn-over"],
+)
 def test_stop_escalation_kills_the_turn_without_changing_item_status(
     client, repo, monkeypatch, held_by
 ):
     """A one-shot turn, and an open agent of any harness but ACP, is killed and its agent closed;
-    an open ACP agent's turn is cancelled by frame and the agent stays."""
+    an open ACP agent's turn is cancelled by frame and the agent stays, only while that very
+    session is the agent's live turn (one that ended on its own, or another's, is killed)."""
     from types import SimpleNamespace
 
     from kraft import open_agents, supervisor
@@ -377,10 +381,14 @@ def test_stop_escalation_kills_the_turn_without_changing_item_status(
         cancelled.append(wid)
 
     if held_by != "no-supervisor":
-        reader = "acp" if held_by == "acp-agent" else "claude-stream-json"
+        reader = "claude-stream-json" if held_by == "claude-agent" else "acp"
+        turn = {"acp-no-turn": None, "acp-other-sid": SimpleNamespace(sid="turn-9")}.get(
+            held_by, SimpleNamespace(sid="turn-1")
+        )
         sup = SimpleNamespace(
             launch=SimpleNamespace(reader=reader),
-            turn=SimpleNamespace(sid="turn-1"),
+            state="idle" if held_by == "acp-turn-over" else supervisor.TURN,
+            turn=turn,
             cancel_turn=cancel_turn,
         )
         monkeypatch.setattr(supervisor, "get", lambda w: sup if w == wid else None)
