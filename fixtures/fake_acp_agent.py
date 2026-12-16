@@ -8,7 +8,7 @@ of flags (see `tests/acp/test_client.py` and `tests/support/acp.py`):
   ask fs stray long replay no_cost no_usage no_resume no_load no_system_prompt slow term die
   refuse_config noresult auth die_after_init hang deaf die_on_int exit_on_int kill noisy late
   slow_init mute badreq die_stderr ask_all only_always end_on_reject mode_option refuse_mode
-  slow_continue outlive mute_new exit_on_eof
+  slow_continue outlive mute_new exit_on_eof slow_on=N unprompted=MS[:KIND] stray_response[=KIND]
 
 `ask_all`: the agent asks before every scripted tool call (as if `asks_everything` had been
 applied); the same switch is `FAKE_ACP_ASK_ALL=1` in the environment. `only_always`: an ask
@@ -21,7 +21,15 @@ client does; only a kill of the whole process group stops it. `exit_on_eof` (wit
 stdin closes the agent exits 0 at once, answering nothing, as an agent ended by its client does.
 `mode_option`: the session offers a `mode` config option (`default` makes the agent ask);
 `refuse_mode`: `session/set_mode` fails. `mute_new`: `session/new` is never answered.
-`KRAFT_FAKE_ACP_CALLS` is a JSON list of scripted tool calls, see `run_calls`.
+`KRAFT_FAKE_ACP_CALLS` is a JSON list of scripted tool calls, see `run_calls`; it scripts the
+first prompt only. `KRAFT_FAKE_ACP_PROMPTS` is a JSON list with one entry per prompt that is not
+the continuation of a rejection (an open agent's turns): `{"calls": [...], "stop": "cancelled"}`,
+both optional; a prompt with no entry runs the default call `tc-1` (the id every prompt reuses).
+`slow_on=N`: the N-th prompt waits for `session/cancel` as `slow` does. `unprompted=MS[:KIND]`:
+MS after the first reply a timer writes output no prompt started: KIND `chunk` (default, a
+`session/update`), `stderr`, `stray` (a line that is not JSON) or `response` (an answer to a
+request nobody made). `stray_response[=KIND]`: during the first prompt the agent answers a request
+the client never made (`unknown`, default) or one it already answered (`reuse`).
 
 `KRAFT_FAKE_ACP_ENVDUMP` is a path the agent writes its environment and open descriptors to.
 `KRAFT_FAKE_ACP_RECORD` is a path: every line read from stdin is appended to it, so a test sees
@@ -37,6 +45,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 FLAGS = {f for f in os.environ.get("KRAFT_FAKE_ACP", "").split(",") if f}
@@ -56,7 +65,10 @@ MODES = ("auto", "default")  # `default` asks before every call, as OpenCode's d
 
 
 ASKING = {"on": False}
-LEFT: dict = {"calls": None, "prompts": 0}  # calls a rejection kept from running; prompts seen
+#: calls a rejection kept from running; prompts seen; prompts that began a turn (not a
+#: continuation); whether the last prompt ended on a rejection, so the next one continues it
+LEFT: dict = {"calls": None, "prompts": 0, "turn": 0, "resume": False}
+_WRITE = threading.Lock()  # a timer thread writes beside the main one
 
 
 def asking() -> bool:
@@ -64,9 +76,52 @@ def asking() -> bool:
     return ASKING["on"] or "ask_all" in FLAGS or os.environ.get("FAKE_ACP_ASK_ALL") == "1"
 
 
+def write_line(text: str) -> None:
+    with _WRITE:
+        sys.stdout.write(text + "\n")
+        sys.stdout.flush()
+
+
 def send(msg: dict) -> None:
-    sys.stdout.write(json.dumps(msg) + "\n")
-    sys.stdout.flush()
+    write_line(json.dumps(msg))
+
+
+def flag_arg(name: str) -> str | None:
+    """`name` or `name=value` among the flags: the value ("" for the bare flag), else None."""
+    for f in FLAGS:
+        if f == name or f.startswith(name + "="):
+            return f.partition("=")[2]
+    return None
+
+
+def prompts_script() -> list:
+    return json.loads(os.environ.get("KRAFT_FAKE_ACP_PROMPTS") or "[]")
+
+
+def unprompted() -> None:
+    """`unprompted=MS[:KIND]`: output no prompt started, once, MS after the first reply."""
+    arg = flag_arg("unprompted")
+    if arg is None or LEFT["prompts"] != 1:
+        return
+    ms, _, kind = arg.partition(":")
+
+    def fire() -> None:
+        if kind == "stderr":
+            sys.stderr.write("idle-noise\n")
+            sys.stderr.flush()
+        elif kind == "stray":
+            write_line("not json")
+        elif kind == "response":
+            send({"jsonrpc": "2.0", "id": 9999, "result": {}})
+        else:
+            update(
+                SESSION,
+                {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hi"}},
+            )
+
+    timer = threading.Timer(int(ms) / 1000, fire)
+    timer.daemon = True
+    timer.start()
 
 
 def reply(id_, result: dict) -> None:
@@ -183,7 +238,8 @@ def run_calls(sid: str, calls: list) -> str | None:
     rejected; one that does not ask just completes. `ask` absent = ask when `asking()`.
     `run_anyway`: completes although rejected. `withdraw`: sends `$/cancel_request` for its own
     ask. `end: "declined"`: queued, it fails "declined" when a rejection ends the turn (reported
-    `in_progress` first with `started`).
+    `in_progress` first with `started`). `announce: false`: no `tool_call` first, only the end
+    (a late update of a call an earlier turn announced).
     `wait: false`: go on without the answer. `meta`: the `_meta` sent on the announcing
     `tool_call` only, never on the ask (Goose names its tools there); `retitle`: a new title sent
     while its ask waits. `late_meta`: another
@@ -201,7 +257,8 @@ def run_calls(sid: str, calls: list) -> str | None:
         if c.get("name"):
             view["name"] = c["name"]
         meta = {"_meta": c["meta"]} if c.get("meta") else {}
-        update(sid, {"sessionUpdate": "tool_call", "status": "pending", **view, **meta})
+        if c.get("announce", True):  # false: only the update, as an agent's late end of a call
+            update(sid, {"sessionUpdate": "tool_call", "status": "pending", **view, **meta})
         if c.get("end") == "declined":  # queued: it fails when a rejection ends the turn
             if c.get("started"):  # ...having been reported running first
                 update(
@@ -300,11 +357,25 @@ def prompt(id_, params: dict) -> None:
         },
     )
     LEFT["prompts"] += 1
-    later = LEFT["prompts"] > 1  # a continuation: only what a rejection kept from running is left
+    # a continuation: the last prompt ended on a rejection, and only what it kept from running is
+    # left; any other prompt begins a turn, with its own script
+    later, LEFT["resume"] = LEFT["resume"], False
+    own: dict = {}
     if later:
         scripted, LEFT["calls"] = LEFT["calls"] or [], None
     else:
-        scripted = json.loads(os.environ.get("KRAFT_FAKE_ACP_CALLS") or "[]")
+        LEFT["turn"] += 1
+        per_turn = prompts_script()
+        own = per_turn[LEFT["turn"] - 1] if LEFT["turn"] <= len(per_turn) else {}
+        scripted = own.get("calls")
+        if scripted is None:
+            scripted = (
+                json.loads(os.environ.get("KRAFT_FAKE_ACP_CALLS") or "[]")
+                if LEFT["turn"] == 1
+                else []
+            )
+    if (stray := flag_arg("stray_response")) is not None and LEFT["turn"] == 1 and not later:
+        send({"jsonrpc": "2.0", "id": 1 if stray == "reuse" else 9999, "result": {}})
     if "ask" in FLAGS and not later:
         send(
             {
@@ -399,8 +470,13 @@ def prompt(id_, params: dict) -> None:
         os._exit(3)
     if "kill" in FLAGS:
         os.kill(os.getpid(), signal.SIGKILL)
-    stop = ended or "end_turn"
-    if "slow" in FLAGS or ("slow_continue" in FLAGS and later):
+    LEFT["resume"] = bool(ended)
+    stop = ended or own.get("stop") or "end_turn"
+    if (
+        "slow" in FLAGS
+        or ("slow_continue" in FLAGS and later)
+        or flag_arg("slow_on") == str(LEFT["prompts"])
+    ):
         if "die_on_int" in FLAGS:
             signal.signal(signal.SIGINT, lambda *_: os._exit(130))
         elif "exit_on_int" in FLAGS:
@@ -425,6 +501,7 @@ def prompt(id_, params: dict) -> None:
     if "no_usage" not in FLAGS:
         result["usage"] = dict(USAGE)
     reply(id_, result)
+    unprompted()
 
 
 def main() -> None:

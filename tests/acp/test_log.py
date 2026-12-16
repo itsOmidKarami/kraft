@@ -74,6 +74,24 @@ def test_policy_violation_names_the_first_one(tmp_path):
             "the agent ended its turn after Kraft rejected Bash (deny_tools) 2",
         ),
         ([log.event("starting"), log.event("stop", stop_reason="end_turn")], ""),
+        (
+            # the idle kill lands after the turn's end: it ended the agent, not that turn
+            [
+                log.event("starting"),
+                log.event("turn_end", turn=1, stop="end_turn"),
+                log.event("policy_violation", message="the agent wrote output"),
+            ],
+            "",
+        ),
+        (
+            # a later turn that shares the file: its own violation follows its `prompting`
+            [
+                log.event("turn_end", turn=1, stop="end_turn"),
+                log.event("prompting"),
+                log.event("policy_violation", message="Bash ran"),
+            ],
+            "tool policy violated: Bash ran",
+        ),
         (["plain text", '{"type": "system"}'], None),
     ],
     ids=[
@@ -81,8 +99,34 @@ def test_policy_violation_names_the_first_one(tmp_path):
         "violation-is-prefixed",
         "rejection-limit-has-its-own-prefix",
         "acp-log-with-no-cause",
+        "an-idle-violation-is-not-the-finished-turns",
+        "a-later-turns-violation-still-counts",
         "not-an-acp-log-is-none",
     ],
 )
 def test_cause_of_an_acp_log(lines, cause):
     assert log.cause("".join(x + "\n" for x in lines)) == cause
+
+
+@pytest.mark.parametrize(
+    ("lines", "settled"),
+    [
+        ([log.event("prompting"), log.event("policy_violation", message="x")], "config_error"),
+        (
+            [
+                log.event("prompting"),
+                log.event("turn_end", turn=1, stop="end_turn"),
+                log.event("policy_violation", message="x"),
+            ],
+            "done",
+        ),
+    ],
+    ids=["a-violation-in-the-turn", "an-idle-violation-after-the-turn-ended"],
+)
+def test_a_finished_turns_status_does_not_change_when_the_agent_is_killed_idle(
+    tmp_path, lines, settled
+):
+    path = tmp_path / "log"
+    path.write_text("".join(x + "\n" for x in lines))
+
+    assert log.settled_status("done", path) == settled

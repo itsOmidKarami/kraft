@@ -57,12 +57,29 @@ def records(lines: Iterable[str]) -> Iterator[dict]:
             yield obj
 
 
+def _judged(recs: Iterable[dict]) -> Iterator[dict]:
+    """The records that say how a turn went. A `policy_violation` written after a `turn_end` and
+    before the next `prompting` is the idle kill (`client.Client.unprompted`): it ended the agent,
+    not the finished turn, whose status must not change once it has ended."""
+    idle = False
+    for rec in recs:
+        if rec.get("dir") == "client":
+            name = rec.get("event")
+            if name == TURN_END:
+                idle = True
+            elif name == "prompting":
+                idle = False
+            elif name == "policy_violation" and idle:
+                continue
+        yield rec
+
+
 def _first_event(path: Path, name: str) -> str | None:
     try:
         text = path.read_text()
     except OSError:
         return None
-    for rec in records(text.splitlines()):
+    for rec in _judged(records(text.splitlines())):
         if rec.get("dir") == "client" and rec.get("event") == name:
             return str(rec.get("message") or "")
     return None
@@ -110,7 +127,7 @@ def cause(text: str) -> str | None:
     the text is not an ACP session log (no line of this format), so the caller keeps its own
     rule for other harnesses."""
     seen, found = False, {}
-    for rec in records(text.splitlines()):
+    for rec in _judged(records(text.splitlines())):
         seen = True
         if rec.get("dir") == "client" and rec.get("event") in (
             "config_error",

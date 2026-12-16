@@ -63,6 +63,8 @@ def test_close_frame_ends_the_agent_and_eof_does_not(tmp_path, how):
             ends.eof()  # the worker went away before the prompt: the prompt still finishes
         else:
             ends.read(until="hello")
+            if how == "eof-open":  # an open driver prompts only for a message
+                ends.send({"t": "message", "turn": 1, "prompt": "go"})
             deadline = time.monotonic() + 30
             while not any(m.get("method") == "session/prompt" for m in recorded(tmp_path)):
                 assert time.monotonic() < deadline, "the turn never started"
@@ -78,7 +80,10 @@ def test_close_frame_ends_the_agent_and_eof_does_not(tmp_path, how):
     else:
         assert code == 143
         assert {"t": "gone", "why": "close"} in frames
-        assert frames[-1]["t"] == "turn_end" and frames[-1]["code"] == 143
+        if how == "eof-open":  # an open driver writes `turn_end` per message, not at its exit
+            assert frames[-1] == {"t": "gone", "why": "close"}
+        else:
+            assert frames[-1]["t"] == "turn_end" and frames[-1]["code"] == 143
         if (tmp_path / "result.json").exists():
             assert _result(tmp_path)["status"] != "failed"
 
