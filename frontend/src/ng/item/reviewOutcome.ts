@@ -16,7 +16,8 @@ export function reviewOutcome(events: KraftEvent[], gate: string): { kind: Revie
     const e = events[i];
     if ((e.payload.gate ?? e.node_id) !== gate) continue;
     if (e.type === "gate_requested") return null;
-    if ((e.type === "gate_approved" || e.type === "gate_rejected") && e.payload.by === "agent")
+    // Kraft's own reviewer: `by: agent` with no outside `agent`.
+    if ((e.type === "gate_approved" || e.type === "gate_rejected") && e.payload.by === "agent" && !e.payload.agent)
       return { kind: e.type === "gate_approved" ? "approve" : "reject", note: String(e.payload.note ?? e.payload.reason ?? e.payload.summary ?? "").trim() };
     if (e.type === "gate_auto_review_skipped" && (e.payload.reason === "passed" || e.payload.reason === "undecided"))
       return { kind: e.payload.reason === "passed" ? "ready" : "undecided", note: String(e.payload.note ?? "").trim() };

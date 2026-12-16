@@ -31,7 +31,7 @@ import { ComposerHeader, ScreenHeader } from "../nav/ScreenHeader";
 import { useBack } from "../nav/trail";
 import { ActionBar } from "../ui/Rows";
 import "./review.css";
-import { LINES_COMMENTED_ON, ON_THE_WHOLE_CHANGE } from "../../review/sharedWords";
+import { byAgent, LINES_COMMENTED_ON, ON_THE_WHOLE_CHANGE } from "../../review/sharedWords";
 import { Badge } from "../ui/Badge";
 
 /** What became of a gate the item no longer waits at, from its own event. */
@@ -39,7 +39,8 @@ function decided(events: KraftEvent[], gate: string | null) {
   const e = gate ? [...events].reverse().find((x) => (x.type === "gate_approved" || x.type === "gate_rejected" || x.type === "gate_superseded") && (x.payload.gate ?? x.node_id) === gate) : null;
   if (!e) return "This item is not waiting at this gate.";
   if (e.type === "gate_superseded") return "Closed by a retry. It comes up again when the retried work reaches it.";
-  return `${e.type === "gate_approved" ? "Approved" : "Changes requested"}${e.payload.by === "agent" ? " by the agent reviewer" : ""}.`;
+  const who = byAgent(e.payload) || (e.payload.by === "agent" ? " by the agent reviewer" : "");
+  return `${e.type === "gate_approved" ? "Approved" : "Changes requested"}${who}.`;
 }
 
 /** `/work-items/:id/review` (W17 brief F): a gate's document and the files that changed, read-only, with Request changes and Approve. */

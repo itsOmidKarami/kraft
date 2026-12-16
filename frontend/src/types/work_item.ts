@@ -686,12 +686,22 @@ export interface RoundThread {
 
 /** One time the chain reached a gate and something ended it (`store.gate_rounds`). `requested_at` is null for an
  *  ending the gate was never asked for (an unchanged chain revision, a review-thread bounce). */
+/** The coding agent a call named (`X-Kraft-Agent`), as it says it is. Name and session are null until an agent asks for a
+ *  role. */
+export interface AgentRecord {
+  harness: string;
+  name: string | null;
+  session: string | null;
+}
+
 export interface GateRound {
   n: number;
   requested_at: string | null;
   ended_at: string | null;
   outcome: "approved" | "rejected" | "fixed" | "skipped" | "closed" | "pending";
   by: "human" | "assistant" | "agent" | "kraft" | null;
+  /** The coding agent that decided, when its call named one; absent on an older server's rounds. */
+  agent?: AgentRecord | null;
   note: string | null;
   /** Where a rejection sent the work; null when it breached the gate's reject cap and sent nothing back. */
   sent_to: string | null;

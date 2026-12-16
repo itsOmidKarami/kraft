@@ -10,7 +10,7 @@ import math
 import re
 from datetime import datetime
 
-from kraft import takeover
+from kraft import identity, takeover
 
 #: The board's groups, in order, with their headings (`STATUS_GROUPS`).
 GROUPS = (
@@ -647,15 +647,18 @@ def event_line(
     on = f" on {node}" if node else ""
     # A gate the event names, else the node it is on, each as a reader names it.
     gate = gate_name(nodes, _s(p["gate"])) if p.get("gate") else node
+    # The coding agent the caller named (`deps.Caller`), as it says it is.
+    who = identity.describe(p["agent"]) if isinstance(p.get("agent"), dict) else ""
+    by = f" by {who}" if who else ""
     match kind:
         case "work_item_created":
-            return "filed"
+            return f"filed{by}"
         case "node_started":
             return f"{node} started"
         case "node_completed":
             return f"{node} finished"
         case "node_skipped":
-            return f"{node} skipped"
+            return f"{node} skipped{by}"
         case "worker_session_started":
             hook = p.get("hook_point")
             task = task_name(_s(hook)) if hook else "a session"
@@ -676,11 +679,13 @@ def event_line(
         case "gate_requested":
             return f"{gate} is waiting for you"
         case "gate_approved":
-            by = "passed on its own" if p.get("by") in ("agent", "kraft") else "approved by you"
-            return f"{gate} · {by}"
+            if who:
+                return f"{gate} · approved by {who}"
+            said = "passed on its own" if p.get("by") in ("agent", "kraft") else "approved by you"
+            return f"{gate} · {said}"
         case "gate_rejected":
             note = f": {_cut(_s(p.get('note')), 50)}" if p.get("note") else ""
-            return f"{gate} · rejected{note}"
+            return f"{gate} · rejected{by}{note}"
         case "gate_superseded":
             return f"{gate} · closed by a retry"
         case "gate_reopened":
@@ -712,9 +717,9 @@ def event_line(
         case "escalation_message":
             return f"escalation{on}: {_cut(_s(p.get('message')), 240)}"
         case "pause_requested":
-            return "paused"
+            return f"paused{by}"
         case "work_item_resumed":
-            return "resumed"
+            return f"resumed{by}"
         case "work_item_retried":
             return f"retried{' ' + node if node else ''}"
         case "steer_undelivered":
@@ -730,12 +735,12 @@ def event_line(
                 f" · {wait}" if wait else ""
             )
         case "work_item_cancelled":
-            return "cancelled"
+            return f"cancelled{by}"
         case "work_item_completed":
             return "finished"
         case "work_item_manually_completed":
             reason = f": {_cut(_s(p.get('reason')), 240)}" if p.get("reason") else ""
-            return f"marked complete{reason}"
+            return f"marked complete{by}{reason}"
         case "work_item_abandoned":
             return "abandoned"
         case "work_item_archived":

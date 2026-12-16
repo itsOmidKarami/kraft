@@ -13,6 +13,7 @@ describe("reviewOutcome", () => {
     ["a budget skip is no outcome", [ev("gate_requested", {}), ev("gate_auto_review_skipped", { reason: "budget" })], null],
     ["nothing since the latest request is no outcome", [ev("gate_approved", { by: "agent" }), ev("gate_requested", {})], null],
     ["an agent's approve, with its note", [ev("gate_requested", {}), ev("gate_approved", { by: "agent", note: "Nothing blocking." })], { kind: "approve", note: "Nothing blocking." }],
+    ["an outside agent's approve is not Kraft's reviewer's", [ev("gate_requested", {}), ev("gate_approved", { by: "agent", agent: { harness: "claude-code", name: null, session: null } })], null],
     ["another gate's review is not this gate's", [ev("gate_requested", {}), ev("gate_auto_review_skipped", { reason: "passed" }, "final_review")], null],
   ])("%s", (_, events, want) => {
     expect(reviewOutcome(events, "plan_approval")).toEqual(want);

@@ -44,7 +44,7 @@ export function rejectTarget(nodes: ApiNode[], gate: string): string | null {
  *  or sent work back has no one. */
 function gateDecider(item: ItemDetail, gate: string): string | undefined {
   const newest = roundsOf(item, gate).at(-1);
-  return newest && (newest.outcome === "approved" || newest.outcome === "fixed") ? byWord(newest.by) ?? undefined : undefined;
+  return newest && (newest.outcome === "approved" || newest.outcome === "fixed") ? byWord(newest) ?? undefined : undefined;
 }
 
 /** Item → what the chain canvas draws (Decisions §5 Level 2, §7). Pure: the

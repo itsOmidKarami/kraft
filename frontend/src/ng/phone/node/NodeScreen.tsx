@@ -152,7 +152,7 @@ export function NodeScreen({ item, seen = item, version, events, docs, place, no
             )}
             {round.outcome !== "pending" && (
               <div className="ph-turn" aria-label={`Round ${round.n}`}>
-                <p className="ph-turn-head"><span>{outcomeWord(round)}{byWord(round.by) ? ` · ${byWord(round.by)}` : ""}{round.outcome === "rejected" && round.sent_to ? ` · sent to ${nameOf(item.chain_definition.nodes, round.sent_to)}` : ""}</span></p>
+                <p className="ph-turn-head"><span>{outcomeWord(round)}{byWord(round) ? ` · ${byWord(round)}` : ""}{round.outcome === "rejected" && round.sent_to ? ` · sent to ${nameOf(item.chain_definition.nodes, round.sent_to)}` : ""}</span></p>
                 {/* A person's note shows beside the review: it is what the next agent was told. The thread bounce's does not (it is the threads as text). */}
                 {shownNote(round) && <NotePreview className="ph-turn-text" note={shownNote(round)!} buttonClass="ph-linkbtn" onRead={() => sheet.open("round-note")} />}
                 {reviewed && (

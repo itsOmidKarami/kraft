@@ -6,6 +6,7 @@ from kraft.vocab import ChainEvent, GateEvent, WorkItemEvent
 from kraft.vocab.stop import StopKind
 
 REQ = (GateEvent.REQUESTED, {"gate": "g", "node_id": "g"})
+CC = {"harness": "claude-code", "name": None, "session": None}
 
 
 def approved(by="human"):
@@ -210,6 +211,11 @@ async def test_a_gates_rounds(database, evs, expected):
             id="a-human-decision-is-no-reviewer",
         ),
         pytest.param(
+            [REQ, (GateEvent.APPROVED, {"gate": "g", "by": "agent", "agent": CC})],
+            [None],
+            id="an-outside-agents-decision-is-no-reviewer",
+        ),
+        pytest.param(
             [
                 REQ,
                 (GateEvent.AUTO_REVIEW_SKIPPED, {"gate": "g", "reason": "passed", "note": "ok"}),
@@ -233,6 +239,40 @@ async def test_a_gates_rounds(database, evs, expected):
 async def test_a_rounds_reviewer_verdict(database, evs, expected):
     found = await rounds_of(database, evs)
     assert [r["reviewer"] for r in found["g"]] == expected
+
+
+@pytest.mark.parametrize(
+    ("decided", "by", "agent"),
+    [
+        ((GateEvent.APPROVED, {"gate": "g", "by": "assistant", "agent": CC}), "assistant", CC),
+        ((GateEvent.APPROVED, {"gate": "g", "by": "agent", "agent": CC}), "agent", CC),
+        (approved("human"), "human", None),
+    ],
+    ids=[
+        "an-assistants-decision-names-its-agent",
+        "an-outside-agents-decision-names-it",
+        "a-persons-names-none",
+    ],
+)
+async def test_a_round_names_the_agent_that_decided_it(database, decided, by, agent):
+    (r,) = (await rounds_of(database, [REQ, decided]))["g"]
+    assert (r["by"], r["agent"]) == (by, agent)
+
+
+@pytest.mark.parametrize(
+    ("payload", "source"),
+    [
+        ({"by": "agent"}, "gate_review"),
+        ({"by": "agent", "agent": CC}, "human"),
+    ],
+    ids=["kraft-reviewers-note", "an-outside-agents-note-is-a-persons-steer"],
+)
+async def test_an_outside_agents_rejection_note_is_a_persons_steer(database, payload, source):
+    await mk_item(database)
+    await database.write(
+        lambda c: events.append(c, "w1", GateEvent.REJECTED, {"gate": "g", "note": "n", **payload})
+    )
+    assert database.read(lambda c: store.steer_source(c, "w1", "n")) == source
 
 
 def at(minute: int) -> str:

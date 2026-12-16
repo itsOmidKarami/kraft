@@ -1,6 +1,6 @@
 import { localTime } from "../../format";
 import type { GateRound, ReviewOutcome, RoundThread } from "../../types";
-import { LABEL_WORD } from "../review/sharedWords";
+import { agentWho, LABEL_WORD } from "../review/sharedWords";
 import { cursorOf } from "./cursor";
 import type { Rounds } from "./nodeGraph";
 import type { ItemDetail } from "./useItem";
@@ -22,8 +22,11 @@ export function isPastRound(item: ItemDetail, gate: string, picked?: number): bo
   return picked !== undefined && picked < all.length && all.some((r) => r.n === picked);
 }
 
-/** Who decided, in the one set of words every view uses. A round that was skipped, closed or is waiting names nobody. */
-export function byWord(by: GateRound["by"]): string | null {
+/** Who decided, in the one set of words every view uses: the agent by name when the call named one, never "auto", which
+ *  is Kraft's own reviewer. A round that was skipped, closed or is waiting names nobody. */
+export function byWord(r: Pick<GateRound, "by" | "agent">): string | null {
+  if (r.agent) return agentWho(r.agent);
+  const by = r.by;
   if (by === "human") return "you";
   if (by === "assistant") return "assistant";
   if (by === "agent" || by === "kraft") return "auto";
@@ -38,7 +41,7 @@ export const outcomeWord = (r: GateRound): string =>
 export function newestOutcome(item: ItemDetail, gate: string): string | undefined {
   const newest = roundsOf(item, gate).at(-1);
   if (!newest || item.pending_gate === gate || gateState(item, gate).state === "done") return undefined;
-  const who = byWord(newest.by);
+  const who = byWord(newest);
   return `${outcomeWord(newest)}${who ? ` · ${who}` : ""}`;
 }
 
@@ -49,7 +52,7 @@ export function gateRoundList(item: ItemDetail, gate: string, picked?: number): 
   const tones = { approved: "ok", fixed: "ok", skipped: "ok", rejected: "bad", closed: "bad", pending: "run" } as const;
   return {
     rows: all.map((r) => {
-      const who = byWord(r.by);
+      const who = byWord(r);
       return { n: r.n, tone: tones[r.outcome], outcome: `${outcomeWord(r)}${who ? ` · ${who}` : ""}` };
     }),
     selected: roundShown(item, gate, picked)!.n,
@@ -67,7 +70,7 @@ export function gateState(item: ItemDetail, gate: string): { state: "current" | 
   if (newest && !newest.reopened) {
     if (newest.outcome === "skipped") return { state: "done", words: "skipped" };
     if (newest.outcome === "approved" || newest.outcome === "fixed") {
-      const who = byWord(newest.by);
+      const who = byWord(newest);
       return { state: "done", words: `passed${who ? ` · ${who}` : ""}` };
     }
   }
@@ -90,7 +93,7 @@ export const hasMoreParagraphs = (note: string): boolean => note.trim().split(/\
 export function noteDoc(gate: string, r: GateRound): { title: string; by: string; content: string } {
   return {
     title: `${gate} · round ${r.n} note`,
-    by: [outcomeWord(r), byWord(r.by), r.ended_at && localTime(r.ended_at)].filter(Boolean).join(" · "),
+    by: [outcomeWord(r), byWord(r), r.ended_at && localTime(r.ended_at)].filter(Boolean).join(" · "),
     content: r.note ?? "",
   };
 }
@@ -136,7 +139,7 @@ export function ownOutcome(r: GateRound): string | undefined {
 export function reviewDoc(gate: string, r: GateRound): { title: string; by: string; content: string } {
   return {
     title: `${gate} · round ${r.n} review`,
-    by: [r.review && reviewOutcomeWord(r.review.outcome), byWord(r.by), r.ended_at && localTime(r.ended_at)].filter(Boolean).join(" · "),
+    by: [r.review && reviewOutcomeWord(r.review.outcome), byWord(r), r.ended_at && localTime(r.ended_at)].filter(Boolean).join(" · "),
     content: r.review?.summary ?? "",
   };
 }

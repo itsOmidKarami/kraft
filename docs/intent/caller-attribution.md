@@ -74,3 +74,9 @@ origin: src/kraft/analytics.py §_resolved_without_human
 WHEN a work item is filed, paused, skipped, cancelled, completed by hand, reviewed or a thread of it is resolved by a caller that names an agent, the system SHALL record that agent on the event.
 enforced-by: tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[create], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[duplicate], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[pause], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[skip], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[cancel], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[complete], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[submit-review], tests/api/test_caller_recorded.py::test_a_door_records_the_callers_agent[resolve-thread]
 origin: src/kraft/api/deps.py §Caller
+
+## REQ kraft-reviewer-readers-skip-outside-agents
+
+WHEN a gate decision is recorded `by: agent` with an `agent`, the system SHALL NOT read it as Kraft's own reviewer's: no reviewer verdict on its round, no `gate_review` steer source, and not "passed on its own".
+enforced-by: tests/store/test_gates.py::test_a_rounds_reviewer_verdict[an-outside-agents-decision-is-no-reviewer], tests/store/test_gates.py::test_an_outside_agents_rejection_note_is_a_persons_steer[an-outside-agents-note-is-a-persons-steer], tests/console/test_item_chain.py::test_a_gate_node_says_waiting_or_every_decision_in_the_servers_words[an-outside-agent-is-named-not-passed-on-its-own]
+origin: src/kraft/store/gates.py §gate_rounds
