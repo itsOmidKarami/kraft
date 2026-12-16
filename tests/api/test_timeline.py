@@ -272,11 +272,30 @@ def test_a_parent_is_answered_from_the_cache_until_a_child_writes(client, repo, 
 
 
 def test_a_cached_answer_counts_the_childrens_events_against_the_budget(client, repo, monkeypatch):
+    """Both guards count the children: the check before the answer is kept (an answer too big for
+    the whole budget is not kept, and drops no other answer for it) and the sum that drops the
+    oldest answers (one that fits alone drops the others that leave no room for it)."""
     parent = _item(client, repo)
     _child_of(client, repo, parent)
+    other = _paused_item(client, repo, wid="w2")
     body = client.get(f"/api/work-items/{parent}/timeline").json()
+    held = client.get(f"/api/work-items/{other}/timeline").json()["events_total"]
+    whole = body["events_total"] + body["children_events_total"]
     cache = client.app.state.timeline_cache
+
     cache.clear()
     monkeypatch.setattr(route, "_CACHE_EVENTS", body["events_total"])  # the parent alone would fit
     client.get(f"/api/work-items/{parent}/timeline")
     assert list(cache) == []  # with its child's events it does not
+
+    cache.clear()
+    monkeypatch.setattr(route, "_CACHE_EVENTS", whole - 1)  # holds `other`, not the whole family
+    client.get(f"/api/work-items/{other}/timeline")
+    client.get(f"/api/work-items/{parent}/timeline")
+    assert list(cache) == [other]  # too big to keep, and `other` is not dropped for it
+
+    cache.clear()
+    monkeypatch.setattr(route, "_CACHE_EVENTS", body["events_total"] + held)  # the family fits
+    client.get(f"/api/work-items/{other}/timeline")  # alone: it leaves the family no room
+    client.get(f"/api/work-items/{parent}/timeline")
+    assert list(cache) == [parent]

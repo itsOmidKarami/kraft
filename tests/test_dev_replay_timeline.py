@@ -133,6 +133,22 @@ def test_a_database_under_the_live_run_directory_is_not_opened_even_read_only(rt
         rt.open_readonly(home / ".kraft" / "run" / "orchestrator.db")
 
 
+@pytest.mark.parametrize("kind", ["missing", "not-a-database"])
+def test_a_source_that_cannot_be_read_exits_two_and_leaves_no_scratch_folder(
+    rt, home, tmp_path, capsys, kind
+):
+    """Exit 1 means "mismatches found", so a source that cannot be opened is 2, with one line
+    and nothing made in the scratch folder."""
+    source = tmp_path / "orchestrator.db"
+    if kind == "not-a-database":
+        source.write_bytes(b"this is not a sqlite file" * 100)
+    scratch = tmp_path / "scratch"
+    assert rt.run(source, scratch, keep=False) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("cannot read ") and len(err.splitlines()) == 1
+    assert not scratch.exists()
+
+
 def test_main_refuses_to_run_from_a_test(rt, capsys):
     assert rt.main([]) == 2
     assert "never run from a test" in capsys.readouterr().err

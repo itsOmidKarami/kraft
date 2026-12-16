@@ -8,10 +8,15 @@ refused, scratch included. Never run from a test: `main` refuses under pytest.
 
     uv run python dev/replay_timeline.py [--source PATH] [--scratch DIR] [--keep]
 
-Each mismatch class (field, stored value, folded value) is listed with the items it hits: each
-one becomes a fixture and is fixed in the fold or recorded as a gap, never silently drawn. The
-fold time of each item is measured, and the five slowest are printed (the fold is quadratic in
-places: Kraft-131gd)."""
+Each mismatch class (field, stored value, folded value) is listed with the items it hits. One
+class is known and left as it is: an abandoned item whose stored row keeps a `retry_at` or a
+`current_node_id` it no longer has (on one real database, 3 of 360 items; the rest fold with no
+mismatch). A class that is not that one is a bug to fix in the fold or to record as a
+gap, never to draw silently. The fold time of each item is measured, and the five slowest are
+printed (the fold is quadratic in places: Kraft-131gd).
+
+Exit status: 0 when every last frame matches, 1 when some do not, 2 when the replay did not run
+(a refused path, a source that cannot be opened, or a run from a test)."""
 
 from __future__ import annotations
 
@@ -63,9 +68,12 @@ def copy_database(source: Path, scratch: Path) -> Path:
     dest = scratch / "orchestrator.db"
     if dest.exists():
         raise Refused(f"{dest} already exists: the replay does not overwrite a copy")
-    scratch.mkdir(parents=True, exist_ok=True)
+    # opened and read before the scratch folder is made: a missing or unreadable source leaves
+    # nothing behind
     src = sqlite3.connect(Path(source).resolve().as_uri() + "?mode=ro", uri=True)
     try:
+        src.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+        scratch.mkdir(parents=True, exist_ok=True)
         dst = sqlite3.connect(dest)
         try:
             src.backup(dst)
@@ -187,9 +195,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--keep", action="store_true", help="leave the copy in the scratch folder")
     args = parser.parse_args(argv)
-    scratch = args.scratch or Path(tempfile.mkdtemp(prefix="kraft-replay-"))
+    return run(args.source, args.scratch, args.keep)
+
+
+def run(source: Path, scratch_dir: Path | None, keep: bool) -> int:
+    scratch = scratch_dir or Path(tempfile.mkdtemp(prefix="kraft-replay-"))
     try:
-        copy = copy_database(args.source, scratch)
+        copy = copy_database(source, scratch)
         conn = open_readonly(copy)
         try:
             done, classes, timings = replay(conn, datetime.now(UTC))
@@ -198,10 +210,13 @@ def main(argv: list[str] | None = None) -> int:
     except Refused as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
+    except (sqlite3.Error, OSError) as exc:  # not 1: that is "mismatches found"
+        print(f"cannot read {source}: {exc}", file=sys.stderr)
+        return 2
     finally:
-        if not args.keep and args.scratch is None:
+        if not keep and scratch_dir is None:
             shutil.rmtree(scratch, ignore_errors=True)
-    print(f"folded {done} items from a copy of {args.source} in {sum(t[0] for t in timings):.2f}s")
+    print(f"folded {done} items from a copy of {source} in {sum(t[0] for t in timings):.2f}s")
     print("  slowest folds:")
     for seconds, wid, events in slowest(timings):
         print(f"    {seconds:.3f}s  {wid}  ({events} events)")
