@@ -154,7 +154,7 @@ class CommentIn(BaseModel):
 
 
 def _refuse_agents(request: Request) -> None:
-    if request.headers.get("x-kraft-session-id"):
+    if deps.caller(request).worker_session:
         raise HTTPException(403, "worker agents reply through POST /threads/{id}/replies")
 
 

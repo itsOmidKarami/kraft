@@ -621,6 +621,7 @@ ci-checks:
     uv run python dev/check_docs_added_in.py
     uv run vale {{vale_paths}}
     uv run python dev/check_addon_versions.py
+    uv run python dev/check_caller_headers.py
     uv run python dev/check_tests.py
     uv run python -m kraft.intent
 
