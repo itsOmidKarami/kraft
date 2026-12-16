@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import type { Scenario } from "./mocks/fixtures";
 import { withBeads, withCapLimit, withFailedTests, withFixRoundOutcome, withOneOffPending, withScopes, withStop, withTestResult } from "./mocks/fixtures";
-import { app, away, contract, dragPaneEdge, focusedName, item, pause, type Row } from "./kit";
+import { app, away, contract, dragPaneEdge, focusedName, item, liveEvents, pause, type Row } from "./kit";
 
 /** The item page: the side pane, the header's card menu, the log viewer, the chain graph, a gate's pane, and what a stop says. */
 
@@ -178,6 +178,34 @@ const ROWS: Row[] = [
       await go.click();
       await expect(chat.getByRole("log", { name: "Conversation" })).toContainText("look at the race");
       await expect(chat.getByRole("button", { name: "Stop" }).first()).toBeVisible();
+    },
+  },
+  {
+    name: "chat: an agent's ask is a card with the arguments, a toast stays until it is answered, and the first answer settles it [5-3]",
+    run: async (p) => {
+      const live = liveEvents();
+      const S = await app(p, item("failed", "?chat=1"), { routes: live.routes });
+      const id = S.ng.failed;
+      const chat = p.getByRole("region", { name: "Agent chat" });
+      await chat.getByLabel("Message to the agent").fill("run the tests KRAFT_ASK");
+      await chat.getByRole("button", { name: "Send", exact: true }).click();
+      await expect.poll(() => S.bundles[id].events.some((e) => e.type === "agent_asking")).toBe(true);
+      const seen = live.feed(S, id);
+      const card = chat.getByRole("article", { name: "Request to use Bash" });
+      await expect(card).toContainText("The agent asks to use Bash");
+      await expect(card.getByLabel("Arguments")).toContainText("just test tests/search");
+      // Asking: the draft is kept and Send is off, and the toast has no dismiss.
+      await chat.getByLabel("Message to the agent").fill("while I wait");
+      await expect(chat.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+      const toast = p.locator(".toast").filter({ hasText: "The agent is asking you" });
+      await expect(toast).toBeVisible();
+      await expect(toast.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+      await card.getByRole("button", { name: "Allow once" }).click();
+      await expect(card).toContainText("Allowed once by this device");
+      await expect(card.getByRole("button", { name: "Allow once" })).toHaveCount(0);
+      live.feed(S, id, seen);
+      await expect(toast).toHaveCount(0);
+      await expect(chat.getByLabel("Message to the agent")).toHaveValue("while I wait");
     },
   },
   {
