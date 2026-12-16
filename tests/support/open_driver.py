@@ -11,6 +11,7 @@ it too (`control_seen`), and ends a turn whose entry says `on_cancel: end`.
 
 An entry's keys (all optional):
   lines    JSON objects (or strings) written before the end
+  frames   control frames sent to the worker before the end (an `ask`, say)
   sleep    seconds to wait after `lines`, before the end
   no_session  write no session line (the message "was lost": the turn never begins)
   hang     never end the turn, unless `on_cancel` says a `cancel` frame ends it
@@ -58,6 +59,8 @@ async def run_turn(ch, frame: dict, entry: dict) -> None:
         say({"type": "system", "subtype": "init", "session_id": "fake-cli-session"})
     for line in entry.get("lines", ()):
         say(line)
+    for out in entry.get("frames", ()):
+        ch.emit(out)
     if "die" in entry:
         os._exit(entry["die"])
     if entry.get("hang"):

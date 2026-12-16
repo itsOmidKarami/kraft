@@ -95,7 +95,7 @@ def test_migrate_is_idempotent(tmp_path):
     table_count = conn2.execute(
         "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
     ).fetchone()[0]
-    assert table_count == 19  # + auth_sessions (v6), work_item_repos (v18), run_forks (v35),
+    assert table_count == 20  # + auth_sessions (v6), work_item_repos (v18), run_forks (v35),
     # + node_runs, reviews, review_threads, review_comments (v39), review_viewed (v45)
     # + config_drafts (v47)
     # + item_drafts (v48)
@@ -103,6 +103,7 @@ def test_migrate_is_idempotent(tmp_path):
     # + chat_messages (v65)
     # + open_agents (v66)
     # + agent_role_requests, agent_grants (v67, agents)
+    # + agent_asks (v68)
 
 
 def test_migrate_rejects_newer_db(tmp_path):
@@ -168,6 +169,7 @@ INVALID SQL STATEMENT;
             "open_agents",
             "agent_role_requests",
             "agent_grants",
+            "agent_asks",
         }
         user_version = conn.execute("PRAGMA user_version").fetchone()[0]
         assert user_version == db.SCHEMA_VERSION

@@ -1,8 +1,9 @@
 # Intent: asking the person
 
 When an agent asks to run a tool the task's tools do not list, Kraft may put the call to the
-person instead of rejecting it. This file holds the driver's half: what it sends, what its
-answer is bound to, and what it does when nobody can answer.
+person instead of rejecting it. This file holds the driver's half (what it sends, what its
+answer is bound to, and what it does when nobody can answer) and the server's: which calls
+the gate calls askable, how an ask is recorded, decided and ended, and who may answer it.
 
 ## REQ an-ask-the-driver-cannot-send-is-answered-by-policy
 IF the person could not be asked or could not answer (asking is off, the entry sets `asks: false`, no control channel is live or it was lost, the agent offers no `allow_once`, the call has no input to show, or the gate did not call it askable), THEN the driver SHALL answer the agent by policy as it did before, without sending an `ask` frame, and SHALL NOT tell the gate it could ask.
@@ -53,3 +54,53 @@ origin: src/kraft/acp/conformance.py
 WHEN a person allows a call whose input has changed while they decided, the driver SHALL answer the agent `reject_once`, never `allow_once`, and SHALL record the allow only once it answers `allow_once`. WHEN a call has no string id, the driver SHALL NOT ask. The digest is of exact JSON (`1` and `1.0` differ), so an agent that re-serialises its input fails closed.
 enforced-by: tests/acp/test_client_asks_binding.py::test_an_allow_holds_only_for_the_input_that_was_shown[changed-during-the-hold], tests/acp/test_client_asks.py::test_a_call_that_cannot_be_answered_is_rejected_as_today_and_sends_no_frame[id-not-a-string], tests/acp/test_client_asks_binding.py::test_a_withdrawal_that_wins_leaves_no_allow_for_a_call_that_reuses_the_id
 origin: src/kraft/acp/asks.py §accept
+
+## REQ an-acp-ask-goes-to-the-person-only-for-an-unlisted-tool
+WHEN an ACP agent asks to run a tool that is only missing from the turn's allowed tools, during a person's running turn on a local item whose desk can reach the driver, the gate SHALL answer that the person could decide it, and SHALL NOT for a tool in `deny_tools`, a hook-file edit, a grant, an unresolved policy, a call with no or oversized arguments, a session that is not a live local ACP escalation turn, or while asking is off.
+enforced-by: tests/api/test_permission_ask.py::test_a_call_missing_from_the_allowlist_is_askable_and_writes_nothing, tests/api/test_permission_ask.py::test_a_call_that_is_several_tools_is_askable_when_none_is_denied, tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[asks-are-off], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[the-caller-did-not-ask-to-ask], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[denied-tool], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[denied-also], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[a-grant-allows-it], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[no-allowlist-allows-it], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[unresolved-policy], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[not-an-acp-session], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[a-remote-run], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[the-session-is-not-live], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[a-chain-task-not-an-escalation], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[no-desk], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[no-control-pipes], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[the-desk-serves-another-turn], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[empty-arguments], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[arguments-too-big], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[a-rule-not-a-tool-name], tests/api/test_permission_ask.py::test_the_server_ships_dark
+origin: src/kraft/api/routes/sessions.py §_may_ask
+
+## REQ the-gate-says-askable-and-records-nothing
+WHEN the gate finds a call askable, it SHALL write no event and no ask: only the driver's `ask` frame records one, so an agent that reaches the gate cannot raise an ask of its own.
+enforced-by: tests/api/test_permission_ask.py::test_a_call_missing_from_the_allowlist_is_askable_and_writes_nothing
+origin: src/kraft/api/routes/sessions.py §_permission
+
+## REQ an-ask-is-recorded-when-its-frame-arrives
+WHEN a driver's `ask` frame reaches its item's desk, the system SHALL record the ask with the exact input shown and append `agent_asking` in one write, without the arguments in the event, and a repeated frame SHALL change nothing.
+enforced-by: tests/test_asks.py::test_a_frame_is_recorded_once_announced_and_timed, tests/store/test_asks.py::test_an_ask_is_recorded_once_with_agent_asking_and_no_arguments, tests/adapters/test_subprocess_asks.py::test_a_one_shot_turn_has_its_ask_recorded_and_its_answer_delivered, tests/test_supervisor_asks.py::test_an_open_agents_ask_frame_reaches_its_items_desk
+origin: src/kraft/asks.py
+
+## REQ a-frame-the-policy-would-not-ask-about-is-answered-by-policy
+IF an `ask` frame is for a turn that is not running, or its input is not the canonical JSON of a non-empty object with the digest it carries, or the policy does not leave its call to a person, THEN the desk SHALL record no ask, answer the driver with a denial and record the refusal with `decided_by: policy`.
+enforced-by: tests/test_asks.py::test_a_frame_that_does_not_hold_up_is_refused_by_policy[the-digest-is-not-the-arguments], tests/test_asks.py::test_a_frame_that_does_not_hold_up_is_refused_by_policy[not-the-canonical-text], tests/test_asks.py::test_a_frame_that_does_not_hold_up_is_refused_by_policy[not-an-object], tests/test_asks.py::test_a_frame_that_does_not_hold_up_is_refused_by_policy[empty-arguments], tests/test_asks.py::test_a_frame_that_does_not_hold_up_is_refused_by_policy[not-json], tests/test_asks.py::test_the_desk_asks_the_policy_again_whatever_the_driver_says, tests/test_asks.py::test_a_frame_for_a_turn_that_is_not_running_is_refused
+origin: src/kraft/asks.py §_refusal
+
+## REQ an-ask-expires-after-five-minutes-or-with-its-turn
+WHEN an ask is five minutes old, its turn ends, a person stops or pauses it, or Kraft restarts, the system SHALL expire it, record who decided in a `permission_decision`, and answer the driver where it can.
+enforced-by: tests/test_asks.py::test_a_frame_is_recorded_once_announced_and_timed, tests/store/test_asks.py::test_every_way_a_turn_ends_expires_its_asks_once[done], tests/store/test_asks.py::test_every_way_a_turn_ends_expires_its_asks_once[failed], tests/store/test_asks.py::test_every_way_a_turn_ends_expires_its_asks_once[restart], tests/store/test_asks.py::test_every_way_a_turn_ends_expires_its_asks_once[stop], tests/store/test_asks.py::test_every_way_a_turn_ends_expires_its_asks_once[pause], tests/store/test_asks.py::test_every_way_a_turn_ends_expires_its_asks_once[unknown], tests/store/test_asks.py::test_every_way_a_turn_ends_expires_its_asks_once[sweep], tests/store/test_asks.py::test_a_pending_ask_past_its_time_reads_as_expired_without_a_write, tests/api/test_startup_asks.py::test_a_restart_expires_every_ask_that_was_waiting, tests/adapters/test_subprocess_asks.py::test_the_desk_and_the_asks_of_a_launch_end_with_it, tests/test_asks.py::test_the_drivers_ask_end_ends_the_ask_and_says_why[withdrawn-withdrawn], tests/test_asks.py::test_the_drivers_ask_end_ends_the_ask_and_says_why[cancelled-stop], tests/test_asks.py::test_the_drivers_ask_end_ends_the_ask_and_says_why[timeout-timeout], tests/test_asks.py::test_the_drivers_ask_end_ends_the_ask_and_says_why[ended-turn]
+origin: src/kraft/store/asks.py
+
+## REQ the-first-answer-to-an-ask-wins
+WHEN two answers arrive for one ask, the system SHALL accept the first, tell the driver after the write is committed, and refuse the other with 409 and the ask's state; WHEN the driver cannot be told, it SHALL rewrite the ask as expired by `lost` with a corrective decision.
+enforced-by: tests/store/test_asks.py::test_the_first_answer_wins_and_names_who_and_where, tests/test_asks.py::test_a_person_answers_once_and_the_driver_is_told_after_the_commit, tests/test_asks.py::test_an_answer_the_driver_never_got_is_rewritten_as_lost[closed], tests/test_asks.py::test_an_answer_the_driver_never_got_is_rewritten_as_lost[refused], tests/api/test_asks.py::test_the_first_answer_wins_and_the_second_is_told_the_state
+origin: src/kraft/store/asks.py §answer
+
+## REQ a-late-answer-is-refused
+IF an ask has expired, ended with its turn or been answered, THEN an answer SHALL be refused with 409 naming its state, and an ask the item does not have with 404.
+enforced-by: tests/api/test_asks.py::test_a_late_answer_is_refused_as_expired, tests/api/test_asks.py::test_an_ask_of_another_item_or_no_ask_is_not_found, tests/store/test_asks.py::test_a_late_answer_is_refused_and_ends_the_ask_as_a_timeout, tests/test_asks.py::test_with_no_desk_an_ask_is_ended_not_answered
+origin: src/kraft/api/routes/asks.py
+
+## REQ an-answer-is-browser-only
+The answer route SHALL refuse a request that carries a session, client or agent header or lacks what a browser sends, SHALL refuse a cross-site page, and SHALL NOT be reachable from a worker's channel.
+enforced-by: tests/api/test_asks.py::test_only_a_browser_answers[a-worker-session], tests/api/test_asks.py::test_only_a_browser_answers[a-client], tests/api/test_asks.py::test_only_a_browser_answers[an-agents-shell], tests/api/test_asks.py::test_only_a_browser_answers[a-named-agent], tests/api/test_asks.py::test_only_a_browser_answers[nothing-a-browser-sends], tests/api/test_asks.py::test_only_a_browser_answers[curl], tests/api/test_asks.py::test_a_cross_site_page_cannot_answer, tests/api/test_asks.py::test_the_answer_route_is_not_one_a_worker_can_reach
+origin: src/kraft/api/routes/asks.py
+
+## REQ an-ask-puts-the-chat-in-the-asking-state
+WHILE an ask is pending and in time, the item's chat state SHALL be `asking`, after `taken_over` and before `working`, and each turn's asks SHALL be listed with who decided them, and only a turn the agent asked in SHALL carry the key.
+enforced-by: tests/api/test_board_chat.py::test_the_chat_state_takes_the_first_fact_that_holds[an-ask-over-the-running-turn], tests/api/test_board_chat.py::test_the_chat_state_takes_the_first_fact_that_holds[an-ask-over-everything-but-a-takeover], tests/api/test_board_chat.py::test_the_chat_state_takes_the_first_fact_that_holds[a-takeover-over-an-ask], tests/test_chat_view_asks.py::test_a_turn_with_no_ask_has_no_asks_key_so_the_payload_is_as_it_was, tests/test_chat_view_asks.py::test_an_ask_is_shown_with_what_was_asked_and_who_decided
+origin: src/kraft/api/routes/board.py §chat_state
+
+## REQ a-decision-names-who-decided
+WHEN a person, the clock, a turn's end or the policy decides an ask, the `permission_decision` SHALL carry `decided_by`, and a decision of the gate itself SHALL carry none.
+enforced-by: tests/store/test_asks.py::test_the_first_answer_wins_and_names_who_and_where, tests/test_asks.py::test_a_frame_that_does_not_hold_up_is_refused_by_policy[empty-arguments], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[no-allowlist-allows-it]
+origin: src/kraft/store/asks.py

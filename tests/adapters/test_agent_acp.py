@@ -167,3 +167,12 @@ def test_a_cli_launch_is_not_refused_by_the_acp_unknown_count(run, monkeypatch):
     monkeypatch.setattr("kraft.adapters.agent._unknown_acp_today", lambda *a, **k: 1)
     seen = run(budget=Budget(daily_usd=5))  # the stock `run` launch is a cli harness (`claude`)
     assert seen["cmd"]  # it launched
+
+
+@pytest.mark.parametrize(
+    ("kw", "passed"),
+    [({"asks": True}, True), ({}, None)],
+    ids=["a-persons-turn", "any-other-launch"],
+)
+def test_an_acp_launch_marked_for_asks_passes_that_to_its_run(run, tmp_path, kw, passed):
+    assert _launch(run, tmp_path, **kw).get("asks") is passed

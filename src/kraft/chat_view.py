@@ -176,6 +176,7 @@ def turns(db, run_dirs, row) -> list[dict]:
         if e["type"] == SessionEvent.WORKER_SESSION_PAUSED
         and e["payload"].get("stopped") == "person"
     }
+    asked = _asks_by_turn(db, wid)
     for e in timeline:
         if e["type"] != EscalationEvent.ESCALATION_MESSAGE:
             continue
@@ -201,6 +202,35 @@ def turns(db, run_dirs, row) -> list[dict]:
                 "streams": escalate.reader_of(h) in escalate.STREAMING_READERS,
                 # A person's Stop ended it (`escalate/stop`), Kraft's own turn's included.
                 "stopped_by_you": p.get("session_id") in stopped,
+                # Only a turn the agent asked in has the key: no ask, no change to the shape.
+                # The frontend's `ChatState` `asking` and the turn's `asks` type come with 5-3,
+                # which is also what turns asking on: nothing asks before then.
+                **({"asks": asked[p["session_id"]]} if p.get("session_id") in asked else {}),
+            }
+        )
+    return out
+
+
+def _asks_by_turn(db, wid: str) -> dict[str, list[dict]]:
+    """The item's asks as the chat shows them, by the turn they were put in. What a card says
+    and which buttons it has come from these rows, never from a log."""
+    out: dict[str, list[dict]] = {}
+    for a in db.read(lambda c: store.asks.for_item(c, wid)):
+        out.setdefault(a["session_id"], []).append(
+            {
+                "id": a["id"],
+                "tools": a["tools"],
+                "title": a["title"],
+                "input": a["input"],
+                "sha": a["input_sha"],
+                "why": a["why"],
+                "state": a["state"],
+                "decided_by": a["decided_by"],
+                "reason": a["reason"],
+                "device": a["device_id"],
+                "device_agent": a["device_agent"],
+                "created_at": a["created_at"],
+                "expires_at": a["expires_at"],
             }
         )
     return out

@@ -1012,6 +1012,8 @@ async def _launch(
             chat_message_id=chat_message_id,
             runner=_placement.remote(_placement.node_runner(row, row["current_node_id"])),
             follow_node=True,
+            # A person's turn may put a tool call to them; Kraft's own automatic turn may not.
+            asks=not auto,
         )
     except (store.CheckoutBusy, store.MessageWithdrawn):
         raise

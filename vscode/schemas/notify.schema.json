@@ -32,6 +32,7 @@
           "agent_ask_handed_to_person",
           "agent_ask_started",
           "agent_ask_taken",
+          "agent_asking",
           "agent_overrides_changed",
           "agent_role_requested",
           "agent_session_resumed",

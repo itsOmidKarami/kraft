@@ -275,9 +275,11 @@ def chat_state(
     budget_held: bool,
     last_turn: str | None,
     agent: str | None = None,
+    asking: bool = False,
 ) -> str:
     """The item's chat state, from the database's facts, in precedence order:
-    `taken_over`, `working` (a turn runs), `closing` (the item's open agent is
+    `taken_over`, `asking` (the agent put a tool call to the person and waits),
+    `working` (a turn runs), `closing` (the item's open agent is
     being closed; `agent`), `not_started` (a message waits to start), `refused`
     (the newest message was refused; shown on a spend-cap stop that still binds
     too, since the message says how to raise it), `read_only` (the `escalate`
@@ -286,6 +288,8 @@ def chat_state(
     `closing`, `idle` or None, from `agent_fact`."""
     if taken_over:
         return "taken_over"
+    if asking:
+        return "asking"
     if turn_live:
         return "working"
     if agent == "closing":
@@ -497,6 +501,8 @@ async def list_work_items(request: Request):
             "chat": store_chat.newest_states(c),
             # Every open agent, in the one read.
             "agents": {a.work_item_id: a for a in store.agents.all(c)},
+            # The items whose agent is waiting for a person's answer.
+            "asking": store.asks.pending_items(c),
             "last_turn": {
                 r[0]: r[1]
                 for r in c.execute(
@@ -638,6 +644,7 @@ async def list_work_items(request: Request):
             budget_held=held,
             last_turn=doors["last_turn"].get(wid),
             agent=agent_fact(doors["agents"].get(wid)),
+            asking=wid in doors["asking"],
         )
 
     # Read once: the daily cap, reached, refuses every item's turn alike.
@@ -1548,6 +1555,7 @@ async def get_work_item(wid: str, request: Request):
         budget_held=held,
         last_turn=escalate.last_escalation_status(st.db, wid),
         agent=agent_fact(agent),
+        asking=st.db.read(lambda c: store.asks.pending(c, wid)),
     )
     chat = chat_view.payload(
         st.db,

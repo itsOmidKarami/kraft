@@ -5,6 +5,7 @@ import sqlite3
 from kraft import events
 from kraft.policy import Cap
 from kraft.store import _now as _now  # test seam for wall-clock checks
+from kraft.store import asks as _asks
 from kraft.vocab import CAP_SWEEP_LEAVES, LimitEvent, SessionEvent, WorkItemEvent
 from kraft.vocab.sql import in_list
 
@@ -259,6 +260,7 @@ def mark_sessions_capped_out(
     # The SPA only learns session status from worker_session_* events + hydrate;
     # without this the chip stays on its last live status until the reconcile.
     for row in capped:
+        _asks.expire_session(conn, work_item_id, row[0], _asks.TURN)
         events.append(
             conn,
             work_item_id,

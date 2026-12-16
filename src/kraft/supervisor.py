@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from kraft import asks as _asks
 from kraft import caps, events, open_agents, store
 from kraft import usage as _usage
 from kraft.acp.spec import LaunchSpec
@@ -188,6 +189,8 @@ class Supervisor:
                 self.pid = body["pid"]
             elif kind == "gone":
                 self.gone_why = str(body.get("why") or "gone")
+            elif kind in ("ask", "ask_end"):
+                await _asks.feed(self.wid, body)  # the item's desk, if it has one
             self.wake.set()  # whatever it said, and a gap in `seq` too: the poll does the rest
 
     # -- turns --------------------------------------------------------------------------
@@ -336,6 +339,7 @@ class Supervisor:
             turn.done.set_result("failed")
         if _registry.get(self.wid) is self:
             del _registry[self.wid]
+        _asks.close_desk(self.wid, self.launch.session_id)  # its timers end with its run
         self.link.forget(self.ref)
         if self._pump_task is not None:
             self._pump_task.cancel()
