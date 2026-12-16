@@ -12,6 +12,11 @@ capabilities:
   # "When using --print, --output-format=stream-json requires --verbose"
   # (measured against claude 2.1.260).
   structured_log:   { cli: ["--output-format", "stream-json", "--verbose"] }
+  # Only a launch that runs Kraft's driver gets this (`build_argv(stdin_prompt=True)`): the
+  # prompts then arrive on stdin as stream-json lines, and `-p` carries no prompt. The replay
+  # echoes each message with the uuid the driver sent, which is how it tells a message it
+  # delivered from one it did not. Measured with claude 2.1.328.
+  stream_input:     { cli: ["--input-format", "stream-json", "--replay-user-messages"] }
   # No `values:` on purpose -- the empty list means "accepts anything"
   # (harness.value_ok). `--model` takes "an alias for the latest model (e.g.
   # fable, opus, or sonnet) or a model's full name", plus the provider-prefixed
