@@ -8,8 +8,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from kraft import builtins as _builtins
 from kraft import (
+    agent_asks,
     escalate,
     events,
     gate_review,
@@ -20,6 +20,7 @@ from kraft import (
     reviewed_head,
     store,
 )
+from kraft import builtins as _builtins
 from kraft import policy as _policy
 from kraft import slices as _slices
 from kraft.executor import stops
@@ -701,6 +702,11 @@ async def review_gates(
             # checkout straight back from them. Or its reply waits for the
             # checkout (`follow_up`), and the review runs after it.
             return row["status"]
+        # A listening agent granted this gate gets it instead of Kraft's own
+        # review; once it has, every later call for the same request leaves
+        # the gate to it or, handed back, to the person.
+        if await agent_asks.open_gate_ask(db, run_dirs, work_item_id, gate) is not None:
+            return status
         # The item's own chain, node overrides folded in (UI v2 · 04 point 1):
         # an `auto_escalate` override must suppress review here the same way it
         # does the Config tab's read, not just the gate's own declaration.
@@ -1038,6 +1044,8 @@ def auto_check_due(row, gate: str | None, evts: list, policy) -> bool:
         # (`gate-auto-review-is-explicit-and-bounded`): no task, no review, and
         # no `auto_escalate: true` override can supply one.
         if node.auto_review is None:
+            return False
+        if agent_asks.ask_since_request(evts, gate):
             return False
         attempts = policy.auto_review_attempts if policy else 1
         if _gate_review_attempts(evts, gate) >= attempts:

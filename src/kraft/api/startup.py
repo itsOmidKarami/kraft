@@ -12,8 +12,8 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from kraft import apply as apply_mod
 from kraft import (
+    agent_asks,
     archive,
     auto_escalate_delay,
     caps,
@@ -28,6 +28,7 @@ from kraft import (
     waits,
     when_free,
 )
+from kraft import apply as apply_mod
 from kraft import auth as auth_mod
 from kraft import builtins as _builtins
 from kraft import config as config_mod
@@ -419,6 +420,10 @@ async def _lifespan(app: FastAPI):
     # An open agent does not survive a restart: killed through its launch key and its running
     # turn settled as failed before reap_stopped and reattach see the turn's row, or `hold()`
     # would record a second job for a process that is still going.
+    # Before reattach: a resumed walk that reaches a gate asks who is listening. Reset per
+    # lifespan, so a restart forgets every session until it is heard again.
+    app.state.listening = agent_asks.Listening()
+    agent_asks.install(app.state.listening)
     open_agents.install(supervisor.SupervisorCloser(database, run_dirs))
     try:
         await open_agents.kill_all_at_startup(database, run_dirs)
@@ -677,6 +682,7 @@ async def _lifespan(app: FastAPI):
         # nothing; joined here, before the database closes.
         await supervisor.stop_all()
         open_agents.install(None)
+        agent_asks.install(None)
         # After the walks: a cancelled walk stops its own git and aborts what
         # it left. Ended before that, a `git rebase` read as a conflict.
         _builtins.end_running_git_groups()

@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+from datetime import UTC, datetime, timedelta
 
 import pytest
+from support.agent_asks import GATE, PLAN, grant_gate, listening_to, seed_gate
+from support.gate_review import POLICY, _chain2, _review_gates
+from support.roles import grant
 from support.store_fixtures import mk_item
 
-from kraft import agent_asks, events
+from kraft import agent_asks, events, gate_review, store
 from kraft.agent_asks import Listening
+from kraft.executor.gates import auto_check_due
 from kraft.identity import AgentIdentity
 from kraft.vocab import AgentEvent
 
@@ -163,3 +169,158 @@ async def test_an_ask_closes_once(database):
     assert kinds == ["agent_ask_started", "agent_ask_closed", "agent_ask_handed_to_person"]
     assert database.read(agent_asks.open_asks) == []
     assert database.read(lambda c: agent_asks.ask_of(c, "ask_1"))["outcome"] == "declined"
+
+
+async def _listening_grantee(database, run_dirs):
+    await grant_gate(database)
+    return listening_to()
+
+
+async def _grantee_not_listening(database, run_dirs):
+    await grant_gate(database)
+    return Listening()
+
+
+async def _grant_for_another_gate(database, run_dirs):
+    await grant(database, gates=["t:spec_approval"])
+    return listening_to()
+
+
+async def _grant_for_another_chain(database, run_dirs):
+    await grant(database, gates=[f"default:{GATE}"])
+    return listening_to()
+
+
+async def _revoked_grant(database, run_dirs):
+    await grant_gate(database, revoked_at="2026-12-16T00:00:00+00:00")
+    return listening_to()
+
+
+async def _repo_grant_one_member_only(database, run_dirs):
+    await grant_gate(database, scope="repo", repo=str(run_dirs.base))
+    for rank, (path, role) in enumerate([("/sub", "submodule"), (str(run_dirs.base), "root")]):
+        await database.write(
+            lambda c, path=path, role=role, rank=rank: c.execute(
+                "INSERT INTO work_item_repos (work_item_id, repo_path, role, merge_rank,"
+                " created_at, updated_at)"
+                " VALUES ('w1', ?, ?, ?, 'x', 'x')",
+                (path, role, rank + 1),
+            )
+        )
+    return listening_to()
+
+
+@pytest.mark.parametrize(
+    ("setup", "auto_review", "opens"),
+    [
+        pytest.param(_listening_grantee, True, True, id="listening-grantee-gets-it"),
+        pytest.param(_grantee_not_listening, True, False, id="not-listening-todays-behaviour"),
+        pytest.param(_grant_for_another_gate, True, False, id="grant-names-another-gate"),
+        pytest.param(_grant_for_another_chain, True, False, id="chain-qualified-id-must-match"),
+        pytest.param(_revoked_grant, True, False, id="revoked"),
+        pytest.param(_repo_grant_one_member_only, True, False, id="multi-repo-needs-every-repo"),
+        pytest.param(_listening_grantee, False, True, id="a-gate-with-no-reviewer-is-askable"),
+    ],
+)
+async def test_open_gate_ask(database, run_dirs, setup, auto_review, opens):
+    await seed_gate(database, run_dirs, auto_review=auto_review)
+    lst = await setup(database, run_dirs)
+    ask_id = await agent_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
+    started = [e for e in _events(database) if e["type"] == AgentEvent.ASK_STARTED]
+    if not opens:
+        assert (ask_id, started) == (None, [])
+        return
+    (ev,) = started
+    asked = database.read(lambda c: store.gate_request(c, "w1", GATE))
+    assert ev["payload"] | {"answer_by": None} == {
+        "ask_id": ask_id,
+        "kind": "gate_review",
+        "agent": {"harness": "claude-code", "name": "reviewer", "session": "s1"},
+        "grant_id": "gr_seeded",
+        "answer_by": None,
+        "gate": GATE,
+        "round": asked[0],
+        "requested_seq": asked[1],
+        "document_sha256": hashlib.sha256(PLAN.encode()).hexdigest(),
+    }
+
+
+def _events(database, wid="w1"):
+    return database.read(lambda c: events.read_after(c, 0, wid))
+
+
+async def test_a_once_grant_is_one_gate_every_round(database, run_dirs):
+    await seed_gate(database, run_dirs)
+    await seed_gate(database, run_dirs, "w2")
+    await grant_gate(database, scope="once")
+    lst = listening_to()
+    first = await agent_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
+    await database.write(lambda c: store.request_gate(c, "w1", GATE, GATE))
+    second = await agent_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
+    other = await agent_asks.open_gate_ask(database, run_dirs, "w2", GATE, listening=lst)
+    assert first and second and first != second
+    assert other is None
+
+
+@pytest.mark.parametrize(
+    ("gate_timeout", "expected_minutes"),
+    [
+        pytest.param(None, 60, id="review-within-default"),
+        pytest.param("30m", 30, id="gate-timeout-is-earlier"),
+        pytest.param("2h", 60, id="gate-timeout-is-later"),
+    ],
+)
+def test_answer_by(run_dirs, gate_timeout, expected_minutes):
+    keys = {"timeout": gate_timeout} if gate_timeout else {}
+    chain = _chain2(run_dirs, auto_review=False, **keys)
+    row = {"materialized_chain": chain.to_json()}
+    at = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    assert agent_asks.answer_by(row, GATE, at, at) == at + timedelta(minutes=expected_minutes)
+
+
+async def _ask_opened(database, run_dirs):
+    await seed_gate(database, run_dirs, auto_review=True)
+    await grant_gate(database)
+    lst = listening_to()
+    agent_asks.install(lst)
+    return lst
+
+
+def _no_review(monkeypatch):
+    async def review(*a, **kw):
+        raise AssertionError("Kraft's own reviewer ran")
+
+    monkeypatch.setattr(gate_review, "review", review)
+
+
+@pytest.mark.parametrize("caller", ["review-gates-again", "auto-check-due"])
+async def test_second_call_reuses_the_ask(database, run_dirs, monkeypatch, caller):
+    _no_review(monkeypatch)
+    await _ask_opened(database, run_dirs)
+    try:
+        assert await _review_gates(database, run_dirs) == "awaiting_gate"
+        if caller == "review-gates-again":
+            assert await _review_gates(database, run_dirs) == "awaiting_gate"
+        else:
+            row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
+            assert auto_check_due(row, GATE, _events(database), POLICY) is False
+    finally:
+        agent_asks.install(None)
+    kinds = [e["type"] for e in _events(database)]
+    assert kinds.count(AgentEvent.ASK_STARTED) == 1
+
+
+async def test_no_krafts_review_after_a_hand_back(database, run_dirs, monkeypatch):
+    _no_review(monkeypatch)
+    await _ask_opened(database, run_dirs)
+    try:
+        await _review_gates(database, run_dirs)
+        (ask,) = database.read(agent_asks.open_asks)
+        await database.write(
+            lambda c: agent_asks.close_ask(c, ask["ask_id"], "not_taken", hand_back="not_taken")
+        )
+        assert await _review_gates(database, run_dirs) == "awaiting_gate"
+    finally:
+        agent_asks.install(None)
+    row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
+    assert auto_check_due(row, GATE, _events(database), POLICY) is False

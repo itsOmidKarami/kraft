@@ -13,15 +13,20 @@ Every timer is `tick(st, now)` over persisted instants, so a test passes
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import secrets
 import sqlite3
 import time
 from collections.abc import Callable
+from dataclasses import asdict
+from datetime import UTC, datetime, timedelta
 
-from kraft import events
+from kraft import events, item_paths, store
 from kraft.identity import AgentIdentity
-from kraft.vocab import AgentEvent
+from kraft.templates.models import GateNode
+from kraft.vocab import AgentEvent, GateEvent
+from kraft.worker.worktree_read import read_worktree_file
 
 #: A session is listening this long after any call carrying its identity.
 LISTEN_S = 120
@@ -263,3 +268,164 @@ def hand_back(conn: sqlite3.Connection, ask_id: str, reason: str) -> bool:
         return False
     _handed(conn, ask, reason, None)
     return True
+
+
+def _row(conn, wid: str):
+    return conn.execute("SELECT * FROM work_items WHERE id = ?", (wid,)).fetchone()
+
+
+def _gate_node(row, gate: str | None) -> GateNode | None:
+    chain = store.materialized_chain_of(row)
+    if chain is None or gate is None:
+        return None
+    return next(
+        (n.node for n in chain.chain.nodes if isinstance(n.node, GateNode) and n.id == gate),
+        None,
+    )
+
+
+def _repos(conn, row) -> list[str]:
+    """Every repo the item touches: a repo grant covers it only when it
+    covers them all."""
+    return [m["path"] for m in store.repos_for(conn, row["id"])] or [row["repo"]]
+
+
+def match(
+    conn: sqlite3.Connection, row, *, kind: str, gate: str | None, listening: Listening
+) -> tuple[dict, AgentIdentity] | None:
+    """The grant this item's gate (or question) goes to and the listening
+    session that holds it, or None."""
+    grant = store.match_grant(
+        conn,
+        kind=kind,
+        chain=row["chain_template"],
+        gate=gate,
+        work_item_id=row["id"],
+        repos=_repos(conn, row),
+        listening=listening.last_heard,
+    )
+    if grant is None:
+        return None
+    if grant["session"]:
+        holder = AgentIdentity(grant["harness"], grant["name"], grant["session"])
+    else:
+        holder = listening.freshest(AgentIdentity(grant["harness"], grant["name"]))
+    return (grant, holder) if holder is not None else None
+
+
+def ask_since_request(evts: list[dict], gate: str) -> str | None:
+    """The ask opened for `gate`'s latest request, if any."""
+    found = None
+    for e in evts:
+        if e["type"] == GateEvent.REQUESTED and e["payload"].get("gate") == gate:
+            found = None
+        elif e["type"] == AgentEvent.ASK_STARTED and e["payload"].get("gate") == gate:
+            found = e["payload"]["ask_id"]
+    return found
+
+
+def answer_by(row, gate: str, started: datetime, requested_at: datetime | None = None) -> datetime:
+    """`REVIEW_WITHIN_S` after the start, or the gate's own `timeout` after
+    its request when that comes first: past it a cap parks the item."""
+    deadline = started + timedelta(seconds=REVIEW_WITHIN_S)
+    node = _gate_node(row, gate)
+    if node is not None and node.timeout is not None:
+        deadline = min(deadline, (requested_at or started) + node.timeout)
+    return deadline
+
+
+def document_of(run_dirs, row, gate: str) -> tuple[str, str] | None:
+    """The gate's document as `(text, sha256)`: the one hash an ask opens
+    with and its verdict is checked against."""
+    from kraft.api.routes.artifacts import DIFF_MAX_BYTES
+    from kraft.executor.gates import gate_artifact
+
+    name = gate_artifact(run_dirs, row, gate)
+    if name is None:
+        return None
+    read, _ = read_worktree_file(*item_paths.locate(run_dirs, row["id"], name), DIFF_MAX_BYTES)
+    if read is None:
+        return None
+    return read.text, hashlib.sha256(read.text.encode()).hexdigest()
+
+
+def open_ask(
+    conn: sqlite3.Connection,
+    wid: str,
+    *,
+    kind: str,
+    grant: dict,
+    holder: AgentIdentity,
+    answer_by: str,
+    chain: str | None = None,
+    **fields,
+) -> str:
+    """Record the ask and count the grant's use, in the caller's write. The
+    caller wakes `holder` once the write is in."""
+    store.use_grant(conn, grant["id"], work_item_id=wid, chain=chain, gate=fields.get("gate"))
+    ask_id = new_ask_id()
+    events.append(
+        conn,
+        wid,
+        AgentEvent.ASK_STARTED,
+        {
+            "ask_id": ask_id,
+            "kind": kind,
+            "agent": asdict(holder),
+            "grant_id": grant["id"],
+            "answer_by": answer_by,
+            **fields,
+        },
+    )
+    return ask_id
+
+
+async def open_gate_ask(
+    db, run_dirs, wid: str, gate: str, *, listening: Listening | None = None
+) -> str | None:
+    """Give `gate` to a listening agent whose grant names it: the ask's id,
+    or None for what Kraft does without one. A second call for the same
+    request answers the same ask, open or handed back."""
+    listening = listening or current()
+    evts = db.read(lambda c: events.read_after(c, 0, wid))
+    if (found := ask_since_request(evts, gate)) is not None:
+        return found
+    if listening is None:
+        return None
+    row = db.read(lambda c: _row(c, wid))
+    node = _gate_node(row, gate)
+    if not row["auto_gate"] or node is None or node.chain_finalized:
+        return None
+    document = document_of(run_dirs, row, gate)
+
+    def opened(c):
+        asked = store.gate_request(c, wid, gate)
+        if asked is None or ask_since_request(events.read_after(c, 0, wid), gate):
+            return None
+        matched = match(c, _row(c, wid), kind="gate_review", gate=gate, listening=listening)
+        if matched is None:
+            return None
+        grant, holder = matched
+        requested = c.execute("SELECT created_at FROM events WHERE seq = ?", (asked[1],)).fetchone()
+        started = datetime.now(UTC)
+        due = answer_by(row, gate, started, datetime.fromisoformat(requested["created_at"]))
+        ask_id = open_ask(
+            c,
+            wid,
+            kind="gate_review",
+            grant=grant,
+            holder=holder,
+            answer_by=due.isoformat(),
+            chain=row["chain_template"],
+            gate=gate,
+            round=asked[0],
+            requested_seq=asked[1],
+            document_sha256=document[1] if document else None,
+        )
+        return ask_id, holder
+
+    result = await db.write(opened)
+    if result is None:
+        return None
+    listening.wake(result[1])
+    return result[0]
