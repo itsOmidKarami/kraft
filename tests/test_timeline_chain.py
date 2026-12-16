@@ -155,6 +155,17 @@ def test_a_span_with_no_events_in_it_makes_no_gap_but_is_still_a_change():
     assert [(c["kind"], c["seq"], c["index"]) for c in h.changes] == [("unrecorded", 5, 1)]
 
 
+def test_a_legacy_row_with_no_chain_text_still_reports_a_write_that_recorded_nothing():
+    """The 92 items a splice touched have no `materialized_chain` and no `run_chain`: the later
+    chain is `current` and the gap and the change are still reported."""
+    current = tc.view_of(raw("a", "b"))
+    evs = [ev(2, "node_started"), ev(5, tc.CHAIN_SPLICED), ev(8, "node_started")]
+    h = tc.history(current=current, current_raw=None, forks=[], evs=evs)
+    assert [(s.seq, nodes(s)) for s in h.spans] == [(0, ["a", "b"]), (5, ["a", "b"])]
+    assert [g["kind"] for g in h.gaps] == ["chain_not_recorded"]
+    assert [c["kind"] for c in h.changes] == ["unrecorded"]
+
+
 def test_the_rank_of_a_node_is_its_place_in_the_chain_as_it_stood_at_that_event():
     h = hist(raw("b", "a"), evs=[ev(5, "chain_revised", {"replaced": raw("a", "b")})])
     assert (h.rank("a", 3), h.rank("a", 5), h.rank("zzz", 5)) == (0, 1, 2)

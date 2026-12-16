@@ -231,8 +231,10 @@ def history(
 ) -> History:
     """The chain at each event. `current` is the item's chain now (`store.chain_view(row)`) and
     `current_raw` the JSON text of the column it came from (`run_chain` else
-    `materialized_chain`); a legacy row has none, and its one chain is `current`."""
-    changes = _changes(forks, evs) if current_raw else []
+    `materialized_chain`); a legacy row has none (all 92 items a splice touched are such rows),
+    and its chain is `current` for every stretch no fork or recorded write says otherwise: a
+    write that recorded nothing still leaves its gap and its change."""
+    changes = _changes(forks, evs)
     if not changes:
         return single(current)
     log = Log.of(evs)

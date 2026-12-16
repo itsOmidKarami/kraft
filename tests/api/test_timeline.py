@@ -216,11 +216,14 @@ def test_the_payloads_are_decoded_and_folded_off_the_event_loop(client, repo, mo
     assert on_loop == [False]
 
 
-def test_an_item_whose_chain_was_spliced_reports_the_chain_it_cannot_show(client, repo):
+@pytest.mark.parametrize(
+    "chained", [False, True], ids=["legacy-row-with-no-chain", "row-with-a-chain"]
+)
+def test_an_item_whose_chain_was_spliced_reports_the_chain_it_cannot_show(client, repo, chained):
     """The three writes a splice left in an old log. None recorded the chain it replaced, so the
-    span before it is a gap."""
+    span before it is a gap. Every real spliced item is a legacy row with no stored chain."""
     chain = v1_chain([v1_node("implement", tasks=[v1_task("t")])], repo=str(repo)).to_json()
-    wid = _paused_item(client, repo, materialized_chain=chain)  # a legacy row has no chain to undo
+    wid = _paused_item(client, repo, materialized_chain=chain if chained else None)
     for type_ in ("chain_spliced", "loop_counters_reset", "task_recovery_started"):
         # types no vocabulary holds any more: `events.append` refuses them, an old log has them
         _run(
