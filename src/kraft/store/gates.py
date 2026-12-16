@@ -13,7 +13,7 @@ from kraft.store.counters import reset_fix_loops
 from kraft.store.review import YOU, threads_for
 from kraft.store.work_items import checkout_holder, queue_work_item, set_steer
 from kraft.vocab import ChainEvent, GateEvent, ThreadLabel, ThreadState, WorkItemEvent
-from kraft.vocab.events import GATE_CLOSED
+from kraft.vocab.events import GATE_CLOSED, RUN_BOUNDARY
 from kraft.vocab.stop import StopKind
 
 
@@ -47,6 +47,74 @@ def gate_waiting(conn: sqlite3.Connection, work_item_id) -> str | None:
     return row["gate"] if row is not None and row["type"] == GateEvent.REQUESTED else None
 
 
+class GateNotPending(Exception):
+    """A gate verdict found the request it was about no longer standing by the
+    time it came to write. `reason` is why (`verdict_refusal`): `person_decided`
+    (the gate closed), `stale` (asked again, or another round) or `stopped`
+    (the item was paused, queued or otherwise moved since)."""
+
+    def __init__(self, gate: str, reason: str = "person_decided"):
+        super().__init__(gate)
+        self.reason = reason
+
+
+def gate_request(conn: sqlite3.Connection, work_item_id, gate) -> tuple[int, int] | None:
+    """`(round, requested_seq)` of the request `gate` waits on: its open round's
+    number (`gate_rounds`) and the seq of its newest `gate_requested`. None when
+    the item does not wait at `gate`."""
+    if gate_waiting(conn, work_item_id) != gate:
+        return None
+    seq = conn.execute(
+        "SELECT MAX(seq) FROM events WHERE work_item_id = ? AND type = ? "
+        "AND json_extract(payload, '$.gate') = ?",
+        (work_item_id, GateEvent.REQUESTED, gate),
+    ).fetchone()[0]
+    rounds = gate_rounds(conn, work_item_id, with_contents=False).get(gate) or []
+    return (rounds[-1]["n"], seq) if rounds and seq is not None else None
+
+
+def verdict_refusal(
+    conn: sqlite3.Connection, work_item_id, gate, *, round: int, requested_seq: int
+) -> str | None:
+    """Why a verdict about `gate`'s request `(round, requested_seq)` may no longer
+    be written, or None while that request still stands. Read in the verdict's
+    own write, so nothing can move between the check and the write."""
+    if gate_waiting(conn, work_item_id) != gate:
+        return "person_decided"
+    if gate_request(conn, work_item_id, gate) != (round, requested_seq):
+        return "stale"
+    status = conn.execute("SELECT status FROM work_items WHERE id = ?", (work_item_id,)).fetchone()
+    moved = conn.execute(
+        "SELECT 1 FROM events WHERE work_item_id = ? AND seq > ? "
+        f"AND type IN ({', '.join('?' * len(RUN_BOUNDARY))}) LIMIT 1",
+        (work_item_id, requested_seq, *RUN_BOUNDARY),
+    ).fetchone()
+    if status is None or status["status"] != "needs_human" or moved is not None:
+        return "stopped"
+    return None
+
+
+def _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq) -> None:
+    """Raise `GateNotPending` when the caller named the request it decided and
+    that request no longer stands. A caller naming none (a person's door) is
+    not checked here."""
+    if expect_round is None and expect_requested_seq is None:
+        return
+    reason = verdict_refusal(
+        conn, work_item_id, gate, round=expect_round, requested_seq=expect_requested_seq
+    )
+    if reason is not None:
+        raise GateNotPending(gate, reason)
+
+
+def _actor(agent: dict | None, ask_id: str | None) -> dict:
+    """The `agent` and `ask_id` a verdict's event records, only when set."""
+    return {
+        **({"agent": agent} if agent else {}),
+        **({"ask_id": ask_id} if ask_id is not None else {}),
+    }
+
+
 def approve_gate(
     conn: sqlite3.Connection,
     work_item_id,
@@ -54,7 +122,10 @@ def approve_gate(
     *,
     by: str = "human",
     tips: dict | None = None,
+    expect_round: int | None = None,
+    expect_requested_seq: int | None = None,
     agent: dict | None = None,
+    ask_id: str | None = None,
 ) -> bool | str:
     """Clear the gate and set the item running again. True when it is running.
 
@@ -80,7 +151,12 @@ def approve_gate(
     rule the two doors have to keep. A rejection is deliberately *not* a
     completion: the gate reopens, and `gate_rejected` already says so.
     `complete_node` is idempotent, so re-approving writes one event.
+
+    `expect_round` and `expect_requested_seq` name the request the verdict is
+    about (`gate_request`): with them, a request that no longer stands raises
+    `GateNotPending` before anything is written (`verdict_refusal`).
     """
+    _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq)
     holder = checkout_holder(conn, work_item_id)
     if not write_status(
         conn,
@@ -94,7 +170,7 @@ def approve_gate(
         "gate": gate,
         "by": by,
         **({"tips": tips} if tips is not None else {}),
-        **({"agent": agent} if agent else {}),
+        **_actor(agent, ask_id),
     }
     events.append(conn, work_item_id, GateEvent.APPROVED, payload, node_id=gate)
     chain.complete_node(conn, work_item_id, gate)
@@ -250,7 +326,10 @@ def reject_gate(
     by: str = "human",
     verdict: str | None = None,
     rerun: Sequence[str] = (),
+    expect_round: int | None = None,
+    expect_requested_seq: int | None = None,
     agent: dict | None = None,
+    ask_id: str | None = None,
 ) -> str | None:
     """Record the rejection. `reopen` flips the item back to active for the
     backward-motion re-run (02 §7.2); a rejection that breached the gate's
@@ -282,7 +361,10 @@ def reject_gate(
     that cycle is invisible in every aggregate and only readable by putting
     session logs in order by hand (Kraft-s7c04.16). Rides the event alongside
     `note` and `node` for the reason those do.
+
+    `expect_round` and `expect_requested_seq`: as `approve_gate`'s.
     """
+    _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq)
     holder = checkout_holder(conn, work_item_id) if reopen else None
     status = "status" if not reopen else "'active'" if holder is None else "'paused'"
     # What the row holds after the write, and where the cursor goes: a replay
@@ -312,7 +394,7 @@ def reject_gate(
             "verdict": verdict,
             "to": to,
             "cursor": cursor,
-            **({"agent": agent} if agent else {}),
+            **_actor(agent, ask_id),
         },
     )
     if reopen:

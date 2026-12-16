@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from support.store_fixtures import mk_item
+from support.store_fixtures import pause_w1 as _paused
 
 from kraft import events, store
 from kraft.store._common import record_state
@@ -47,10 +48,6 @@ def _waiting(c):
         "UPDATE work_items SET status = 'waiting', stop_kind = 'wait', "
         "retry_at = '2026-12-16T10:00:00+00:00' WHERE id = 'w1'"
     )
-
-
-def _paused(c):
-    store.pause_work_item(c, "w1", [])
 
 
 def _queued_from_config_stop(c):
