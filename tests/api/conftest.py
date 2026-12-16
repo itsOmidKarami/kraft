@@ -13,3 +13,12 @@ def dist(tmp_path, monkeypatch):
     (dist / "assets" / "app.js").write_text("console.log(1)")
     monkeypatch.setenv("KRAFT_FRONTEND_DIST", str(dist))
     return dist
+
+
+@pytest.fixture
+def client_factory(tmp_path, monkeypatch):
+    """`client_factory()`: a started app as a context manager, for a test that needs the server
+    to start and stop (and to do something to the state around that)."""
+    from support.api import _client
+
+    return lambda: _client(tmp_path, monkeypatch)

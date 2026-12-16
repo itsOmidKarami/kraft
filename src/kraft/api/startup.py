@@ -23,6 +23,7 @@ from kraft import (
     rate_limit_retry,
     start_queue,
     storage,
+    supervisor,
     waits,
     when_free,
 )
@@ -417,7 +418,7 @@ async def _lifespan(app: FastAPI):
     # An open agent does not survive a restart: killed through its launch key and its running
     # turn settled as failed before reap_stopped and reattach see the turn's row, or `hold()`
     # would record a second job for a process that is still going.
-    open_agents.install(open_agents.KeyCloser(database, run_dirs))
+    open_agents.install(supervisor.SupervisorCloser(database, run_dirs))
     try:
         await open_agents.kill_all_at_startup(database, run_dirs)
     except Exception:  # noqa: BLE001 -- never a refused boot
@@ -669,6 +670,9 @@ async def _lifespan(app: FastAPI):
             await agents_killed
         except Exception:  # noqa: BLE001 -- a stop goes on
             logger.exception("could not kill the open agents at stop")
+        # Their supervisors saw their agents die with the server stopping, and settle and delete
+        # nothing; joined here, before the database closes.
+        await supervisor.stop_all()
         open_agents.install(None)
         # After the walks: a cancelled walk stops its own git and aborts what
         # it left. Ended before that, a `git rebase` read as a conflict.
