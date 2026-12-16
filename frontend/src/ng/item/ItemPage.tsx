@@ -84,7 +84,7 @@ function Item({ item, version, reload }: { item: ItemDetail; version: string; re
       <ComesAfterCard item={item} reload={reload} />
       <PausedCard item={item} reload={reload} />
       <QuestionCard item={item} compact={!!nodeView} reload={reload} onOpenThread={talk} />
-      <Workspace item={item} version={version} reload={reload} />
+      <Workspace key={item.id} item={item} version={version} reload={reload} />
     </div>
   );
 }

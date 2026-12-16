@@ -1,12 +1,12 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useStore } from "../../store";
 import type { WorkerSession } from "../../types";
 import { Shell } from "../shell/Shell";
 import { ItemPage } from "./ItemPage";
-import { canvasWidth, chatting, detail, stubFetch } from "./testkit";
+import { canvasWidth, chatting, detail, frame, stubFetch, timelineOf } from "./testkit";
 import { turn } from "../chat/testkit";
 import { usePaneMemory } from "./Workspace";
 import type { ItemDetail } from "./useItem";
@@ -226,5 +226,30 @@ describe("ItemPage, live", () => {
     answers["GET /work-items/w1/events"] = [200, [started(1, "plan"), started(2, "verification")]];
     live(2);
     expect(await within(pane).findByText("verification started")).toBeInTheDocument();
+  });
+
+  it("starts the next item at now: a moment set on item A does not carry to item B", async () => {
+    const at = (min: number) => new Date(2026, 9, 24, 0, min).toISOString();
+    const timeline = timelineOf([frame(1, at(0)), frame(2, at(30))]);
+    stubFetch({
+      "GET /work-items/w1": [200, detail({ id: "w1", title: "First one", display_status: "running", current_node_id: "plan" })],
+      "GET /work-items/w2": [200, detail({ id: "w2", title: "Second one", display_status: "running", current_node_id: "plan" })],
+      "GET /work-items/w1/timeline": [200, timeline],
+      "GET /work-items/w2/timeline": [200, timeline],
+    });
+    render(
+      <MemoryRouter initialEntries={["/work-items/w1"]}>
+        <Routes><Route path="/work-items/:id" element={<><ItemPage /><Link to="/work-items/w2">next</Link></>} /></Routes>
+      </MemoryRouter>,
+    );
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(screen.getByRole("button", { name: "Back to now" })).toBeInTheDocument();
+    await userEvent.click(screen.getByText("next"));
+    expect(await screen.findByText("Second one")).toBeInTheDocument();
+    expect(await screen.findByRole("slider", { name: "Time bar" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
+    expect(screen.queryByText(/looking at the past/)).toBeNull();
   });
 });

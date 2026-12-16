@@ -1,11 +1,11 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkerSession } from "../../types";
 import { layout } from "../graph/layout";
-import { canvasWidth, chatting, detail, fresh, SLICED, stubFetch } from "./testkit";
-import { record, turn } from "../chat/testkit";
+import { canvasWidth, chatting, detail, fresh, frame, SLICED, span, stubFetch, timelineOf } from "./testkit";
+import { chat, record, turn } from "../chat/testkit";
 import { askChat, openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
 
 beforeEach(() => {
@@ -456,5 +456,65 @@ describe("the item page's clock", () => {
     expect(within(pane).getByText(/exec node · running 3s/)).toBeInTheDocument();
     await act(async () => void vi.advanceTimersByTime(5_000));
     expect(within(pane).getByText(/exec node · running 8s/)).toBeInTheDocument();
+  });
+});
+
+describe("the time bar", () => {
+  const at = (min: number) => new Date(2026, 9, 24, 0, min).toISOString();
+  const frames = [frame(1, at(0), { display_status: "running", current_node_id: "plan" }), frame(2, at(30), { type: "paused", display_status: "paused", status: "paused", current_node_id: "plan" }), frame(3, at(90), { current_node_id: "verification", display_status: "running" })];
+  const timeline = timelineOf(frames, { visits: [{ node_id: "plan", number: 1, of: 1, send_back: false, open: false, ...span(at(0), at(30), 1, 2), segments: [{ kind: "working", ...span(at(0), at(30), 1, 2) }], marks: [], idle: [] }, { node_id: "verification", number: 1, of: 1, send_back: false, open: true, ...span(at(90), null, 3, null), segments: [{ kind: "working", ...span(at(90), null, 3, null) }], marks: [], idle: [] }] });
+  const route = { "GET /work-items/w1/timeline": [200, timeline] as [number, unknown] };
+  beforeEach(() => { stubFetch(route); });
+
+  it("draws the bar under the chain canvas, and not in a node view", async () => {
+    mount("/work-items/w1");
+    expect(await screen.findByRole("slider", { name: "Time bar" })).toBeInTheDocument();
+    cleanup();
+    mount("/work-items/w1/nodes/verification");
+    // Wait for something only the node view renders (the strip's way back to the chain), then look for the bar.
+    await screen.findByRole("button", { name: /chain/ });
+    expect(screen.queryByRole("slider", { name: "Time bar" })).toBeNull();
+  });
+
+  it("moving the bar draws the item as it stood: the node it was on and its status, with Back to now to return", async () => {
+    mount("/work-items/w1", { current_node_id: "verification", display_status: "running" });
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    const drawn = () => screen.getAllByRole("button", { name: /^(plan|verification), node/ }).map((b) => b.getAttribute("aria-label")).join(" | ");
+    const now = drawn();
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(screen.getByRole("button", { name: "Back to now" })).toBeInTheDocument();
+    // The same bar element: moving it did not remount the canvas (the slider is read again, not kept stale).
+    expect(screen.getByRole("slider", { name: "Time bar" })).toBe(bar);
+    expect(bar).toHaveAttribute("aria-valuenow", "1");
+    // At frame 1 the item stood on `plan`: `verification` had not started, so it is not drawn as it is today.
+    expect(drawn()).not.toBe(now);
+    await userEvent.click(screen.getByRole("button", { name: "Back to now" }));
+    expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
+    expect(bar).toHaveAttribute("aria-valuenow", "3");
+    expect(drawn()).toBe(now);
+  });
+
+  it("takes the chat out at a past moment: no column, no composer, no Agent button", async () => {
+    const restore = canvasWidth(1400);
+    mount("/work-items/w1?chat=1", { chat: chat({ turns: [turn()] }) });
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Agent$/ })).toBeNull();
+    restore();
+  });
+
+  it("leaves the tabs that read today's sessions out at a past moment, keeping Overview and Config", async () => {
+    mount("/work-items/w1?sel=plan.write.plan&tab=log", { worker_sessions: [] });
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    expect(await screen.findByRole("tab", { name: "Log" })).toBeInTheDocument();
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(screen.queryByRole("tab", { name: /^(Input|Output|Log)$/ })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Config" })).toBeInTheDocument();
   });
 });
