@@ -59,11 +59,36 @@ def _get(database):
 
 @pytest.mark.parametrize(
     "case",
-    ["idle-closes", "idle-only-skips-a-turn", "timeout", "shared-task", "failing-closer"],
+    [
+        "idle-closes",
+        "idle-only-skips-a-turn",
+        "idle-only-closes-a-closing-record-mid-turn",
+        "timeout",
+        "shared-task",
+        "failing-closer",
+        "failing-closer-is-not-restarted-by-every-tick",
+    ],
 )
 async def test_close_runs_one_task_and_keeps_a_record_it_could_not_close(database, closer, case):
-    await _open(database, current_turn_sid="t1" if case == "idle-only-skips-a-turn" else None)
-    if case == "idle-closes":
+    mid_turn = case in ("idle-only-skips-a-turn", "idle-only-closes-a-closing-record-mid-turn")
+    await _open(database, current_turn_sid="t1" if mid_turn else None)
+    if case == "idle-only-closes-a-closing-record-mid-turn":
+        # A close that failed after a pause left this: the sandbox may be alive.
+        await database.write(lambda c: store.agents.mark_closing(c, "w1"))
+        assert await open_agents.close(database, "w1", idle_only=True, timeout=5) is True
+        assert closer.calls == ["w1"] and _get(database) is None
+    elif case == "failing-closer-is-not-restarted-by-every-tick":
+        closer.fail = True
+        await open_agents.begin_close(database, "w1")
+        failed = open_agents.leaving_task(database, "w1")
+        assert failed is not None and failed.done()  # still leaving: a start must wait
+        assert open_agents.leaving_task(database, "w1") is failed
+        assert closer.calls == ["w1"]  # no second close from the ticks
+        open_agents._failed.clear()
+        retry = open_agents.leaving_task(database, "w1")
+        await retry
+        assert closer.calls == ["w1", "w1"]  # once the back-off has passed, it tries again
+    elif case == "idle-closes":
         assert await open_agents.close(database, "w1", timeout=5) is True
         assert closer.calls == ["w1"]
         assert _get(database) is None
@@ -130,3 +155,29 @@ async def test_key_closer_kills_the_group_closes_the_sandbox_and_waits_for_it(
         await emptier
         assert not proc_identity.group_alive(proc.pid)
     assert fake.closed == ["launch-1"] and _get(database) is None
+
+
+@pytest.mark.parametrize("backend_raises", [True, False], ids=["cannot-tell", "gone"])
+async def test_a_sandbox_that_cannot_be_asked_counts_as_alive(
+    database, run_dirs, tmp_path, monkeypatch, backend_raises
+):
+    """Fail closed: a backend whose `alive` raises leaves the close timing out, not done."""
+    fake = Remote(tmp_path)
+
+    async def alive(key):
+        raise OSError("docker socket gone")
+
+    if backend_raises:
+        fake.alive = alive
+    monkeypatch.setitem(backends._BACKENDS, fake.kind, fake)
+    await _open(database, sandbox="remote")
+    open_agents.install(open_agents.KeyCloser(database, run_dirs, wait_s=0.3))
+    try:
+        if backend_raises:
+            with pytest.raises(open_agents.AgentCloseTimeout):
+                await open_agents.close(database, "w1", timeout=5)
+            assert _get(database).closing
+        else:
+            assert await open_agents.close(database, "w1", timeout=5) is True
+    finally:
+        open_agents.install(None)

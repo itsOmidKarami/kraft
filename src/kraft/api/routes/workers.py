@@ -157,7 +157,7 @@ def _local_row(request: Request) -> dict | None:
     return {
         **link.snapshot_row(running),
         # Mid-turn open agents `running` counts: a stop kills them, so they are not "kept running".
-        "ends_at_stop": request.app.state.db.read(store.agents.turns_running),
+        "ends_at_stop": request.app.state.db.read(store.agents.slots_ended_at_stop),
         "holders": [],
         "remove_blocked": _LOCAL_CANNOT_BE_REMOVED,
     }

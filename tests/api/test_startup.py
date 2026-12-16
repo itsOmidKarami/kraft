@@ -709,6 +709,21 @@ def test_start_up_settles_an_open_agents_turn_as_failed_and_drops_its_record(
     assert client.portal.call(_agent_of, client.app, agent_mid_turn) is None
 
 
+def test_start_up_still_drops_the_record_and_fails_the_turn_when_settling_it_raises(
+    agent_mid_turn, tmp_path, monkeypatch, client_factory
+):
+    """A settle that raises must not leave the record or a `running` turn row for `reattach`."""
+    from kraft import open_agents
+
+    async def boom(*_a, **_k):
+        raise RuntimeError("log unreadable")
+
+    monkeypatch.setattr(open_agents, "_settle_turn", boom)
+    with client_factory() as client:
+        assert client.portal.call(_agent_of, client.app, agent_mid_turn) is None
+        assert client.portal.call(_turn_status, client.app, agent_mid_turn) == "failed"
+
+
 async def _turn_status(app, wid):
     return app.state.db.read(lambda c: store.session_status(c, "turn1", work_item_id=wid))
 
@@ -787,7 +802,9 @@ def test_a_stop_kills_open_agents_without_grace_and_leaves_their_records(
             t0 = time.monotonic()
         stopped_in = time.monotonic() - t0
         assert child.wait(timeout=5) == -9
-        assert stopped_in < 10
+        # The patched budget is 0.3 s: a stop that held to the 3 s default, or waited for the
+        # hung close it cancelled, lands past this margin.
+        assert stopped_in < 0.3 + 1.5
         conn = sqlite3.connect(tmp_path / "run" / "orchestrator.db")
         try:
             assert conn.execute("SELECT work_item_id FROM open_agents").fetchall() == [(wid,)]

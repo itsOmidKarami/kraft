@@ -96,7 +96,7 @@ def test_the_local_workers_running_count_comes_from_the_session_rows(client, mon
 
 
 def test_the_local_workers_ends_at_stop_counts_the_open_agents_mid_turn(client, monkeypatch):
-    monkeypatch.setattr(store.agents, "turns_running", lambda conn: 2)
+    monkeypatch.setattr(store.agents, "slots_ended_at_stop", lambda conn: 2)
     assert client.get("/api/workers").json()["workers"][0]["ends_at_stop"] == 2
 
 

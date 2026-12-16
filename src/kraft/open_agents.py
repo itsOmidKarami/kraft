@@ -51,6 +51,10 @@ class Closer(Protocol):
 _closer: Closer | None = None
 #: The close in flight for each item. Never raises: see `_run`.
 _closing: dict[str, asyncio.Task] = {}
+#: When each item's last close failed, and that task: `leaving_task` reuses it for `RETRY_AFTER_S`
+#: so a closer that keeps failing is not restarted by every tick of the start queue.
+_failed: dict[str, tuple[float, asyncio.Task]] = {}
+RETRY_AFTER_S = 5.0
 
 
 def install(closer: Closer | None) -> None:
@@ -143,6 +147,9 @@ async def _run(db, wid: str) -> None:
         raise
     except Exception:
         logger.exception("open agent %s: could not be closed", wid)
+        task = asyncio.current_task()
+        if task is not None:
+            _failed[wid] = (time.monotonic(), task)
     finally:
         if _closing.get(wid) is asyncio.current_task():
             del _closing[wid]
@@ -175,17 +182,26 @@ def leaving_task(db, wid: str) -> asyncio.Task | None:
     if task is not None:
         return task
     rec = db.read(lambda c: store.agents.get(c, wid))
-    return _task(db, wid) if rec is not None and rec.closing else None
+    if rec is None or not rec.closing:
+        _failed.pop(wid, None)
+        return None
+    failed = _failed.get(wid)
+    if failed is not None and time.monotonic() - failed[0] < RETRY_AFTER_S:
+        return failed[1]  # a done task: the item still counts as leaving, with no new close
+    return _task(db, wid)
 
 
 async def close(db, wid: str, *, idle_only: bool = False, timeout: float) -> bool:
     """Close the item's agent and wait until it is gone. Whether this call closed one:
-    False with no record, or with `idle_only` and a turn running (the caller refuses
-    that). `AgentCloseTimeout` when it is not gone within `timeout`, the record
-    left `closing`."""
+    False with no record, or with `idle_only` and an open agent (never a `closing` one) that has
+    a turn running (the caller refuses that). A `closing` record always joins or restarts the
+    close and waits, whatever turn it still names: a close that failed mid-turn leaves it so, and
+    its sandbox may be alive. `AgentCloseTimeout` when it is not gone within `timeout`, the
+    record left `closing`."""
     rec = db.read(lambda c: store.agents.get(c, wid))
-    if rec is None or (idle_only and not rec.idle):
+    if rec is None or (idle_only and not rec.closing and not rec.idle):
         return False
+    _failed.pop(wid, None)
     task = _task(db, wid)
     await asyncio.wait({task}, timeout=timeout)
     if db.read(lambda c: store.agents.get(c, wid)) is not None:
@@ -238,17 +254,45 @@ async def _settle_turn(db, rec: AgentRecord) -> None:
     )
 
 
+async def _settle_guarded(db, rec: AgentRecord) -> None:
+    """`_settle_turn`, never raising. When it cannot settle the turn it marks the row failed
+    by itself, so `reattach` never adopts a turn that reads `running`."""
+    try:
+        await _settle_turn(db, rec)
+        return
+    except Exception:
+        logger.exception("open agent %s: could not settle its turn", rec.work_item_id)
+    sid = rec.current_turn_sid
+    if sid is None:
+        return
+    try:
+        from kraft.vocab import SessionStatus
+
+        await db.write(
+            lambda c: store.session_exited(
+                c,
+                sid,
+                SessionStatus.FAILED,
+                work_item_id=rec.work_item_id,
+                reason=RESTARTED,
+            )
+        )
+    except Exception:
+        logger.exception("open agent %s: could not mark its turn failed", rec.work_item_id)
+
+
 async def _kill_at_startup(db, run_dirs, rec: AgentRecord) -> None:
+    wid = rec.work_item_id
     try:
         await kill_by_key(rec, db=db, run_dirs=run_dirs)
     except Exception:
         # A kill that failed leaves the record `closing`: the next door closes it again.
-        logger.exception("open agent %s: could not be killed at startup", rec.work_item_id)
-        await db.write(lambda c: store.agents.mark_closing(c, rec.work_item_id))
-        await _settle_turn(db, rec)
+        logger.exception("open agent %s: could not be killed at startup", wid)
+        await db.write(lambda c: store.agents.mark_closing(c, wid))
+        await _settle_guarded(db, rec)
         return
-    await _settle_turn(db, rec)
-    await db.write(lambda c: store.agents.delete(c, rec.work_item_id))
+    await _settle_guarded(db, rec)
+    await db.write(lambda c: store.agents.delete(c, wid))
 
 
 async def kill_all_at_startup(db, run_dirs) -> list[str]:
@@ -262,12 +306,15 @@ async def kill_all_at_startup(db, run_dirs) -> list[str]:
     return [r.work_item_id for r in recs]
 
 
-async def kill_at_stop(db, run_dirs, *, budget: float = STOP_KILL_BUDGET_S) -> None:
+async def kill_at_stop(db, run_dirs, *, budget: float | None = None) -> None:
     """At a stop: kill every open agent with no TERM grace (group SIGKILLs first, which are
-    instant), then close the sandboxes within `budget`. The records stay: the next start settles
-    their turns and deletes them, so a crash and a clean stop end the same way."""
+    instant), then close the sandboxes within `budget` (`STOP_KILL_BUDGET_S`, read when called).
+    A close still going at the budget is abandoned, not awaited: the stop is bounded, and the
+    next start ends it. The records stay: the next start settles their turns and deletes them,
+    so a crash and a clean stop end the same way."""
     from kraft.worker import reattach
 
+    budget = STOP_KILL_BUDGET_S if budget is None else budget
     recs = db.read(store.agents.all)
     for rec in recs:
         key = _backends.LaunchKey.from_json(rec.launch_key)
@@ -278,15 +325,20 @@ async def kill_at_stop(db, run_dirs, *, budget: float = STOP_KILL_BUDGET_S) -> N
                 pass
 
     async def close(rec: AgentRecord) -> None:
-        await reattach._close_sandbox(
-            rec.sandbox, rec.work_item_id, rec.launch_session_id, egress=rec.egress
-        )
+        try:
+            await reattach._close_sandbox(
+                rec.sandbox, rec.work_item_id, rec.launch_session_id, egress=rec.egress
+            )
+        except Exception:
+            logger.exception("open agent %s: could not close its sandbox", rec.work_item_id)
 
-    try:
-        await asyncio.wait_for(
-            asyncio.gather(*(close(r) for r in recs), return_exceptions=True), timeout=budget
-        )
-    except TimeoutError:
+    tasks = [asyncio.ensure_future(close(r)) for r in recs]
+    if not tasks:
+        return
+    _, pending = await asyncio.wait(tasks, timeout=budget)
+    if pending:
         logger.warning(
-            "open agents: sandboxes still closing after %ss; the next start ends them", budget
+            "open agents: %d sandbox(es) still closing after %ss; the next start ends them",
+            len(pending),
+            budget,
         )

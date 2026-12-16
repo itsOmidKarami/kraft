@@ -15,6 +15,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from kraft.store._common import _now
+from kraft.vocab import SessionStatus
 
 
 @dataclass(frozen=True)
@@ -141,10 +142,16 @@ def turn_of(conn: sqlite3.Connection, work_item_id: str, caller_sid: str) -> str
     return caller_sid
 
 
-def turns_running(conn: sqlite3.Connection) -> int:
-    """How many open agents are mid-turn: the steps a stop ends that `slots_used` counts."""
+def slots_ended_at_stop(conn: sqlite3.Connection) -> int:
+    """How many of the local worker's running steps (`store.running_local_sessions`, what
+    `slots_used` counts) belong to an open agent: its launch row and its running turn's. A stop
+    kills them by the launch key and nothing adopts them, so they are not kept running."""
     return int(
         conn.execute(
-            "SELECT COUNT(*) FROM open_agents WHERE current_turn_sid IS NOT NULL"
+            "SELECT COUNT(*) FROM worker_sessions s JOIN open_agents a "
+            "ON a.work_item_id = s.work_item_id "
+            "AND (s.id = a.launch_session_id OR s.id = a.current_turn_sid) "
+            "WHERE s.status = ? AND s.runner IS NULL AND s.pid IS NOT NULL",
+            (SessionStatus.RUNNING,),
         ).fetchone()[0]
     )
