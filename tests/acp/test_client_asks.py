@@ -126,16 +126,28 @@ async def test_a_backstop_never_asks(tmp_path, monkeypatch):
 async def test_an_ask_nobody_answers_is_denied_at_its_deadline_and_resent_until_then(
     tmp_path, monkeypatch
 ):
+    """The deadline is the time the person has plus the grace: until then the frame is resent."""
+    monkeypatch.setattr(asks, "GRACE_S", 0.5)
+    monkeypatch.setattr(asks, "RESEND_S", 0.02)
     code, _, control = await _play(
-        tmp_path, monkeypatch, gate=fake_gate({"Bash": "askable"}, [], ask_s=0.2)
+        tmp_path, monkeypatch, gate=fake_gate({"Bash": "askable"}, [], ask_s=0.1)
     )
     assert code == 0
     sent = [f for f in control.sent if f["t"] == "ask"]
-    assert len(sent) >= 3 and {f["id"] for f in sent} == {"ask-1"}
+    assert len(sent) >= 10 and {f["id"] for f in sent} == {"ask-1"}  # a short deadline sends ~4
     assert [f for f in control.sent if f["t"] == "ask_end"] == [
         {"t": "ask_end", "id": "ask-1", "why": "timeout"}
     ]
     assert _option(tmp_path) == "no"
+
+
+@pytest.mark.parametrize(
+    ("offered", "seconds"),
+    [(42, 42), (1e9, asks.ASK_S), (None, asks.ASK_S), (True, asks.ASK_S), (-1, asks.ASK_S)],
+    ids=["shorter", "capped", "absent", "bool", "negative"],
+)
+def test_a_person_has_what_the_gate_offered_up_to_five_minutes(offered, seconds):
+    assert asks.window(offered) == seconds
 
 
 @pytest.mark.parametrize("how", ["withdrawn", "cancelled", "closed", "turn-ended"])

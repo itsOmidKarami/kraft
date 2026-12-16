@@ -195,3 +195,19 @@ def test_a_cap_the_agent_cannot_be_counted_against_refuses_the_launch(
     assert (why is not None) is refused
     if refused:
         assert "fake-acp" in why and "reports" in why
+
+
+@pytest.mark.parametrize(
+    ("entry", "asks"), [({}, True), ({"asks": False}, False)], ids=["default-on", "entry-off"]
+)
+def test_an_entrys_asks_switch_reaches_the_launch_spec(tmp_path, entry, asks):
+    h = _acp(**entry)
+    spec = launch.spec_for(
+        h,
+        agent_argv=["x"],
+        cwd=tmp_path,
+        prompt="p",
+        context="",
+        result_path=tmp_path / "r.json",
+    )
+    assert spec.asks is asks

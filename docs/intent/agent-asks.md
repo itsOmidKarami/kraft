@@ -21,7 +21,7 @@ origin: src/kraft/acp/client.py §permission
 
 ## REQ an-ask-nobody-answers-is-denied-by-the-driver
 WHEN an ask is not answered within its time plus a grace, the driver SHALL deny it and send `ask_end` (timeout), SHALL send the `ask` frame again every 30 seconds until then, and WHEN the worker goes away it SHALL deny what is in flight and ask no more.
-enforced-by: tests/acp/test_client_asks.py::test_an_ask_nobody_answers_is_denied_at_its_deadline_and_resent_until_then, tests/acp/test_client_asks.py::test_a_worker_that_went_away_denies_the_ask_and_asks_no_more
+enforced-by: tests/acp/test_client_asks.py::test_an_ask_nobody_answers_is_denied_at_its_deadline_and_resent_until_then, tests/acp/test_client_asks.py::test_a_person_has_what_the_gate_offered_up_to_five_minutes[shorter], tests/acp/test_client_asks.py::test_a_person_has_what_the_gate_offered_up_to_five_minutes[capped], tests/acp/test_client_asks.py::test_a_person_has_what_the_gate_offered_up_to_five_minutes[absent], tests/acp/test_client_asks.py::test_a_person_has_what_the_gate_offered_up_to_five_minutes[bool], tests/acp/test_client_asks.py::test_a_person_has_what_the_gate_offered_up_to_five_minutes[negative], tests/acp/test_client_control.py::test_asking_the_person_ships_dark, tests/acp/test_client_asks.py::test_a_worker_that_went_away_denies_the_ask_and_asks_no_more
 origin: src/kraft/acp/asks.py
 
 ## REQ an-ask-that-ends-unanswered-is-ended
@@ -41,5 +41,5 @@ origin: src/kraft/acp/asks.py §release
 
 ## REQ an-entry-that-rewrites-input-keeps-asks-off
 WHERE a `kind: acp` entry sets `asks: false`, no launch of it SHALL ask the person, and the conformance probe SHALL report when an agent's input changes between its ask and its run, as a mismatch unless the entry already keeps asks off.
-enforced-by: tests/acp/test_conformance_input.py::test_the_probe_reports_whether_rawinput_survives_from_the_ask_to_the_run[stable], tests/acp/test_conformance_input.py::test_the_probe_reports_whether_rawinput_survives_from_the_ask_to_the_run[drifts-and-asks-are-on], tests/acp/test_conformance_input.py::test_the_probe_reports_whether_rawinput_survives_from_the_ask_to_the_run[drifts-and-the-entry-keeps-asks-off], tests/acp/test_conformance_input.py::test_an_entrys_asks_switch_reaches_the_launch_spec[entry0-True], tests/acp/test_conformance_input.py::test_an_entrys_asks_switch_reaches_the_launch_spec[entry1-False]
+enforced-by: tests/acp/test_conformance.py::test_the_probe_reports_whether_rawinput_survives_from_the_ask_to_the_run[stable], tests/acp/test_conformance.py::test_the_probe_reports_whether_rawinput_survives_from_the_ask_to_the_run[drifts-and-asks-are-on], tests/acp/test_conformance.py::test_the_probe_reports_whether_rawinput_survives_from_the_ask_to_the_run[drifts-and-the-entry-keeps-asks-off], tests/acp/test_launch.py::test_an_entrys_asks_switch_reaches_the_launch_spec[default-on], tests/acp/test_launch.py::test_an_entrys_asks_switch_reaches_the_launch_spec[entry-off]
 origin: src/kraft/acp/entry.py

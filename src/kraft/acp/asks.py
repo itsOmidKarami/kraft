@@ -31,9 +31,9 @@ WHY_MAX = 1000
 def canonical(raw: object) -> str | None:
     """The text a person is shown and the digest is taken of: `raw` as compact JSON with sorted
     keys, every non-ASCII character escaped (so a bidi override or a zero-width character is
-    written out and cannot disguise what was shown). None when `raw` is not a non-empty object or
-    is over `INPUT_MAX`: such a call is not asked about."""
-    if not isinstance(raw, dict) or not raw:
+    written out and cannot disguise what was shown). None when `raw` is not an object or is over
+    `INPUT_MAX`: such a call is not asked about."""
+    if not isinstance(raw, dict):
         return None
     try:
         text = json.dumps(raw, sort_keys=True, separators=(",", ":"), ensure_ascii=True)

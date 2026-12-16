@@ -442,3 +442,29 @@ def test_the_probe_asks_for_an_addon_entrys_command_line(tmp_path):
     with pytest.raises(conformance.ProbeError, match="pass --executable"):
         conformance.require_command(entry, None)
     conformance.require_command(entry, "opencode acp")
+
+
+DRIFT = {"path": "probe-out.txt", "mode": "0644"}  # a default the agent added on the way
+
+
+@pytest.mark.parametrize(
+    ("ran", "entry", "stable", "mismatch", "note"),
+    [
+        (None, {}, True, False, False),
+        (DRIFT, {}, False, True, False),
+        (DRIFT, {"asks": False}, False, False, True),
+    ],
+    ids=["stable", "drifts-and-asks-are-on", "drifts-and-the-entry-keeps-asks-off"],
+)
+def test_the_probe_reports_whether_rawinput_survives_from_the_ask_to_the_run(
+    monkeypatch, ran, entry, stable, mismatch, note
+):
+    calls = [PROBE_CALLS[0], {**PROBE_CALLS[1], **({"ran_input": ran} if ran else {})}]
+    got = probe(monkeypatch, [*calls, PROBE_CALLS[2]], entry=entry)
+
+    assert [c.input_stable for c in got.calls] == [True, stable, True]
+    assert any("set `asks: false`" in m for m in got.mismatches) is mismatch
+    assert any("keeps asks off" in n for n in got.notes) is note
+    assert f"rawInput stable between ask and run: {'yes' if stable else 'NO'}" in (
+        conformance.render(got)
+    )
