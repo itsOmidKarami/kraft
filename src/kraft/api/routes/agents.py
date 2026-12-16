@@ -55,9 +55,9 @@ def _not_a_worker(request: Request) -> deps.Caller:
     return who
 
 
-def _a_person(request: Request) -> None:
+def _a_person(request: Request, what: str = "approves or rejects an agent's role") -> None:
     if _not_a_worker(request).by != "human":
-        raise HTTPException(403, "only a person approves or rejects an agent's role, in the web UI")
+        raise HTTPException(403, f"only a person {what}, in the web UI or a terminal of their own")
 
 
 def _refused(exc: store.RoleRefused) -> HTTPException:
@@ -161,7 +161,11 @@ async def ask_for_role(body: AskRole, request: Request):
         final = _final_named(st, body.gates)
         if final is not None:
             raise HTTPException(422, f"{final} names the final review, which stays a person's")
-    identity = AgentIdentity(who.agent.harness, body.name, body.session or who.agent.session)
+    if body.session and who.agent.session and body.session != who.agent.session:
+        raise HTTPException(
+            422, f"session: the call says it is session {who.agent.session}, not {body.session}"
+        )
+    identity = AgentIdentity(who.agent.harness, body.name, who.agent.session or body.session)
     try:
         answer = await st.db.write(
             lambda c: store.create_role_request(
@@ -263,8 +267,8 @@ async def list_grants(request: Request, include_revoked: bool = False):
 
 @api_router.post("/agents/grants/{gid}/revoke")
 async def revoke_grant(gid: str, request: Request):
-    """Revoke a grant: nothing goes to it from now on."""
-    _not_a_worker(request)
+    """A person revokes a grant: nothing goes to it from now on."""
+    _a_person(request, "revokes a grant")
     try:
         return await request.app.state.db.write(lambda c: store.revoke_grant(c, gid))
     except store.RoleRefused as exc:

@@ -158,7 +158,23 @@ def create_role_request(
             f"the name {identity.name} is granted to an agent that says it is"
             f" {taken['harness']}; pick another name",
         )
-    session = identity.session or _id("kraft").replace("_", "-")
+    # With no session of its own, a caller is the same asker per name and harness:
+    # it gets its pending request's session back, so the dedupe and the limit hold.
+    issued = identity.session is None
+    asked_before = (
+        conn.execute(
+            "SELECT session FROM agent_role_requests WHERE name = ? AND harness = ? AND kind = ?"
+            " AND status = 'pending' ORDER BY created_at LIMIT 1",
+            (identity.name, identity.harness, kind),
+        ).fetchone()
+        if issued
+        else None
+    )
+    session = (
+        asked_before["session"]
+        if asked_before
+        else identity.session or _id("kraft").replace("_", "-")
+    )
     who = AgentIdentity(identity.harness, identity.name, session)
     ended = other_session_grants(conn, who)
     answer = {
@@ -207,9 +223,9 @@ def create_role_request(
             "new": False,
         }
     (pending,) = conn.execute(
-        "SELECT count(*) FROM agent_role_requests WHERE harness = ? AND session = ?"
-        " AND status = 'pending'",
-        (who.harness, session),
+        "SELECT count(*) FROM agent_role_requests WHERE harness = ? AND status = 'pending'"
+        + (" AND name = ?" if issued else " AND session = ?"),
+        (who.harness, who.name if issued else session),
     ).fetchone()
     if pending >= PENDING_LIMIT:
         raise RoleRefused(

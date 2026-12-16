@@ -46,3 +46,14 @@ async def test_role_request_notices_within_a_minute_share_one_page(tmp_path, dat
     await _settle(n)
     assert scheduled == [True, False, True]
     assert len(sends) == 2
+
+
+async def test_an_unsubscribed_notice_starts_no_window(tmp_path, database):
+    sends: list = []
+    n = _notifier(tmp_path, database, sends, events=["gate_requested"])
+    n._clock = lambda: 0.0
+    assert n.send_notice("agent_role_requested", "t") is False
+    n._config["events"] = ["agent_role_requested"]
+    assert n.send_notice("agent_role_requested", "t") is True
+    await _settle(n)
+    assert len(sends) == 1

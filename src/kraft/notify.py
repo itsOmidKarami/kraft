@@ -346,6 +346,8 @@ class Notifier:
         except RuntimeError:
             return False
         if kind in COALESCED_NOTICES:
+            if not self._notice_wanted(kind):
+                return False
             now = self._clock()
             last = self._last_notice.get(kind)
             if last is not None and now - last < self._notice_coalesce_seconds:
@@ -356,16 +358,20 @@ class Notifier:
         task.add_done_callback(self._inflight.discard)
         return True
 
-    async def _send_notice(self, kind: str, text: str, on_sent, path: str = "") -> None:
+    def _notice_wanted(self, kind: str) -> bool:
         cfg = self._config
-        url = cfg.get("url")
         # drift notices have their own switch; any other kind is subscribed like an event
         wanted = (
             cfg.get("kraft_default")
             if kind == "kraft_default_drift"
             else kind in (cfg.get("events") or ())
         )
-        if not (cfg.get("enabled") and url and wanted):
+        return bool(cfg.get("enabled") and cfg.get("url") and wanted)
+
+    async def _send_notice(self, kind: str, text: str, on_sent, path: str = "") -> None:
+        cfg = self._config
+        url = cfg.get("url")
+        if not self._notice_wanted(kind):
             if on_sent:
                 on_sent()
             return

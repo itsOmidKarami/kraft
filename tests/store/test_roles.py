@@ -11,6 +11,7 @@ from kraft.identity import AgentIdentity
 from kraft.store import roles
 
 ME = AgentIdentity("claude-code", "reviewer", "s1")
+NO_SESSION = AgentIdentity("claude-code", "reviewer", None)
 
 
 @pytest.fixture(autouse=True)
@@ -53,6 +54,11 @@ async def _seed(database, seed):
                 await ask(database, identity=AgentIdentity("claude-code", f"other-{i}", "s1"))
         case "first":
             return (await ask(database))["request_id"]
+        case "first-no-session":
+            return (await ask(database, identity=NO_SESSION))["request_id"]
+        case ("pending-of-name", n):
+            for i in range(n):
+                await ask(database, identity=AgentIdentity("claude-code", "reviewer", f"s{i}"))
     return None
 
 
@@ -69,6 +75,18 @@ CASES = [
     ("asked-an-hour-after-rejection", {}, ("rejected", 61), {"status": "pending", "new": True}),
     ("fourth-pending", {}, ("pending", 3), 429),
     ("duplicate-returns-first", {}, "first", {"status": "pending", "new": False}),
+    (
+        "no-session-duplicate-returns-first",
+        {"identity": NO_SESSION},
+        "first-no-session",
+        {"status": "pending", "new": False},
+    ),
+    (
+        "no-session-fourth-pending-of-name",
+        {"identity": NO_SESSION, "kind": "questions", "gates": None},
+        ("pending-of-name", 3),
+        429,
+    ),
     ("held-agent-grant", {}, ("grant", {}), {"status": "granted", "request_id": None}),
     ("held-session-grant", {}, ("grant", {"session": "s1"}), {"status": "granted"}),
     ("old-session-grant-not-held", {}, ("grant", {"session": "s-old"}), {"status": "pending"}),

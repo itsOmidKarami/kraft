@@ -50,6 +50,8 @@ def test_only_a_person_decides_a_role_request(client, headers, verb):
     r = client.post(f"/api/agents/role-requests/{rid}/{verb}", json={}, headers=headers)
     assert r.status_code == 403
     assert "KRAFT_CLIENT" not in r.json()["detail"]
+    assert client.get(f"/api/agents/role-requests/{rid}").json()["status"] == "pending"
+    assert client.get("/api/agents/grants").json()["grants"] == []
 
 
 @pytest.mark.parametrize(
@@ -96,15 +98,39 @@ def test_a_new_request_pages_with_harness_and_kind(client, monkeypatch, case):
     assert "secret" not in text and "review plans" not in text
 
 
+@pytest.mark.parametrize(
+    "headers",
+    [WORKER, AGENT, {"X-Kraft-Client": "agent-shell"}],
+    ids=["worker", "agent", "assistant"],
+)
+def test_only_a_person_revokes_a_grant(client, headers):
+    rid = _ask(client)["request_id"]
+    gid = client.post(f"/api/agents/role-requests/{rid}/approve", json={}).json()["grant"]["id"]
+    assert client.post(f"/api/agents/grants/{gid}/revoke", headers=headers).status_code == 403
+    assert [g["id"] for g in client.get("/api/agents/grants").json()["grants"]] == [gid]
+
+
+@pytest.mark.parametrize(
+    ("header", "body", "status"),
+    [("s1", "s2", 422), ("s1", "s1", 200), (None, "s2", 200)],
+    ids=["body-contradicts-header", "body-agrees", "body-only"],
+)
+def test_the_header_session_wins_over_the_body(client, header, body, status):
+    headers = AGENT | (
+        {"X-Kraft-Agent": f"harness=claude-code; session={header}"} if header else {}
+    )
+    r = client.post("/api/agents/role-requests", json=ASK | {"session": body}, headers=headers)
+    assert r.status_code == status
+    if status == 200:
+        assert r.json()["identity"]["session"] == (header or body)
+
+
 def test_grants_are_listed_and_revoked(client):
     rid = _ask(client)["request_id"]
     grant = client.post(f"/api/agents/role-requests/{rid}/approve", json={}).json()["grant"]
     listed = client.get("/api/agents/grants").json()["grants"]
     assert [g["id"] for g in listed] == [grant["id"]]
     assert listed[0]["unsandboxed"] is False
-    assert (
-        client.post(f"/api/agents/grants/{grant['id']}/revoke", headers=WORKER).status_code == 403
-    )
     assert client.post(f"/api/agents/grants/{grant['id']}/revoke").json()["revoked_at"]
     assert client.get("/api/agents/grants").json()["grants"] == []
     assert len(client.get("/api/agents/grants?include_revoked=true").json()["grants"]) == 1

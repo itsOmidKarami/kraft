@@ -51,6 +51,13 @@ def _as_a_person(monkeypatch, verb: str, rid: str) -> dict:
         return asyncio.run(client.transport._act(f"/agents/role-requests/{rid}/{verb}", {}))
 
 
+def _revoke_as_a_person(monkeypatch, argv: list[str]) -> None:
+    with monkeypatch.context() as m:
+        m.delenv("KRAFT_AGENT")
+        m.setenv("KRAFT_CLIENT", "cli")
+        cli.main(["agent", "revoke", *argv])
+
+
 def test_request_role_prints_the_request_and_the_identity_to_watch_as(app, capsys, asker):
     out = _ask(capsys)
     assert re.search(r"^request rr_[0-9a-f]{12} pending$", out, re.M)
@@ -70,7 +77,7 @@ def test_grants_lists_and_revoke_revokes(app, capsys, monkeypatch, asker, revoke
     rid = re.search(r"rr_[0-9a-f]{12}", _ask(capsys))[0]
     gid = _as_a_person(monkeypatch, "approve", rid)["grant"]["id"]
     if revoked:
-        cli.main(["agent", "revoke", gid])
+        _revoke_as_a_person(monkeypatch, [gid])
         assert capsys.readouterr().out.strip() == f"revoked {gid}"
     cli.main(["agent", "grants", *(["--all"] if revoked else [])])
     out = capsys.readouterr().out
@@ -91,5 +98,5 @@ def test_every_agent_verb_prints_json(app, capsys, monkeypatch, asker):
     ):
         cli.main(["agent", *argv, "--json"])
         assert json.loads(capsys.readouterr().out) == asyncio.run(call)
-    cli.main(["agent", "revoke", gid, "--json"])
+    _revoke_as_a_person(monkeypatch, [gid, "--json"])
     assert json.loads(capsys.readouterr().out)["id"] == gid
