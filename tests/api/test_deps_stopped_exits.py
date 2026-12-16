@@ -182,6 +182,48 @@ async def test_a_held_walk_starts_when_the_tasks_finish_and_surfaces_how_they_en
         assert await held == "walked" and ran == [1]
 
 
+@pytest.mark.parametrize("record", ["gone", "closing"])
+async def test_a_held_walk_does_not_start_over_an_agent_whose_close_failed(database, record):
+    """A close never raises, so a task that failed reads as done: the record, still `closing`,
+    is what keeps the walk from starting beside a sandbox that may be alive."""
+    from support.store_fixtures import mk_item
+
+    from kraft import open_agents, store
+    from kraft.api import deps
+    from kraft.store.agents import AgentRecord
+
+    await mk_item(database)
+    if record == "closing":
+        rec = AgentRecord(
+            work_item_id="w1",
+            thread=1,
+            job_ref="j",
+            launch_session_id="launch-1",
+            launch_key={"qualified": "x"},
+            policy_hash="h",
+            harness="claude",
+            closing_at="2026-12-16T00:00:00+00:00",
+        )
+        await database.write(lambda c: store.agents.create(c, rec))
+    ran = []
+
+    async def walk():
+        ran.append(1)
+        return "walked"
+
+    async def failed_close():
+        return None  # `_run` swallowed its error
+
+    task = asyncio.ensure_future(failed_close())
+    held = deps.hold([task], walk(), db=database, wid="w1")
+    if record == "closing":
+        with pytest.raises(open_agents.AgentCloseTimeout):
+            await held
+        assert ran == []
+    else:
+        assert await held == "walked" and ran == [1]
+
+
 @pytest.mark.parametrize(("door", "body"), [("approve", {}), ("reject", {"note": "no"})])
 def test_approve_and_reject_wait_for_a_stopped_session_nothing_live_hides(
     client, repo, monkeypatch, door, body

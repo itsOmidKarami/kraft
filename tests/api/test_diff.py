@@ -371,25 +371,37 @@ def test_compare_waits_for_a_live_sandboxed_session(client, tmp_path, sandboxed)
 
 @pytest.mark.parametrize("read", ["diff", "compare"])
 @pytest.mark.parametrize(
-    ("sandboxed", "turn", "closed", "status"),
+    ("sandboxed", "turn", "closed", "status", "gone"),
     [
-        (True, None, True, 200),
-        (False, None, False, 200),
-        (True, "live", False, 409),
-        (False, "live", False, 200),
+        (True, None, True, 200, False),
+        (False, None, False, 200, False),
+        (True, "live", False, 409, False),
+        (False, "live", False, 200, False),
+        (True, None, False, 404, True),
     ],
-    ids=["idle-sandboxed", "idle-unsandboxed", "mid-turn-sandboxed", "mid-turn-unsandboxed"],
+    ids=[
+        "idle-sandboxed",
+        "idle-unsandboxed",
+        "mid-turn-sandboxed",
+        "mid-turn-unsandboxed",
+        "idle-sandboxed-worktree-gone",
+    ],
 )
 def test_a_read_closes_an_idle_sandboxed_agent_first_and_never_a_working_one(
-    client, tmp_path, read, sandboxed, turn, closed, status
+    client, tmp_path, read, sandboxed, turn, closed, status, gone
 ):
     """Owner decision 1: host git on a sandboxed worktree closes an idle open agent first and
     reads once its sandbox is empty; while its turn runs the read is refused. An unsandboxed
-    agent is never closed for host git."""
+    agent is never closed for host git. A read that finds the worktree gone is refused first,
+    with the agent left open."""
+    import shutil
+
     from kraft import open_agents
     from kraft.store.agents import AgentRecord
 
     wid = _item_with_a_live_session(client, tmp_path, sandboxed, live=turn is not None)
+    if gone:
+        shutil.rmtree(client.app.state.run_dirs.worktrees / wid)
     calls: list[str] = []
 
     class _Closer:

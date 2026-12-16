@@ -191,11 +191,20 @@ def _branch_tip(st, row) -> str:
 
 async def _close_idle_agents(st, row) -> None:
     """Host git is about to read the item's worktree (and its parent's, for a joined slice): an
-    idle open agent in a sandbox goes first. A working one is refused by the sync guard."""
-    parent = deps._work_item_row(st, row["parent_id"]) if row["parent_id"] else None
-    for r in (row, parent):
-        if r is None:
-            continue
+    idle open agent in a sandbox goes first. A working one is refused by the sync guard. With no
+    open agent it reads one record and returns. An item whose own worktree is gone (no parent to
+    read it on) is refused before the agent is closed, as the read would refuse it after."""
+    held = [
+        i
+        for i in (row["id"], row["parent_id"])
+        if i is not None and st.db.read(lambda c, i=i: store.agents.get(c, i)) is not None
+    ]
+    if not held:
+        return
+    if not row["parent_id"] and not inplace.item_folder(st.run_dirs, row).is_dir():
+        raise deps.worktree_missing(row)
+    for i in held:
+        r = row if i == row["id"] else deps._work_item_row(st, i)
         try:
             await stops.close_idle_agent_first(st.db, r, deps.launch(st, r["repo"]))
         except RuntimeError as exc:

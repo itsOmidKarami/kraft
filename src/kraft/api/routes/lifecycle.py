@@ -304,6 +304,18 @@ def _kill_orphans_under(worktree: Path) -> list[int]:
     return killed
 
 
+async def _close_agent_unless_queued(st, wid: str, limit: int, *, idle_only: bool) -> None:
+    """Close the item's open agent just before a claim, unless the claim will queue: with a holder
+    of the checkout or a full board nothing starts yet, and the replay closes it. A door calls this
+    after every refusal it has, so a refused request leaves the person's agent open."""
+    if (
+        st.db.read(lambda c: store.checkout_holder(c, wid))
+        or st.db.read(store.active_count) >= limit
+    ):
+        return
+    await deps.close_open_agent(st, wid, idle_only=idle_only)
+
+
 async def _stop_live_sessions(
     st, wid: str, *, pause_item: bool = True, gate: str | None = None, status: str | None = None
 ) -> list[str]:
@@ -1587,7 +1599,6 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
     running = escalate.escalation_running(st.db, wid)
     if running is not None:
         raise HTTPException(409, f"an escalation turn ({running}) is already running")
-    await deps.close_open_agent(st, wid, idle_only=True)
     # The one door that starts new work. Deliberately not on `approve` or
     # `retry`: those continue an item that is already underway, and refusing
     # them would strand a human mid-chain with no way to finish (Kraft-n2d).
@@ -1659,6 +1670,7 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
         return held
     if storage.holds(st, wid):
         return await queued_answer(request, wid, "resume", body, from_statuses)
+    await _close_agent_unless_queued(st, wid, limit, idle_only=True)  # after every refusal above
     async with stops.claimed_or_stopped(
         st.db,
         wid,
@@ -2288,8 +2300,8 @@ async def _retry(wid: str, body: Retry, request: Request):
         return held
     if storage.holds(st, wid):
         return await queued_answer(request, wid, "retry", asked, admitting(Verb.RETRY))
-    # An idle open agent goes before the claim, as a stranger's turn did above.
-    await deps.close_open_agent(st, wid, idle_only=False)
+    # An idle open agent goes just before the claim, as a stranger's turn did above.
+    await _close_agent_unless_queued(st, wid, limit, idle_only=False)
     async with stops.claimed_or_stopped(
         st.db,
         wid,
@@ -2787,7 +2799,6 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
         running = escalate.escalation_running(st.db, wid)
         if running is not None:
             raise HTTPException(409, f"an escalation turn ({running}) is already running")
-        await deps.close_open_agent(st, wid, idle_only=True)
         if row["status"] not in RUNNING and deps.task_is_live(request.app, wid):
             # active/waiting's own live task is the walk this skip is about to
             # cancel below, so it's expected there -- but paused/needs_human
@@ -2847,6 +2858,9 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
 
         if refused := head_refusal(st, row, node_id, body.head, verb="skipping"):
             raise HTTPException(409, refused)
+        # After every cheap refusal, and before the branch is pinned: closing the agent syncs its
+        # sandbox's branch out, which can move the tips the pin reads.
+        await deps.close_open_agent(st, wid, idle_only=True)
         sessions = st.db.read(lambda c: store.running_sessions_for_node(c, wid))
         # A person passing the final gate passes the head as it stands
         # (`kraft.reviewed_head`; None for any other node). An agent still at
@@ -2944,7 +2958,7 @@ async def skip_work_item(wid: str, body: Skip, request: Request):
                 # sync and sweep in the worktree. The walk holds the slot meanwhile, so every door
                 # sees it, and starts once they have left. A pause cancels it; the cursor
                 # (`skip_node`) already stands past the skipped node.
-                run = deps.hold(exiting, run)
+                run = deps.hold(exiting, run, db=st.db, wid=wid)
             try:
                 deps.spawn(request.app, wid, deps.guard(st.db, wid, run))
             except deps.AlreadyRunning:
@@ -2998,6 +3012,7 @@ async def _skip_within_node(st, request: Request, wid: str, row, target: ChainPa
             f"path: {target.path!r} is not inside the node the item stands on "
             f"({row['current_node_id']!r})",
         )
+    await deps.close_open_agent(st, wid, idle_only=True)  # after the refusal above
     note = (note or "").strip() or None
     sessions = st.db.read(lambda c: store.running_sessions_under(c, wid, target.path))
     session_ids = [s["id"] for s in sessions]

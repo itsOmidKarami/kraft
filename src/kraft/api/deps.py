@@ -494,16 +494,23 @@ async def close_open_agent(st, wid: str, *, idle_only: bool) -> bool:
         raise HTTPException(409, f"{exc}; try again") from exc
 
 
-async def hold(tasks: list[asyncio.Task], coro):
+async def hold(tasks: list[asyncio.Task], coro, *, db=None, wid: str | None = None):
     """`coro` once `tasks` have finished: a walk held, in the item's slot, until the sessions it
     must not overlap have left the worktree. A task's own error is raised (the guard stops the item
     for it) and a cancel while waiting (a pause, a restart) closes `coro` unrun: the start it
-    carries is already durable (`store.skip_node` moves the cursor), so nothing is lost."""
+    carries is already durable (`store.skip_node` moves the cursor), so nothing is lost. With
+    `db` and `wid`, an open agent still `closing` once the tasks are done (its close failed)
+    holds the walk back with the error, not lets it run."""
     try:
         done, _ = await asyncio.wait(tasks)
         for t in done:
             if not t.cancelled() and (exc := t.exception()) is not None:
                 raise exc
+        # A close never raises (`open_agents._run`), so one that failed reads as finished: with
+        # `db` and `wid` the record says whether the agent is really gone.
+        if db is not None and (rec := db.read(lambda c: store.agents.get(c, wid))) is not None:
+            if rec.closing:
+                raise open_agents.AgentCloseTimeout("Couldn't stop the agent")
     except BaseException:
         discard(coro)
         raise
