@@ -25,8 +25,9 @@ import time
 from pathlib import Path
 from typing import Protocol
 
-from kraft import proc_identity, store
+from kraft import events, proc_identity, store
 from kraft.store.agents import AgentRecord
+from kraft.vocab import EscalationEvent
 from kraft.worker import backends as _backends
 
 logger = logging.getLogger(__name__)
@@ -256,8 +257,9 @@ async def _settle_turn(db, rec: AgentRecord) -> None:
         usage = _usage.read(Path(row["log_path"]), Path(row["result_path"]), reader)
     except Exception:  # a log that cannot be read costs the figure, not the settling
         logger.exception("open agent %s: could not read the usage of turn %s", wid, sid)
-    await db.write(
-        lambda c: store.session_exited(
+
+    def settle(c) -> None:
+        store.session_exited(
             c,
             sid,
             SessionStatus.FAILED,
@@ -266,7 +268,9 @@ async def _settle_turn(db, rec: AgentRecord) -> None:
             work_item_id=wid,
             reason=RESTARTED,
         )
-    )
+        events.append(c, wid, EscalationEvent.OPEN_AGENT_CLOSED, {"reason": "restart"})
+
+    await db.write(settle)
 
 
 async def _settle_guarded(db, rec: AgentRecord) -> None:

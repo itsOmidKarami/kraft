@@ -760,6 +760,8 @@
     "chat": {
      "agent": "_",
      "cap": "_",
+     "closes_at": "_",
+     "closing_since": "_",
      "dividers": [],
      "records": [],
      "since": "_",

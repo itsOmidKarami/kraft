@@ -12,7 +12,7 @@ from support.open_agent import agent_record, fixture_open_agent  # noqa: F401 --
 from support.reattach import _child
 from support.store_fixtures import mk_item
 
-from kraft import open_agents, proc_identity, store, supervisor
+from kraft import events, open_agents, proc_identity, store, supervisor
 from kraft.store.agents import AgentRecord
 from kraft.worker import backends
 
@@ -279,3 +279,27 @@ async def test_the_supervisors_closer_asks_it_first_and_kills_by_key_when_it_can
     assert agent_record(database) is None
     assert not proc_identity.group_alive(launch.pgid, launch.key.pid_start_time)
     assert bool(killed_by_key) is (how != "supervisor")
+
+
+async def test_a_turn_settled_at_startup_says_kraft_restarted_in_the_chat(database, run_dirs):
+    """The running turn is failed and the chat gets its divider, in the one write."""
+    await _open(database, current_turn_sid="t1")
+    await database.write(
+        lambda c: store.create_session(
+            c,
+            id="t1",
+            work_item_id="w1",
+            node_id="implementation",
+            hook_point="escalation",
+            log_path="/l",
+            result_path="/r",
+        )
+    )
+    await database.write(lambda c: store.session_running(c, "t1", 4242, 0.0, work_item_id="w1"))
+
+    await open_agents.kill_all_at_startup(database, run_dirs)
+
+    noted = database.read(lambda c: events.read_after(c, 0, "w1"))
+    assert [e["payload"] for e in noted if e["type"] == "open_agent_closed"] == [
+        {"reason": "restart"}
+    ]

@@ -42,12 +42,37 @@ def _message(database, thread: int = 1, sid: str = "e1"):
         pytest.param(["work_item_retried", "message"], [], id="no-turn-before"),
         pytest.param(["message", "self_retried"], [], id="the-agent-retried-itself"),
         pytest.param(["message", "thread2"], ["Thread 2: a new conversation"], id="new-thread"),
+        pytest.param(
+            [("open_agent_closed", {"reason": "idle"})],
+            ["Closed: idle for 15 minutes"],
+            id="closed-idle",
+        ),
+        pytest.param(
+            [("open_agent_closed", {"reason": "restart"})], ["Kraft restarted"], id="restarted"
+        ),
+        pytest.param(
+            [("open_agent_reopened", {"why": "rules"})],
+            ["Reopened under changed rules"],
+            id="reopened-under-changed-rules",
+        ),
+        pytest.param(
+            [("open_agent_closed", {"reason": r}) for r in ("watchdog", "job", "exit")],
+            [
+                "Closed: the agent stopped responding",
+                "Closed: a background job was left running",
+                "Closed: the agent exited",
+            ],
+            id="closed-by-its-own-life",
+        ),
+        pytest.param([("open_agent_closed", {"reason": "mystery"})], [], id="no-words-for-it"),
     ],
 )
 async def test_dividers_mark_each_change_to_the_conversation(database, timeline, want):
     await mk_item(database)
     for kind in timeline:
-        if kind == "message":
+        if isinstance(kind, tuple):
+            await _event(database, *kind)
+        elif kind == "message":
             await _message(database)
         elif kind == "self_retried":
             await _event(database, "work_item_retried", {"escalated": True})
@@ -460,3 +485,79 @@ async def test_a_finished_turns_log_is_read_once_while_it_is_unchanged(
 
     assert (first, again, changed) == ("Done.", "Done.", "Done, twice.")
     assert len(reads) == 2
+
+
+@pytest.mark.parametrize(
+    ("closing_for_s", "want"),
+    [
+        (1, "Closing the agent…"),
+        (30, "Couldn't stop the agent: restart Kraft"),
+    ],
+    ids=["within-the-doors-wait", "past-the-doors-wait"],
+)
+def test_a_closing_agent_says_when_only_a_restart_ends_it(closing_for_s, want):
+    from datetime import UTC, datetime, timedelta
+
+    from kraft.store.agents import AgentRecord
+
+    now = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    rec = AgentRecord(
+        work_item_id="w1",
+        thread=1,
+        job_ref="j",
+        launch_session_id="l",
+        launch_key={},
+        policy_hash="h",
+        harness="claude",
+        closing_at=(now - timedelta(seconds=closing_for_s)).isoformat(),
+    )
+
+    assert chat_view.closing_why(rec, limit=15.0, now=now) == want
+
+
+@pytest.mark.parametrize(
+    ("closing_at", "want"),
+    [
+        (None, ("2026-12-16T12:15:00+00:00", None)),
+        ("2026-12-16T12:20:00+00:00", (None, "2026-12-16T12:20:00+00:00")),
+    ],
+    ids=["idle-closes-in-fifteen-minutes", "closing-says-since-when"],
+)
+async def test_the_chat_carries_the_open_agents_timers(database, run_dirs, closing_at, want):
+    from kraft import executor
+    from kraft.policy import Budget
+    from kraft.store.agents import AgentRecord
+
+    await mk_item(database)
+    rec = AgentRecord(
+        work_item_id="w1",
+        thread=1,
+        job_ref="j",
+        launch_session_id="l",
+        launch_key={},
+        policy_hash="h",
+        harness="claude",
+        closing_at=closing_at,
+        last_turn_at="2026-12-16T12:00:00+00:00",
+    )
+    launch = executor.LaunchContext(repo_entry=None, skills_dir=None, budget=Budget())
+
+    chat = chat_view.payload(
+        database, run_dirs, _row(database), launch, state="your_turn", why=None, agent=rec
+    )
+
+    assert (chat["closes_at"], chat["closing_since"]) == want
+
+
+async def test_a_failed_chat_names_the_close_that_ended_its_turn(database, run_dirs):
+    from kraft import executor
+    from kraft.policy import Budget
+    from kraft.vocab import EscalationEvent
+
+    await _ended_turn(database, run_dirs, "failed")
+    await _event(database, EscalationEvent.OPEN_AGENT_CLOSED, {"reason": "job"})
+    launch = executor.LaunchContext(repo_entry=None, skills_dir=None, budget=Budget())
+
+    chat = chat_view.payload(database, run_dirs, _row(database), launch, state="failed", why=None)
+
+    assert chat["why"] == "The agent's last turn failed: it left a background job running."

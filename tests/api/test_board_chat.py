@@ -29,6 +29,13 @@ _CALM = {
         ({"door_open": False, "last_turn": "failed"}, "read_only"),
         ({"last_turn": "config_error"}, "failed"),
         ({}, "closed"),
+        ({"agent": "closing", "turn_live": True}, "working"),
+        ({"agent": "closing", "waiting": True, "refused": True}, "closing"),
+        ({"agent": "closing", "taken_over": True}, "taken_over"),
+        ({"agent": "idle", "last_turn": "failed"}, "failed"),
+        ({"agent": "idle", "door_open": False}, "read_only"),
+        ({"agent": "idle", "waiting": True}, "not_started"),
+        ({"agent": "idle"}, "your_turn"),
     ],
     ids=[
         "a-takeover-first",
@@ -40,6 +47,13 @@ _CALM = {
         "a-closed-door-over-a-failure",
         "the-last-turn-failed",
         "nothing-open",
+        "a-running-turn-over-a-closing-agent",
+        "a-closing-agent-over-a-waiting-message-and-a-refusal",
+        "a-takeover-over-a-closing-agent",
+        "a-failure-over-your-turn",
+        "a-closed-door-over-your-turn",
+        "a-waiting-message-over-your-turn",
+        "an-idle-agent-is-your-turn",
     ],
 )
 def test_the_chat_state_takes_the_first_fact_that_holds(facts, state):

@@ -3437,6 +3437,13 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
                         if left is not None:
                             reason = left
                             return
+                        if outcome.why == delivery.RULES:
+                            # The chat's divider, ahead of the message that starts the new agent.
+                            await st.db.write(
+                                lambda c: events.append(
+                                    c, wid, EscalationEvent.OPEN_AGENT_REOPENED, {"why": "rules"}
+                                )
+                            )
                     elif outcome.kind == delivery.DECLINED and outcome.why == delivery.CLOSING:
                         kept = True  # still waiting: its close resubmits or returns it
                         _resubmit_when_closed(request, wid, mid, carried)
