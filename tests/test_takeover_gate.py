@@ -176,6 +176,25 @@ async def test_at_gate_leaves_an_item_that_is_not_at_one_to_a_plain_takeover(ite
     assert takeover_gate.at_gate(it.database, it.row(), _nodes(it)) is None
 
 
+async def test_a_workspace_item_not_at_a_gate_takes_over_plainly(item_on):
+    it = await item_on(GATE_CHAIN, "work", status="paused")
+    await it.session("s0", GATE_IMPL, "done")
+    await it.database.write(
+        lambda c: c.execute(
+            "INSERT INTO work_item_repos "
+            "(work_item_id, repo_path, role, merge_rank, created_at, updated_at) "
+            "VALUES (?, ?, 'root', 1, 'now', 'now')",
+            (it.id, str(it.repo)),
+        )
+    )
+
+    assert takeover_gate.at_gate(it.database, it.row(), _nodes(it)) is None
+    prepared = await _prepare(it)
+
+    assert prepared.gate is None
+    assert not it.events("takeover_started")[-1]["payload"].get("gate")
+
+
 @pytest.mark.parametrize(
     ("step_index", "expected"),
     [

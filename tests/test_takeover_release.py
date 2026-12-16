@@ -668,7 +668,7 @@ async def test_release_at_a_gate_starts_no_run(item_on, monkeypatch):
     def started(*args, **kwargs):
         raise AssertionError("a release started a run")
 
-    monkeypatch.setattr(executor, "retry", started, raising=False)
+    monkeypatch.setattr(executor, "retry", started)
     monkeypatch.setattr(walk, "run", started)
     it = await _gated_item(item_on, "pending")
     await _prepare(it)
