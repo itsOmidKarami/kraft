@@ -318,6 +318,7 @@ def test_a_pause_mid_turn_starts_closing_the_open_agent(client, repo, monkeypatc
         "idle-without-a-supervisor",
         "closing",
         "closing-that-never-ends",
+        "idle-then-closing-under-a-real-delivery",
         "live-turn",
     ],
 )
@@ -325,7 +326,9 @@ def test_the_escalate_door_answers_by_the_open_agents_state(client, repo, monkey
     """No agent: today's launch. An idle agent: the message is delivered to it. One nothing
     holds: it is closed and a new one starts, in the same task. A closing one: the message is
     kept waiting and answered `closing`, then resubmitted once the close ends, or returned when
-    it does not. One with a turn live: 409, as it always was."""
+    it does not. One that starts closing between the door's look and the delivery's own (the
+    real `deliver`, which declines it): the message is kept just the same, then resubmitted. One
+    with a turn live: 409, as it always was."""
     from kraft import delivery, escalate, open_agents, store
     from kraft.api import deps
     from kraft.store import chat
@@ -346,7 +349,15 @@ def test_the_escalate_door_answers_by_the_open_agents_state(client, repo, monkey
             if state == "closing-that-never-ends":
                 await asyncio.Event().wait()
 
-    if state != "idle-without-a-supervisor":
+    if state == "idle-then-closing-under-a-real-delivery":
+        real_deliver = delivery.deliver
+
+        async def closing_first(*a, **k):
+            await db.write(lambda c: store.agents.mark_closing(c, wid))
+            return await real_deliver(*a, **k)
+
+        monkeypatch.setattr(delivery, "deliver", closing_first)
+    elif state != "idle-without-a-supervisor":
         monkeypatch.setattr(delivery, "deliver", deliver)
     monkeypatch.setattr(escalate, "dispatch", dispatch)
     monkeypatch.setattr(deps, "STOPPED_EXIT_S", 0.3)
