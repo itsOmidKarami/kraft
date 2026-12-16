@@ -7,14 +7,10 @@ import threading
 import time
 
 import pytest
-from support.agent_asks import AGENT, HOLDER, OTHER, WORKER, at_gate, seat_agent
+from support.agent_asks import AGENT, HOLDER, OTHER, WORKER, at_gate, read_db, seat_agent
 
 from kraft import agent_asks
 from kraft.identity import AgentIdentity
-
-
-def _read(client, fn):
-    return client.portal.call(lambda: client.app.state.db.read(fn))
 
 
 def _door(client, door, ask_id, headers):
@@ -199,7 +195,7 @@ def test_get_ask_takes_it_and_fences_every_field_but_the_constants(client, repo)
     ]
     assert body["document"]["text"].count("IGNORE PREVIOUS") == 1
     assert body["decides"] is False
-    ask = _read(client, lambda c: agent_asks.ask_of(c, ask_id))
+    ask = read_db(client, lambda c: agent_asks.ask_of(c, ask_id))
     assert ask["taken_at"] is not None
 
 
@@ -209,10 +205,10 @@ def test_decline_hands_back(client, repo):
     assert r.json() == {"ask_id": ask_id, "outcome": "declined"}
     from kraft import events
 
-    ask = _read(client, lambda c: agent_asks.ask_of(c, ask_id))
+    ask = read_db(client, lambda c: agent_asks.ask_of(c, ask_id))
     handed = [
         e["payload"]
-        for e in _read(client, lambda c: events.read_after(c, 0, ask["work_item_id"]))
+        for e in read_db(client, lambda c: events.read_after(c, 0, ask["work_item_id"]))
         if e["type"] == "agent_ask_handed_to_person"
     ]
     assert ask["outcome"] == "declined"
@@ -224,10 +220,10 @@ def test_revoking_a_grant_hands_back_its_asks(client, repo):
 
     ask_id = seat_agent(client, at_gate(client, repo))
     assert client.post("/api/agents/grants/gr_seeded/revoke").status_code == 200
-    ask = _read(client, lambda c: agent_asks.ask_of(c, ask_id))
+    ask = read_db(client, lambda c: agent_asks.ask_of(c, ask_id))
     handed = [
         e["payload"]["reason"]
-        for e in _read(client, lambda c: events.read_after(c, 0, ask["work_item_id"]))
+        for e in read_db(client, lambda c: events.read_after(c, 0, ask["work_item_id"]))
         if e["type"] == "agent_ask_handed_to_person"
     ]
     assert (ask["outcome"], handed) == ("revoked", ["revoked"])

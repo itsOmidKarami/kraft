@@ -10,7 +10,7 @@ from support.agent_asks import GATE, PLAN, Clock, grant_gate, listening_to, seed
 from support.gate_review import POLICY, _chain2, _review_gates
 from support.harness import entry_of
 from support.roles import grant
-from support.store_fixtures import mk_item
+from support.store_fixtures import events_of, mk_item
 
 from kraft import agent_asks, events, gate_review, store
 from kraft.agent_asks import Listening
@@ -127,6 +127,7 @@ async def test_wait_returns_on_wake_and_on_timeout():
     lst.goes_by(ID)
     lst.wake(ID)
     await asyncio.wait_for(waiting, 1)
+    assert waiting.done() and not waiting.cancelled()
 
 
 def _start(c, ask_id="ask_1", wid="w1"):
@@ -220,7 +221,7 @@ async def test_open_gate_ask(database, run_dirs, setup, auto_review, opens):
     await seed_gate(database, run_dirs, auto_review=auto_review)
     lst = await setup(database, run_dirs)
     ask_id = await agent_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
-    started = [e for e in _events(database) if e["type"] == AgentEvent.ASK_STARTED]
+    started = [e for e in events_of(database) if e["type"] == AgentEvent.ASK_STARTED]
     if not opens:
         assert (ask_id, started) == (None, [])
         return
@@ -237,10 +238,6 @@ async def test_open_gate_ask(database, run_dirs, setup, auto_review, opens):
         "requested_seq": asked[1],
         "document_sha256": hashlib.sha256(PLAN.encode()).hexdigest(),
     }
-
-
-def _events(database, wid="w1"):
-    return database.read(lambda c: events.read_after(c, 0, wid))
 
 
 async def test_a_once_grant_is_one_gate_every_round(database, run_dirs):
@@ -297,10 +294,10 @@ async def test_second_call_reuses_the_ask(database, run_dirs, monkeypatch, calle
             assert await _review_gates(database, run_dirs) == "awaiting_gate"
         else:
             row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
-            assert auto_check_due(row, GATE, _events(database), POLICY) is False
+            assert auto_check_due(row, GATE, events_of(database), POLICY) is False
     finally:
         agent_asks.install(None)
-    kinds = [e["type"] for e in _events(database)]
+    kinds = [e["type"] for e in events_of(database)]
     assert kinds.count(AgentEvent.ASK_STARTED) == 1
 
 
@@ -317,7 +314,7 @@ async def test_no_krafts_review_after_a_hand_back(database, run_dirs, monkeypatc
     finally:
         agent_asks.install(None)
     row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
-    assert auto_check_due(row, GATE, _events(database), POLICY) is False
+    assert auto_check_due(row, GATE, events_of(database), POLICY) is False
 
 
 @pytest.mark.parametrize(
@@ -334,7 +331,7 @@ async def test_holds_page(database, run_dirs, auto_gate, listening, held):
         lambda c: c.execute("UPDATE work_items SET auto_gate = ?", (int(auto_gate),))
     )
     await grant_gate(database)
-    (ev,) = [e for e in _events(database) if e["type"] == "gate_requested"]
+    (ev,) = [e for e in events_of(database) if e["type"] == "gate_requested"]
     st = SimpleNamespace(
         db=database,
         listening=listening_to() if listening else Listening(),

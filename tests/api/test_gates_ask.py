@@ -4,14 +4,10 @@ recorded `by: agent`, every guard inside the write, a refusal the answer."""
 from __future__ import annotations
 
 import pytest
-from support.agent_asks import AGENT, OTHER, WORKER, at_gate, decides_gate, seat_agent
-from support.api import _orchestrator_db
+from support.agent_asks import AGENT, OTHER, WORKER, at_gate, decides_gate, read_db, seat_agent
+from support.api import _orchestrator_db, _status_of
 
 from kraft import agent_asks, events, store
-
-
-def _read(client, fn):
-    return client.portal.call(lambda: client.app.state.db.read(fn))
 
 
 def _write(fn):
@@ -244,13 +240,13 @@ def test_an_ask_verdict(client, repo, _no_walk, arrange, call, status, outcome, 
     handed_before = _handed(client, wid)
     r = call(client, wid, ask_id)
     assert r.status_code == status, r.text
-    ask = _read(client, lambda c: agent_asks.ask_of(c, ask_id))
+    ask = read_db(client, lambda c: agent_asks.ask_of(c, ask_id))
     assert ask["outcome"] == outcome
     new = _handed(client, wid)[len(handed_before) :]
     assert new == (
         [{"ask_id": ask_id, "reason": handed, "gate": "plan_approval"}] if handed else []
     )
-    evts = _read(client, lambda c: events.read_after(c, 0, wid))
+    evts = read_db(client, lambda c: events.read_after(c, 0, wid))
     decided = [e["payload"] for e in evts if e["type"] in ("gate_approved", "gate_rejected")]
     by_agent = [p for p in decided if p.get("ask_id") == ask_id]
     if outcome in ("approved", "rejected"):
@@ -267,7 +263,7 @@ def test_an_ask_verdict(client, repo, _no_walk, arrange, call, status, outcome, 
             if e["type"] == "gate_auto_review_skipped" and e["payload"].get("ask_id") == ask_id
         ]
         assert [(p["reason"], p["agent"]["name"]) for p in skipped] == [("passed", "reviewer")]
-        assert _status(client, wid) == "needs_human"
+        assert _status_of(client, wid) == "needs_human"
     if status == 409 and outcome is not None:
         assert ask_id in r.json()["detail"]
 
@@ -285,19 +281,15 @@ def test_a_takeover_refuses_an_ask_verdict(client, repo, monkeypatch):
 
     monkeypatch.setattr(deps, "refuse_if_taken_over", taken)
     assert approve(client, wid, ask_id).status_code == 409
-    assert _read(client, lambda c: agent_asks.ask_of(c, ask_id))["outcome"] is None
+    assert read_db(client, lambda c: agent_asks.ask_of(c, ask_id))["outcome"] is None
 
 
 def _handed(client, wid):
     return [
         e["payload"]
-        for e in _read(client, lambda c: events.read_after(c, 0, wid))
+        for e in read_db(client, lambda c: events.read_after(c, 0, wid))
         if e["type"] == "agent_ask_handed_to_person"
     ]
-
-
-def _status(client, wid):
-    return client.get(f"/api/work-items/{wid}").json()["status"]
 
 
 def test_without_ask_id_the_gate_routes_act_as_today(client, repo):
@@ -306,7 +298,7 @@ def test_without_ask_id_the_gate_routes_act_as_today(client, repo):
     assert r.status_code == 200, r.text
     (p,) = [
         e["payload"]
-        for e in _read(client, lambda c: events.read_after(c, 0, wid))
+        for e in read_db(client, lambda c: events.read_after(c, 0, wid))
         if e["type"] == "gate_approved"
     ]
     assert p["by"] == "assistant"

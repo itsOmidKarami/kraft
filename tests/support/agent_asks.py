@@ -145,3 +145,8 @@ def decides_gate(wid, gate="plan_approval") -> None:
         c.execute(
             "UPDATE work_items SET materialized_chain = ? WHERE id = ?", (json.dumps(chain), wid)
         )
+
+
+def read_db(client, fn):
+    """`fn` over the running client's database, on its own loop."""
+    return client.portal.call(lambda: client.app.state.db.read(fn))

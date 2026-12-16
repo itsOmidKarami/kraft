@@ -26,10 +26,6 @@ class Notifier:
         self.released.append(seq)
 
 
-async def nothing(st, ask, clock, database):
-    pass
-
-
 async def _take(st, ask, clock, database):
     await database.write(lambda c: agent_asks.take_ask(c, ask["ask_id"]))
 
@@ -100,8 +96,8 @@ def _reasons(database):
 @pytest.mark.parametrize(
     ("arrange", "at", "outcome", "handed"),
     [
-        pytest.param(nothing, (T0, 299), None, None, id="untaken-inside-five-minutes"),
-        pytest.param(nothing, (T0, 300), "not_taken", "not_taken", id="not-taken"),
+        pytest.param(None, (T0, 299), None, None, id="untaken-inside-five-minutes"),
+        pytest.param(None, (T0, 300), "not_taken", "not_taken", id="not-taken"),
         pytest.param(taken_and_listening, (T0, 3000), None, None, id="taken-and-listening"),
         pytest.param(
             taken_last_heard_at_120,
@@ -155,7 +151,8 @@ async def test_tick_hands_back(database, run_dirs, arrange, at, outcome, handed)
     marks = {T0: t0, BOOT: t0 + 1000, ANSWER_BY: agent_asks._epoch(ask["answer_by"])}
     st = SimpleNamespace(db=database, listening=lst, notifier=Notifier(), t0=t0, boot=marks[BOOT])
     clock.at = t0
-    await arrange(st, ask, clock, database)
+    if arrange is not None:
+        await arrange(st, ask, clock, database)
     before = _reasons(database)
     now = marks[at[0]] + at[1]
     clock.at = now

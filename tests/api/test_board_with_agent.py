@@ -18,10 +18,6 @@ def _do(fn):
         fn(c)
 
 
-def open_untaken(ask_id):
-    pass
-
-
 def open_taken(ask_id):
     _do(lambda c: agent_asks.take_ask(c, ask_id))
 
@@ -37,7 +33,7 @@ def closed(ask_id):
 @pytest.mark.parametrize(
     ("arrange", "shown"),
     [
-        pytest.param(open_untaken, True, id="open"),
+        pytest.param(None, True, id="open"),
         pytest.param(open_taken, True, id="taken"),
         pytest.param(deadline_handed, False, id="handed-back"),
         pytest.param(closed, False, id="closed"),
@@ -46,7 +42,8 @@ def closed(ask_id):
 def test_with_agent_on_the_board(client, repo, arrange, shown):
     wid = at_gate(client, repo)
     ask_id = seat_agent(client, wid)
-    arrange(ask_id)
+    if arrange is not None:
+        arrange(ask_id)
     (row,) = [r for r in client.get("/api/work-items").json()["items"] if r["id"] == wid]
     detail = client.get(f"/api/work-items/{wid}").json()
     assert row["with_agent"] == detail["with_agent"]
