@@ -1347,6 +1347,12 @@ IF Kraft's own gate reviewer approves a gate whose approval can't be applied, TH
 enforced-by: tests/skills/test_gate_review.py::test_approve_without_an_approval_door_leaves_the_gate_for_a_human, tests/skills/test_gate_review.py::test_approve_parks_the_item_when_the_approval_refuses, tests/executor/test_gates_autoreview.py::test_review_gates_stops_config_when_on_approve_refuses
 origin: src/kraft/executor/gates.py §review_gates
 
+## REQ a-gate-decision-never-moves-an-ended-item
+
+IF a gate approval or rejection is written for an item that has ended, THEN the system SHALL leave the item ended and SHALL record no event.
+enforced-by: tests/executor/test_entry_paths.py::test_no_status_write_moves_an_ended_item[approve_gate-complete-completed], tests/executor/test_entry_paths.py::test_no_status_write_moves_an_ended_item[approve_gate-cancel-abandoned], tests/executor/test_entry_paths.py::test_no_status_write_moves_an_ended_item[reject_gate-complete-completed], tests/executor/test_entry_paths.py::test_no_status_write_moves_an_ended_item[reject_gate-cancel-abandoned]
+origin: src/kraft/store/_common.py §write_status
+
 ## REQ gate-auto-review-refuses-a-profiles-fallback-list
 
 `fallback-entry-is-validated` already refuses, at template load, a gate's
