@@ -218,6 +218,11 @@ class Client:
         self._violation_logged = False  # the idle kill wrote its own `policy_violation`
         self._answered: set = set()  # ids of our requests the agent has answered
         self._gave_up: set = set()  # ids of requests whose waiter timed out: a late answer is fine
+        #: The last USD cost the agent reported per session (cumulative: `usage._stream_acp`),
+        #: and what it was when the previous turn's `turn_end` was written: the next turn's
+        #: `cost_before`. None until a cost has been seen at a `turn_end`.
+        self._costs: dict[str, float] = {}
+        self._cost_base: float | None = None
 
     # -- output ------------------------------------------------------------------------
     def emit(self, line: str) -> None:
@@ -354,8 +359,24 @@ class Client:
             self._withdraw(params.get("requestId") if isinstance(params, dict) else None)
         elif method == "session/update":
             params = msg.get("params")
-            self.watch(params.get("update") if isinstance(params, dict) else None)
+            update = params.get("update") if isinstance(params, dict) else None
+            self.track_cost(params, update)
+            self.watch(update)
         # any other notification is only logged
+
+    def track_cost(self, params, update) -> None:
+        """The session's running cost, off a `usage_update` (as `usage._stream_acp` reads it)."""
+        cost = update.get("cost") if isinstance(update, dict) else None
+        if (
+            not self.replay
+            and isinstance(cost, dict)
+            and update.get("sessionUpdate") == "usage_update"
+            and cost.get("currency") == "USD"
+            and isinstance(cost.get("amount"), int | float)
+            and not isinstance(cost.get("amount"), bool)
+            and isinstance(params.get("sessionId"), str)
+        ):
+            self._costs[params["sessionId"]] = float(cost["amount"])
 
     def watch(self, update) -> None:
         """The runtime backstop's eyes (spec §6.5): every tool_call notification."""
@@ -770,7 +791,10 @@ class Client:
         # the log opens with the session line: the first turn's, written by the handshake, is in
         # the launch's own log
         if fresh or not first:
-            self.emit(log.event("session", **session.fields, turn=n, continued=not first))
+            # `cost_before`: the session's cost when the last turn ended, so the reader counts
+            # this turn's own spend (`usage._stream_acp`); absent until a turn has ended with one
+            base = {} if self._cost_base is None else {"cost_before": self._cost_base}
+            self.emit(log.event("session", **session.fields, turn=n, continued=not first, **base))
         self.sink.release()
         self.emit(log.event("prompting"))
         text = frame["prompt"]
@@ -793,6 +817,7 @@ class Client:
         # policy event written. The frame follows, and the window shuts with no await between.
         self.emit(log.event(log.TURN_END, turn=n, stop=stop))
         self.control.emit({"t": "turn_end", "turn": n, "stop": stop, "code": 0})
+        self._cost_base = self._costs.get(session.sid, self._cost_base)
         self.ts.reset()
         self._turn_open = False
         return None

@@ -11,11 +11,16 @@ from support.acp import (
     ControlEnds,
     client_process,
     events,
+    fake_gate,
     log_records,
     message,
+    open_inprocess,
     play_open,
     recorded,
+    run_client,
 )
+
+from kraft.acp import log
 
 DENY_BASH = {"policy": True, "always_deny": ["Bash"], "tool_names": {"execute": ["Bash"]}}
 
@@ -124,6 +129,47 @@ def test_a_later_turns_log_opens_with_the_session_line_naming_the_model(tmp_path
         assert recs[0]["event"] == "session"
         assert recs[0]["model"] == "fake-model" and recs[0]["turn"] == n
         assert recs[0]["continued"] is (n == 2)
+
+
+def test_each_turns_session_line_names_the_cost_the_last_turn_ended_with(tmp_path):
+    play_open(tmp_path, "cost_grows", prompts=("one", "two", "three"))
+
+    lines = [events(log_records(tmp_path / f"turn-{n}.log"), "session")[0] for n in (1, 2, 3)]
+    assert [line.get("cost_before") for line in lines] == [None, 0.25, 0.5]
+    assert "cost_before" not in lines[0]  # a process's first turn has no baseline
+
+
+def test_a_one_shot_launch_never_writes_a_baseline(tmp_path):
+    done, recs = run_client(tmp_path, "cost_grows")
+
+    assert done.returncode == 0
+    assert events(recs, "session") and "cost_before" not in events(recs, "session")[0]
+
+
+async def test_a_cost_that_lands_before_turn_end_is_in_the_next_turns_baseline(
+    tmp_path, monkeypatch
+):
+    """The baseline is the cost when `turn_end` was written, so a late cost inside the turn (a
+    check still running holds it open) is that turn's spend and not the next one's."""
+    call = {"id": "c1", "name": "shell", "kind": "execute", "ask": False}
+    client, control, out, task = open_inprocess(
+        tmp_path,
+        monkeypatch,
+        "unprompted=100:cost",  # $1.00 reported 0.1 s after the answer, while the check waits
+        ask=fake_gate({"Bash": "allow"}, delay=0.4),
+        env={"KRAFT_FAKE_ACP_CALLS": json.dumps([call])},
+        policy=True,
+        tool_names={"execute": ["Bash"]},
+    )
+    await control.until("ready")
+    control.send(message(1))
+    await control.until("turn_end")
+    control.send(message(2))
+    await control.until("turn_end", 2)
+    control.send({"t": "close"})
+    assert await task == 143
+    sessions = events(list(log.records(out.getvalue().splitlines())), "session")
+    assert [s.get("cost_before") for s in sessions] == [None, 1.0]
 
 
 def test_a_message_with_no_log_keeps_the_current_one_and_still_gets_its_session_line(tmp_path):
