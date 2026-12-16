@@ -796,3 +796,62 @@ async def test_rollup_sums_each_kind_and_says_when_the_split_is_unknown(database
     assert verify["split_complete"] is False
     assert env["split_complete"] is True  # no tokens, nothing to split
     assert rollup["total"]["split_complete"] is False
+
+
+# ── where a turn ended ───────────────────────────────────────────────────────
+
+
+def _acp_line(event: str) -> str:
+    return json.dumps({"kraft_acp": 1, "dir": "client", "t": 0, "event": event}) + "\n"
+
+
+_RESULT = json.dumps({"type": "result", "usage": {}}) + "\n"
+_TEXT = json.dumps({"type": "assistant"}) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("reader", "text", "offset", "ended"),
+    [
+        pytest.param("claude-stream-json", _TEXT, 0, False, id="claude-no-result-yet"),
+        pytest.param("claude-stream-json", _TEXT + _RESULT, 0, True, id="claude-result"),
+        pytest.param(
+            "claude-stream-json",
+            _RESULT + _TEXT,
+            len(_RESULT),
+            False,
+            id="claude-an-earlier-turns-result-is-not-this-ones",
+        ),
+        pytest.param(
+            "claude-stream-json", _TEXT + _RESULT[:-1], 0, False, id="claude-half-written-line"
+        ),
+        pytest.param("acp", _acp_line("prompting"), 0, False, id="acp-no-stop-yet"),
+        pytest.param("acp", _acp_line("prompting") + _acp_line("stop"), 0, True, id="acp-stop"),
+        pytest.param(
+            "acp",
+            _acp_line("stop") + _acp_line("continuing"),
+            0,
+            False,
+            id="acp-stop-then-continuing-goes-on",
+        ),
+    ],
+)
+def test_a_turns_end_is_read_off_its_log(tmp_path, reader, text, offset, ended):
+    log = tmp_path / "s.log"
+    log.write_text(text)
+
+    end = usage.READERS[reader].turn_end(log, offset)
+
+    assert end == (len(text) if ended else None)
+
+
+def test_an_acp_stop_is_settled_only_by_a_later_tick(tmp_path):
+    """`stop, continuing, stop`: the first stop names an end that is gone a line later."""
+    log = tmp_path / "s.log"
+    reader = usage.READERS["acp"]
+    assert reader.turn_end_settles
+    log.write_text(_acp_line("stop"))
+    first = reader.turn_end(log, 0)
+    log.write_text(_acp_line("stop") + _acp_line("continuing") + _acp_line("stop"))
+    second = reader.turn_end(log, 0)
+    assert first != second and second == log.stat().st_size
+    assert not usage.READERS["claude-stream-json"].turn_end_settles

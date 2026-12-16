@@ -725,6 +725,50 @@ def _unfinished_jobs_claude(log_path: Path) -> list[str]:
     return at_turn_end
 
 
+def _complete_lines_after(log_path: Path, offset: int) -> Iterable[tuple[int, str]]:
+    """Each whole line (newline-ended) of the log from byte `offset`, with the offset just past
+    it. A half-written last line is not yet a line."""
+    try:
+        with open(log_path, "rb") as fh:
+            fh.seek(offset)
+            data = fh.read()
+    except OSError:
+        return
+    pos = offset
+    for raw in data.split(b"\n")[:-1]:
+        pos += len(raw) + 1
+        yield pos, raw.decode(errors="replace")
+
+
+def _turn_end_claude(log_path: Path, offset: int) -> int | None:
+    """The offset just past the first `type: "result"` line from `offset`: Claude Code
+    writes one at the end of each turn, and a session that goes on writes the next turn's
+    lines after it."""
+    for end, line in _complete_lines_after(log_path, offset):
+        try:
+            obj = json.loads(line)
+        except (json.JSONDecodeError, RecursionError):
+            continue
+        if isinstance(obj, dict) and obj.get("type") == "result":
+            return end
+    return None
+
+
+def _turn_end_acp(log_path: Path, offset: int) -> int | None:
+    """The end of the log when its last whole line from `offset` is a client `stop` event.
+    A rejected tool logs `stop`, then `continuing`, and the prompt goes on: a `stop` is the
+    turn's end only if it is still last one tick later (`Reader.turn_end_settles`)."""
+    last = None
+    for end, line in _complete_lines_after(log_path, offset):
+        last = (end, line)
+    if last is None:
+        return None
+    rec = next(_acp_log.records([last[1]]), None)
+    if rec is not None and rec.get("dir") == "client" and rec.get("event") == "stop":
+        return last[0]
+    return None
+
+
 def _json_lines(lines: Iterable[str]) -> Iterable[dict]:
     """Each line that decodes to a JSON object; anything else is skipped."""
     for line in lines:
@@ -1413,6 +1457,13 @@ class Reader:
     #: A finished turn's final answer, as its log says it, or None: a schema
     #: Kraft reads no answer from shows the turn's session summary instead.
     answer: Callable[[Path], str | None] = lambda _log_path: None
+    #: Where the turn that began at byte `offset` of the log ended, as the offset just past its
+    #: last line, or None while it has not. The log decides a turn's end, never a control
+    #: frame. None for every offset on a schema that marks no turn's end.
+    turn_end: Callable[[Path, int], int | None] = lambda _log_path, _offset: None
+    #: True when `turn_end` can name an end the turn then goes past (ACP's `stop` before a
+    #: `continuing`): the caller takes it only when a later tick names the same offset.
+    turn_end_settles: bool = False
 
 
 READERS: dict[str, Reader] = {
@@ -1424,6 +1475,7 @@ READERS: dict[str, Reader] = {
         session_id=_session_id_claude,
         unfinished_jobs=_unfinished_jobs_claude,
         answer=_answer_claude,
+        turn_end=_turn_end_claude,
     ),
     "codex-json": Reader(
         name="codex-json",
@@ -1493,6 +1545,8 @@ READERS: dict[str, Reader] = {
         session_id=_session_id_acp,
         running_totals=False,
         answer=_answer_acp,
+        turn_end=_turn_end_acp,
+        turn_end_settles=True,
     ),
 }
 
