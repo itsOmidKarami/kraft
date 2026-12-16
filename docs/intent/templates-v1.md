@@ -1329,6 +1329,24 @@ reviewer's verdict, whatever that verdict is.
 enforced-by: tests/test_gate_review.py::test_checks_first_never_clears_the_gate[approve], tests/test_gate_review.py::test_checks_first_never_clears_the_gate[pass], tests/test_gate_review.py::test_checks_first_never_clears_the_gate[fixed], tests/test_gate_review.py::test_checks_first_never_clears_the_gate[reject], tests/test_gate_review.py::test_checks_first_verdict_resolution[approve-is-pass]
 origin: src/kraft/executor/gates.py §review_gates -- `gate_review.review` maps the verdict, and `review_gates` applies its own allowlist to whatever came back (`approve` is `pass`, anything but `reject`, `pass` and `undecided` is `undecided`) and handles `pass` before the claim, where every other verdict would reach `apply_rejection`.
 
+## REQ a-gate-reviewers-verdict-on-a-decided-gate-is-discarded
+
+WHEN Kraft's own gate reviewer returns a verdict after a person has decided its gate, the system SHALL record `gate_auto_review_discarded` and SHALL NOT approve, reject or re-enter the walk.
+enforced-by: tests/skills/test_gate_review.py::test_a_human_decision_taken_during_the_review_wins[reject], tests/skills/test_gate_review.py::test_a_human_decision_taken_during_the_review_wins[approve]
+origin: src/kraft/executor/gates.py §review_gates
+
+## REQ an-undecided-gate-review-leaves-the-gate-to-a-person
+
+WHEN Kraft's own gate reviewer returns no decision, the system SHALL leave the gate pending and the item `needs_human`, SHALL record `gate_auto_review_skipped` with reason `undecided`, and SHALL NOT re-enter the walk.
+enforced-by: tests/skills/test_gate_review.py::test_undecided_leaves_the_gate_pending
+origin: src/kraft/executor/gates.py §review_gates
+
+## REQ a-gate-review-approval-kraft-cannot-apply-leaves-the-gate
+
+IF Kraft's own gate reviewer approves a gate whose approval can't be applied, THEN the system SHALL NOT clear the gate and SHALL leave the item `needs_human`, with the approval's refusal as the stop's reason when it gave one.
+enforced-by: tests/skills/test_gate_review.py::test_approve_without_an_approval_door_leaves_the_gate_for_a_human, tests/skills/test_gate_review.py::test_approve_parks_the_item_when_the_approval_refuses, tests/executor/test_gates_autoreview.py::test_review_gates_stops_config_when_on_approve_refuses
+origin: src/kraft/executor/gates.py §review_gates
+
 ## REQ gate-auto-review-refuses-a-profiles-fallback-list
 
 `fallback-entry-is-validated` already refuses, at template load, a gate's
