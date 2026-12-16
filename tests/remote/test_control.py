@@ -9,12 +9,9 @@ import signal
 import time
 
 import pytest
-from support.local_worker import bare_env, open_fds
+from support.local_worker import bare_env, driver_argv, open_fds
 
 from kraft.remote.local_jobs import LocalJobs
-
-#: A stand-in driver: its two descriptors come from the environment, as the real driver's do.
-_FDS = "IN=${KRAFT_CONTROL_FDS%,*}; OUT=${KRAFT_CONTROL_FDS#*,}; "
 
 
 async def _until(predicate, seconds=5.0):
@@ -32,7 +29,7 @@ def _spawn(tmp_path, script):
     log.write_bytes(b"")
     spawned = jobs.spawn(
         "w/s",
-        ["/bin/sh", "-c", _FDS + script],
+        driver_argv(script),
         cwd=str(tmp_path),
         env=bare_env(),
         log_path=str(log),
@@ -44,7 +41,7 @@ def _spawn(tmp_path, script):
 
 async def test_spawn_control_hands_the_child_two_working_pipes(tmp_path):
     before = open_fds()
-    jobs, control, spawned = _spawn(tmp_path, 'read x <&$IN; echo "$x" >&$OUT')
+    jobs, control, spawned = _spawn(tmp_path, 'read x <&$IN; say "$x"')
     got: list = []
     control.attach(asyncio.get_running_loop(), lambda seq, body: got.append((seq, body)))
     assert control.send({"t": "ping"}) == (True, None)
@@ -103,7 +100,7 @@ async def test_a_stuck_driver_never_blocks_the_loop(tmp_path):
             id="a-line-over-1-MiB-ends-the-channel",
         ),
         pytest.param(
-            'echo \'{"t":"turn_end","turn":1}\' >&$OUT',
+            'say \'{"t":"turn_end","turn":1}\'',
             [(1, {"t": "turn_end", "turn": 1})],
             id="the-last-frame-is-drained-when-the-job-is-reaped",
         ),

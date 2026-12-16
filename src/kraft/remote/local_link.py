@@ -10,6 +10,7 @@ tests install a `DirectLink` (the same surface over an in-process job table) ins
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import logging
 import os
@@ -20,6 +21,7 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from kraft import ids, item_paths
 from kraft.proc_identity import identity_ok, pid_alive
@@ -35,7 +37,55 @@ _START_EVERY_S = 5.0
 _STOP_WAIT_S = 10.0
 _STOP_ANSWER_S = 15.0
 _SPAWN_TRIES = 3  # a worker that keeps dying mid-spawn is not waited on forever
-_ANSWERS = {"spawned": "spawn", "refused": "spawn", "held": "hold", "stopped": "stop"}
+_ANSWERS = {
+    "spawned": "spawn",
+    "refused": "spawn",
+    "held": "hold",
+    "stopped": "stop",
+    "sent": "send",
+}
+_SUBSCRIBER_QUEUE = 1024
+
+
+class SendResult(NamedTuple):
+    """`ok`: the worker accepted the frame into the driver's queue (delivery is not promised);
+    otherwise `why` says it did not."""
+
+    ok: bool
+    why: str | None = None
+
+
+class Subscription:
+    """The `out` frames of one session, in the order they arrived. Over a full queue the new
+    frame is dropped, so a gap in `seq` shows the loss. Close it with `aclose`."""
+
+    def __init__(self, row: _Row, ref: str) -> None:
+        self._row, self._ref = row, ref
+        self._queue: asyncio.Queue[dict | None] = asyncio.Queue(_SUBSCRIBER_QUEUE)
+        self._closed = False
+
+    def _put(self, frame: dict) -> None:
+        if not self._closed:
+            try:
+                self._queue.put_nowait(frame)
+            except asyncio.QueueFull:
+                pass
+
+    def __aiter__(self) -> Subscription:
+        return self
+
+    async def __anext__(self) -> dict:
+        frame = None if self._closed and self._queue.empty() else await self._queue.get()
+        if frame is None:
+            raise StopAsyncIteration
+        return frame
+
+    async def aclose(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._row._subscriptions[self._ref].remove(self)
+            with contextlib.suppress(asyncio.QueueFull):
+                self._queue.put_nowait(None)  # wakes a reader waiting in `__anext__`
 
 
 class LocalProc:
@@ -50,9 +100,11 @@ class LocalProc:
         exit_path: Path,
         *,
         reap: Callable[[], object] | None = None,
+        control: bool = False,
     ) -> None:
         self.pid, self.pid_start_time, self.exit_path = pid, pid_start_time, Path(exit_path)
         self._reap, self._code = reap, None
+        self.control = control  # the worker made the driver's control pipes
 
     def poll(self) -> int | None:
         if self._code is not None:
@@ -186,12 +238,25 @@ class _Row:
         #: A test scope's `concurrency_group` -> the session key running it: one at a time.
         self._groups: dict[str, str] = {}
         self.since: str | None = None
+        self._subscriptions: dict[str, list[Subscription]] = {}
         self._up = asyncio.Event()
         if connected:
             self._up.set()
 
     async def wait_connected(self) -> None:
         await self._up.wait()
+
+    def subscribe(self, ref: str) -> Subscription:
+        """The `out` frames of session `ref` from now on. Subscribe before `spawn`, or `hello`
+        can be missed. A subscription belongs to the ref, not to a connection: it survives a
+        reconnect, and a frame lost meanwhile shows as a gap in `seq`."""
+        sub = Subscription(self, ref)
+        self._subscriptions.setdefault(ref, []).append(sub)
+        return sub
+
+    def _deliver(self, ref: str, frame: dict) -> None:
+        for sub in list(self._subscriptions.get(ref, ())):
+            sub._put(frame)
 
     def _set_connected(self, up: bool) -> None:
         if up != self.connected:
@@ -304,6 +369,8 @@ class LocalLink(_Row):
         self._t: protocol.Transport | None = None
         self._was_up = False
         self._pending: dict[tuple[str, str], list[asyncio.Future]] = {}
+        self._control: dict[str, bool] = {}  # what `hold` and `spawn` last heard, per ref
+        self._send_seq: dict[str, int] = {}
 
     async def run(self) -> None:
         """Hold a connection to the worker for as long as this task lives; never raises."""
@@ -344,12 +411,17 @@ class LocalLink(_Row):
             await protocol.pump(t, on_frame=self._on_frame)
         finally:
             self._t = None
+            self._control.clear()  # unknown until the next `hold`
             self._set_connected(False)
             self._fail_pending()
             await asyncio.shield(t.close())
         return True
 
     async def _on_frame(self, frame: dict) -> None:
+        if frame.get("t") == "out":
+            if isinstance(frame.get("seq"), int):
+                self._deliver(str(frame.get("id")), frame)
+            return
         kind = _ANSWERS.get(str(frame.get("t")))
         waiting = self._pending.get((kind, str(frame.get("id")))) if kind else None
         if waiting:
@@ -388,6 +460,7 @@ class LocalLink(_Row):
         log_path: Path,
         exit_path: Path,
         on_wait: Callable[[str], Awaitable[None]] | None = None,
+        control: bool = False,
     ) -> LocalProc:
         frame = {
             "t": "spawn",
@@ -396,6 +469,7 @@ class LocalLink(_Row):
             "cwd": cwd,
             "env": env,
             "log_path": str(log_path),
+            **({"control": True} if control else {}),
         }
         for attempt in range(_SPAWN_TRIES):
             if not self.connected:
@@ -416,7 +490,9 @@ class LocalLink(_Row):
                     raise OSError("the local worker went away while starting the session") from exc
         if answer["t"] == "refused":
             raise _refusal(answer.get("missing"), str(answer.get("reason") or ""), cwd)
-        return LocalProc(answer["pid"], answer.get("pid_start_time"), exit_path)
+        has = bool(answer.get("control", False))
+        self._control[key] = has
+        return LocalProc(answer["pid"], answer.get("pid_start_time"), exit_path, control=has)
 
     async def _stop_quietly(self, key: str) -> bool:
         """Whether a worker answered the stop for `key`, so it provably no longer runs it."""
@@ -443,10 +519,29 @@ class LocalLink(_Row):
             answers = await asyncio.wait_for(
                 asyncio.gather(*(self._ask("hold", f["id"], f) for f in frames)), timeout
             )
+            for f, a in zip(frames, answers, strict=True):
+                self._control[f["id"]] = bool(a.get("running")) and bool(a.get("control"))
             return {f["id"]: bool(a.get("running")) for f, a in zip(frames, answers, strict=True)}
         except (TimeoutError, protocol.Closed, OSError):
             log.warning("no answer from the local worker; judging live sessions by pid identity")
             return {key: identity_ok(pid, start) for key, pid, start in keys}
+
+    def has_control(self, ref: str) -> bool:
+        """Whether the worker holds `ref` with its control pipes, as the last `hold` or `spawn`
+        said. A reconnect forgets it: `hold` again."""
+        return self._control.get(ref, False)
+
+    async def send(self, ref: str, body: dict, *, timeout: float = 5.0) -> SendResult:
+        """Queue `body` for the driver of `ref`. Raises `protocol.Closed` when the worker is not
+        connected, or goes away before it answers; the frame is not sent again then, and the
+        driver may or may not have it."""
+        seq = self._send_seq[ref] = self._send_seq.get(ref, 0) + 1
+        answer = await self._ask(
+            "send", ref, {"t": "send", "id": ref, "seq": seq, "body": body}, timeout
+        )
+        if answer.get("seq") != seq:
+            raise protocol.Closed("the local worker answered another send")
+        return SendResult(bool(answer.get("ok")), answer.get("why"))
 
 
 class DirectLink(_Row):
@@ -469,23 +564,49 @@ class DirectLink(_Row):
         log_path: Path,
         exit_path: Path,
         on_wait: Callable[[str], Awaitable[None]] | None = None,
+        control: bool = False,
     ) -> LocalProc:
         if not self.connected:
             if on_wait is not None:
                 await on_wait(WAITING)
             await self.wait_connected()
         try:
-            spawned = self.jobs.spawn(key, argv, cwd=cwd, env=env, log_path=str(log_path))
+            spawned = self.jobs.spawn(
+                key, argv, cwd=cwd, env=env, log_path=str(log_path), control=control
+            )
         except SpawnRefused as exc:
             raise _refusal(exc.missing, str(exc), cwd) from exc
+        channel = self.jobs.control(key)
+        if channel is not None:
+            channel.attach(
+                asyncio.get_running_loop(),
+                lambda seq, body: self._deliver(
+                    key, {"t": "out", "id": key, "seq": seq, "body": body}
+                ),
+            )
         # `reap` is what lets `_kill_group(reap=proc.poll)` see the leader gone: unreaped, it
         # would stay a zombie in the group and the kill would wait out its whole grace.
-        return LocalProc(spawned.pid, spawned.pid_start_time, exit_path, reap=self.jobs.reap)
+        return LocalProc(
+            spawned.pid,
+            spawned.pid_start_time,
+            exit_path,
+            reap=self.jobs.reap,
+            control=spawned.control,
+        )
 
     async def hold(
         self, keys: list[tuple[str, int, float | None]], *, timeout: float = 15.0
     ) -> dict[str, bool]:
         return {key: self.jobs.hold(key, pid=pid, pid_start_time=start) for key, pid, start in keys}
+
+    def has_control(self, ref: str) -> bool:
+        return self.jobs.controlled(ref)
+
+    async def send(self, ref: str, body: dict, *, timeout: float = 5.0) -> SendResult:
+        channel = self.jobs.control(ref)
+        if channel is None:
+            return SendResult(False, "no control")
+        return SendResult(*channel.send(body))
 
 
 _current: LocalLink | DirectLink | None = None

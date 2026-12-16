@@ -10,10 +10,11 @@ import time
 
 import psutil
 import pytest
-from support.local_worker import RunningWorker, bare_env, kill_group
+from support.local_worker import RunningWorker, bare_env, driver_argv, kill_group
 
 from kraft.remote import local_link, local_serve, protocol
-from kraft.remote.local_link import LocalLink, LocalProc
+from kraft.remote.local_jobs import LocalJobs
+from kraft.remote.local_link import DirectLink, LocalLink, LocalProc
 
 
 @pytest.fixture(autouse=True)
@@ -472,3 +473,95 @@ async def test_a_waiting_take_stands_down_when_abandoned(hold, group):
     with pytest.raises(protocol.StepAbandoned):
         await asyncio.wait_for(waiter, 1)
     assert row._held == set() and row._groups == {}  # it took nothing
+
+
+#: A stand-in driver that says hello, then one `turn_end` for each file `go<n>` that appears.
+_TURNS = (
+    'say \'{"t":"hello","v":1}\'; '
+    "for n in 1 2; do while [ ! -f go$n ]; do sleep 0.05; done; "
+    'say "{\\"t\\":\\"turn_end\\",\\"turn\\":$n}"; touch said$n; done; sleep 30'
+)
+
+
+async def _cut(link):
+    """Cut `link` from its worker, and keep it from finding the worker again until `_mend`."""
+    link.install, link._installed = "nowhere", link.install
+    await link._t.close()
+    assert await _until(lambda: not link.connected)
+
+
+async def _mend(link):
+    link.install = link._installed
+    assert await _until(lambda: link.connected, 10)
+
+
+@pytest.fixture(params=["direct", "local"])
+async def driver_link(request, tmp_path):
+    """`(link, cut, mend, seqs)`: a connected link, how to cut it from the worker and join it
+    again (a `DirectLink` has no connection to cut), and the `seq`s a subscriber sees across
+    the cut."""
+    if request.param == "direct":
+
+        async def nothing(_link):
+            pass
+
+        yield DirectLink(LocalJobs(tmp_path / "state")), nothing, nothing, [1, 2, 3]
+        return
+    async with _Rig(tmp_path / "run") as rig:
+        await asyncio.wait_for(rig.link.wait_connected(), 10)
+        yield rig.link, _cut, _mend, [1, 3]
+
+
+async def _driver(link, tmp_path, script):
+    log = tmp_path / "log"
+    log.write_bytes(b"")
+    return await link.spawn(
+        "w/s",
+        driver_argv(script),
+        cwd=str(tmp_path),
+        env=bare_env(),
+        log_path=log,
+        exit_path=tmp_path / "x.exit",
+        control=True,
+    )
+
+
+async def test_subscribe_survives_a_reconnect_and_sees_a_gap(driver_link, tmp_path):
+    link, cut, mend, seqs = driver_link
+    sub = link.subscribe("w/s")  # before `spawn`, or `hello` can be missed
+    proc = await _driver(link, tmp_path, _TURNS)
+    seen = []
+    try:
+        assert proc.control
+        seen.append((await asyncio.wait_for(anext(sub), 5))["seq"])
+        await cut(link)
+        (tmp_path / "go1").touch()  # frame 2 is written while no server is connected
+        assert await _until((tmp_path / "said1").exists)
+        await asyncio.sleep(0.2)
+        await mend(link)
+        (tmp_path / "go2").touch()
+        while seen[-1] != 3:
+            seen.append((await asyncio.wait_for(anext(sub), 5))["seq"])
+        assert seen == seqs
+    finally:
+        await sub.aclose()
+        kill_group(proc.pid)
+
+
+async def test_send_after_disconnect_raises_closed(tmp_path):
+    async with _Rig(tmp_path / "run") as rig:
+        link = rig.link
+        await asyncio.wait_for(link.wait_connected(), 10)
+        proc = await _driver(link, tmp_path, 'say \'{"t":"hello","v":1}\'; sleep 30')
+        try:
+            assert link.has_control("w/s")
+            assert await link.send("w/s", {"t": "message"}) == (True, None)
+            await _cut(link)
+            assert not link.has_control("w/s")  # unknown until the next `hold`
+            with pytest.raises(protocol.Closed):
+                await link.send("w/s", {"t": "message"})
+            await _mend(link)
+            assert await link.hold([("w/s", proc.pid, proc.pid_start_time)]) == {"w/s": True}
+            assert link.has_control("w/s")
+        finally:
+            kill_group(proc.pid)

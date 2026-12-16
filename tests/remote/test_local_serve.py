@@ -7,7 +7,15 @@ import os
 
 import psutil
 import pytest
-from support.local_worker import INSTALL, Inbox, RunningWorker, connect, kill_group, request
+from support.local_worker import (
+    INSTALL,
+    Inbox,
+    RunningWorker,
+    connect,
+    driver_argv,
+    kill_group,
+    request,
+)
 from support.remote import until
 
 from kraft.remote import local_serve
@@ -240,18 +248,13 @@ async def test_two_workers_reaping_one_record_do_not_fail(tmp_path):
     assert not list((state / "jobs").glob("*.json"))
 
 
-#: A stand-in driver: says hello, echoes the one frame it is sent, then stays up.
-_DRIVER = (
-    "trap '' PIPE; "  # as the real driver does: a worker that went away is not an error
-    "IN=${KRAFT_CONTROL_FDS%,*}; OUT=${KRAFT_CONTROL_FDS#*,}; "
-    'echo \'{"t":"hello","v":1}\' >&$OUT; read x <&$IN; echo "$x" >&$OUT; sleep 30'
-)
+_DRIVER = 'say \'{"t":"hello","v":1}\'; read x <&$IN; say "$x"; sleep 30'
 
 
 def _driver(tmp_path, key="w/s", control=True):
     log = tmp_path / "log"
     log.write_bytes(b"")
-    return _spawn(key, ["/bin/sh", "-c", _DRIVER], tmp_path, log, control=control)
+    return _spawn(key, driver_argv(_DRIVER), tmp_path, log, control=control)
 
 
 async def test_spawn_send_out_frames(worker, tmp_path):

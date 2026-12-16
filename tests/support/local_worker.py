@@ -140,6 +140,20 @@ def bare_env() -> dict[str, str]:
     return {"PATH": os.environ["PATH"]}
 
 
+#: What a stand-in driver starts with: its two descriptors come from the environment, as the real
+#: driver's do, and a worker that went away is not an error (the real one ignores EPIPE too).
+_DRIVER_PRELUDE = (
+    "trap '' PIPE; IN=${KRAFT_CONTROL_FDS%,*}; OUT=${KRAFT_CONTROL_FDS#*,}; "
+    'say() { echo "$1" >&$OUT; }; '
+)
+
+
+def driver_argv(script: str) -> list[str]:
+    """A shell script standing in for the driver: `say '<json>'` writes a frame to the worker,
+    `read x <&$IN` takes one from it."""
+    return ["/bin/sh", "-c", _DRIVER_PRELUDE + script]
+
+
 def open_fds() -> int:
     """How many descriptors this process holds (`/dev/fd` lists them on macOS and Linux)."""
     return len(os.listdir("/dev/fd"))
