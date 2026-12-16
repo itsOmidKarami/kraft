@@ -9,7 +9,7 @@ import os
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
-from test_mcp import _required_args
+from support.mcp import _required_args
 
 from kraft import client, identity, mcp
 from kraft.identity import AgentIdentity

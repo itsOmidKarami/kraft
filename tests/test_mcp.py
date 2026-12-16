@@ -16,6 +16,7 @@ from urllib.parse import quote
 import pytest
 from mcp import Client
 from support.harness import make_repo
+from support.mcp import _required_args
 from support.server import child_env
 
 from kraft import client, db, mcp
@@ -428,18 +429,6 @@ def test_an_agent_cannot_file_an_item_with_a_blank_title(app, repo):
 
 
 #: A value of each JSON schema type, to fill a tool's required arguments.
-_SAMPLE = {"string": "x", "integer": 1, "number": 1.0, "boolean": False, "object": {}, "array": []}
-
-
-def _required_args(tool) -> dict:
-    args = {}
-    for name in tool.input_schema.get("required", []):
-        prop = tool.input_schema["properties"][name]
-        types = [prop["type"]] if "type" in prop else [a["type"] for a in prop["anyOf"]]
-        args[name] = _SAMPLE[next(t for t in types if t != "null")]
-    return args
-
-
 def test_every_tool_hands_the_agent_a_refusals_reason(monkeypatch):
     """Not only the tools above: every client call refuses here, and every tool
     the server registers must hand the agent the reason."""

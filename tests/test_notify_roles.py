@@ -2,14 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
-from support.notify import _notifier
-
-
-async def _settle(n):
-    await asyncio.gather(*list(n._inflight))
+from support.notify import _notifier, _settle
 
 
 @pytest.mark.parametrize(

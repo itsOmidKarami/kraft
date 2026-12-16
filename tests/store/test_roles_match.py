@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import pytest
+from support.roles import NOW, grant
 from support.store_fixtures import mk_item
 
 from kraft import store
 from kraft.identity import AgentIdentity
-from store.test_roles import NOW, grant
 
 
 @pytest.mark.parametrize(

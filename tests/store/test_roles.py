@@ -1,16 +1,15 @@
 from __future__ import annotations
 
-import json
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import pytest
+from support.roles import NOW, grant
 
 from kraft import store
 from kraft.identity import AgentIdentity
 from kraft.store import roles
 
-NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 ME = AgentIdentity("claude-code", "reviewer", "s1")
 
 
@@ -29,30 +28,6 @@ def ask(database, **over):
         "reason": "review plans",
     } | over
     return database.write(lambda c: store.create_role_request(c, **args))
-
-
-def grant(database, **cols):
-    row = {
-        "id": "gr_seeded",
-        "name": "reviewer",
-        "harness": "claude-code",
-        "session": None,
-        "kind": "gate_review",
-        "gates": json.dumps(["default:plan_approval"]),
-        "scope": "all",
-        "decides": 0,
-        "granted_at": NOW.isoformat(),
-        "uses": 0,
-    } | cols
-    if isinstance(row["gates"], list):
-        row["gates"] = json.dumps(row["gates"])
-    keys = ", ".join(row)
-    marks = ", ".join("?" for _ in row)
-    return database.write(
-        lambda c: c.execute(
-            f"INSERT INTO agent_grants ({keys}) VALUES ({marks})", tuple(row.values())
-        )
-    )
 
 
 def rejected(database, minutes_ago: int):

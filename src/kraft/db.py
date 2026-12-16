@@ -1679,7 +1679,8 @@ SELECT rowid, id, work_item_id, node_id, hook_point, pid, pid_start_time, log_pa
   decided_at   TEXT,
   note         TEXT
 )""",
-        "CREATE INDEX idx_agent_role_requests_asker ON agent_role_requests(harness, session, status)",
+        "CREATE INDEX idx_agent_role_requests_asker"
+        " ON agent_role_requests(harness, session, status)",
         """CREATE TABLE agent_grants (
   id           TEXT PRIMARY KEY,
   request_id   TEXT,
