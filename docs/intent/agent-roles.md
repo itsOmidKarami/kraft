@@ -1,8 +1,9 @@
 # Agent roles
 
 An agent asks Kraft for a role; a person approves it into a grant, or rejects
-it; grants route work to agents and can be revoked. A session that asked for a
-role writes nothing through Kraft but its own replies.
+it; grants route work to agents and a person can revoke them. A Kraft MCP
+session that asked for a role calls nothing through that MCP server but reads
+and its own role's tools.
 
 ## REQ a-worker-never-asks-for-a-role
 IF a call carrying a Kraft worker's session asks for a role, THEN the system SHALL refuse it, whatever else the call says.
@@ -25,8 +26,8 @@ enforced-by: tests/store/test_roles.py::test_a_role_request_answers_by_its_rules
 origin: src/kraft/store/roles.py §create_role_request
 
 ## REQ pending-requests-are-bounded
-The system SHALL hold at most three pending role requests per harness and session, and SHALL answer a repeated request of the same name, harness, session and kind with the pending one.
-enforced-by: tests/store/test_roles.py::test_a_role_request_answers_by_its_rules[fourth-pending], tests/store/test_roles.py::test_a_role_request_answers_by_its_rules[duplicate-returns-first]
+The system SHALL hold at most three pending role requests per harness and session, per name and harness for a caller that gives no session, and SHALL answer a repeated request of the same name, harness, session and kind with the pending one.
+enforced-by: tests/store/test_roles.py::test_a_role_request_answers_by_its_rules[fourth-pending], tests/store/test_roles.py::test_a_role_request_answers_by_its_rules[duplicate-returns-first], tests/store/test_roles.py::test_a_role_request_answers_by_its_rules[no-session-duplicate-returns-first], tests/store/test_roles.py::test_a_role_request_answers_by_its_rules[no-session-fourth-pending-of-name]
 origin: src/kraft/store/roles.py §create_role_request
 
 ## REQ a-pending-request-is-withdrawn-after-a-day
@@ -50,7 +51,7 @@ enforced-by: tests/store/test_roles.py::test_a_decision_narrows_never_widens[sco
 origin: src/kraft/store/roles.py §decide_role_request
 
 ## REQ the-final-review-is-never-granted
-IF a role request names a chain's final review, THEN the system SHALL refuse it.
+IF a role request names a gate that a chain in the template library marks as its final review, THEN the system SHALL refuse the request.
 enforced-by: tests/api/test_agents.py::test_a_final_review_gate_is_never_granted[chain-gate], tests/api/test_agents.py::test_a_final_review_gate_is_never_granted[star-gate]
 origin: src/kraft/api/routes/agents.py §_final_named
 
@@ -76,7 +77,7 @@ origin: src/kraft/mcp.py §_role_refusal
 
 ## REQ a-coordinator-grant-lifts-role-mode-on-what-it-covers
 WHILE a role session holds a live coordinator grant, the system SHALL let through the calls its scope covers and refuse the rest.
-enforced-by: tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[all-any-item], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[item-same], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[item-slice-child], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[item-other], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[repo-same], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[repo-other], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[create-under-repo], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[create-under-item], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[revoked-coordinator], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[gate-review-grant-lifts-nothing]
+enforced-by: tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[all-any-item], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[item-same], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[item-slice-child], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[item-other], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[repo-same], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[repo-other], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[create-under-repo], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[create-under-item], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[revoked-coordinator], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[session-grant-this-session], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[session-grant-other-session], tests/test_mcp_roles.py::test_a_coordinator_grant_lifts_role_mode_on_what_it_covers[gate-review-grant-lifts-nothing]
 origin: src/kraft/mcp.py §_coordinator_covers
 
 ## REQ a-role-request-page-names-no-reason
@@ -88,3 +89,18 @@ origin: src/kraft/api/routes/agents.py §ask_for_role
 WHEN agents ask for roles within a minute of a page, the system SHALL send no second page.
 enforced-by: tests/test_notify_roles.py::test_role_request_notices_within_a_minute_share_one_page
 origin: src/kraft/notify.py §send_notice
+
+## REQ only-a-person-revokes-a-grant
+IF a call the system doesn't read as a person's revokes a grant, THEN the system SHALL refuse it and leave the grant held.
+enforced-by: tests/api/test_agents.py::test_only_a_person_revokes_a_grant[worker], tests/api/test_agents.py::test_only_a_person_revokes_a_grant[agent], tests/api/test_agents.py::test_only_a_person_revokes_a_grant[assistant]
+origin: src/kraft/api/routes/agents.py §revoke_grant
+
+## REQ a-role-session-takes-only-its-own-grant
+WHEN a Kraft MCP session in role mode reads a role request, the system SHALL keep its grant only when the grant is for this session's name and harness and, for a session grant, this session, and SHALL leave the session's identity unchanged.
+enforced-by: tests/test_mcp_roles.py::test_reading_a_role_request_takes_only_this_sessions_grant[own-agent-grant], tests/test_mcp_roles.py::test_reading_a_role_request_takes_only_this_sessions_grant[own-session-grant], tests/test_mcp_roles.py::test_reading_a_role_request_takes_only_this_sessions_grant[other-session], tests/test_mcp_roles.py::test_reading_a_role_request_takes_only_this_sessions_grant[other-name], tests/test_mcp_roles.py::test_reading_a_role_request_takes_only_this_sessions_grant[other-harness]
+origin: src/kraft/mcp.py §_take
+
+## REQ the-header-names-the-asking-session
+IF a role request's body names a session other than the one its `X-Kraft-Agent` header names, THEN the system SHALL refuse it.
+enforced-by: tests/api/test_agents.py::test_the_header_session_wins_over_the_body[body-contradicts-header], tests/api/test_agents.py::test_the_header_session_wins_over_the_body[body-agrees], tests/api/test_agents.py::test_the_header_session_wins_over_the_body[body-only]
+origin: src/kraft/api/routes/agents.py §ask_for_role
