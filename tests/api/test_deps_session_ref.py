@@ -198,4 +198,5 @@ def test_an_open_agents_launch_id_has_no_row_yet_is_still_the_escalation_hook(cl
         headers={"X-Kraft-Session-Id": f"{W1}/launch1"},
     )
 
-    assert (r.status_code == 403) is record, r.text
+    # With no record the guard lets it through, to the gate lookup (an unknown gate here).
+    assert r.status_code == (403 if record else 404), r.text

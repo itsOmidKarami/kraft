@@ -317,12 +317,14 @@ async def kill_at_stop(db, run_dirs, *, budget: float | None = None) -> None:
     budget = STOP_KILL_BUDGET_S if budget is None else budget
     recs = db.read(store.agents.all)
     for rec in recs:
-        key = _backends.LaunchKey.from_json(rec.launch_key)
-        if key.pgid is not None and reattach.launched_group(key.pgid, key.pid_start_time):
-            try:
+        try:
+            key = _backends.LaunchKey.from_json(rec.launch_key)
+            if key.pgid is not None and reattach.launched_group(key.pgid, key.pid_start_time):
                 os.killpg(key.pgid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+        except (ProcessLookupError, PermissionError):
+            pass
+        except Exception:  # one record's trouble never keeps the others alive
+            logger.exception("open agent %s: could not be killed at stop", rec.work_item_id)
 
     async def close(rec: AgentRecord) -> None:
         try:

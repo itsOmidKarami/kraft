@@ -675,7 +675,7 @@ async def agent_reply(tid: str, body: ReplyIn, request: Request):
     # (`deps.caller_ref`), but should two rows ever share one, it names neither.
     callers = deps.caller_sessions(st, request)
     session = callers[0] if len(callers) == 1 else None
-    if session is None:
+    if session is None or session["node_id"] is None:  # no node: no author to write
         raise HTTPException(403, "only a Kraft worker session can reply to a thread")
     row = _thread_or_404(st, tid)
     if row["work_item_id"] != session["work_item_id"]:

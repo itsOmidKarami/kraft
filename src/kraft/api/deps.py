@@ -377,12 +377,18 @@ def caller_sessions(st, request) -> list:
         and st.db.read(lambda c: store.agents.get_by_launch(c, wid, sid))
     ):
         # An open agent's calls carry its launch id, which has no row of its own: it is the
-        # escalation hook's, or `forbid_self_action(escalation_may=False)` would pass it.
+        # escalation hook's, or `forbid_self_action(escalation_may=False)` would pass it. Its
+        # node is the item's current one, as an escalation turn's row has.
+        node = st.db.read(
+            lambda c: c.execute(
+                "SELECT current_node_id FROM work_items WHERE id = ?", (wid,)
+            ).fetchone()
+        )
         return [
             {
                 "work_item_id": wid,
                 "id": sid,
-                "node_id": None,
+                "node_id": node["current_node_id"] if node is not None else None,
                 "hook_point": executor.ESCALATION_HOOK,
             }
         ]
