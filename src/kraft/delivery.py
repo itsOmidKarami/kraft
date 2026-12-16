@@ -133,39 +133,47 @@ async def deliver(
         runtime = escalate._thread_runtime(db, wid, rec.thread)
         budget = store.effective_budget(row, launch.budget)
 
-        outcome = await db.write(
-            lambda c: _write(
-                c,
-                wid=wid,
-                mid=message_id,
-                message=message,
-                launch=launch,
-                sup=sup,
-                turn_sid=turn_sid,
-                files=begun.files,
-                tips=begun.tips,
-                merge_node=merge_node,
-                new_hash=new_hash,
-                runtime=runtime,
-                h=h,
-                model=inv.model,
-                budget=budget,
+        async def commit_and_begin():
+            outcome = await db.write(
+                lambda c: _write(
+                    c,
+                    wid=wid,
+                    mid=message_id,
+                    message=message,
+                    launch=launch,
+                    sup=sup,
+                    turn_sid=turn_sid,
+                    files=begun.files,
+                    tips=begun.tips,
+                    merge_node=merge_node,
+                    new_hash=new_hash,
+                    runtime=runtime,
+                    h=h,
+                    model=inv.model,
+                    budget=budget,
+                )
             )
-        )
-        if outcome.kind != DELIVERED:
+            if outcome.kind != DELIVERED:
+                return outcome, None
+            try:
+                return outcome, await sup.begin_turn(
+                    turn_sid,
+                    begun.files.log,
+                    prompt,
+                    idle_s=_sp.IDLE_MINUTES * 60 if _sp.IDLE_MINUTES else None,
+                    cursor=cursor,
+                )
+            except RuntimeError:
+                # The agent closed between the write and here: the row never ran.
+                await sup.settle_unwatched_turn("the agent closed before its turn began")
+                return Outcome(DELIVERED, status="failed"), None
+
+        # The commit and the supervisor's start of the turn are one unit a cancel (a door's
+        # stop) does not split: a turn row committed and never begun would stay `running`, and
+        # the agent would answer every message with a 409 until a person pressed Stop.
+        outcome, turn = await _sp.uncancellable(commit_and_begin())
+        if turn is None:
             return outcome
-        try:
-            turn = await sup.begin_turn(
-                turn_sid,
-                begun.files.log,
-                prompt,
-                idle_s=_sp.IDLE_MINUTES * 60 if _sp.IDLE_MINUTES else None,
-                cursor=cursor,
-            )
-        except RuntimeError:
-            # The agent closed between the write and here: the row never ran.
-            await sup.settle_unwatched_turn("the agent closed before its turn began")
-            return Outcome(DELIVERED, status="failed")
         # Shielded: a cancelled walk task must not cancel the supervisor's future.
         return Outcome(DELIVERED, status=await asyncio.shield(turn.done))
     finally:

@@ -418,3 +418,66 @@ def test_the_escalate_door_answers_by_the_open_agents_state(client, repo, monkey
         )
     else:  # no agent, none held, or its close ended: the launch path starts it
         assert (delivered, dispatched) == ([], [mid])
+
+
+@pytest.mark.parametrize("closes", [True, False], ids=["the-close-ends", "the-close-never-ends"])
+def test_a_retry_a_turn_asked_for_runs_only_once_its_agent_is_closed(
+    client, repo, monkeypatch, closes
+):
+    """A turn that asked to be retried left its agent closing: the retry runs after the close,
+    never beside the agent, and not at all when the close does not finish."""
+    from kraft import delivery, executor, open_agents, store
+    from kraft.api import deps
+    from kraft.store.agents import AgentRecord
+
+    order: list[str] = []
+
+    async def deliver(*_a, **_k):
+        await db.write(lambda c: store.agents.mark_closing(c, wid))  # `end_turn`'s own write
+        return delivery.Outcome(delivery.DELIVERED, status="done")
+
+    async def resume(*_a, **_k):
+        order.append("resume")
+        return "needs_human"
+
+    class _Closer:
+        async def close(self, rec):
+            if not closes:
+                await asyncio.Event().wait()
+            order.append("close")
+
+    monkeypatch.setattr(delivery, "deliver", deliver)
+    monkeypatch.setattr(executor, "resume_after_escalation", resume)
+    monkeypatch.setattr(deps, "STOPPED_EXIT_S", 0.5)
+    client.portal.call(client.app.state.queue_task.cancel)
+    wid = _in_state(client, repo, DOORS["states"]["stuck"])
+    db = client.app.state.db
+    rec = AgentRecord(
+        work_item_id=wid,
+        thread=1,
+        job_ref="j",
+        launch_session_id="launch-1",
+        launch_key={"qualified": "x"},
+        policy_hash="h",
+        harness="claude",
+    )
+
+    async def arrange():
+        await db.write(lambda c: store.agents.create(c, rec))
+        open_agents.install(_Closer())
+
+    client.portal.call(arrange)
+    try:
+        r = client.post(f"/api/work-items/{wid}/escalate", json={"message": "help"})
+        assert r.status_code == 200, r.text
+
+        async def settled():
+            for _ in range(60):
+                if not deps.task_is_live(client.app, wid):
+                    break
+                await asyncio.sleep(0.05)
+
+        client.portal.call(settled)
+    finally:
+        open_agents.install(None)
+    assert order == (["close", "resume"] if closes else [])

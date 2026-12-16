@@ -12,7 +12,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from support.escalate import fixture_escalation_profile  # noqa: F401 -- autouse
+from support.escalate import _acp_agent, fixture_escalation_profile  # noqa: F401 -- autouse
 from support.open_agent import agent_record, fixture_open_agent  # noqa: F401 -- the fixture
 from support.remote import until
 
@@ -71,7 +71,6 @@ async def test_a_message_is_delivered_as_a_turn_of_its_own_in_one_write(
     monkeypatch.setattr(supervisor, "POLL_S", 0.05)
     sup = await _idle_agent(open_agent, database, [{}, {"sleep": 0.4}])
     mid = await _message(database)
-    held_before = set(sup.link._held)
 
     turn = asyncio.ensure_future(_deliver(database, run_dirs, mid))
     await until(lambda: bool(_turns(database)))
@@ -82,7 +81,7 @@ async def test_a_message_is_delivered_as_a_turn_of_its_own_in_one_write(
     assert agent_record(database).current_turn_sid == row["id"]
     assert database.read(lambda c: chat.waiting(c, "w1")) is None
     assert escalate.escalation_running(database, "w1") == row["id"]
-    assert sup.link._held == {ids.session_ref("w1", row["id"])} | held_before
+    assert sup.link._held == {ids.session_ref("w1", row["id"])}
     [event] = _recorded(database)
     assert (event["payload"]["session_id"], event["payload"]["message"]) == (row["id"], "hi")
 
@@ -93,7 +92,7 @@ async def test_a_message_is_delivered_as_a_turn_of_its_own_in_one_write(
     rec = agent_record(database)
     assert (rec.current_turn_sid, rec.closing, rec.last_turn_at is not None) == (None, False, True)
     # An idle agent holds no slot, and its control is still known to the link.
-    assert sup.link._held == held_before
+    assert sup.link._held == set()
     assert sup.link.has_control(sup.ref)
 
 
@@ -121,9 +120,9 @@ async def test_a_second_message_is_delivered_once_the_first_turn_ended(
 @pytest.mark.parametrize(
     ("race", "why"),
     [
-        ("closing", delivery.CLOSING),
-        ("a-turn", delivery.TURN_LIVE),
-        ("a-takeover", delivery.TAKEN_OVER),
+        pytest.param("closing", delivery.CLOSING, id="closing"),
+        pytest.param("a-turn", delivery.TURN_LIVE, id="a-turn"),
+        pytest.param("a-takeover", delivery.TAKEN_OVER, id="a-takeover"),
     ],
 )
 async def test_a_message_the_agent_cannot_take_is_declined_and_keeps_its_record(
@@ -158,7 +157,7 @@ async def test_a_message_the_agent_cannot_take_is_declined_and_keeps_its_record(
     assert database.read(lambda c: chat.waiting(c, "w1"))["id"] == mid
     assert _turns(database) == [] and _recorded(database) == []
     assert agent_record(database).current_turn_sid == ("other" if race == "a-turn" else None)
-    assert sup.link._held <= {sup.ref}  # the turn's slot went back
+    assert sup.link._held == set()  # the turn's slot went back
 
 
 async def test_a_message_the_pre_turn_check_refuses_is_kept_refused_and_starts_nothing(
@@ -292,7 +291,7 @@ async def test_a_turn_row_the_agent_never_began_is_failed_when_the_agent_closes(
     assert [(r["id"], r["status"]) for r in _turns(database)] == [("orphan", "failed")]
 
 
-async def test_a_turn_the_supervisor_cannot_begin_fails_and_closes_the_agent(
+async def test_a_turn_the_supervisor_cannot_begin_is_failed_and_frees_its_slot(
     open_agent, database, run_dirs, monkeypatch
 ):
     sup = await _idle_agent(open_agent, database, [{}, {}])
@@ -308,7 +307,7 @@ async def test_a_turn_the_supervisor_cannot_begin_fails_and_closes_the_agent(
     assert (outcome.kind, outcome.status) == (delivery.DELIVERED, "failed")
     assert [r["status"] for r in _turns(database)] == ["failed"]
     assert agent_record(database).current_turn_sid is None
-    assert sup.link._held <= {sup.ref}
+    assert sup.link._held == set()
 
 
 async def test_a_turn_left_with_a_running_job_fails_and_closes_the_agent(
@@ -345,3 +344,54 @@ async def test_a_turn_left_with_a_running_job_fails_and_closes_the_agent(
     await until(lambda: agent_record(database) is None)
 
     assert sup.state == supervisor.CLOSED
+
+
+async def test_a_message_an_acp_agent_could_not_be_counted_for_is_refused(
+    open_agent, database, run_dirs, monkeypatch
+):
+    """The pre-turn check's ACP half runs inside the write, with the harness on the agent's
+    record: a dollar cap in effect and an agent that reports neither cost nor tokens."""
+    _acp_agent(monkeypatch, [])
+    await open_agent.stuck()
+    row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
+    sup = await open_agent(
+        [{}, {}], policy_hash=escalate.policy_hash(database, row, LAUNCH), harness="fake-acp"
+    )
+    await asyncio.wait_for(sup.first, 5)
+    await database.write(lambda c: store.set_budget(c, "w1", 5.0))
+    mid = await _message(database)
+
+    outcome = await _deliver(database, run_dirs, mid)
+
+    assert outcome.kind == delivery.REFUSED
+    record = database.read(lambda c: chat.get(c, "w1", mid))
+    assert (record["state"], record["breach"]["scope"]) == ("refused", "uncountable")
+    assert _turns(database) == [] and _recorded(database) == []
+
+
+async def test_a_delivery_a_cancel_reaches_mid_commit_still_begins_its_turn(
+    open_agent, database, run_dirs, monkeypatch
+):
+    """A door's stop cancels the turn's task. The row the write committed must reach the
+    supervisor, or the agent would hold a `running` turn nobody watches."""
+    monkeypatch.setattr(supervisor, "POLL_S", 0.05)
+    sup = await _idle_agent(open_agent, database, [{}, {}])
+    mid = await _message(database)
+    begin, reached = sup.begin_turn, asyncio.Event()
+
+    async def slowly(*a, **k):
+        reached.set()
+        await asyncio.sleep(0.2)
+        return await begin(*a, **k)
+
+    monkeypatch.setattr(sup, "begin_turn", slowly)
+    turn = asyncio.ensure_future(_deliver(database, run_dirs, mid))
+    await asyncio.wait_for(reached.wait(), 5)
+
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+
+    await until(lambda: [r["status"] for r in _turns(database)] == ["done"])
+    await until(lambda: agent_record(database).current_turn_sid is None)
+    assert sup.link._held == set()

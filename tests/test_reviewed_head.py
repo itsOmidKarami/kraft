@@ -4,6 +4,8 @@ check against it is walked in `tests/adapters/forge/test_run_reviewed_head.py`."
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from support.harness import commit_all, git, make_repo, v1_node, write
 from support.worktree import commit, ensure, make_item
@@ -178,14 +180,16 @@ async def test_the_retry_an_unpushed_refusal_names_pushes_before_the_final_gate(
     assert it.database.read(lambda c: reviewed_head.last_push_node(c, it.row())) == named
 
 
-@pytest.mark.parametrize("shape", ["plain-worktree", "workspace-member"])
+@pytest.mark.parametrize(
+    "shape", ["plain-worktree", "workspace-member", "workspace-member-nested-in-the-root"]
+)
 async def test_a_tip_read_through_the_common_dir_is_the_one_read_in_the_checkout(
     database, run_dirs, tmp_path, monkeypatch, shape
 ):
     """While an open agent may be writing the worktree its tips are read through the repository's
     git dir, with no git run in the checkout: the answer, per checkout, is today's."""
     from support.harness import NO_SETUP, entry_of
-    from support.workspace import repositories, workspace_item
+    from support.workspace import nested_repositories, repositories, workspace_item
 
     from kraft.executor import stops
     from kraft.executor.context import LaunchContext
@@ -196,12 +200,21 @@ async def test_a_tip_read_through_the_common_dir_is_the_one_read_in_the_checkout
         worktree = await ensure(database, run_dirs, repo)
         launch, members = LaunchContext(repo_entry=NO_SETUP), []
     else:
+        nested = shape.endswith("root")
         _, _, worktree = await workspace_item(
-            database, run_dirs, tmp_path, [{"id": "t", "kind": "subprocess", "command": "true"}]
+            database,
+            run_dirs,
+            tmp_path,
+            [{"id": "t", "kind": "subprocess", "command": "true"}],
+            nested=nested,
         )
-        launch = LaunchContext(
-            repo_entry=entry_of({"setup_command": ""}), repositories=repositories(tmp_path, "pkg")
+        row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
+        connected = (
+            nested_repositories(Path(row["repo"]), {"pkg": "repos/pkg"})
+            if nested
+            else repositories(tmp_path, "pkg")
         )
+        launch = LaunchContext(repo_entry=entry_of({"setup_command": ""}), repositories=connected)
         members = [worktree / "repos" / "pkg"]
     for checkout in [worktree, *members]:
         commit(checkout, "x.txt", "x", "work")
