@@ -9,12 +9,19 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 
+from kraft import item_rules
+from kraft.store import gates as gate_store
+from kraft.store import passes as pass_store
 from kraft.vocab import (
     ENDED,
+    GATE_CLOSED,
     STOPPED,
     ChainEvent,
+    EscalationEvent,
     GateEvent,
+    SessionEvent,
     WorkItemEvent,
     WorkItemStatus,
 )
@@ -155,3 +162,290 @@ def fold_row(events: Sequence[Mapping]) -> Row:
     for e in events:
         row = advance(row, e)
     return row
+
+
+#: Events of one write are microseconds apart; a frame is cut after an event unless the
+#: next one follows it by less than this. A timing rule, not a guarantee: two real writes
+#: inside it collapse into one frame. Visits and quiet stretches do not use it: they read
+#: the state after every event.
+WRITE_GAP = timedelta(milliseconds=50)
+
+_SESSION_STATUS = {
+    SessionEvent.WORKER_SESSION_STARTED: "running",
+    SessionEvent.WORKER_SESSION_PAUSED: "paused",
+    SessionEvent.SESSION_UNKNOWN: "unknown",
+}
+_SESSION_EVENTS = (
+    *_SESSION_STATUS,
+    SessionEvent.WORKER_SESSION_CREATED,
+    SessionEvent.WORKER_SESSION_EXITED,
+)
+_SESSION_KEYS = ("id", "node_id", "hook_point", "round", "attempt", "status")
+_HEAVY = ("gate_rounds", "node_passes", "skipped_paths")
+_CONTENTS = ("review", "threads", "first_threads")  # fetched live, not folded
+
+
+def _without_contents(rounds: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    return {
+        g: [{k: v for k, v in r.items() if k not in _CONTENTS} for r in rs]
+        for g, rs in rounds.items()
+    }
+
+
+class _Fold:
+    """The state `build` carries from event to event. `state` is the light read made after
+    every event; `frame` is the heavy snapshot made only where a write ends."""
+
+    def __init__(self, chain: dict, now: datetime):
+        self.chain, self.now = chain, now
+        self.order = [n["id"] for n in chain.get("nodes") or []]
+        self.row = Row(status=WorkItemStatus.PAUSED.value)
+        self.sessions: dict[str, dict] = {}
+        self.boundaries: list[dict] = []
+        self.skipped_paths: set[str] = set()
+        self.skipped_nodes: dict[str, str] = {}
+        self.completed: set = set()
+        # A rule is recomputed only after an event that can change its answer.
+        self.dirty = {"pending": True, "stop": True, "sessions": True, "rounds": True}
+        self.saw_clock = False
+        self.message_at: str | None = None  # the newest `escalation_message`
+        self._pending: str | None = None
+        self._stop: tuple = (None, False)
+        self._sessions_out: list[dict] = []
+        self._node_passes: dict = {}
+        self._rounds: dict = {}
+
+    def take(self, e: Mapping) -> None:
+        t, p = e["type"], e["payload"]
+        before = self.row.status
+        self.row = advance(self.row, e)
+        if self.row.status != before:  # `stop_payload` reads the status
+            self.dirty["stop"] = True
+        if t in _SESSION_EVENTS:
+            self._session_event(e)
+            self.dirty["stop"] = True
+        if t in pass_store.PASS_BOUNDARIES:
+            self.boundaries.append({"type": t, "payload": p, "created_at": e["created_at"]})
+            self.dirty["sessions"] = True
+        if t == ChainEvent.SCOPE_SKIPPED:
+            self.skipped_paths.add(p["path"])
+            self.dirty["sessions"] = True
+        elif t == ChainEvent.NODE_SKIPPED:
+            self.skipped_nodes[p["node_id"]] = e["created_at"]
+            self.dirty["sessions"] = True
+        elif t == ChainEvent.RUN_FORKED:  # a fork starts with none skipped
+            self.skipped_paths.clear()
+            self.skipped_nodes.clear()
+            self.dirty["sessions"] = True
+        elif t == ChainEvent.NODE_COMPLETED:
+            self.completed.add(p.get("node_id"))
+        if t == GateEvent.REQUESTED or t in GATE_CLOSED:
+            self.dirty["pending"] = True
+        if t in gate_store.ROUND_EVENT_TYPES:
+            self.dirty["rounds"] = True
+        if t in item_rules.STOP_BOUNDARY:
+            self.dirty["stop"] = True
+        if t == EscalationEvent.ESCALATION_MESSAGE:
+            self.message_at = e["created_at"]
+            self.dirty["stop"] = True
+
+    def _session_event(self, e: Mapping) -> None:
+        t, p = e["type"], e["payload"]
+        sid = p.get("session_id")
+        if t == SessionEvent.WORKER_SESSION_CREATED:
+            self.sessions[sid] = {
+                "id": sid,
+                "node_id": p["node_id"],
+                "hook_point": p["hook_point"],
+                "round": p["round"],
+                "attempt": p["attempt"],
+                "status": "pending",
+                "repository": None,
+                "created_at": e["created_at"],
+            }
+        elif sid in self.sessions:
+            self.sessions[sid]["status"] = (
+                p["status"] if t == SessionEvent.WORKER_SESSION_EXITED else _SESSION_STATUS[t]
+            )
+        self.dirty["sessions"] = True
+
+    def state(self, evs: Sequence[Mapping], i: int, clock: datetime, *, last: bool) -> dict:
+        """The light state after event `i`, read at `clock`: all `_spans` needs. Made for every
+        event, whether or not a frame is cut there."""
+        e = evs[i]
+        if last:
+            self.dirty["stop"] = True  # the clock may have moved since it was last read
+        if self.dirty["pending"]:
+            self._pending = item_rules.pending_gate_in(evs, i + 1)
+            self.dirty["pending"] = False
+        if self.dirty["stop"]:
+            self.saw_clock = False
+
+            def session_status_of(sid):
+                s = self.sessions.get(sid)
+                if s is None:
+                    self.saw_clock = True  # no row: `turn_live` falls back to the clock
+                return s["status"] if s else None
+
+            self._stop = item_rules.stop_episode(
+                evs, self.row.status, session_status_of, clock, upto=i + 1
+            )
+            # An answer that fell back on the launch window changes with the clock: read it
+            # again at the next event, until the window has closed at that event's own time.
+            self.dirty["stop"] = self.saw_clock and self._window_open(clock)
+        row = self.row
+        kind = item_rules.stop_kind(row.stop_kind, row.status, self._pending, self._stop[0])
+        shown = item_rules.display_status(
+            row, kind, self._stop[1], self._pending, taken_over=row.takeover is not None
+        )
+        return {
+            "seq": e["seq"],
+            "at": e["created_at"],
+            "type": e["type"],
+            "status": row.status,
+            "active_node_id": row.active_node_id,
+            "display_status": str(shown),
+        }
+
+    def frame(self, st: dict, evs: Sequence[Mapping], i: int) -> dict:
+        """The full frame after event `i`, from its light state `st`."""
+        if self.dirty["sessions"]:
+            rows = list(self.sessions.values())
+            numbered, by_node = pass_store.number_passes(rows, self.boundaries, self.order)
+            cut = item_rules.cut_short_ids(rows, frozenset(self.skipped_paths), self.skipped_nodes)
+            self._sessions_out = [
+                {
+                    **{k: s[k] for k in _SESSION_KEYS},
+                    **({"pass": numbered[s["id"]]} if s["id"] in numbered else {}),
+                    "skipped": s["id"] in cut,
+                }
+                for s in rows
+            ]
+            self._node_passes = {n: ps for n, ps in by_node.items() if len(ps) > 1}
+            self.dirty["sessions"] = False
+        if self.dirty["rounds"]:
+            self._rounds = _without_contents(gate_store.fold_rounds(evs, i + 1))
+            self.dirty["rounds"] = False
+        row = self.row
+        core = item_rules.stop_core(row, self._sessions_out, self._pending, self._stop[0])
+        if core is not None:
+            core.pop("scope")
+        return {
+            "seq": st["seq"],
+            "at": st["at"],
+            "type": st["type"],
+            "status": row.status,
+            "stop_kind": row.stop_kind,
+            "current_node_id": row.current_node_id,
+            "active_node_id": row.active_node_id,
+            "retry_at": row.retry_at,
+            "archived_at": row.archived_at,
+            "takeover": row.takeover,
+            "paused_by_parent": row.paused_by_parent,
+            # The live detail answers `queued` only while the item is queued. The row keeps a
+            # blocked item's request (`work_item_unblocked` queues it again with it), but a
+            # blocked frame shows none, as the live detail does (the oracle's `blocked` row).
+            "queued": row.queued if row.status == WorkItemStatus.QUEUED else None,
+            "display_status": st["display_status"],
+            "stop": core,
+            "pending_gate": self._pending,
+            "summary": item_rules.summary(self.chain, self.completed, row, self._sessions_out),
+            "gate_rounds": self._rounds,
+            "node_passes": self._node_passes,
+            "skipped_paths": sorted(self.skipped_paths),
+            "worker_sessions": self._sessions_out,
+        }
+
+    def _window_open(self, clock: datetime) -> bool:
+        """Whether the newest `escalation_message` is still inside the launch window at `clock`."""
+        if self.message_at is None:
+            return False
+        age = clock - datetime.fromisoformat(self.message_at)
+        return age.total_seconds() < item_rules.LAUNCH_WINDOW_S
+
+    def clock_sensitive(self) -> bool:
+        """Whether the last answer would change if `now` moved on: the launch window decided
+        it (an `escalation_message` with no session row) and is still open."""
+        return self.saw_clock and self._window_open(self.now)
+
+
+def _at(e: Mapping) -> datetime:
+    return datetime.fromisoformat(e["created_at"])
+
+
+def build(events: Sequence[Mapping], *, chain: dict, now: datetime) -> dict:
+    """Fold `events` (one item's, oldest first, payloads decoded) into the timeline.
+
+    `chain` is `store.chain_view(row)` (PR 3 replaces it with the chain as it stood);
+    `now` is the clock the last event's state and frame are read at, every earlier one is
+    read at its own event time. The log is read once and passed to every rule by index."""
+    evs = list(events)
+    fold = _Fold(chain, now)
+    states: list[dict] = []
+    full_frames: list[dict] = []
+    previous: dict | None = None
+    for i, e in enumerate(evs):
+        fold.take(e)
+        last = i == len(evs) - 1
+        st = fold.state(evs, i, now if last else _at(e), last=last)
+        states.append(st)
+        if not last and _at(evs[i + 1]) - _at(e) < WRITE_GAP:
+            continue  # the next event belongs to this write: no frame, but the state is kept
+        frame = fold.frame(st, evs, i)
+        if previous is not None and _content(frame) == _content(previous):
+            continue
+        full_frames.append(frame)
+        previous = frame
+    return {
+        "last_seq": evs[-1]["seq"] if evs else 0,
+        "events_total": len(evs),
+        "clock_sensitive": bool(evs) and fold.clock_sensitive(),
+        "visits": [],
+        "quiet": [],
+        "ticks": [],
+        "frames": _compact(full_frames),
+    }
+
+
+def _content(frame: dict) -> dict:
+    return {k: v for k, v in frame.items() if k not in ("seq", "at", "type")}
+
+
+def _compact(frames: list[dict]) -> list[dict]:
+    """Full frames to the wire shape: the heavy keys only where they changed, and only the
+    sessions that are new or changed since the previous frame."""
+    out: list[dict] = []
+    prev: dict | None = None
+    for f in frames:
+        c = {k: v for k, v in f.items() if k not in _HEAVY and k != "worker_sessions"}
+        for key in _HEAVY:
+            if prev is None or f[key] != prev[key]:
+                c[key] = f[key]
+        known = {s["id"]: s for s in prev["worker_sessions"]} if prev else {}
+        changed = [s for s in f["worker_sessions"] if known.get(s["id"]) != s]
+        if changed or prev is None:
+            c["worker_sessions"] = changed
+        out.append(c)
+        prev = f
+    return out
+
+
+def expand(frames: Sequence[Mapping]) -> list[dict]:
+    """The wire frames back to full ones: every key present, sessions in creation order."""
+    out: list[dict] = []
+    carried: dict = {k: None for k in _HEAVY}
+    sessions: dict[str, dict] = {}
+    for f in frames:
+        for key in _HEAVY:
+            if key in f:
+                carried[key] = f[key]
+        for s in f.get("worker_sessions", []):
+            sessions[s["id"]] = s
+        out.append(
+            {
+                **{k: v for k, v in f.items() if k != "worker_sessions"},
+                **carried,
+                "worker_sessions": list(sessions.values()),
+            }
+        )
+    return out
