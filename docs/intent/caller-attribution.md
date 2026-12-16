@@ -86,3 +86,8 @@ origin: src/kraft/store/gates.py §gate_rounds
 IF `KRAFT_AGENT` is malformed, THEN the `kraft` client SHALL send no `X-Kraft-Agent` from it and SHALL warn once on stderr naming the variable, and SHALL NOT fail the command.
 enforced-by: tests/client/test_transport.py::test_a_malformed_kraft_agent_is_left_off_with_one_warning
 origin: src/kraft/client/transport.py §_kraft_agent
+
+## REQ an-ask-decision-is-the-agents
+WHEN an agent decides a gate through an ask Kraft gave it under a grant, the system SHALL record the decision `by: agent` with the agent and the ask, as nobody paged.
+enforced-by: tests/api/test_gates_ask.py::test_an_ask_verdict[deciding-approve-clears], tests/api/test_gates_ask.py::test_an_ask_verdict[reject-sends-it-back]
+origin: src/kraft/api/routes/gates.py §_ask_verdict

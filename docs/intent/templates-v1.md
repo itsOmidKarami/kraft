@@ -1339,8 +1339,8 @@ origin: src/kraft/templates/models.py §GateNode -- "declare" is one field, `aut
 ## REQ checks-first-reviewer-never-clears-a-gate
 
 A gate whose `auto_review_mode` is `checks_first` SHALL NOT be approved by its
-reviewer's verdict, whatever that verdict is.
-enforced-by: tests/test_gate_review.py::test_checks_first_never_clears_the_gate[approve], tests/test_gate_review.py::test_checks_first_never_clears_the_gate[pass], tests/test_gate_review.py::test_checks_first_never_clears_the_gate[fixed], tests/test_gate_review.py::test_checks_first_never_clears_the_gate[reject], tests/test_gate_review.py::test_checks_first_verdict_resolution[approve-is-pass]
+reviewer's verdict, nor by an outside agent's under its grant, whatever that verdict is.
+enforced-by: tests/test_gate_review.py::test_checks_first_never_clears_the_gate[approve], tests/test_gate_review.py::test_checks_first_never_clears_the_gate[pass], tests/test_gate_review.py::test_checks_first_never_clears_the_gate[fixed], tests/test_gate_review.py::test_checks_first_never_clears_the_gate[reject], tests/test_gate_review.py::test_checks_first_verdict_resolution[approve-is-pass], tests/api/test_gates_ask.py::test_an_ask_verdict[checks-first-approve-recommends]
 origin: src/kraft/executor/gates.py §review_gates -- `gate_review.review` maps the verdict, and `review_gates` applies its own allowlist to whatever came back (`approve` is `pass`, anything but `reject`, `pass` and `undecided` is `undecided`) and handles `pass` before the claim, where every other verdict would reach `apply_rejection`.
 
 ## REQ a-gate-reviewers-verdict-on-a-decided-gate-is-discarded
