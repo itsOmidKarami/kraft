@@ -8,6 +8,7 @@ message it answers, with its cost and, once it ends, its final answer.
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 
@@ -38,6 +39,20 @@ _ENDED = {
     "failed": "The agent's last turn failed.",
     "config_error": "The agent's last turn couldn't start.",
 }
+
+
+def _exit_reason(db, wid: str, session_id: str | None) -> str | None:
+    """Why the turn ended, when something other than the session decided ("Kraft restarted")."""
+    if session_id is None:
+        return None
+    row = db.read(
+        lambda c: c.execute(
+            "SELECT payload FROM events WHERE work_item_id = ? AND type = ? "
+            "AND json_extract(payload, '$.session_id') = ? ORDER BY seq DESC LIMIT 1",
+            (wid, SessionEvent.WORKER_SESSION_EXITED, session_id),
+        ).fetchone()
+    )
+    return json.loads(row["payload"]).get("reason") if row is not None else None
 
 
 def _harnesses(row):
@@ -284,6 +299,9 @@ def payload(
         why = "A person has the item's session open."
     if state == "failed" and turn_list and why is None:
         why = _ENDED.get(turn_list[-1]["status"], _ENDED["failed"])
+        reason = _exit_reason(db, wid, turn_list[-1]["session_id"])
+        if reason:
+            why = f"{why.rstrip('.')}: {reason}."
     warning = None
     if row["current_node_id"] is not None and row["status"] not in (
         WorkItemStatus.COMPLETED,

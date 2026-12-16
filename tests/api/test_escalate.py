@@ -172,13 +172,30 @@ def test_escalate_requires_a_nonempty_message(client, repo):
     assert _escalate(client, wid, "   ").status_code == 400
 
 
-def test_escalate_refuses_a_second_call_while_one_is_running(client, repo):
+@pytest.mark.parametrize(
+    ("running", "said"),
+    [(True, "running-turn"), (False, "an agent is open on this item")],
+    ids=["a-turn-runs", "an-idle-open-agent"],
+)
+def test_escalate_refuses_a_second_call_while_one_is_running(client, repo, running, said):
+    """A turn that runs refuses. So does an idle open agent, until the chat delivers to it:
+    the door neither starts a second agent beside it nor closes it."""
     wid = _needs_human_item(client, repo)
-    _seed_running_escalation(client, wid)
+    if running:
+        _seed_running_escalation(client, wid)
+    else:
+        _sql(
+            "INSERT INTO open_agents (work_item_id, thread, job_ref, launch_session_id, "
+            "launch_key, policy_hash, harness, created_at) "
+            "VALUES (?, 1, 'j', 'launch-1', '{}', 'h', 'claude', 't')",
+            wid,
+        )
 
     r = _escalate(client, wid)
     assert r.status_code == 409
-    assert "running-turn" in r.json()["detail"]
+    assert said in r.json()["detail"]
+    if not running:
+        assert _sql("SELECT closing_at FROM open_agents WHERE work_item_id = ?", wid) == [(None,)]
 
 
 def _an_escalation_turn(client, repo):

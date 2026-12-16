@@ -299,7 +299,7 @@ def test_gate_artifact_is_none_without_a_pending_gate(client, seeded_item):
 # -- Kraft-69rwp (a) at the endpoint: no host git while a sandboxed session runs --
 
 
-def _item_with_a_live_session(client, tmp_path, sandboxed: bool) -> str:
+def _item_with_a_live_session(client, tmp_path, sandboxed: bool, *, live: bool = True) -> str:
     """`w-live`: a paused item whose `implementation` session is still
     running, its worktree holding one edit past its base commit, in a docker
     sandbox when `sandboxed`."""
@@ -317,6 +317,8 @@ def _item_with_a_live_session(client, tmp_path, sandboxed: bool) -> str:
     async def seed():
         await v1_item(st.db, chain, repo=worktree, wid=wid, status="paused")
         await st.db.write(lambda c: store.set_base_ref(c, wid, head))
+        if not live:
+            return
         await st.db.write(
             lambda c: store.create_session(
                 c,
@@ -365,6 +367,73 @@ def test_compare_waits_for_a_live_sandboxed_session(client, tmp_path, sandboxed)
     else:
         assert r.status_code == 200, r.text
         assert [f["path"] for f in r.json()["files"]] == ["calc.py"]
+
+
+@pytest.mark.parametrize("read", ["diff", "compare"])
+@pytest.mark.parametrize(
+    ("sandboxed", "turn", "closed", "status", "gone"),
+    [
+        (True, None, True, 200, False),
+        (False, None, False, 200, False),
+        (True, "live", False, 409, False),
+        (False, "live", False, 200, False),
+        (True, None, False, 404, True),
+    ],
+    ids=[
+        "idle-sandboxed",
+        "idle-unsandboxed",
+        "mid-turn-sandboxed",
+        "mid-turn-unsandboxed",
+        "idle-sandboxed-worktree-gone",
+    ],
+)
+def test_a_read_closes_an_idle_sandboxed_agent_first_and_never_a_working_one(
+    client, tmp_path, read, sandboxed, turn, closed, status, gone
+):
+    """Owner decision 1: host git on a sandboxed worktree closes an idle open agent first and
+    reads once its sandbox is empty; while its turn runs the read is refused. An unsandboxed
+    agent is never closed for host git. A read that finds the worktree gone is refused first,
+    with the agent left open."""
+    import shutil
+
+    from kraft import open_agents
+    from kraft.store.agents import AgentRecord
+
+    wid = _item_with_a_live_session(client, tmp_path, sandboxed, live=turn is not None)
+    if gone:
+        shutil.rmtree(client.app.state.run_dirs.worktrees / wid)
+    calls: list[str] = []
+
+    class _Closer:
+        async def close(self, rec):
+            calls.append(rec.work_item_id)
+
+    async def arrange():
+        rec = AgentRecord(
+            work_item_id=wid,
+            thread=1,
+            job_ref="j",
+            launch_session_id="launch-1",
+            launch_key={"qualified": "x"},
+            policy_hash="h",
+            harness="claude",
+            current_turn_sid=turn,
+        )
+        await client.app.state.db.write(lambda c: store.agents.create(c, rec))
+        open_agents.install(_Closer())
+
+    client.portal.call(arrange)
+    try:
+        path = "diff" if read == "diff" else "compare"
+        params = {"from": "base", "to": "latest"} if read == "compare" else {}
+        r = client.get(f"/api/work-items/{wid}/{path}", params=params)
+    finally:
+        open_agents.install(None)
+
+    assert r.status_code == status, r.text
+    assert calls == ([wid] if closed else [])
+    if status == 409:
+        assert "the diff is available once" in r.json()["detail"]
 
 
 def test_diff_ignore_whitespace_drops_whitespace_only_files(client, seeded_item, worktree):

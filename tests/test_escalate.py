@@ -25,6 +25,7 @@ from kraft import escalate, executor, store
 from kraft import events as events_mod
 from kraft.db import Database
 from kraft.paths import RunDirs
+from kraft.store.agents import AgentRecord
 
 
 async def _seed_paused(database, rd, wid: str) -> None:
@@ -573,6 +574,21 @@ async def test_escalation_running_reports_a_pending_or_running_session(database,
             )
         )
         assert escalate.escalation_running(database, wid) == sid
+    # An open agent's running turn wins the tie, whatever is newer; once it is idle the newest does.
+    rec = AgentRecord(
+        work_item_id=wid,
+        thread=1,
+        job_ref="j",
+        launch_session_id="launch-1",
+        launch_key={"qualified": "w1:launch-1"},
+        policy_hash="h",
+        harness="claude",
+        current_turn_sid="s1",
+    )
+    await database.write(lambda c: store.agents.create(c, rec))
+    assert escalate.escalation_running(database, wid) == "s1"
+    await database.write(lambda c: store.agents.clear_turn(c, wid))
+    assert escalate.escalation_running(database, wid) == "z-newer"
 
 
 async def test_last_escalation_status_is_the_newest_sessions_status(database, run_dirs):

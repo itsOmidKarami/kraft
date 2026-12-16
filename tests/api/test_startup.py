@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -650,3 +651,148 @@ def test_the_server_installs_its_git_auth_reader_and_clears_it_at_shutdown(clien
     with client_factory():
         assert git_auth._READER is not None
     assert git_auth._READER is None
+
+
+@pytest.fixture
+def agent_mid_turn(tmp_path, repo):
+    """An open agent a stopped server left, mid-turn: its record, and the escalation turn's row
+    still `running`. Seeded before the server starts, so it comes before `client`."""
+
+    async def seed():
+        run_dirs = RunDirs(tmp_path / "run").ensure()
+        database = await db.Database.open(run_dirs.db)
+        try:
+            chain = v1_named_chain(run_dirs.base / "t")
+            it = await make_item(database, run_dirs, chain, "implementation", repo=repo)
+            await database.write(
+                lambda c: store.create_session(
+                    c,
+                    id="turn1",
+                    work_item_id=it.id,
+                    node_id="implementation",
+                    hook_point="escalation",
+                    log_path=str(run_dirs.logs / "turn1.log"),
+                    result_path=str(run_dirs.logs / "turn1.json"),
+                )
+            )
+            await database.write(
+                lambda c: store.session_running(c, "turn1", 4242, 0.0, work_item_id=it.id)
+            )
+            rec = store.agents.AgentRecord(
+                work_item_id=it.id,
+                thread=1,
+                job_ref="j",
+                launch_session_id="launch-1",
+                launch_key={"qualified": "x", "pgid": None, "pid_start_time": None},
+                policy_hash="h",
+                harness="claude",
+                current_turn_sid="turn1",
+            )
+            await database.write(lambda c: store.agents.create(c, rec))
+            return it.id
+        finally:
+            await database.close()
+
+    return asyncio.run(seed())
+
+
+def test_start_up_settles_an_open_agents_turn_as_failed_and_drops_its_record(
+    agent_mid_turn, client
+):
+    """The turn is failed because Kraft restarted, and the record goes."""
+    detail = client.get(f"/api/work-items/{agent_mid_turn}").json()
+    assert detail["chat"]["records"] == []
+    assert client.portal.call(_turn_status, client.app, agent_mid_turn) == "failed"
+    events = client.get(f"/api/work-items/{agent_mid_turn}/events").json()
+    [exited] = [e for e in events if e["type"] == "worker_session_exited"]
+    assert exited["payload"]["reason"] == "Kraft restarted"
+    assert client.portal.call(_agent_of, client.app, agent_mid_turn) is None
+
+
+async def _turn_status(app, wid):
+    return app.state.db.read(lambda c: store.session_status(c, "turn1", work_item_id=wid))
+
+
+async def _agent_of(app, wid):
+    return app.state.db.read(lambda c: store.agents.get(c, wid))
+
+
+def test_the_open_agent_kill_runs_before_reap_and_reattach(
+    agent_mid_turn, tmp_path, monkeypatch, client_factory
+):
+    from kraft import open_agents
+
+    calls: list[str] = []
+    real_kill = open_agents.kill_by_key
+
+    async def kill(rec, **kw):
+        calls.append("kill")
+        return await real_kill(rec, **kw)
+
+    async def reap(*_a, **_k):
+        calls.append("reap_stopped")
+        return []
+
+    async def reattach_(*_a, **_k):
+        calls.append("reattach")
+        return reattach.ReattachSummary(), {}
+
+    monkeypatch.setattr(open_agents, "kill_by_key", kill)
+    monkeypatch.setattr(reattach, "reap_stopped", reap)
+    monkeypatch.setattr(reattach, "reattach", reattach_)
+    with client_factory():
+        assert calls == ["kill", "reap_stopped", "reattach"]
+
+
+@pytest.mark.parametrize("slow_sandbox", [False, True], ids=["killed", "sandbox-close-over-budget"])
+def test_a_stop_kills_open_agents_without_grace_and_leaves_their_records(
+    tmp_path, repo, client_factory, monkeypatch, slow_sandbox
+):
+    """The group dies at once, the sandbox gets a short budget even when closing it hangs, and the
+    record stays for the next start to settle."""
+    from support.api import _paused
+
+    from kraft import open_agents
+
+    monkeypatch.setattr(open_agents, "STOP_KILL_BUDGET_S", 0.3)
+    if slow_sandbox:
+
+        async def hang(*_a, **_k):
+            await asyncio.sleep(60)
+
+        monkeypatch.setattr(reattach, "_close_sandbox", hang)
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True
+    )
+    try:
+        start = psutil.Process(child.pid).create_time()
+        with client_factory() as client:
+            wid = _paused(client, repo, chain_template="default")
+
+            async def arrange():
+                db_ = client.app.state.db
+                rec = store.agents.AgentRecord(
+                    work_item_id=wid,
+                    thread=1,
+                    job_ref="j",
+                    launch_session_id="launch-1",
+                    launch_key={"qualified": "x", "pgid": child.pid, "pid_start_time": start},
+                    policy_hash="h",
+                    harness="claude",
+                    sandbox="docker" if slow_sandbox else None,
+                )
+                await db_.write(lambda c: store.agents.create(c, rec))
+
+            client.portal.call(arrange)
+            t0 = time.monotonic()
+        stopped_in = time.monotonic() - t0
+        assert child.wait(timeout=5) == -9
+        assert stopped_in < 0.3 + 1.5  # the patched budget plus a margin; the default is 3 s
+        conn = sqlite3.connect(tmp_path / "run" / "orchestrator.db")
+        try:
+            assert conn.execute("SELECT work_item_id FROM open_agents").fetchall() == [(wid,)]
+        finally:
+            conn.close()
+    finally:
+        child.kill()
+        child.wait()

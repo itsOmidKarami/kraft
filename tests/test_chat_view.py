@@ -322,17 +322,28 @@ async def _ended_turn(database, run_dirs, status: str, summary: str | None = Non
 
 
 @pytest.mark.parametrize(
-    ("status", "why"),
+    ("status", "why", "reason"),
     [
-        ("failed", "The agent's last turn failed."),
-        ("config_error", "The agent's last turn couldn't start."),
+        ("failed", "The agent's last turn failed.", None),
+        ("config_error", "The agent's last turn couldn't start.", None),
+        ("failed", "The agent's last turn failed: Kraft restarted.", "Kraft restarted"),
     ],
+    ids=["failed", "config-error", "restarted"],
 )
-async def test_a_failed_chat_says_plainly_how_its_last_turn_ended(database, run_dirs, status, why):
-    from kraft import executor
+async def test_a_failed_chat_says_plainly_how_its_last_turn_ended(
+    database, run_dirs, status, why, reason
+):
+    from kraft import events, executor
     from kraft.policy import Budget
+    from kraft.vocab import SessionEvent
 
     await _ended_turn(database, run_dirs, status)
+    if reason:
+        await database.write(
+            lambda c: events.append(
+                c, "w1", SessionEvent.WORKER_SESSION_EXITED, {"session_id": "e1", "reason": reason}
+            )
+        )
     launch = executor.LaunchContext(repo_entry=None, skills_dir=None, budget=Budget())
 
     chat = chat_view.payload(database, run_dirs, _row(database), launch, state="failed", why=None)

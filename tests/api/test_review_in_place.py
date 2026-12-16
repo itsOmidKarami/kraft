@@ -45,14 +45,15 @@ def test_the_reply_agent_closes_an_idle_chat_agent_first(client, repo, monkeypat
 
     calls: list[str] = []
 
-    async def close(db, run_dirs, wid):
+    async def close(st, wid, *, idle_only):
+        assert idle_only
         calls.append("close")
 
     async def reply(*a, **kw):
         calls.append("reply")
         return "done"
 
-    monkeypatch.setattr("kraft.escalate.close_idle_agent", close)
+    monkeypatch.setattr("kraft.api.deps.close_open_agent", close)
     monkeypatch.setattr("kraft.review_reply.run", reply)
     wid = _in_state(client, repo, DOORS["states"]["gate"], in_place=True)
     git(repo, "checkout", "-q", client.get(f"/api/work-items/{wid}").json()["branch"])
@@ -70,3 +71,32 @@ def test_the_reply_agent_closes_an_idle_chat_agent_first(client, repo, monkeypat
     while len(calls) < 2 and time.monotonic() < deadline:
         time.sleep(0.05)
     assert calls == ["close", "reply"]
+
+
+def test_a_reply_whose_chat_agent_will_not_close_answers_409_and_starts_no_agent(
+    client, repo, monkeypatch
+):
+    """The close is made in the request, so its timeout is the person's 409, not an unhandled
+    error in a task nobody awaits."""
+    from kraft import open_agents
+
+    async def close(*a, **kw):
+        raise open_agents.AgentCloseTimeout("Couldn't stop the agent")
+
+    async def reply(*a, **kw):
+        raise AssertionError("the reply agent must not start")
+
+    monkeypatch.setattr("kraft.open_agents.close", close)
+    monkeypatch.setattr("kraft.review_reply.run", reply)
+    wid = _in_state(client, repo, DOORS["states"]["gate"], in_place=True)
+    git(repo, "checkout", "-q", client.get(f"/api/work-items/{wid}").json()["branch"])
+    write(repo, "a.py", "one\n")
+    commit_all(repo, "the item's work")
+    git(repo, "checkout", "-q", "main")
+    _new_thread(client, wid, label="question")
+
+    r = client.post(
+        f"/api/work-items/{wid}/gates/spec_approval/review", json={"outcome": "comment"}
+    )
+
+    assert r.status_code == 409 and "Couldn't stop the agent" in r.text

@@ -15,7 +15,17 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from kraft import builtins as _builtins
-from kraft import config, events, inplace, item_paths, outputs, reviewed_head, store, waits
+from kraft import (
+    config,
+    events,
+    inplace,
+    item_paths,
+    open_agents,
+    outputs,
+    reviewed_head,
+    store,
+    waits,
+)
 from kraft import forges as forges_mod
 from kraft.adapters import beads
 from kraft.adapters.forge import ci, git, git_auth, open_threads, settle
@@ -2643,6 +2653,8 @@ async def _run_one(
 
                         for s in stopped:
                             reattach.interrupt_group(s["pid"], started=s["pid_start_time"])
+                        if stopped:
+                            open_agents.begin_close(db, other_id)
                     if publish_only:
                         names = ", ".join(j.name for j in ci_status.failed_jobs)
                         log += (

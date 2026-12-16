@@ -862,8 +862,10 @@ def session_exited(
     question: str | None = None,
     reader: str | None = CLAUDE_READER,
     work_item_id: str,
+    reason: str | None = None,
 ) -> None:
-    """`reader` is the log schema `usage` was read with (`_own_share`).
+    """`reader` is the log schema `usage` was read with (`_own_share`). `reason` is why it
+    ended, when something other than the session decided ("Kraft restarted"): the chat reads it.
 
     `concerns` (`done_with_concerns`) and `question` (`needs_context`) are
     free text with no column of their own (Task 1's migration deliberately adds
@@ -906,6 +908,8 @@ def session_exited(
         payload["concerns"] = concerns
     if question:
         payload["question"] = question
+    if reason:
+        payload["reason"] = reason
     usage, netted_unknown = _own_share(conn, session_id, usage, reader, work_item_id=work_item_id)
     usage = _with_launch_model(conn, session_id, usage, work_item_id=work_item_id)
     if usage is not None:

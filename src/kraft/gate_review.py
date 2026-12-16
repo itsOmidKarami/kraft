@@ -480,6 +480,7 @@ async def review(
     if cf and not in_place:
         # Before the launch: once the reviewer's session row exists it counts
         # as live, and a sandboxed item's guard would refuse every read.
+        await read_only.close_idle_agent(db, row, launch)
         before = read_only.snapshot(db, row, launch, worktree)
         doc_was = await asyncio.to_thread(_document, run_dirs, work_item_id, watched)
         if before is None:

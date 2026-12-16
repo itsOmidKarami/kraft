@@ -170,18 +170,32 @@ def test_stop_lists_the_items_that_end_but_never_asks(board, terminal, stoppable
 
 
 @pytest.mark.parametrize(
-    ("slots", "items", "said"),
+    ("slots", "items", "said", "ends"),
     [
-        (2, WORKTREE, "2 local steps keep running without Kraft"),
-        (1, WORKTREE, "1 local step keeps running without Kraft"),
-        (2, ACTIVE, "1 local step keeps running without Kraft"),  # one of them is in place
-        (1, ACTIVE, None),
-        (0, WORKTREE, None),
+        (2, WORKTREE, "2 local steps keep running without Kraft", 0),
+        (1, WORKTREE, "1 local step keeps running without Kraft", 0),
+        (2, ACTIVE, "1 local step keeps running without Kraft", 0),  # one of them is in place
+        (1, ACTIVE, None, 0),
+        (0, WORKTREE, None, 0),
+        # An open agent's turn counts in `slots_used` but a stop kills it: it is not kept.
+        (3, WORKTREE, "2 local steps keep running without Kraft", 1),
+        (1, WORKTREE, None, 1),
     ],
-    ids=["two", "one", "in-place-one-of-two", "only-in-place", "none"],
+    ids=[
+        "two",
+        "one",
+        "in-place-one-of-two",
+        "only-in-place",
+        "none",
+        "less-an-agent",
+        "only-an-agent",
+    ],
 )
-def test_stop_says_local_steps_keep_running(board, workers, stoppable, capsys, slots, items, said):
+def test_stop_says_local_steps_keep_running(
+    board, workers, stoppable, capsys, slots, items, said, ends
+):
     workers["slots_used"] = slots
+    workers["ends_at_stop"] = ends
     board["active"] = items
     cli.main(["admin", "stop"])
     err = " ".join(capsys.readouterr().err.split())

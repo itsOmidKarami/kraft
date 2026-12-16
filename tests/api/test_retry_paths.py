@@ -19,6 +19,7 @@ from support.api import (
     _set_status,
     assert_refusal_hides_the_override,
 )
+from support.escalate_api import _sql
 from support.skip import _at_spec_approval
 
 from kraft import store
@@ -511,17 +512,25 @@ _OLD_ESC = "8cbfe6e27c1044b3e445c0f0d726357d"
 
 
 @pytest.mark.parametrize(
-    ("running", "caller", "own"),
+    ("running", "caller", "own", "agent"),
     [
-        ("e5c4l2", "{wid}/e5c4l2", True),
-        (_OLD_ESC, _OLD_ESC, True),
-        ("e5c4l2", "w-other/e5c4l2", False),
-        ("e5c4l2", "e5c4l2", None),
+        ("e5c4l2", "{wid}/e5c4l2", True, False),
+        (_OLD_ESC, _OLD_ESC, True, False),
+        ("e5c4l2", "w-other/e5c4l2", False, False),
+        ("e5c4l2", "e5c4l2", None, False),
+        # An open agent's calls carry its launch id; its record names the turn that runs.
+        ("e5c4l2", "{wid}/launch1", True, True),
     ],
-    ids=["qualified", "bare", "same-id-other-item", "bare-per-item-id"],
+    ids=[
+        "qualified",
+        "bare",
+        "same-id-other-item",
+        "bare-per-item-id",
+        "open-agent-launch-id",
+    ],
 )
 def test_an_escalation_retrying_its_own_item_is_told_apart_by_item_and_id(
-    client, repo, walked, running, caller, own
+    client, repo, walked, running, caller, own, agent
 ):
     """`<wid>/<sid>` is this item's escalation turn only when `wid` is this
     item: another item's session with the same id is a stranger, whose retry
@@ -531,6 +540,14 @@ def test_an_escalation_retrying_its_own_item_is_told_apart_by_item_and_id(
     records the bare id, as every event records a session."""
     wid = _stopped_at(client, repo, "verification")
     _escalation_running(wid, running)
+    if agent:
+        _sql(
+            "INSERT INTO open_agents (work_item_id, thread, job_ref, launch_session_id, "
+            "launch_key, current_turn_sid, policy_hash, harness, created_at) "
+            "VALUES (?, 1, 'j', 'launch1', '{}', ?, 'h', 'claude', 't')",
+            wid,
+            running,
+        )
 
     r = client.post(
         f"/api/work-items/{wid}/retry",
