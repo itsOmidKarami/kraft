@@ -222,6 +222,8 @@ class Client:
         #: and what it was when the previous turn's `turn_end` was written: the next turn's
         #: `cost_before`. None until a cost has been seen at a `turn_end`.
         self._costs: dict[str, float] = {}
+        # One float, not a map: an open process serves exactly one session (`serve_open(session)`),
+        # so a process with two sessions would need a per-session baseline.
         self._cost_base: float | None = None
 
     # -- output ------------------------------------------------------------------------

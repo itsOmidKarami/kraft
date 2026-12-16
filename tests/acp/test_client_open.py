@@ -139,6 +139,23 @@ def test_each_turns_session_line_names_the_cost_the_last_turn_ended_with(tmp_pat
     assert "cost_before" not in lines[0]  # a process's first turn has no baseline
 
 
+@pytest.mark.parametrize(
+    ("flags", "fields"),
+    [
+        ("no_resume,replay,replay_cost,no_cost", {"resume": "old-session"}),
+        ("bool_cost", {}),
+    ],
+    ids=["a-replayed-cost-is-history", "a-boolean-amount-is-no-cost"],
+)
+def test_a_cost_that_is_not_the_agents_own_is_never_the_next_turns_baseline(
+    tmp_path, flags, fields
+):
+    play_open(tmp_path, flags, **fields)
+
+    lines = [events(log_records(tmp_path / f"turn-{n}.log"), "session")[0] for n in (1, 2)]
+    assert ["cost_before" in line for line in lines] == [False, False]
+
+
 def test_a_one_shot_launch_never_writes_a_baseline(tmp_path):
     done, recs = run_client(tmp_path, "cost_grows")
 

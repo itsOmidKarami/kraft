@@ -9,7 +9,7 @@ of flags (see `tests/acp/test_client.py` and `tests/support/acp.py`):
   refuse_config noresult auth die_after_init hang deaf die_on_int exit_on_int kill noisy late
   slow_init mute badreq die_stderr ask_all only_always end_on_reject mode_option refuse_mode
   slow_continue outlive mute_new exit_on_eof slow_on=N unprompted=MS[:KIND] stray_response[=KIND]
-  cost_grows
+  cost_grows replay_cost bool_cost
 
 `ask_all`: the agent asks before every scripted tool call (as if `asks_everything` had been
 applied); the same switch is `FAKE_ACP_ASK_ALL=1` in the environment. `only_always`: an ask
@@ -33,7 +33,8 @@ or `response` (an answer to a request nobody made). `stray_response[=KIND]`: dur
 prompt the agent answers a request the client never made (`unknown`, default) or one it already
 answered (`reuse`).
 `cost_grows`: the session's running cost is $0.25 per prompt so far, as a real agent's is
-cumulative (default: $0.0123 whatever the prompt).
+cumulative (default: $0.0123 whatever the prompt). `replay_cost` (with `replay`): the replayed
+history holds a `usage_update` of $9.00. `bool_cost`: the cost amount is the boolean `true`.
 
 `KRAFT_FAKE_ACP_ENVDUMP` is a path the agent writes its environment and open descriptors to.
 `KRAFT_FAKE_ACP_RECORD` is a path: every line read from stdin is appended to it, so a test sees
@@ -445,7 +446,11 @@ def prompt(id_, params: dict) -> None:
                 "used": 999999,
                 "size": 200000,
                 "cost": {
-                    "amount": 0.25 * LEFT["prompts"] if "cost_grows" in FLAGS else 0.0123,
+                    "amount": True
+                    if "bool_cost" in FLAGS
+                    else 0.25 * LEFT["prompts"]
+                    if "cost_grows" in FLAGS
+                    else 0.0123,
                     "currency": "USD",
                 },
             },
@@ -589,6 +594,14 @@ def main() -> None:
                             "title": "earlier call",
                             "kind": "execute",
                             "status": "completed",
+                        },
+                    )
+                if "replay_cost" in FLAGS:
+                    update(
+                        sid,
+                        {
+                            "sessionUpdate": "usage_update",
+                            "cost": {"amount": 9.0, "currency": "USD"},
                         },
                     )
             reply(id_, {"configOptions": config_options()})

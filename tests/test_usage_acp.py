@@ -134,10 +134,15 @@ def _turn_log(before=None, **fields):
     [
         ([_turn_log(0.25), _update(cost=_usd(0.5))], 0.25),
         ([_turn_log(), _update(cost=_usd(0.5))], 0.5),
-        ([_turn_log(0.5), _update(cost=_usd(0.25))], 0.0),
+        ([_turn_log(0.5), _update(cost=_usd(0.3))], 0.3),
         ([_turn_log(0.25), _update("other", cost=_usd(0.5))], 0.5),
     ],
-    ids=["the-turns-own-spend", "no-baseline-counts-it-all", "floored-at-zero", "another-session"],
+    ids=[
+        "the-turns-own-spend",
+        "no-baseline-counts-it-all",
+        "a-total-below-the-baseline-counts-in-full",
+        "another-session",
+    ],
 )
 def test_an_open_turns_cost_is_its_sessions_last_cost_less_its_baseline(tmp_path, lines, cost):
     u = usage.from_envelope(READER.envelope(_write(tmp_path, *lines, _turn(**FULL))))

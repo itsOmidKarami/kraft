@@ -1228,11 +1228,12 @@ def _acp_turn(block: dict) -> Usage:
 
 
 def _netted(cost: float | None, base: Usage | None) -> float | None:
-    """A session's last cost less the baseline its log names, never below 0; no baseline, the
-    cost as it is."""
+    """A session's last cost less the baseline its log names; no baseline, the cost as it is. A
+    total below the baseline means the agent's running total restarted, so it counts in full:
+    the safe side under a dollar cap."""
     if cost is None or base is None or base.cost_usd is None:
         return cost
-    return max(0.0, cost - base.cost_usd)
+    return cost - base.cost_usd if cost >= base.cost_usd else cost
 
 
 def _stream_acp(lines: Iterable[str], seen: dict[str, Usage]) -> Usage | None:
@@ -1261,7 +1262,9 @@ def _stream_acp(lines: Iterable[str], seen: dict[str, Usage]) -> Usage | None:
             launch = seen.get(_ACP_LAUNCH, Usage()).tokens_in
             sid = str((sent.get("params") or {}).get("sessionId"))
             # no cost in this log yet: the turn starts from its baseline, if its log names one
-            before = seen.get(f"{_ACP_COST}{sid}") or seen.get(f"{_ACP_BASE}{sid}")
+            before = seen.get(f"{_ACP_COST}{sid}")
+            if before is None:
+                before = seen.get(f"{_ACP_BASE}{sid}")
             # `model` holds the prompt's session, `cost_usd` that session's running cost then
             seen[f"{_ACP_UNANSWERED}{launch}:{sent.get('id')}"] = Usage(
                 model=sid, cost_usd=before.cost_usd if before else None
