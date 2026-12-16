@@ -273,7 +273,13 @@ def _build_old_db(conn, version, *, drop_lines=(), skip_stmts=(), replace=()):
         old = "                    'waiting', 'conflict', 'infra', 'infra_stop')),"
         replace = (*replace, ("'infra_stop', 'merge_rejected')),", old))
     added = {2: "retry_counters", 6: "auth_sessions", 18: "work_item_repos", 47: "review_viewed"}
-    added |= {48: "config_drafts", 49: "item_drafts", 50: "intake_checks", 65: "chat_messages"}
+    added |= {
+        48: "config_drafts",
+        49: "item_drafts",
+        50: "intake_checks",
+        65: "chat_messages",
+        66: "open_agents",
+    }
     skip_stmts = (*skip_stmts, *(t for since, t in added.items() if version < since))
     schema = "\n".join(
         rewrite(ln) for ln in db.SCHEMA_SQL.splitlines() if not any(d in ln for d in drop_lines)
