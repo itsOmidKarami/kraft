@@ -50,13 +50,14 @@ def test_the_driver_says_hello_first_and_turn_end_last(tmp_path, flags, reader_g
     assert (tmp_path / "result.json").exists() is (code == 0)  # turn_end comes after the result
 
 
-@pytest.mark.parametrize("how", ["close", "eof", "eof-open"])
-def test_close_frame_ends_the_agent_and_eof_does_not_unless_open(tmp_path, how):
+@pytest.mark.parametrize("how", ["close", "close-exits-0", "eof", "eof-open"])
+def test_close_frame_ends_the_agent_and_eof_does_not(tmp_path, how):
+    """`close-exits-0`: an agent that exits 0 once its stdin closes, answering nothing, would
+    fail the launch were `terminated` not set by `close`."""
     ends = ControlEnds()
     fields = {"open": True} if how == "eof-open" else {}
-    with client_process(
-        tmp_path, "" if how == "eof" else "slow,exit_on_eof", control=ends, **fields
-    ) as proc:
+    flags = {"eof": "", "close-exits-0": "slow,exit_on_eof"}.get(how, "slow")
+    with client_process(tmp_path, flags, control=ends, **fields) as proc:
         if how == "eof":
             ends.eof()  # the worker went away before the prompt: the prompt still finishes
         else:
@@ -65,7 +66,7 @@ def test_close_frame_ends_the_agent_and_eof_does_not_unless_open(tmp_path, how):
             while not any(m.get("method") == "session/prompt" for m in recorded(tmp_path)):
                 assert time.monotonic() < deadline, "the turn never started"
                 time.sleep(0.05)
-            if how == "close":
+            if how.startswith("close"):
                 ends.send({"t": "close"})
             else:
                 ends.eof()  # an open agent's EOF is `close`
@@ -74,14 +75,11 @@ def test_close_frame_ends_the_agent_and_eof_does_not_unless_open(tmp_path, how):
     if how == "eof":
         assert code == 0 and frames[-1]["code"] == 0
     else:
-        # `terminated` keeps the exit a stop, and a stop is no failed result: without it the
-        # agent's own exit would read as an exit before the prompt was answered.
         assert code == 143
         assert {"t": "gone", "why": "close"} in frames
         assert frames[-1]["t"] == "turn_end" and frames[-1]["code"] == 143
-        assert (tmp_path / "result.json").exists() is False or _result(tmp_path)[
-            "status"
-        ] != "failed"
+        if (tmp_path / "result.json").exists():
+            assert _result(tmp_path)["status"] != "failed"
 
 
 def test_a_close_before_the_agent_spawns_spawns_none(tmp_path):

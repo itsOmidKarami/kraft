@@ -230,7 +230,7 @@ class Launched:
                     c,
                     work_item_id,
                     LimitEvent.TIME_CAP_REACHED,
-                    hit.payload(node_id=node_id, task=hook_point, session_id=session_id),
+                    hit.payload(node_id=node_id, task=hook_point, session_id=turn_sid),
                 )
 
             with open(log, "a") as fh:

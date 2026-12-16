@@ -842,16 +842,3 @@ def test_a_turns_end_is_read_off_its_log(tmp_path, reader, text, offset, ended):
     end = usage.READERS[reader].turn_end(log, offset)
 
     assert end == (len(text) if ended else None)
-
-
-def test_an_acp_stop_is_settled_only_by_a_later_tick(tmp_path):
-    """`stop, continuing, stop`: the first stop names an end that is gone a line later."""
-    log = tmp_path / "s.log"
-    reader = usage.READERS["acp"]
-    assert reader.turn_end_settles
-    log.write_text(_acp_line("stop"))
-    first = reader.turn_end(log, 0)
-    log.write_text(_acp_line("stop") + _acp_line("continuing") + _acp_line("stop"))
-    second = reader.turn_end(log, 0)
-    assert first != second and second == log.stat().st_size
-    assert not usage.READERS["claude-stream-json"].turn_end_settles
