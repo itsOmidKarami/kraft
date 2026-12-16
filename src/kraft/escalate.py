@@ -16,7 +16,7 @@ import dataclasses
 import os
 from pathlib import Path
 
-from kraft import caps, events, executor, inplace, item_paths, reviewed_head, store
+from kraft import caps, events, executor, inplace, item_paths, open_agents, reviewed_head, store
 from kraft import config as _config
 from kraft import harness as _harness
 from kraft import policy as _policy
@@ -249,15 +249,22 @@ def escalation_running(db, work_item_id: str) -> str | None:
     (deferred, not refused) than a stranger's call landing mid-turn.
 
     Should two be live at once, the newer: a self-retry is the newest turn's.
+    While an open agent runs a turn, that turn's row is the one: the agent's calls carry
+    its launch id, which `store.agents.turn_of` maps to it.
     """
-    row = db.read(
+    rows = db.read(
         lambda c: c.execute(
             "SELECT id FROM worker_sessions WHERE work_item_id = ? AND hook_point = 'escalation' "
-            f"AND status IN ({in_list(LIVE)}) ORDER BY rowid DESC LIMIT 1",
+            f"AND status IN ({in_list(LIVE)}) ORDER BY rowid DESC",
             (work_item_id,),
-        ).fetchone()
+        ).fetchall()
     )
-    return row["id"] if row else None
+    if not rows:
+        return None
+    rec = db.read(lambda c: store.agents.get(c, work_item_id))
+    if rec is not None and rec.current_turn_sid in {r["id"] for r in rows}:
+        return rec.current_turn_sid
+    return rows[0]["id"]
 
 
 def last_escalation_status(db, work_item_id: str) -> str | None:
@@ -1156,6 +1163,7 @@ async def close_idle_agent(db, run_dirs, work_item_id: str) -> None:
     """Close the item's chat agent if it is open and idle, before another
     launch runs in the item's worktree. An idle open agent holds no task slot,
     so `deps.spawn` alone doesn't keep a second process out; every launch into
-    the worktree outside the lifecycle doors calls this first. No agent stays
-    open between messages yet, so there is nothing to close."""
-    return None
+    the worktree outside the lifecycle doors calls this first. A turn that runs
+    is left (`deps.spawn` refuses beside it). Raises `AgentCloseTimeout` when the
+    sandbox does not empty."""
+    await open_agents.close(db, work_item_id, idle_only=True, timeout=open_agents.CLOSE_WAIT_S)

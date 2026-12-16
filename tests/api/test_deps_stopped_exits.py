@@ -283,3 +283,56 @@ def test_ending_adopted_sessions_waits_for_a_task_inside_unregistered_thread_wor
         return waited
 
     assert client.portal.call(check)
+
+
+@pytest.mark.parametrize(
+    ("closing", "closes_in", "refused"),
+    [(True, 0.05, False), (True, None, True), (False, None, False)],
+    ids=["closing-agent-exits", "closing-agent-slow", "idle-agent"],
+)
+def test_a_door_waits_for_an_open_agent_being_closed_and_not_for_an_idle_one(
+    client, repo, monkeypatch, closing, closes_in, refused
+):
+    """An open agent being closed is a session still leaving: the door waits for it, and
+    refuses while it is still at it. An idle one is not leaving, so nothing waits and nothing
+    closes it."""
+    from kraft import open_agents, store
+    from kraft.api import deps
+    from kraft.store.agents import AgentRecord
+
+    monkeypatch.setattr(deps, "STOPPED_EXIT_S", 0.5)
+    wid = _paused(client, repo, chain_template="default")
+    calls = []
+
+    class _Closer:
+        async def close(self, rec):
+            calls.append(rec.work_item_id)
+            await asyncio.sleep(closes_in or 30)
+
+    rec = AgentRecord(
+        work_item_id=wid,
+        thread=1,
+        job_ref="j",
+        launch_session_id="launch-1",
+        launch_key={"qualified": "x"},
+        policy_hash="h",
+        harness="claude",
+        closing_at="2026-12-16T00:00:00+00:00" if closing else None,
+    )
+
+    async def check() -> bool:
+        await client.app.state.db.write(lambda c: store.agents.create(c, rec))
+        open_agents.install(_Closer())
+        try:
+            await deps.refuse_while_a_stopped_session_exits(client.app.state, wid)
+        except HTTPException as exc:
+            assert exc.status_code == 409 and "still finishing" in exc.detail
+            return True
+        finally:
+            if (task := open_agents.closing_task(wid)) is not None:
+                task.cancel()
+            open_agents.install(None)
+        return False
+
+    assert client.portal.call(check) is refused
+    assert calls == ([wid] if closing else [])

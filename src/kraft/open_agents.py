@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 
 #: How long `kill_by_key` waits for the agent's members to be gone.
 GONE_WAIT_S = 10.0
+#: How long a caller outside the API (which passes `deps.STOPPED_EXIT_S`) waits for a close.
+CLOSE_WAIT_S = 15.0
 _POLL_S = 0.1
 
 

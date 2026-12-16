@@ -40,6 +40,15 @@ _ENDED = {
 }
 
 
+def _exit_reason(db, wid: str, session_id: str | None) -> str | None:
+    """Why the turn ended, when something other than the session decided ("Kraft restarted")."""
+    for e in reversed(db.read(lambda c: events.read_after(c, 0, wid))):
+        p = e["payload"]
+        if e["type"] == SessionEvent.WORKER_SESSION_EXITED and p.get("session_id") == session_id:
+            return p.get("reason")
+    return None
+
+
 def _harnesses(row):
     try:
         return _agent.item_harnesses(executor.frozen_steering(row)["addons"], None)
@@ -284,6 +293,9 @@ def payload(
         why = "A person has the item's session open."
     if state == "failed" and turn_list and why is None:
         why = _ENDED.get(turn_list[-1]["status"], _ENDED["failed"])
+        reason = _exit_reason(db, wid, turn_list[-1]["session_id"])
+        if reason:
+            why = f"{why.rstrip('.')}: {reason}."
     warning = None
     if row["current_node_id"] is not None and row["status"] not in (
         WorkItemStatus.COMPLETED,

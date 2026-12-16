@@ -25,7 +25,7 @@ from typing import cast
 import yaml
 from fastapi import FastAPI, HTTPException
 
-from kraft import archive, executor, ids, storage, store, when_free
+from kraft import archive, executor, ids, open_agents, storage, store, when_free
 from kraft import builtins as builtins_mod
 from kraft import config as config_mod
 from kraft import forges as forges_mod
@@ -454,7 +454,22 @@ def leaving(st, wid: str) -> list[asyncio.Task]:
     """The tasks of `wid`'s sessions a restart adopted and something has since stopped, still
     closing their sandbox, syncing refs and sweeping the worktree: the one answer to "is a stopped
     session still leaving?" that every door which starts work in the worktree or removes it asks."""
-    return adopted_tasks(st, wid, exited=True)
+    tasks = adopted_tasks(st, wid, exited=True)
+    # An open agent being closed is leaving too: an idle one never is.
+    if (closing := open_agents.leaving_task(st.db, wid)) is not None:
+        tasks.append(closing)
+    return tasks
+
+
+async def close_open_agent(st, wid: str, *, idle_only: bool) -> bool:
+    """Close `wid`'s open agent and wait for its sandbox to empty, before a door acts in the
+    item's worktree. 409 when it is not empty within `STOPPED_EXIT_S`: the record stays `closing`
+    and sending the call again waits again. False when there was nothing to close, or with
+    `idle_only` a turn is running (the door's own check refuses that)."""
+    try:
+        return await open_agents.close(st.db, wid, idle_only=idle_only, timeout=STOPPED_EXIT_S)
+    except open_agents.AgentCloseTimeout as exc:
+        raise HTTPException(409, f"{exc}; try again") from exc
 
 
 async def hold(tasks: list[asyncio.Task], coro):
