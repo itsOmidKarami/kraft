@@ -307,3 +307,10 @@ WHEN a takeover's CLI exit finds no lock held, it SHALL say the takeover was alr
 and not that the branch did not move.
 enforced-by: tests/cli/test_item_takeover.py::test_exit_at_a_gate[no-lock], tests/test_takeover_release.py::test_a_release_with_no_lock_changes_nothing_and_reports_no_outcome
 origin: src/kraft/cli/item.py §_after_a_gate_takeover
+
+## REQ takeover-seed-quotes-only-the-current-review-note
+
+WHEN seeding a gate takeover, the system SHALL quote a gate-review note only if it is newer than
+the gate's newest rejection.
+enforced-by: tests/test_takeover_gate.py::test_seed_quotes_a_gate_review_note_only_when_newer_than_the_rejection[note-before-the-rejection], tests/test_takeover_gate.py::test_seed_quotes_a_gate_review_note_only_when_newer_than_the_rejection[note-after-the-rejection]
+origin: src/kraft/takeover_gate.py §seed
