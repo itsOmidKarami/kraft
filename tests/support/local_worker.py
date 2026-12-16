@@ -138,3 +138,8 @@ def _local_worker(tmp_path_factory):
 def bare_env() -> dict[str, str]:
     """The environment a launch is given when only a command is wanted: `PATH` and nothing else."""
     return {"PATH": os.environ["PATH"]}
+
+
+def open_fds() -> int:
+    """How many descriptors this process holds (`/dev/fd` lists them on macOS and Linux)."""
+    return len(os.listdir("/dev/fd"))
