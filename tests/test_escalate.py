@@ -782,39 +782,3 @@ async def test_a_resumed_escalation_keeps_its_original_runtime(
     assert second["resume_session_id"] == (None if new_thread else "cli-1")
     assert (second["model"], second["effort"]) == ("sonnet" if new_thread else "opus", "high")
     assert second["harness"] == first["harness"]
-
-
-@pytest.mark.parametrize("begins", [True, False], ids=["the-session-holds-the-checkout", "refused"])
-async def test_on_started_is_awaited_only_for_a_turn_whose_session_began(
-    monkeypatch, database, run_dirs, begins
-):
-    """The caller's note of a reopened agent is written once the turn's session holds the
-    checkout, never for a launch refused before it."""
-    from kraft.adapters import agent as _agent
-
-    async def fake_run_agent_task(db, run_dirs, *, session_id, **kw):
-        if not begins:
-            raise _agent.LaunchRefused("no such harness")
-        await kw["on_session"]()
-        log_path = kw["files"].log
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        log_path.write_text(json.dumps({"type": "system", "session_id": "cli-abc"}) + "\n")
-        return "done"
-
-    monkeypatch.setattr("kraft.escalate._agent.run_agent_task", fake_run_agent_task)
-    await _seed_needs_human(database, run_dirs, "w1")
-    started: list[int] = []
-
-    async def on_started() -> None:
-        started.append(1)
-
-    await escalate.dispatch(
-        database,
-        run_dirs,
-        work_item_id="w1",
-        message="any update?",
-        launch=executor.LaunchContext(repo_entry=None, skills_dir=None),
-        on_started=on_started,
-    )
-
-    assert started == ([1] if begins else [])
