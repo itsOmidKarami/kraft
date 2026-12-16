@@ -13,6 +13,7 @@ import signal
 import sys
 from collections.abc import Mapping
 from contextlib import suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
@@ -30,6 +31,88 @@ GATE_S = 5.5  # the gate's answer, whole: its client bounds each read, not the t
 INTERRUPTED_EXIT = 130  # what a shell reports for SIGINT: a pause
 TERMINATED_EXIT = 143  # ... and for SIGTERM
 PUMP_DRAIN_S = 1.0  # how long the readers get, after the agent is gone, to finish what is buffered
+
+
+#: How many calls `TurnState` carries from a turn into the next: a call's late end can come turns
+#: after it (`TurnState.reset`).
+CARRY_CAP = 512
+
+
+@dataclass
+class TurnState:
+    """What one turn knows of its tool calls, keyed by the agent's tool-call id. An agent reuses
+    ids from one prompt to the next, so everything here is forgotten at a turn's end (`reset`)
+    except what lets a call's late end be judged: `ran` and `waved`, and the `calls` entry of a
+    call in `waved` (a bare late `completed` names no tool, and an unnamed tool is allowed when
+    the policy holds no allowlist). Part 5's held asks live here too."""
+
+    calls: dict[str, dict] = field(default_factory=dict)  # what the agent said of each call
+    verdicts: dict[str, str] = field(default_factory=dict)  # "allow" | "deny": the answer given
+    #: toolCallId -> the Kraft names an allow was decided on: a `name` that arrives later may
+    #: make the call another tool (`Client.settled`).
+    decided_on: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    asked: set[str] = field(default_factory=set)  # tool calls the agent has asked about
+    #: This turn's rejected asks: (Kraft tool, its Kraft names, the gate's reason).
+    turn_rejects: list[tuple[str, tuple[str, ...], str]] = field(default_factory=list)
+    continuations: int = 0  # prompts sent after a rejection ended a turn (`Client.run_turn`)
+    checked: set[str] = field(default_factory=set)  # tool calls the backstop has looked at
+    #: Unasked calls that failed after a rejection this turn: cancelled with the turn only if
+    #: the rejection ends it (`Client.resolve_turn`).
+    deferred: set[str] = field(default_factory=set)
+    last_stop: str | None = None  # the last turn's stop reason, for `turn_end`
+    #: Calls the agent ever reported `in_progress`: they ran. An insertion-ordered set (a dict),
+    #: so the oldest go first at the cap.
+    ran: dict[str, None] = field(default_factory=dict)
+    #: Calls a cancelled or cut-off turn took with it, never reported running: a later
+    #: `completed` says they ran after all, and is checked.
+    waved: dict[str, None] = field(default_factory=dict)
+
+    def reset(self) -> None:
+        """A turn ended: forget it. `ran` and `waved` stay, capped at `CARRY_CAP` each."""
+        for cid in list(self.waved)[: max(0, len(self.waved) - CARRY_CAP)]:
+            del self.waved[cid]
+        for cid in list(self.ran)[: max(0, len(self.ran) - CARRY_CAP)]:
+            del self.ran[cid]
+        keep = {cid: self.ts.calls[cid] for cid in self.waved if cid in self.ts.calls}
+        self.ts.calls.clear()
+        self.ts.calls.update(keep)
+        self.ts.verdicts.clear()
+        self.decided_on.clear()
+        self.asked.clear()
+        self.turn_rejects = []
+        self.ts.continuations = 0
+        self.checked.clear()
+        self.deferred.clear()
+        self.ts.last_stop = None
+
+
+@dataclass(frozen=True)
+class Ended:
+    """A turn that ended with the agent's answer: its `stopReason`, as sent. (A turn that ends
+    the driver is the exit code, an int.)"""
+
+    stop: object
+
+
+@dataclass(frozen=True)
+class Session:
+    """What the handshake settled: the session, and what to say of it in the log."""
+
+    sid: str
+    caps: dict
+    fields: dict  # the `session` event's fields
+
+
+class LogSink:
+    """Where the log lines go: the driver's stdout, which is the launch's log. An open driver
+    repoints it at each turn's own file (`switch`)."""
+
+    def __init__(self, out: TextIO) -> None:
+        self.out = out
+
+    def write(self, line: str) -> None:
+        self.out.write(line + "\n")
+        self.out.flush()
 
 
 class RpcError(Exception):
@@ -69,32 +152,16 @@ class Client:
     def __init__(
         self, spec: LaunchSpec, out: TextIO, ask=None, control: DriverChannel | None = None
     ):
-        self.spec, self.out = spec, out
+        self.spec, self.sink = spec, LogSink(out)
         #: The worker's control channel, when this launch has one (`kraft.acp.control`).
         self.control = control
         self.closed = False  # the worker sent `close`: the agent is ended, whatever it answers
-        self.last_stop: str | None = None  # the last turn's stop reason, for `turn_end`
+        #: What the current turn knows of its tool calls (`TurnState`).
+        self.ts = TurnState()
         #: The permission gate: `reads.permission_request`'s signature; None means that function,
         #: imported on first use so a launch with no tool policy never imports it.
         self.ask = ask
-        self.calls: dict[str, dict] = {}  # what the agent has said of each tool call, by id
-        self.verdicts: dict[str, str] = {}  # toolCallId -> "allow" | "deny": the answer given
-        #: toolCallId -> the Kraft names an allow was decided on: a `name` that arrives later may
-        #: make the call another tool (`settled`).
-        self._decided_on: dict[str, tuple[str, ...]] = {}
-        self._asked: set[str] = set()  # tool calls the agent has asked about
-        #: This turn's rejected asks: (Kraft tool, its Kraft names, the gate's reason).
-        self._turn_rejects: list[tuple[str, tuple[str, ...], str]] = []
-        self.continuations = 0  # prompts sent after a rejection ended a turn (`conversation`)
         self._asks: dict = {}  # request id -> the task answering that ask
-        self._checked: set[str] = set()  # tool calls the backstop has looked at
-        #: Unasked calls that failed after a rejection this turn: cancelled with the turn only if
-        #: the rejection ends it (`resolve_turn`).
-        self._deferred: set[str] = set()
-        self._ran: set[str] = set()  # calls the agent ever reported `in_progress`: they ran
-        #: Calls a cancelled or cut-off turn took with it, never reported running: a later
-        #: `completed` says they ran after all, and is checked.
-        self._waved: set[str] = set()
         self._backstops: set[asyncio.Future] = set()
         self.violation: str | None = None
         self.violated = asyncio.Event()
@@ -109,8 +176,7 @@ class Client:
 
     # -- output ------------------------------------------------------------------------
     def emit(self, line: str) -> None:
-        self.out.write(line + "\n")
-        self.out.flush()
+        self.sink.write(line)
 
     # -- plumbing ----------------------------------------------------------------------
     async def send(self, msg: dict) -> None:
@@ -225,32 +291,32 @@ class Client:
             not self.spec.policy
             or status not in ("completed", "failed")  # a call that ran can still end failed
             or not isinstance(cid, str)
-            or cid in self._checked
-            or (cid in self._waved and status == "failed" and cid not in self._ran)
+            or cid in self.ts.checked
+            or (cid in self.ts.waved and status == "failed" and cid not in self.ts.ran)
             or self.settled(cid, status)
         ):
             return
         self.check(cid)
 
     def check(self, cid: str) -> None:
-        self._checked.add(cid)
+        self.ts.checked.add(cid)
         task = asyncio.ensure_future(self.backstop(cid))
         self._backstops.add(task)
         task.add_done_callback(self._backstop_done)
 
     def settled(self, cid: str, status: str) -> bool:
         """Does an ask already cover this call's end, so the backstop has nothing to decide?"""
-        verdict = self.verdicts.get(cid)
+        verdict = self.ts.verdicts.get(cid)
         if verdict == "allow":  # for the names it was asked on: a late `name` can change them
-            return self._decided_on.get(cid) == self.names(cid)
+            return self.ts.decided_on.get(cid) == self.names(cid)
         # asked and rejected, then failed: it did not run (a *completed* one did, `backstop`).
-        if status == "failed" and (verdict == "deny" or cid in self._asked):
+        if status == "failed" and (verdict == "deny" or cid in self.ts.asked):
             return True
         # A call never asked about that fails once Kraft rejected a tool this turn did not run
         # only if the agent ended the turn on the rejection, cancelling what it had queued
         # ("declined"): `resolve_turn` decides once the turn's end is known.
-        if status == "failed" and self._turn_rejects:
-            self._deferred.add(cid)
+        if status == "failed" and self.ts.turn_rejects:
+            self.ts.deferred.add(cid)
             return True
         return False
 
@@ -262,24 +328,24 @@ class Client:
         queued, and went with the turn."""
         undecided = {
             cid
-            for cid, info in self.calls.items()
-            if info.get("status") not in ("completed", "failed") and cid not in self._asked
+            for cid, info in self.ts.calls.items()
+            if info.get("status") not in ("completed", "failed") and cid not in self.ts.asked
         }
         # a set-aside call that has since run is undecided again
-        waved = self._waved - self._ran
-        undecided = (self._deferred | undecided) - self._checked - waved - set(self.verdicts)
-        self._deferred = set()
+        waved = self.ts.waved.keys() - self.ts.ran.keys()
+        undecided = (self.ts.deferred | undecided) - self.ts.checked - waved - set(self.ts.verdicts)
+        self.ts.deferred = set()
         if not self.spec.policy:
-            self._checked |= undecided
+            self.ts.checked |= undecided
             return
         if ended != "end_turn":  # cut off or cancelled: a call left queued never ran
-            self._waved |= undecided - self._ran
-            undecided &= self._ran
+            self.ts.waved.update(dict.fromkeys(undecided - self.ts.ran.keys()))
+            undecided &= self.ts.ran.keys()
         for cid in sorted(undecided):
             self.check(cid)
 
     def names(self, cid: str) -> tuple[str, ...]:
-        return self.tool(self.calls.get(cid, {"toolCallId": cid})).names
+        return self.tool(self.ts.calls.get(cid, {"toolCallId": cid})).names
 
     def tool(self, call: Mapping) -> tools.Tool:
         """Which of Kraft's tools `call` is, by the entry's map and its name source."""
@@ -292,10 +358,10 @@ class Client:
 
     async def backstop(self, cid: str) -> None:
         """A call completed with no allowing ask on record: is it one the policy allows?"""
-        info = self.calls.get(cid, {"toolCallId": cid})
+        info = self.ts.calls.get(cid, {"toolCallId": cid})
         tool = self.tool(info)
         what = tool.names[0] if tool.names else (tool.key or "an unnamed tool")
-        if self.verdicts.get(cid) == "deny":
+        if self.ts.verdicts.get(cid) == "deny":
             self.violate(f"{what} ran although Kraft's permission gate rejected it")
             return
         if tool.names and all(n in self.spec.settles_itself for n in tool.names):
@@ -348,12 +414,12 @@ class Client:
             call = call if isinstance(call, dict) else {}
             cid = call.get("toolCallId")
             if isinstance(cid, str):
-                self._asked.add(cid)
+                self.ts.asked.add(cid)
             # Remembered now, in the order the agent sent it, and copied as it stands: an update
             # read while the gate decides (a rename) lands on the call, not on what was asked, so
             # the verdict covers the names decided on and `settled` sees the rename.
             self.remember(call)
-            info = dict(self.calls.get(cid, call) if isinstance(cid, str) else call)
+            info = dict(self.ts.calls.get(cid, call) if isinstance(cid, str) else call)
             self._withdrawn[rid] = asyncio.get_running_loop().create_future()
             task = asyncio.ensure_future(self.permission(rid, params or {}, call, info))
             self._asks[rid] = task
@@ -379,15 +445,15 @@ class Client:
         """What the agent has said of a tool call so far: `name` comes with the first message."""
         cid = call.get("toolCallId")
         if isinstance(cid, str):
-            known = self.calls.setdefault(cid, {"toolCallId": cid})
+            known = self.ts.calls.setdefault(cid, {"toolCallId": cid})
             tools.merge(known, call, ("name", "kind", "title", "rawInput", "status", "_meta"))
             if call.get("status") == "in_progress":
-                self._ran.add(cid)
+                self.ts.ran[cid] = None
 
     def verdict(self, cid, value: str, names: tuple[str, ...] = ()) -> None:
         if isinstance(cid, str):
-            self.verdicts[cid] = value
-            self._decided_on[cid] = names
+            self.ts.verdicts[cid] = value
+            self.ts.decided_on[cid] = names
 
     async def decide(self, call: dict) -> tuple[bool, str]:
         """Allow this tool call? Never raises (a gate failure is a denial: fail-closed)."""
@@ -475,7 +541,7 @@ class Client:
         self.verdict(cid, "allow" if allow else "deny", tool.names)
         if option and not allow:
             what = tool.names[0] if tool.names else (tool.key or "an unnamed tool")
-            self._turn_rejects.append((what, tool.names, why))
+            self.ts.turn_rejects.append((what, tool.names, why))
         outcome = (
             {"outcome": "selected", "optionId": option} if option else {"outcome": "cancelled"}
         )
@@ -492,6 +558,14 @@ class Client:
 
     # -- the conversation --------------------------------------------------------------
     async def conversation(self) -> int:
+        session = await self.handshake()
+        if self.interrupted.is_set():  # a pause during the handshake: no turn is started
+            self.emit(log.event("interrupted", before="prompt"))
+            return INTERRUPTED_EXIT
+        return await self.serve_one(session)
+
+    async def handshake(self) -> Session:
+        """`initialize`, the session, its options; the `session` event is written."""
         from importlib.metadata import PackageNotFoundError, version
 
         try:
@@ -518,36 +592,46 @@ class Client:
         sid, how, offered = await self.open_session(params, caps)
         model = await self.apply_options(sid, offered)
         await self.apply_asks(sid, offered)
-        self.emit(
-            log.event(
-                "session",
-                session_id=sid,
-                model=model,
-                resumed=how,
-                capabilities={**caps, "config_options": [o.get("id") for o in offered]},
-            )
-        )
-        if self.interrupted.is_set():  # a pause during the handshake: no turn is started
-            self.emit(log.event("interrupted", before="prompt"))
-            return INTERRUPTED_EXIT
-        text = spec.prompt if caps["system_prompt"] else f"{spec.context}\n\n{spec.prompt}"
+        fields = {
+            "session_id": sid,
+            "model": model,
+            "resumed": how,
+            "capabilities": {**caps, "config_options": [o.get("id") for o in offered]},
+        }
+        self.emit(log.event("session", **fields))
+        return Session(sid, caps, fields)
+
+    async def serve_one(self, session: Session) -> int:
+        """A launch that is one prompt: its turn, then the end."""
+        spec = self.spec
+        text = spec.prompt if session.caps["system_prompt"] else f"{spec.context}\n\n{spec.prompt}"
         self.emit(log.event("prompting"))
+        got = await self.run_turn(session.sid, text)
+        if isinstance(got, int):
+            return got
+        if got.stop != "end_turn":
+            print(f"kraft: the agent's turn ended with stopReason={got.stop}", flush=True)
+        return 0
+
+    async def run_turn(self, sid: str, text: str) -> Ended | int:
+        """One turn: the prompt, and the prompts that continue it after a rejection. The turn
+        ended with the agent's answer (`Ended`, its calls resolved), or the driver must exit
+        with the code."""
+        spec, ts = self.spec, self.ts
         while True:
             got = await self.turn(sid, text)
             if isinstance(got, int):
                 return got
             reason = got.get("stopReason")
-            self.last_stop = reason if isinstance(reason, str) else None
+            ts.last_stop = reason if isinstance(reason, str) else None
             self.emit(log.event("stop", stop_reason=reason))
             if self.closed:  # ended by `close`: what the agent made of it is not the result
                 return TERMINATED_EXIT
             self.resolve_turn(reason if isinstance(reason, str) else "")
             # OpenCode ends the turn `cancelled` once Kraft rejects a tool (spec §10): the task is
             # not over, so the same session is prompted again, naming what is not available.
-            if reason != "cancelled" or not self._turn_rejects:
-                if reason != "end_turn":
-                    print(f"kraft: the agent's turn ended with stopReason={reason}", flush=True)
-                return 0
+            if reason != "cancelled" or not ts.turn_rejects:
+                return Ended(reason)
             await self.settle()
             if self.violation:  # `run` turns it into the stop
                 return 0
@@ -555,22 +639,22 @@ class Client:
                 return TERMINATED_EXIT
             if self.interrupted.is_set():  # a pause is never continued past
                 return INTERRUPTED_EXIT
-            if self.continuations >= spec.max_continuations:
+            if ts.continuations >= spec.max_continuations:
                 return self.stop_after_rejections()
-            self.continuations += 1
+            ts.continuations += 1
             text = self.continuation_prompt()
             self.emit(
                 log.event(
                     "continuing",
-                    n=self.continuations,
-                    tools=list(dict.fromkeys(what for what, _, _ in self._turn_rejects)),
+                    n=ts.continuations,
+                    tools=list(dict.fromkeys(what for what, _, _ in ts.turn_rejects)),
                 )
             )
 
     async def turn(self, sid: str, text: str) -> dict | int:
         """One `session/prompt`: the agent's answer, or the exit code of a turn that ended
         otherwise (a pause, a violation, the agent gone)."""
-        self._turn_rejects = []
+        self.ts.turn_rejects = []
         prompt = asyncio.ensure_future(
             self.request("session/prompt", {"sessionId": sid, "prompt": wire.prompt_blocks(text)})
         )
@@ -593,7 +677,7 @@ class Client:
 
     def continuation_prompt(self) -> str:
         """What the agent is told after a rejection ended its turn."""
-        reasons = {what: why for what, _, why in self._turn_rejects}
+        reasons = {what: why for what, _, why in self.ts.turn_rejects}
         names = ", ".join(reasons)
         one = len(reasons) == 1
         detail = "; ".join(f"{what}: {why}" for what, why in reasons.items())
@@ -608,7 +692,7 @@ class Client:
         """The continuations ran out: a failure that names the tool and the limit, never a
         `failed` result with no cause (`log.cause` reads the event)."""
         spec = self.spec
-        rejected = list(dict.fromkeys(what for what, _, _ in self._turn_rejects))
+        rejected = list(dict.fromkeys(what for what, _, _ in self.ts.turn_rejects))
 
         def limit(names: tuple[str, ...]) -> str:
             if any(n in spec.always_deny for n in names):
@@ -617,10 +701,10 @@ class Client:
                 return "deny_tools"
             return "allowed_tools" if spec.allowlist else "the task's tool policy"
 
-        limits = list(dict.fromkeys(limit(names) for _, names, _ in self._turn_rejects))
+        limits = list(dict.fromkeys(limit(names) for _, names, _ in self.ts.turn_rejects))
         message = (
             f"{log.REJECTION_PREFIX}{', '.join(rejected)} ({', '.join(limits)}) "
-            f"{self.continuations + 1} times"
+            f"{self.ts.continuations + 1} times"
         )
         self.emit(log.event("rejection_limit", message=message, tools=rejected))
         print(f"kraft: {message}", flush=True)
@@ -810,23 +894,35 @@ class Client:
             code = await self._run()
         finally:
             watcher.cancel()
-        control.emit({"t": "turn_end", "turn": 1, "stop": self.last_stop, "code": code})
+        control.emit({"t": "turn_end", "turn": 1, "stop": self.ts.last_stop, "code": code})
         await control.aclose()
         return code
 
     async def _watch_control(self, control: DriverChannel) -> None:
-        """The worker's frames. Only `close` is acted on in this part: it ends the agent. The rest
-        belong to the multi-prompt driver. EOF is `close` for an open agent (`spec.open`) and
-        nothing for a one-shot launch: there it means the worker went away, and the next worker
-        adopts a launch that must finish its prompt."""
+        """The worker's frames, each to its handler (`_frame_handlers`); a frame with none is
+        logged as ignored. EOF is `close` for an open agent (`spec.open`) and nothing for a
+        one-shot launch: there it means the worker went away, and the next worker adopts a launch
+        that must finish its prompt."""
+        handlers = self._frame_handlers(control)
         async for frame in control.frames():
             kind = frame.get("t")
-            if kind == "close":
-                await self._close(control)
+            handler = handlers.get(kind) if isinstance(kind, str) else None
+            if handler is None:
+                self.emit(log.event("control_ignored", frame=str(kind)))
+            elif await handler(frame):
                 return
-            self.emit(log.event("control_ignored", frame=str(kind)))
         if self.spec.open:
             await self._close(control)
+
+    def _frame_handlers(self, control: DriverChannel) -> dict:
+        """Frame type -> an async handler taking the frame; True stops the watching. The one
+        place a frame type is added."""
+
+        async def close(_frame: dict) -> bool:
+            await self._close(control)
+            return True
+
+        return {"close": close}
 
     async def _close(self, control: DriverChannel) -> None:
         self.closed = self.terminated = True
