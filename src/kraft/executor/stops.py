@@ -11,7 +11,7 @@ from pydantic import TypeAdapter
 from kraft import builtins as _builtins
 from kraft import caps as _caps
 from kraft import config as _config
-from kraft import events, store, waits
+from kraft import events, open_agents, store, waits
 from kraft import policy as _policy
 from kraft.adapters import subprocess as _subprocess
 from kraft.caps import Breach, DailyBreach, TokenBreach, UsdBreach, WorkItemBreach
@@ -524,11 +524,29 @@ def refuse_live_sandboxed_session(db, row, launch: LaunchContext | None, *, what
     the nested repository's config file to read its format. So while a
     session is live, no host git runs there at all. An unsandboxed item pays
     one database read and is never refused."""
-    if not db.read(lambda c: store.live_session_ids(c, row["id"])):
+    live = db.read(lambda c: store.live_session_ids(c, row["id"]))
+    # An open agent that is idle holds no session row, yet its sandbox can write the worktree
+    # until it is closed: the async callers close it first (`close_idle_agent_first`), and a
+    # caller that missed one is refused here, never raced.
+    agent = bool(db.read(lambda c: store.agents.get(c, row["id"])))
+    if not live and not agent:
         return
     if _item_sandbox(row, launch) is None:
         return
+    ends = "sandboxed session ends" if live else "agent closes"
     raise RuntimeError(
-        f"{what} is available once work item {row['id']}'s sandboxed session ends: "
+        f"{what} is available once work item {row['id']}'s {ends}: "
         "host git does not read a sandboxed worktree while its worker can still write it"
     )
+
+
+async def close_idle_agent_first(db, row, launch: LaunchContext | None) -> None:
+    """Close the item's open agent before host git reads its sandboxed worktree, when it is
+    idle: the one place the sync guard above cannot, for it cannot wait. A turn that runs is
+    left, and the guard refuses it. An unsandboxed item's agent is never closed for host git.
+    Raises `open_agents.AgentCloseTimeout` (a `RuntimeError`) when the sandbox does not empty."""
+    if db.read(lambda c: store.agents.get(c, row["id"])) is None:
+        return
+    if _item_sandbox(row, launch) is None:
+        return
+    await open_agents.close(db, row["id"], idle_only=True, timeout=open_agents.CLOSE_WAIT_S)

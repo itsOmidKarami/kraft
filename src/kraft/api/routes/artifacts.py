@@ -87,6 +87,7 @@ async def get_work_item_diff(wid: str, request: Request, ignore_whitespace: bool
         }
     # A joined slice's worktree is gone with its archive: its commits are read
     # on its parent's branch, all landed, nothing uncommitted.
+    await _close_idle_agents(st, row)
     on_parent = _slice_on_parent(st, row)
     if on_parent:
         worktree, since, head = on_parent
@@ -188,6 +189,19 @@ def _branch_tip(st, row) -> str:
     return tip
 
 
+async def _close_idle_agents(st, row) -> None:
+    """Host git is about to read the item's worktree (and its parent's, for a joined slice): an
+    idle open agent in a sandbox goes first. A working one is refused by the sync guard."""
+    parent = deps._work_item_row(st, row["parent_id"]) if row["parent_id"] else None
+    for r in (row, parent):
+        if r is None:
+            continue
+        try:
+            await stops.close_idle_agent_first(st.db, r, deps.launch(st, r["repo"]))
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+
 def _readable_worktree(st, row):
     worktree = inplace.item_folder(st.run_dirs, row)
     if not worktree.is_dir():
@@ -259,6 +273,7 @@ async def _set_viewed(wid: str, request: Request, mark: bool):
     path, to = q.get("file", ""), q.get("to", "latest")
     if not path or path.startswith("/") or ".." in path.split("/"):
         raise HTTPException(400, "`file` must be a path inside the repository")
+    await _close_idle_agents(st, row)
     worktree, [(to_sha, _)], _ = _targets(st, row, to)
     blob = _blob_at(worktree, to_sha, path)
     if mark:
@@ -305,6 +320,7 @@ async def compare_work_item(
         not file or "\0" in file or file.startswith("/") or ".." in file.split("/")
     ):
         raise HTTPException(400, "`file` must be a path inside the repository")
+    await _close_idle_agents(st, row)
     worktree, [(from_sha, from_base), (to_sha, to_base)], joined = _targets(st, row, frm, to)
     # One file is diffed alone, with its old path beside it when it was renamed.
     paths = (

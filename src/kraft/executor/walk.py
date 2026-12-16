@@ -200,6 +200,7 @@ async def _diagnosis_bundle(
         # No host git while a sandboxed co-task still writes the worktree
         # (Kraft-69rwp); the bundle says why instead.
         if row is not None:
+            await stops.close_idle_agent_first(db, row, launch)
             stops.refuse_live_sandboxed_session(db, row, launch, what="the worktree status")
         status = (
             git_read(
@@ -3325,6 +3326,7 @@ async def _walk_node_once(
         instruction += prompts.round_history_note(history, dispatch.regressed_fingerprints(history))
         instruction += prompts.previous_attempt_note(previous_fix, run_dirs=run_dirs)
         # What "the round changed nothing" is judged against (Kraft-6rph9).
+        await _read_only.close_idle_agent(db, row, launch)
         before = _read_only.snapshot(db, row, launch, worktree)
         meta_before = forge_mod.read_mr_meta(Path(worktree), work_item_id, run_dirs)
         seq_before = db.read(

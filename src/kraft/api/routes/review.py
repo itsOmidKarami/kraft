@@ -236,6 +236,7 @@ async def _quote(st, row, body: ThreadIn, anchor: str) -> str | None:
     if not worktree.is_dir():
         return None
     try:
+        await stops.close_idle_agent_first(st.db, row, deps.launch(st, row["repo"]))
         stops.refuse_live_sandboxed_session(
             st.db, row, deps.launch(st, row["repo"]), what="a quote"
         )
