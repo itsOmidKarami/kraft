@@ -1,11 +1,12 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { WorkerSession } from "../../types";
 import { layout } from "../graph/layout";
-import { canvasWidth, chatting, detail, fresh, SLICED, stubFetch } from "./testkit";
-import { record, turn } from "../chat/testkit";
+import { canvasWidth, chatting, detail, FROZEN, fresh, frame, SLICED, span, stubFetch, timelineOf } from "./testkit";
+import { chat, record, turn } from "../chat/testkit";
+import { resetHarnessOptions } from "../templates/panes/useHarnessOptions";
 import { askChat, openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
 
 beforeEach(() => {
@@ -456,5 +457,182 @@ describe("the item page's clock", () => {
     expect(within(pane).getByText(/exec node · running 3s/)).toBeInTheDocument();
     await act(async () => void vi.advanceTimersByTime(5_000));
     expect(within(pane).getByText(/exec node · running 8s/)).toBeInTheDocument();
+  });
+});
+
+describe("the time bar", () => {
+  const at = (min: number) => new Date(2026, 9, 24, 0, min).toISOString();
+  const frames = [frame(1, at(0), { display_status: "running", current_node_id: "plan" }), frame(2, at(30), { type: "paused", display_status: "paused", status: "paused", current_node_id: "plan" }), frame(3, at(90), { current_node_id: "verification", display_status: "running" })];
+  const timeline = timelineOf(frames, { visits: [{ node_id: "plan", number: 1, of: 1, send_back: false, open: false, ...span(at(0), at(30), 1, 2), segments: [{ kind: "working", ...span(at(0), at(30), 1, 2) }], marks: [], idle: [] }, { node_id: "verification", number: 1, of: 1, send_back: false, open: true, ...span(at(90), null, 3, null), segments: [{ kind: "working", ...span(at(90), null, 3, null) }], marks: [], idle: [] }] });
+  const route = { "GET /work-items/w1/timeline": [200, timeline] as [number, unknown] };
+  beforeEach(() => { stubFetch(route); });
+
+  it("draws the bar under the chain canvas, and not in a node view", async () => {
+    mount("/work-items/w1");
+    expect(await screen.findByRole("slider", { name: "Time bar" })).toBeInTheDocument();
+    cleanup();
+    mount("/work-items/w1/nodes/verification");
+    // Wait for something only the node view renders (the strip's way back to the chain), then look for the bar.
+    await screen.findByRole("button", { name: /chain/ });
+    expect(screen.queryByRole("slider", { name: "Time bar" })).toBeNull();
+  });
+
+  it("moving the bar draws the item as it stood: the node it was on and its status; Back to now returns", async () => {
+    // Frame 1 is paused on `plan`; today the item runs `verification`: only the frame's own status draws "paused".
+    stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf([frame(1, at(0), { display_status: "paused", status: "paused", current_node_id: "plan" }), frame(2, at(90), { current_node_id: "verification", display_status: "running" })], { visits: timeline.visits })] });
+    mount("/work-items/w1", { current_node_id: "verification", display_status: "running" });
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    const drawn = () => screen.getAllByRole("button", { name: /^(plan|verification), node/ }).map((b) => b.getAttribute("aria-label")).join(" | ");
+    const now = drawn();
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(screen.getByRole("button", { name: "Back to now" })).toBeInTheDocument();
+    // The same bar element: moving it did not remount the canvas (the slider is read again, not kept stale).
+    expect(screen.getByRole("slider", { name: "Time bar" })).toBe(bar);
+    expect(bar).toHaveAttribute("aria-valuenow", "1");
+    // At frame 1 the item stood on `plan` and `verification` had not started. The node it stood on, and the status the frame had (paused), not today's running: the title's two claims.
+    expect(now).toBe("plan, node, done | verification, node, running");
+    expect(drawn()).toBe("plan, node, paused | verification, node, not started");
+    await userEvent.click(screen.getByRole("button", { name: "Back to now" }));
+    expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
+    expect(bar).toHaveAttribute("aria-valuenow", "2");
+    expect(drawn()).toBe(now);
+  });
+
+  it("takes the chat out at a past moment: no column, no composer, no Agent button", async () => {
+    const restore = canvasWidth(1400);
+    mount("/work-items/w1?chat=1", { chat: chat({ turns: [turn()] }) });
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Agent$/ })).toBeNull();
+    restore();
+  });
+
+  it("leaves the tabs that read today's sessions out at a past moment, keeping Overview and Config", async () => {
+    mount("/work-items/w1?sel=plan.write.plan&tab=log", { worker_sessions: [] });
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    expect(await screen.findByRole("tab", { name: "Log" })).toBeInTheDocument();
+    const pane = screen.getByRole("complementary", { name: /pane$/ });
+    expect(pane).toHaveTextContent("No log yet");
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    // A link to `?tab=log` is not today's Log at a past moment: Overview is selected and its body is drawn.
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(pane).toHaveTextContent("Not run yet");
+    expect(pane).not.toHaveTextContent("No log yet");
+    expect(screen.queryByRole("tab", { name: /^(Input|Output|Log)$/ })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Config" })).toBeInTheDocument();
+  });
+
+  // Every control that acts on the item: a footer's, a gate's, Config's (its ✎, Override… and Reset… buttons and reset links).
+  const ACTION = /^(Pause|Resume|Retry|Skip( node| step| task)?|Approve|Request changes…?|Review gate|Raise cap|Open config|\+\$5|\+\$10|No cap|Save|Escalate|Cancel item…?|Mark complete…?|Archive|reset|(Override|Reset) .+|✎|Edit .+)$/;
+  const chain = detail().chain_definition as never;
+  /** A two-frame timeline: frame 1 is `first` (the moment the page steps to), frame 2 a running one (now). */
+  const twoFrames = (first: Parameters<typeof frame>[2]) => timelineOf([frame(1, at(0), { chain, ...first }), frame(2, at(30), { chain, current_node_id: "verification", display_status: "running" })]);
+  const OVER = { agent_overrides: { model: "claude-sonnet-4-5" }, node_overrides: { plan: { model: "opus" }, verification: { model: "opus" } } };
+  // Each row steps with {Home} to a first frame whose page has the action, and finds its own control at now first: a row
+  // whose page offers nothing at now could not fail.
+  it.each([
+    ["a running node's footer", "/work-items/w1?sel=verification", { current_node_id: "verification", display_status: "running", worker_sessions: [{ id: "s1", work_item_id: "w1", node_id: "verification", hook_point: "verification.checks.lint", status: "running", attempt: 1, thread: 1, round: 0, pass: 1, created_at: at(90), started_at: at(90), exited_at: null }] }, { current_node_id: "verification", display_status: "running" }, /^Pause$/],
+    ["a gate waiting for you", "/work-items/w1?sel=plan_approval", { current_node_id: "plan_approval", display_status: "needs_you", pending_gate: "plan_approval", stop: null }, { current_node_id: "plan_approval", display_status: "needs_you", pending_gate: "plan_approval" }, /^Approve$/],
+    ["the chain's Config", "/work-items/w1?tab=config", { current_node_id: null, display_status: "paused", status: "paused", materialized_chain: FROZEN, ...OVER, budget_cap: { cap_usd: 5, source: "item", spent_usd: 1 } }, { current_node_id: null, display_status: "paused", status: "paused", ...OVER }, /^reset$/],
+    ["a node's Config", "/work-items/w1?sel=plan&tab=config", { current_node_id: null, display_status: "paused", status: "paused", materialized_chain: FROZEN, ...OVER }, { current_node_id: null, display_status: "paused", status: "paused", ...OVER }, /^(Override|Reset) /],
+  ] as const)("shows no action button at a past moment: %s", async (_id, path, live, first, own) => {
+    resetHarnessOptions();
+    stubFetch({ ...route, "GET /work-items/w1/timeline": [200, twoFrames(first as never)], "GET /harnesses/profiles": [200, { profiles: [{ id: "claude", provider: "claude" }], agent_profiles: [] }], "GET /harnesses": [200, []] });
+    mount(path, live as never);
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    // The same page, at now, offers this row's own control (and the ACTION list knows its name): the check below can fail.
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: own }).length).toBeGreaterThan(0));
+    expect(screen.queryAllByRole("button", { name: ACTION }).length).toBeGreaterThan(0);
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(screen.getByText("You're looking at the past, so there are no actions here.")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: ACTION }).map((b) => b.textContent)).toEqual([]);
+  });
+
+  // The right end of a running item's bar is now. A press or a drag there, the natural "go to now", must not hide the
+  // actions and show Back to now on a page that reads as the present (the pointer twin of the End and → keys).
+  it.each([
+    ["presses at the bar's right end", "pointerDown", 600],
+    ["presses past the right end", "pointerDown", 700],
+    ["drags to the right end", "pointerMove", 600],
+    ["drags past the right end", "pointerMove", 900],
+  ] as const)("a pointer that %s stays at now: the actions are there and Back to now is not", async (_id, kind, x) => {
+    const running = { current_node_id: "verification", display_status: "running" };
+    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth") ?? Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!;
+    const spy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("timebar-track") ? 600 : (own.get!.call(this) as number);
+    });
+    onTestFinished(() => spy.mockRestore());
+    mount("/work-items/w1?sel=verification", { ...running, worker_sessions: [{ id: "s1", work_item_id: "w1", node_id: "verification", hook_point: "verification.checks.lint", status: "running", attempt: 1, thread: 1, round: 0, pass: 1, created_at: at(90), started_at: at(90), exited_at: null }] } as never);
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 20, right: 600, bottom: 20, x: 0, y: 0, toJSON() {} });
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: /^Pause$/ }).length).toBeGreaterThan(0));
+    // A press at the middle does look at the past (so the check below is not vacuous).
+    fireEvent.pointerDown(bar, { clientX: 100, pointerId: 1 });
+    expect(await screen.findByRole("button", { name: "Back to now" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: /^Pause$/ })).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Back to now" }));
+    fireEvent[kind](bar, { clientX: x, pointerId: 1, buttons: 1 });
+    expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
+    expect(screen.queryAllByRole("button", { name: /^Pause$/ }).length).toBeGreaterThan(0);
+    expect(screen.queryByText("You're looking at the past, so there are no actions here.")).toBeNull();
+  });
+
+  // The node's Config at a past moment lists what was changed for it (read-only); the editing rows would hide that list.
+  it("keeps a node's Config at a past moment as a list of what was changed, with no reset", async () => {
+    resetHarnessOptions();
+    const first = { current_node_id: null, display_status: "paused", status: "paused", ...OVER };
+    stubFetch({ ...route, "GET /work-items/w1/timeline": [200, twoFrames(first as never)], "GET /harnesses/profiles": [200, { profiles: [{ id: "claude", provider: "claude" }], agent_profiles: [] }], "GET /harnesses": [200, []] });
+    mount("/work-items/w1?sel=plan&tab=config", { ...first, materialized_chain: FROZEN } as never);
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    await screen.findAllByRole("button", { name: /^(Override|Reset) / });
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    const pane = await screen.findByRole("complementary", { name: /pane$/ });
+    expect(pane).toHaveTextContent("Changed for this item");
+    expect(pane).toHaveTextContent("model opus");
+    expect(within(pane).queryAllByRole("button", { name: /^(Override|Reset) |^reset$/ })).toEqual([]);
+  });
+
+  // A finished item's bar ends at its last event. The first move held "today" instead, so a stretch from then to now appeared
+  // and every block rescaled under the pointer.
+  it("keeps a finished item's bar as it was on the first move: it still ends at its last event", async () => {
+    const done = timelineOf(
+      [frame(1, at(0)), frame(2, at(40), { type: "done", display_status: "done", status: "completed", current_node_id: null })],
+      { visits: [{ node_id: "plan", number: 1, of: 1, send_back: false, open: false, ...span(at(0), at(40), 1, 2), segments: [{ kind: "working", ...span(at(0), at(40), 1, 2) }], marks: [], idle: [] }] },
+    );
+    stubFetch({ "GET /work-items/w1/timeline": [200, done] });
+    mount("/work-items/w1", { display_status: "done", status: "completed", current_node_id: null });
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    const pieces = () => [...document.querySelectorAll(".tb-clip > span")].map((p) => (p as HTMLElement).className);
+    const before = pieces();
+    expect(before.some((c) => c.includes("tb-between"))).toBe(false);
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(screen.getByRole("button", { name: "Back to now" })).toBeInTheDocument();
+    expect(pieces()).toEqual(before);
+  });
+
+  // A viewer a click opened at one moment is shut while the page looks at another, and does not come back with "now".
+  it("does not bring back a document a click opened before the bar moved, when it returns to now", async () => {
+    const gate = { pending_gate: "plan_approval", current_node_id: "plan_approval", display_status: "needs_you", gate_artifact: ".x/plan.md" };
+    stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf([frame(1, at(0)), frame(2, at(30), { chain, ...gate })])], "GET /work-items/w1/artifact": [200, { path: ".x/plan.md", title: "The plan", content: "# The plan\n\nDo it." }] });
+    mount("/work-items/w1?sel=plan_approval", gate as never);
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    await userEvent.click(await screen.findByRole("button", { name: /^Read plan\.md/ }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    // Moving the bar shuts the viewer (it is not drawn while looking); coming back must not open it again.
+    fireEvent.keyDown(bar, { key: "Home" });
+    expect(await screen.findByRole("button", { name: "Back to now" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Back to now" }));
+    expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

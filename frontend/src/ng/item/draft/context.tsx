@@ -52,3 +52,11 @@ export function ItemDraftProvider({ item, reload, children }: { item: ItemDetail
   }, [draft, view, item, review, setReviewing, reload]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
+
+/** Hides the item's draft from everything under it while `hidden`: a page drawn from a past moment has no draft to edit.
+ *  It is always rendered, whatever `hidden` says, so toggling it never remounts what is under it (a drag in progress,
+ *  the focused time bar). */
+export function DraftScope({ hidden, children }: { hidden: boolean; children: ReactNode }) {
+  const outer = useContext(Ctx);
+  return <Ctx.Provider value={hidden ? null : outer}>{children}</Ctx.Provider>;
+}

@@ -379,6 +379,28 @@ const ROWS: Row[] = [
       await expect(p.getByRole("button", { name: "Raise cap" })).toHaveCount(0);
     },
   },
+  {
+    name: "time bar: drawn under the chain; moving it shows the past with no actions; Back to now returns; the row holds its height",
+    run: async (p) => {
+      await app(p, item("running"), { ready: (pg) => pg.getByRole("slider", { name: "Time bar" }).waitFor() });
+      const bar = p.getByRole("slider", { name: "Time bar" });
+      await expect(bar).toBeVisible();
+      await expect(p.locator(".tb-seg").first()).toBeVisible();
+      await expect(p.locator(".tb-fold")).toHaveCount(1);
+      expect((await p.locator(".timebar").boundingBox())!.height).toBeLessThanOrEqual(90);
+      await expect(p.getByRole("button", { name: "Pause" }).first()).toBeVisible();
+      await bar.focus(); await p.keyboard.press("Home"); await pause(p, 300);
+      await expect(p.getByText("You're looking at the past, so there are no actions here.")).toBeVisible();
+      await expect(p.getByRole("button", { name: "Pause" })).toHaveCount(0);
+      await p.getByRole("button", { name: "Back to now" }).click();
+      await expect(bar).toBeFocused();
+      await expect(p.getByRole("button", { name: "Back to now" })).toHaveCount(0);
+      // A short window: no legend, the words in the tooltip, and the row is shorter.
+      await p.setViewportSize({ width: 1280, height: 700 }); await pause(p, 300);
+      await expect(p.locator(".timebar-legend")).toHaveCount(0);
+      expect((await p.locator(".timebar").boundingBox())!.height).toBeLessThanOrEqual(48);
+    },
+  },
 ];
 
 contract(ROWS);

@@ -19,6 +19,7 @@ import { gateName, nameOf } from "../../board/rowText";
 import { budgetRaise, neverStarted, spentLine } from "../status";
 import { notStarted } from "../chainValues";
 import { ItemAgentRows } from "./ItemOverrides";
+import { useLooking } from "../looking";
 import { limitPolicy } from "../limitPolicy";
 import { tip } from "../../ui/Tooltip";
 import { breakable } from "../../ui/breakable";
@@ -204,6 +205,7 @@ export function policyRows(o: ItemDetail["policy_override"]): [string, string][]
  *  or token caps; Kraft-o114l: auto gate is read-only; Kraft-k3vq1: the budget
  *  override has no reset). */
 export function ChainConfig({ item, policy, reload, editBudget, onEditBudget, applied }: { item: ItemDetail; policy: Policy | null; reload: () => void; editBudget: boolean; onEditBudget: (on: boolean) => void; applied?: Record<string, Applied> }) {
+  const looking = useLooking();
   const [error, setError] = useState<string | null>(null);
   const cap = item.budget_cap;
   const daily = cap?.daily;
@@ -253,11 +255,11 @@ export function ChainConfig({ item, policy, reload, editBudget, onEditBudget, ap
           used={usd(cap.spent_usd)}
           of={cap.cap_usd != null ? usd(cap.cap_usd) : null}
           ratio={cap.cap_usd ? cap.spent_usd / cap.cap_usd : undefined}
-          onEdit={() => onEditBudget(!editBudget)}
+          onEdit={looking ? undefined : () => onEditBudget(!editBudget)}
           editRef={pencil}
         />
       )}
-      {editBudget && <BudgetEditor item={item} onCancel={closeBudget} onDone={() => { closeBudget(); reload(); }} />}
+      {editBudget && !looking && <BudgetEditor item={item} onCancel={closeBudget} onDone={() => { closeBudget(); reload(); }} />}
       {used && <Meter label="Tokens" used={<span data-tip={tokenTip(used)}>{tokenText(used)}</span>} of={null} />}
       {daily && <Meter label="Today, all items" used={usd(daily.spent_usd)} of={daily.cap_usd != null ? usd(daily.cap_usd) : null} ratio={daily.cap_usd ? daily.spent_usd / daily.cap_usd : undefined} max="policy · shared" />}
       <p className="item-muted">Whichever limit is reached first stops the item. An item cap can't go above the policy maximum.</p>
@@ -265,7 +267,7 @@ export function ChainConfig({ item, policy, reload, editBudget, onEditBudget, ap
         <div><dt>auto gate</dt><dd>{item.auto_gate ? "on · an agent may review a gate before you" : "off · every gate waits for you"}</dd></div>
       </dl>
 
-      {fresh && <ItemAgentRows item={item} reload={reload} />}
+      {fresh && !looking && <ItemAgentRows item={item} reload={reload} />}
 
       {d?.seams.length ? <p className="item-muted ip-gap" data-testid="add-node-hint">To add a node or gate, use the + on a connector between two nodes in the chain.</p> : null}
       <h3 className="ip-h">Changed for this item</h3>
@@ -276,10 +278,10 @@ export function ChainConfig({ item, policy, reload, editBudget, onEditBudget, ap
           {ownCap && <li><span className="is-mono">budget</span> {item.budget_usd != null ? usd(item.budget_usd) : "no cap"}{policyCap != null && <span className="item-muted"> · policy {usd(policyCap)}</span>}</li>}
           {ownPolicy.map(([k, v]) => <li key={k}><span className="is-mono">{k}</span> {v} <span className="item-muted">· item policy</span></li>)}
           {agent.length > 0 && (
-            <li><span className="is-mono">every agent task</span> {agent.map(([k, v]) => `${k} ${v}`).join(", ")} <span className="item-muted">· item-wide</span> <LinkButton onClick={() => reset({ agent_overrides: {} })}>reset</LinkButton></li>
+            <li><span className="is-mono">every agent task</span> {agent.map(([k, v]) => `${k} ${v}`).join(", ")} <span className="item-muted">· item-wide</span> {!looking && <LinkButton onClick={() => reset({ agent_overrides: {} })}>reset</LinkButton>}</li>
           )}
           {overrides.map(([node, o]) => (
-            <li key={node}><span className="is-mono">{node}</span> {Object.entries(o).map(([k, v]) => `${k} ${v}`).join(", ")} <span className="item-muted">· node</span> <LinkButton onClick={() => reset({ node_overrides: { [node]: {} } })}>reset</LinkButton></li>
+            <li key={node}><span className="is-mono">{node}</span> {Object.entries(o).map(([k, v]) => `${k} ${v}`).join(", ")} <span className="item-muted">· node</span> {!looking && <LinkButton onClick={() => reset({ node_overrides: { [node]: {} } })}>reset</LinkButton>}</li>
           ))}
           {draftRows.map((r) => <li key={r.path}><span className="is-mono">{r.path}</span> {r.text} <span className="item-muted">applied by the draft</span></li>)}
           {pending.map((l) => <li key={`${l.index}-${l.text}`}><span className="is-mono">{l.text.replace(/^[~+»-] /, "").replace(/\s+/g, " ")}</span> <span className="item-draft">· in the draft, not applied yet</span></li>)}

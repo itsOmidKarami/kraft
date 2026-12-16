@@ -6,7 +6,7 @@ import { useStore } from "../../store";
 import type { WorkerSession } from "../../types";
 import { Shell } from "../shell/Shell";
 import { ItemPage } from "./ItemPage";
-import { canvasWidth, chatting, detail, stubFetch } from "./testkit";
+import { canvasWidth, chatting, detail, frame, stubFetch, timelineOf } from "./testkit";
 import { turn } from "../chat/testkit";
 import { usePaneMemory } from "./Workspace";
 import type { ItemDetail } from "./useItem";
@@ -122,7 +122,7 @@ const live = (seq: number) => act(() => useStore.getState().applyEvent({ seq, wo
 
 // A new session or a thread message leaves the item's updated_at where it was:
 // what the pane reads beside the item must still follow the new attempt.
-describe("ItemPage, live", () => {
+describe("ItemPage live", () => {
   it("shows a reply's new thread in the chat without a reload", async () => {
     const one = chatting({ turns: [turn({ session_id: "e1", message: "Why did lint fail?" })] });
     const answers: Record<string, [number, unknown]> = { "GET /work-items/w1": [200, one] };
@@ -226,5 +226,30 @@ describe("ItemPage, live", () => {
     answers["GET /work-items/w1/events"] = [200, [started(1, "plan"), started(2, "verification")]];
     live(2);
     expect(await within(pane).findByText("verification started")).toBeInTheDocument();
+  });
+
+  // The page outside the workspace is looking only at a past moment: the header's actions, the cards, the title and the brief.
+  it("shows no header action or card or edit control at a past moment and keeps the copies", async () => {
+    const at = (min: number) => new Date(2026, 9, 24, 0, min).toISOString();
+    const timeline = timelineOf([frame(1, at(0), { display_status: "paused", status: "paused", current_node_id: "plan" }), frame(2, at(30), { display_status: "paused", status: "paused", current_node_id: "plan" })]);
+    stubFetch({
+      "GET /work-items/w1": [200, detail({ id: "w1", title: "First one", description: "The brief", display_status: "paused", status: "paused", current_node_id: "plan", actions: ["resume", "cancel", "complete"] })],
+      "GET /work-items/w1/timeline": [200, timeline],
+    });
+    mount("/work-items/w1", true);
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    // At now: the paused card's Resume, the brief's edit link, the title's rename button and the header's menu are all there.
+    expect((await screen.findAllByRole("button", { name: /^Resume/ })).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /^edit$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "First one" })).toBeInTheDocument();
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(await screen.findByText("You're looking at the past, so there are no actions here.")).toBeInTheDocument();
+    for (const name of [/^Resume/, /^Pause/, /^Review/, /^edit$/, /^Add a brief$/, /^Cancel item/, /^Mark complete/]) expect(screen.queryByRole("button", { name })).toBeNull();
+    // The title is words only, and the brief reads as before.
+    expect(screen.getByRole("heading", { name: "First one" }).querySelector("button")).toBeNull();
+    expect(screen.getByText("The brief")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Item menu" }));
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Copy ID", "Copy link"]);
   });
 });
