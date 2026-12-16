@@ -8,11 +8,15 @@ the lines around a `result`, and exit 0 on stdin EOF. The tests below assert the
 
 NOT YET MEASURED, and asserted here so the first real run decides them: whether `total_cost_usd`
 and `modelUsage` are cumulative across turns (`Driver.session_line` builds spend netting on it:
-agent chat part 3b must not ship until this passes), what `--resume` restores, and whether it
-replays old messages (`isReplay` lines that uuid policing would kill). Two behaviours are only
-recorded, never asserted, because nothing ships on them: a `control_request` interrupt and SIGINT
-mid-turn. What they did is in the failure message of the last assertion of each, and printed
-with `-s`.
+agent chat part 3b must not ship until this passes; `modelUsage` is what `usage.from_envelope`
+reads first, so it is the one compared, and `usage` is not assumed to be per turn), what
+`--resume` restores, and whether it replays old messages (`isReplay` lines that uuid policing
+would kill: part 3b's reopen settles that from `resume_replays`, recorded below). Two behaviours
+are only recorded, never asserted, because nothing ships on them: a `control_request` interrupt
+and SIGINT, each fired while the agent runs a slow Bash command (a `tool_use` line is the cue: an
+`assistant` line without partial messages arrives only when its message is complete, so firing on
+the first one would land just before the `result`). Whether the `result` came early and the
+session was kept is in the line printed with `-s` after `RECORDED`.
 
 The agent runs in an isolated HOME with only `ANTHROPIC_API_KEY`, never a logged-in session, and
 `--setting-sources ""` and `--strict-mcp-config`: no user settings, hooks or MCP servers. Without
@@ -53,7 +57,9 @@ def fixture_agent_home(tmp_path):
     return home, key
 
 
-def claude_argv(agent_home, *, resume: str | None = None, stdin_prompt: bool = True) -> list[str]:
+def claude_argv(
+    agent_home, *, resume: str | None = None, stdin_prompt: bool = True, bash: bool = False
+) -> list[str]:
     """The shipped `claude.yaml`'s argv for a driver launch, run with nothing of the operator's:
     `env -i`, an empty HOME, the one key."""
     home, key = agent_home
@@ -74,6 +80,8 @@ def claude_argv(agent_home, *, resume: str | None = None, stdin_prompt: bool = T
     at = argv.index("--permission-prompt-tool")
     del argv[at : at + 2]
     argv += ["--setting-sources", "", "--strict-mcp-config"]
+    if bash:  # the interrupt probes run a slow command, which -p asks leave for
+        argv += ["--allowedTools", "Bash"]
     path = os.environ.get("PATH", "")
     return ["/usr/bin/env", "-i", f"PATH={path}", f"HOME={home}", f"ANTHROPIC_API_KEY={key}", *argv]
 
@@ -137,6 +145,17 @@ def total(result: dict, field: str) -> float:
     return sum(m.get(field, 0) for m in result["modelUsage"].values())
 
 
+SLOW = "Run exactly this with the Bash tool, then say done: sleep 20"
+
+
+def runs_a_tool(line: dict) -> bool:
+    """An `assistant` line that asks for a tool: the agent is now busy with it."""
+    content = (line.get("message") or {}).get("content")
+    return line.get("type") == "assistant" and any(
+        isinstance(b, dict) and b.get("type") == "tool_use" for b in content or ()
+    )
+
+
 def test_the_stream_protocol_is_what_the_driver_assumes(tmp_path, agent_home):
     raw = Raw(claude_argv(agent_home), tmp_path)
     try:
@@ -158,13 +177,14 @@ def test_the_stream_protocol_is_what_the_driver_assumes(tmp_path, agent_home):
         assert not any(x.get("type") in ("control_request", "control_response") for x in seen)
         between = seen[seen.index(first) + 1 : inits[1]]  # after the first result, before turn 2
         assert all(is_trailer(x) for x in between), [x for x in between if not is_trailer(x)]
-        # CUMULATIVE TOTALS (the assumption `Driver.session_line` documents): the second
-        # `result` carries the first's spend and its own, while `usage` is the turn's alone.
-        out1, out2 = first["usage"]["output_tokens"], second["usage"]["output_tokens"]
-        figures = (total(first, "outputTokens"), total(second, "outputTokens"))
-        assert first["total_cost_usd"] <= second["total_cost_usd"], (first, second)
-        assert figures[0] >= out1 and figures[1] >= out1 + out2, (figures, out1, out2)
-        assert figures[1] > figures[0]
+        # CUMULATIVE TOTALS (the assumption `Driver.session_line` documents), read from
+        # `modelUsage` as `from_envelope` does: the second `result` carries the first's spend
+        # and its own, so no figure falls and the output tokens rise.
+        for field in ("costUSD", "outputTokens", "inputTokens"):
+            assert total(second, field) >= total(first, field), (field, first, second)
+        assert total(second, "outputTokens") > total(first, "outputTokens"), (first, second)
+        assert total(second, "costUSD") > total(first, "costUSD"), (first, second)
+        assert first["total_cost_usd"] < second["total_cost_usd"], (first, second)
         # Stdin EOF ends the agent cleanly, and the session can be resumed.
         assert raw.finish() == 0
     finally:
@@ -175,19 +195,22 @@ def test_what_is_recorded_for_the_follow_up_is_recorded(tmp_path, agent_home):
     """Nothing here ships: an interrupt, SIGINT mid-turn, and what `--resume` restores. The
     assertions are the loosest that still say the CLI did something definite."""
     seen: dict = {}
-    raw = Raw(claude_argv(agent_home), tmp_path)
+    raw = Raw(claude_argv(agent_home, bash=True), tmp_path)
     try:
         raw.user("Reply with the single word: one", "u-1")
         raw.until(lambda x: x.get("type") == "result")
         session = raw.results()[0]["session_id"]
         before = raw.results()[0]["total_cost_usd"]
-        # The `control_request` interrupt, mid-turn.
-        raw.user("Count from 1 to 300, one number per line, slowly.", "u-2")
-        raw.until(lambda x: x.get("type") == "assistant")
+        # The `control_request` interrupt, while a slow command runs (20 s).
+        raw.user(SLOW, "u-2")
+        raw.until(runs_a_tool)
+        began = time.monotonic()
         raw.send(
             {"type": "control_request", "request_id": "r-1", "request": {"subtype": "interrupt"}}
         )
         raw.until(lambda x: x.get("type") == "result" and len(raw.results()) == 2, 60)
+        seen["interrupt_result_after_s"] = round(time.monotonic() - began, 1)
+        seen["interrupt_came_early"] = time.monotonic() - began < 15
         seen["interrupt"] = [
             x
             for x in raw.seen
@@ -198,19 +221,22 @@ def test_what_is_recorded_for_the_follow_up_is_recorded(tmp_path, agent_home):
         }
         raw.user("Reply with the single word: three", "u-3")
         raw.until(lambda x: x.get("type") == "result" and len(raw.results()) == 3, 120)
-        seen["session_continues"] = True
+        seen["session_continues"] = raw.results()[2]["session_id"] == session
         assert raw.finish() == 0
     finally:
         raw.kill()
-    # SIGINT mid-turn: does a `result` come, and does the process exit?
-    raw = Raw(claude_argv(agent_home, resume=session), tmp_path)
+    # SIGINT while a slow command runs: does a `result` come early, and does the process exit?
+    raw = Raw(claude_argv(agent_home, resume=session, bash=True), tmp_path)
     try:
-        raw.user("Count from 1 to 300, one number per line, slowly.", "v-1")
-        raw.until(lambda x: x.get("type") == "assistant")
+        raw.user(SLOW, "v-1")
+        raw.until(runs_a_tool)
+        began = time.monotonic()
         os.kill(raw.proc.pid, signal.SIGINT)
         try:
             raw.until(lambda x: x.get("type") == "result", 20)
             seen["sigint_result"] = True
+            seen["sigint_result_after_s"] = round(time.monotonic() - began, 1)
+            seen["sigint_came_early"] = time.monotonic() - began < 15
         except TimeoutError:
             seen["sigint_result"] = False
         try:
@@ -237,6 +263,7 @@ def test_what_is_recorded_for_the_follow_up_is_recorded(tmp_path, agent_home):
     print("RECORDED", json.dumps(seen, default=str))
     assert resumed["session_id"] == session, seen
     assert resumed["total_cost_usd"] >= before, seen  # the restored running total
+    # Part 3b's reopen is built on this: a replay of an old message would fail uuid policing.
     assert seen["resume_replays"] == ["w-1"], seen  # nothing of the old messages replayed
 
 
@@ -256,6 +283,7 @@ def test_the_driver_over_the_real_cli_logs_each_turn_and_nets_the_spend(tmp_path
         assert sum(o.get("subtype") == "init" for o in objs) == 1, n
         assert objs[0]["subtype"] == "init" and [o["type"] for o in objs].count("result") == 1
         assert not any(o.get("isReplay") for o in objs)
+        assert not any(o.get("event") == "totals_regressed" for o in objs)  # the tripwire
         results.append(next(o for o in objs if o["type"] == "result"))
     assert results[0]["session_id"] == results[1]["session_id"]
     from kraft.usage import from_envelope
