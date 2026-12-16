@@ -16,7 +16,7 @@ from kraft import events, executor, rate_limit_retry, store
 from kraft import policy as _policy
 from kraft.adapters import forge
 from kraft.executor import dispatch, gates, prompts
-from kraft.vocab import ForgeEvent
+from kraft.vocab import ForgeEvent, StopKind
 
 
 def _sub(task_id):
@@ -382,6 +382,26 @@ async def test_a_stop_outside_the_stuck_set_goes_straight_to_a_human(
     it = await _stopped(item_on, script, monkeypatch, tmp_path, stub_app, kind, declared=declared)
 
     assert "esc" not in script.calls
+    assert await _generic(it, monkeypatch) == []
+    assert not it.events("work_item_auto_escalate_skipped")
+
+
+async def test_a_takeover_hand_back_stop_is_not_escalated(item_on, monkeypatch):
+    """A person's commits wait for their own retry: no agent is sent to run it with nobody
+    there. The stop carries no `stuck` marker, which is all auto-escalation reads."""
+    # No declared escalation: the node's own would stand the generic one aside whatever the stop.
+    node = {"id": "build", "kind": "exec", "tasks": [_sub("check")]}
+    it = await item_on([node], "build", status="needs_human")
+    await it.database.write(
+        lambda c: store.mark_needs_human(
+            c,
+            it.id,
+            "build",
+            "takeover ended; your commits aren't verified yet",
+            kind=StopKind.TAKEOVER,
+        )
+    )
+
     assert await _generic(it, monkeypatch) == []
     assert not it.events("work_item_auto_escalate_skipped")
 

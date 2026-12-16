@@ -199,6 +199,8 @@ def test_takeover_calls_reach_the_takeover_route(wired, tmp_path):
         "warnings": [],
         "in_place": False,
         "session_id": None,
+        "outcome": None,
+        "handback": None,
     }
 
 

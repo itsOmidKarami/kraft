@@ -13,6 +13,7 @@ from kraft import (
     gate_review,
     inplace,
     item_paths,
+    item_rules,
     node_runs,
     reviewed_head,
     store,
@@ -25,7 +26,6 @@ from kraft.store import _now as _now
 from kraft.templates import revision
 from kraft.templates.models import ExecNode, GateNode, GroupNode, ResolvedNode
 from kraft.vocab import (
-    GATE_CLOSED,
     RUN_BOUNDARY,
     ChainEvent,
     EscalationEvent,
@@ -64,10 +64,7 @@ def pending_gate(db, work_item_id: str, evts: list | None = None) -> str | None:
     """
     if evts is None:
         return db.read(lambda c: store.gate_waiting(c, work_item_id))
-    for e in reversed(evts):
-        if e["type"] in GATE_CLOSED or e["type"] == GateEvent.REQUESTED:
-            return e["payload"]["gate"] if e["type"] == GateEvent.REQUESTED else None
-    return None
+    return item_rules.pending_gate_in(evts)
 
 
 #: The one definition lives in the store, which both of its sites can import.
@@ -846,11 +843,14 @@ async def follow_up(
     from kraft import takeover
     from kraft.executor import walk
 
+    # A person has the item's session open: no reply agent or reviewer goes
+    # into the worktree beside them. Asked before the gate is read: a stale lock `held`
+    # releases may close the gate (a takeover at a gate whose branch moved), and a reply
+    # agent must not answer a gate that is no longer there.
+    taken = await takeover.held(db, run_dirs, work_item_id) is not None
     gate = pending_gate(db, work_item_id)
     status = "awaiting_gate" if gate is not None else "needs_human"
-    # A person has the item's session open: no reply agent or reviewer goes
-    # into the worktree beside them.
-    if await takeover.held(db, run_dirs, work_item_id) is not None:
+    if taken:
         return status
     if gate is not None:
         row = db.read(
@@ -1464,7 +1464,7 @@ async def resume_after_escalation(
     new_evts = db.read(lambda c: events.read_after(c, cursor, work_item_id))
     # A turn on a merge node that committed is never merged in place: the
     # item is held at the node's `restart_from`, before anything else here.
-    held_at = await walk.hold_after_escalation(db, run_dirs, work_item_id, new_evts)
+    held_at = await walk.hold_after_escalation(db, run_dirs, work_item_id, new_evts, launch=launch)
     request_evt = next(
         (e for e in new_evts if e["type"] == EscalationEvent.WORK_ITEM_SELF_RETRY_REQUESTED), None
     )

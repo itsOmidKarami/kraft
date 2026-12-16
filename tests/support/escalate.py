@@ -67,7 +67,17 @@ def _turn_agent(monkeypatch, harness_id: str, harnesses=None) -> None:
     monkeypatch.setattr(
         escalate,
         "_turn_runtime",
-        lambda *a, **k: (SimpleNamespace(harness=harness_id, model=None), hs),
+        lambda *a, **k: (
+            SimpleNamespace(
+                harness=harness_id,
+                model=None,
+                deny_tools=(),
+                allowed_tools=None,
+                grants=(),
+                steering_texts=(),
+            ),
+            hs,
+        ),
     )
 
 

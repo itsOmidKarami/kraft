@@ -50,6 +50,7 @@ command_resume: [codex, exec, resume, "{value}"]
 interactive:
   command: [codex]
   resume: { cli: ["fork", "{value}"] }
+  system_prompt: { cli: ["-c", "developer_instructions={value}"] }
   lookup: codex_rollout
 
 capabilities:

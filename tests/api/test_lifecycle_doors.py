@@ -308,3 +308,297 @@ def test_a_pause_mid_turn_starts_closing_the_open_agent(client, repo, monkeypatc
         open_agents.install(None)
     assert r.status_code == 200, r.text
     assert closed == [wid] and left is None
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        "no-record",
+        "idle",
+        "idle-without-a-supervisor",
+        "closing",
+        "closing-that-never-ends",
+        "idle-then-closing-under-a-real-delivery",
+        "live-turn",
+    ],
+)
+def test_the_escalate_door_answers_by_the_open_agents_state(client, repo, monkeypatch, state):
+    """No agent: today's launch. An idle agent: the message is delivered to it. One nothing
+    holds: it is closed and a new one starts, in the same task. A closing one: the message is
+    kept waiting and answered `closing`, then resubmitted once the close ends, or returned when
+    it does not. One that starts closing between the door's look and the delivery's own (the
+    real `deliver`, which declines it): the message is kept just the same, then resubmitted. One
+    with a turn live: 409, as it always was."""
+    from kraft import delivery, escalate, open_agents, store
+    from kraft.api import deps
+    from kraft.store import chat
+    from kraft.store.agents import AgentRecord
+
+    delivered, dispatched = [], []
+
+    async def deliver(*_a, message_id, **_k):
+        delivered.append(message_id)
+        return delivery.Outcome(delivery.DELIVERED, status="done")
+
+    async def dispatch(*_a, chat_message_id=None, **_k):
+        dispatched.append(chat_message_id)
+        return "done"
+
+    class _Closer:
+        async def close(self, rec):
+            if state == "closing-that-never-ends":
+                await asyncio.Event().wait()
+
+    if state == "idle-then-closing-under-a-real-delivery":
+        real_deliver = delivery.deliver
+
+        async def closing_first(*a, **k):
+            await db.write(lambda c: store.agents.mark_closing(c, wid))
+            return await real_deliver(*a, **k)
+
+        monkeypatch.setattr(delivery, "deliver", closing_first)
+    elif state != "idle-without-a-supervisor":
+        monkeypatch.setattr(delivery, "deliver", deliver)
+    monkeypatch.setattr(escalate, "dispatch", dispatch)
+    monkeypatch.setattr(deps, "STOPPED_EXIT_S", 0.3)
+    client.portal.call(client.app.state.queue_task.cancel)
+    wid = _in_state(client, repo, DOORS["states"]["stuck"])
+    db = client.app.state.db
+
+    async def arrange():
+        if state == "no-record":
+            return
+        rec = AgentRecord(
+            work_item_id=wid,
+            thread=1,
+            job_ref="j",
+            launch_session_id="launch-1",
+            launch_key={"qualified": "x"},
+            policy_hash="h",
+            harness="claude",
+            current_turn_sid="esc1" if state == "live-turn" else None,
+            closing_at="2026-01-01T00:00:00+00:00" if state.startswith("closing") else None,
+        )
+        if state == "live-turn":
+            await db.write(
+                lambda c: store.create_session(
+                    c,
+                    id="esc1",
+                    work_item_id=wid,
+                    node_id="implementation",
+                    hook_point="escalation",
+                    log_path="/l",
+                    result_path="/r",
+                )
+            )
+        await db.write(lambda c: store.agents.create(c, rec))
+        open_agents.install(_Closer())
+
+    client.portal.call(arrange)
+    try:
+        r = client.post(f"/api/work-items/{wid}/escalate", json={"message": "help"})
+        if state == "live-turn":
+            assert r.status_code == 409, r.text
+            assert (delivered, dispatched) == ([], [])
+            return
+        assert r.status_code == 200, r.text
+        mid = r.json()["message_id"]
+        assert r.json()["status"] == ("closing" if state.startswith("closing") else "escalating")
+
+        async def settled():
+            for _ in range(100):
+                if (delivered or dispatched) and not deps.task_is_live(client.app, wid):
+                    break
+                if state == "closing-that-never-ends" and not db.read(
+                    lambda c: chat.waiting(c, wid)
+                ):
+                    break
+                await asyncio.sleep(0.05)
+            return db.read(lambda c: chat.get(c, wid, mid))
+
+        record = client.portal.call(settled)
+    finally:
+        open_agents.install(None)
+    if state == "idle":
+        assert (delivered, dispatched) == ([mid], [])
+    elif state == "closing-that-never-ends":
+        assert (delivered, dispatched) == ([], [])
+        assert (record["state"], record["reason"]) == (
+            chat.RETURNED,
+            "Not sent: Couldn't stop the agent",
+        )
+    else:  # no agent, none held, or its close ended: the launch path starts it
+        assert (delivered, dispatched) == ([], [mid])
+
+
+@pytest.mark.parametrize("closes", [True, False], ids=["the-close-ends", "the-close-never-ends"])
+def test_a_retry_a_turn_asked_for_runs_only_once_its_agent_is_closed(
+    client, repo, monkeypatch, closes
+):
+    """A turn that asked to be retried left its agent closing: the retry runs after the close,
+    never beside the agent, and not at all when the close does not finish."""
+    from kraft import delivery, executor, open_agents, store
+    from kraft.api import deps
+    from kraft.store.agents import AgentRecord
+
+    order: list[str] = []
+
+    async def deliver(*_a, **_k):
+        await db.write(lambda c: store.agents.mark_closing(c, wid))  # `end_turn`'s own write
+        return delivery.Outcome(delivery.DELIVERED, status="done")
+
+    async def resume(*_a, **_k):
+        order.append("resume")
+        return "needs_human"
+
+    class _Closer:
+        async def close(self, rec):
+            if not closes:
+                await asyncio.Event().wait()
+            order.append("close")
+
+    monkeypatch.setattr(delivery, "deliver", deliver)
+    monkeypatch.setattr(executor, "resume_after_escalation", resume)
+    monkeypatch.setattr(deps, "STOPPED_EXIT_S", 0.5)
+    client.portal.call(client.app.state.queue_task.cancel)
+    wid = _in_state(client, repo, DOORS["states"]["stuck"])
+    db = client.app.state.db
+    rec = AgentRecord(
+        work_item_id=wid,
+        thread=1,
+        job_ref="j",
+        launch_session_id="launch-1",
+        launch_key={"qualified": "x"},
+        policy_hash="h",
+        harness="claude",
+    )
+
+    async def arrange():
+        await db.write(lambda c: store.agents.create(c, rec))
+        open_agents.install(_Closer())
+
+    client.portal.call(arrange)
+    try:
+        r = client.post(f"/api/work-items/{wid}/escalate", json={"message": "help"})
+        assert r.status_code == 200, r.text
+
+        async def settled():
+            for _ in range(60):
+                if not deps.task_is_live(client.app, wid):
+                    break
+                await asyncio.sleep(0.05)
+
+        client.portal.call(settled)
+    finally:
+        open_agents.install(None)
+    assert order == (["close", "resume"] if closes else [])
+
+
+@pytest.mark.parametrize(
+    ("why", "begins", "noted"),
+    [("rules", True, True), ("no supervisor", True, False), ("rules", False, False)],
+    ids=["the-rules-changed", "nothing-holds-the-agent", "the-new-turn-never-begins"],
+)
+def test_a_message_that_reopens_the_agent_under_changed_rules_says_so_in_the_chat(
+    client, repo, monkeypatch, why, begins, noted
+):
+    """The divider is the event, written once the old agent is gone and the new one's turn has
+    begun; an agent nothing held reopens with no word of rules, and a dispatch that refuses
+    (it never calls `on_started`) leaves no divider for an agent that never came."""
+    from kraft import delivery, escalate, events, open_agents, store
+    from kraft.api import deps
+    from kraft.store.agents import AgentRecord
+
+    order: list[str] = []
+
+    async def deliver(*_a, **_k):
+        return delivery.Outcome(delivery.REOPEN, why)
+
+    async def dispatch(*_a, on_started=None, **_k):
+        order.append("dispatch")
+        if begins and on_started is not None:
+            await on_started()
+        return "done" if begins else "refused"
+
+    class _Closer:
+        async def close(self, rec):
+            order.append("close")
+
+    monkeypatch.setattr(delivery, "deliver", deliver)
+    monkeypatch.setattr(escalate, "dispatch", dispatch)
+    monkeypatch.setattr(deps, "STOPPED_EXIT_S", 0.3)
+    client.portal.call(client.app.state.queue_task.cancel)
+    wid = _in_state(client, repo, DOORS["states"]["stuck"])
+    db = client.app.state.db
+
+    async def arrange():
+        await db.write(
+            lambda c: store.agents.create(
+                c,
+                AgentRecord(
+                    work_item_id=wid,
+                    thread=1,
+                    job_ref="j",
+                    launch_session_id="launch-1",
+                    launch_key={"qualified": "x"},
+                    policy_hash="h",
+                    harness="claude",
+                ),
+            )
+        )
+        open_agents.install(_Closer())
+
+    client.portal.call(arrange)
+    try:
+        r = client.post(f"/api/work-items/{wid}/escalate", json={"message": "help"})
+        assert r.status_code == 200, r.text
+
+        async def settled():
+            for _ in range(100):
+                if "dispatch" in order and not deps.task_is_live(client.app, wid):
+                    break
+                await asyncio.sleep(0.05)
+            return [e for e in db.read(lambda c: events.read_after(c, 0, wid))]
+
+        timeline = client.portal.call(settled)
+    finally:
+        open_agents.install(None)
+    reopened = [e["payload"] for e in timeline if e["type"] == "open_agent_reopened"]
+    assert (order, reopened) == (["close", "dispatch"], [{"why": "rules"}] if noted else [])
+
+
+def test_the_detail_tells_the_page_how_long_a_close_may_take(client, repo):
+    """A closing agent's chat carries the door's own wait, which the page counts `closing_since`
+    against; an item with no open agent carries none."""
+    from kraft import store
+    from kraft.api import deps
+    from kraft.store.agents import AgentRecord
+
+    wid = _in_state(client, repo, DOORS["states"]["stuck"])
+    before = client.get(f"/api/work-items/{wid}").json()["chat"]
+
+    async def arrange():
+        await client.app.state.db.write(
+            lambda c: store.agents.create(
+                c,
+                AgentRecord(
+                    work_item_id=wid,
+                    thread=1,
+                    job_ref="j",
+                    launch_session_id="launch-1",
+                    launch_key={"qualified": "x"},
+                    policy_hash="h",
+                    harness="claude",
+                    closing_at="2026-12-16T12:20:00+00:00",
+                ),
+            )
+        )
+
+    client.portal.call(arrange)
+    chat = client.get(f"/api/work-items/{wid}").json()["chat"]
+
+    assert (before["closing_wait_s"], chat["state"], chat["closing_wait_s"]) == (
+        None,
+        "closing",
+        deps.STOPPED_EXIT_S,
+    )

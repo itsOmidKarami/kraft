@@ -91,6 +91,7 @@ from kraft.api.routes import (  # noqa: E402,F401
     sessions,
     settings,
     storage,
+    timeline,
     work_items,
     workers,
 )

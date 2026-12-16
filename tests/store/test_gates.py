@@ -301,6 +301,17 @@ async def test_a_rejection_held_for_the_checkout_queues_its_steer_source(
     assert bodies == [{"node": "plan", **queued}]
 
 
+async def test_fold_rounds_over_the_whole_log_is_what_gate_rounds_reads(database):
+    """`gate_rounds` prefilters in SQL; `fold_rounds` takes every event of the item and applies
+    the same filter itself, the cap-only one included."""
+    ordinary = (WorkItemEvent.NEEDS_HUMAN, {"node_id": "g", "kind": "failed", "reason": "boom"})
+    await rounds_of(database, [REQ, rejected(), ordinary, REQ, approved(), cap_stop()])
+    stored = database.read(lambda c: events.read_after(c, 0, "w1"))
+    assert store.fold_rounds(stored) == database.read(
+        lambda c: store.gate_rounds(c, "w1", with_contents=False)
+    )
+
+
 def at(minute: int) -> str:
     return f"2026-11-10T10:{minute:02d}:00+00:00"
 

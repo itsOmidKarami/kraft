@@ -13,6 +13,7 @@ from support.takeover import (
     HARNESSES,
     ME,
     TASK,
+    _gated_item,
     _in_place_harnesses,
     _item,
     _lock,
@@ -24,8 +25,8 @@ from support.takeover import (
     fixture_utc_plus_three,  # noqa: F401 -- the `utc_plus_three` fixture
 )
 
-from kraft import harness, store, takeover
-from kraft.executor import dispatch
+from kraft import executor, harness, store, takeover
+from kraft.executor import dispatch, walk
 
 
 async def test_live_releases_a_stale_lock(item_on):
@@ -547,3 +548,198 @@ async def test_a_stale_release_removes_its_own_private_config_and_leaves_a_newer
     assert racing.b.session_id != a.session_id
     assert [p.name for p in root.iterdir()] == [racing.b.session_id]  # B's survives, A's is gone
     assert (root / racing.b.session_id / "cli-config.json").is_file()
+
+
+def _reason(wid, path="work.tidy"):
+    return (
+        f"takeover ended; your commits aren't verified yet: `kraft item retry {wid} --path {path}`"
+    )
+
+
+def _do(it, act):
+    """What the person did in the worktree before they left."""
+    if act == "gone":
+        git(it.worktree, "branch", "-m", "renamed-by-the-person")
+    elif act in ("commit", "dirty"):
+        git(it.worktree, "commit", "-q", "--allow-empty", "-m", "person's work")
+    if act == "dirty":
+        write(it.worktree, "scratch.txt", "left behind\n")
+
+
+async def _leave(it, via):
+    """The takeover ends: the CLI's `DELETE`, or the next check finding the lock stale."""
+    if via == "delete":
+        return await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
+    assert await takeover.live(it.database, it.run_dirs, it.id, HARNESSES) is None
+
+
+@pytest.mark.parametrize(
+    ("stop", "act", "via"),
+    [
+        pytest.param("pending", "commit", "delete", id="moved-delete"),
+        pytest.param("pending", "commit", "stale-lock", id="moved-stale-lock"),
+        pytest.param("pending", "none", "delete", id="unchanged-delete"),
+        pytest.param("pending", "none", "stale-lock", id="unchanged-stale-lock"),
+        pytest.param("cap-stop", "commit", "delete", id="cap-stop-moved"),
+        pytest.param("takeover-stop", "commit", "delete", id="takeover-stop-moved"),
+        pytest.param("pending", "gone", "delete", id="branch-gone"),
+        pytest.param("pending", "dirty", "delete", id="moved-with-dirty-files"),
+    ],
+)
+async def test_release_at_a_gate(item_on, monkeypatch, stop, act, via):
+    it = await _gated_item(item_on, stop)
+    before = it.row()
+    await _prepare(it, pid_of=dead_pid() if via == "stale-lock" else ME)
+    _do(it, act)
+    writes = []
+    real = it.database.write
+
+    async def counting(fn, *a, **kw):
+        writes.append(fn)
+        return await real(fn, *a, **kw)
+
+    monkeypatch.setattr(it.database, "write", counting)
+
+    released = await _leave(it, via)
+
+    moved = act != "none"
+    assert _lock(it) is None
+    superseded = [e["payload"] for e in it.events("gate_superseded")]
+    assert superseded == (
+        [{"gate": "review", "by": "takeover"}] if moved and stop == "pending" else []
+    )
+    row = it.row()
+    ended = it.events("takeover_ended")[-1]["payload"]
+    assert ended["outcome"] == ("moved" if moved else "unchanged")
+    assert (ended["handback"], ended["handback_node"]) == ("work.tidy", "work")
+    assert ended["tip"] == (
+        ""
+        if act == "gone"
+        else git(it.worktree, "rev-parse", f"refs/heads/{store.branch_for(row)}")
+    )
+    assert ended["dirty"] == (["scratch.txt"] if act == "dirty" else [])
+    if moved:
+        assert (row["status"], row["stop_kind"]) == ("needs_human", "takeover")
+        assert it.events("work_item_needs_human")[-1]["payload"]["reason"] == _reason(it.id)
+        assert "stuck" not in it.events("work_item_needs_human")[-1]["payload"]
+    else:
+        assert (row["status"], row["stop_kind"]) == (before["status"], before["stop_kind"])
+        assert not it.events("work_item_needs_human")[1:]
+    assert not it.events("cap_counters_reset")
+    if released is not None:
+        assert (released.outcome, released.handback) == (ended["outcome"], "work.tidy")
+        assert len(writes) == 1  # the gate, the stop and the record in one commit
+
+
+async def test_a_failed_release_at_a_gate_writes_nothing(item_on, monkeypatch):
+    it = await _gated_item(item_on, "pending")
+    await _prepare(it)
+    _do(it, "commit")
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("the stop could not be written")
+
+    monkeypatch.setattr(store, "mark_needs_human", refuse)
+
+    with pytest.raises(RuntimeError, match="could not be written"):
+        await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
+
+    assert _lock(it) is not None
+    assert not it.events("gate_superseded") and not it.events("takeover_ended")
+    assert it.database.read(lambda c: store.gate_waiting(c, it.id)) == "review"
+
+
+async def test_release_at_a_gate_writes_nothing_while_the_agent_runs(item_on):
+    it = await _gated_item(item_on, "pending")
+    await _prepare(it)
+    await _agent(it, pid_of=ME)
+    _do(it, "commit")
+    seen = len(it.events())
+
+    with pytest.raises(takeover.TakeoverRefused, match="the agent is still running"):
+        await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
+
+    assert len(it.events()) == seen
+    assert it.database.read(lambda c: store.gate_waiting(c, it.id)) == "review"
+    assert _lock(it) is not None
+
+
+async def test_release_at_a_gate_starts_no_run(item_on, monkeypatch):
+    def started(*args, **kwargs):
+        raise AssertionError("a release started a run")
+
+    monkeypatch.setattr(executor, "retry", started, raising=False)
+    monkeypatch.setattr(walk, "run", started)
+    it = await _gated_item(item_on, "pending")
+    await _prepare(it)
+    _do(it, "commit")
+    started_before = len(it.events("node_started"))
+
+    await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
+
+    assert it.status() == "needs_human"
+    assert not it.events("cap_counters_reset")
+    assert len(it.events("node_started")) == started_before
+
+
+async def test_a_takeover_not_at_a_gate_releases_as_before(item_on):
+    it = await _item(item_on)
+    await _prepare(it)
+    git(it.worktree, "commit", "-q", "--allow-empty", "-m", "person's work")
+
+    released = await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
+
+    assert set(it.events("takeover_ended")[-1]["payload"]) == {
+        "recorded",
+        "warnings",
+        "in_place",
+        "session_id",
+    }
+    assert (it.status(), released.status, released.outcome, released.handback) == (
+        "paused",
+        "paused",
+        None,
+        None,
+    )
+    assert not it.events("gate_superseded")
+
+
+async def test_a_second_takeover_after_a_moved_release_supersedes_nothing(item_on):
+    """A person whose terminal crashed after committing takes over from the hand-back stop,
+    commits again and leaves: no second gate_superseded, and the stop names the retry again."""
+    it = await _gated_item(item_on, "pending")
+    await _prepare(it)
+    _do(it, "commit")
+    await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
+    assert it.row()["stop_kind"] == "takeover"
+
+    again = await _prepare(it)
+    _do(it, "commit")
+    released = await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
+
+    assert again.gate == "review"
+    assert len(it.events("gate_superseded")) == 1
+    assert (it.row()["status"], it.row()["stop_kind"]) == ("needs_human", "takeover")
+    assert it.events("work_item_needs_human")[-1]["payload"]["reason"] == _reason(it.id)
+    assert released.outcome == "moved"
+
+
+@pytest.mark.parametrize(
+    ("act", "pending"),
+    [pytest.param("commit", False, id="moved"), pytest.param("none", True, id="unchanged")],
+)
+async def test_a_moved_release_cancels_a_rewind_to_the_node_the_person_stood_in_for(
+    item_on, act, pending
+):
+    """A review's rewind to the target would send a later plain retry back to redo the
+    person's work whenever the hand-back starts past that node."""
+    it = await _gated_item(item_on, "pending")
+    await it.database.write(
+        lambda c: store.request_rewind(c, it.id, review_id="r1", target="work", note="n")
+    )
+    await _prepare(it)
+    _do(it, act)
+
+    await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
+
+    assert (it.database.read(lambda c: store.pending_rewind(c, it.id)) is not None) == pending

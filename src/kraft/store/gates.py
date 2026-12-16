@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import json
 import sqlite3
 from collections.abc import Collection, Sequence
@@ -414,6 +415,7 @@ _GATE_EVENTS = (
 #: The events `gate_rounds` reads. `GATE_CLOSED` brings the item-level endings
 #: (`work_item_completed`, `work_item_abandoned`) along with the rest it lists.
 _ROUND_EVENTS = (*_GATE_EVENTS, WorkItemEvent.NEEDS_HUMAN, *GATE_CLOSED)
+ROUND_EVENT_TYPES = frozenset(_ROUND_EVENTS)
 
 #: Reasons of a `gate_auto_review_skipped` that are a reviewer's verdict; any
 #: other (`unreviewable`, `profile_fallback`, `budget`, `checkout`) is not.
@@ -468,6 +470,22 @@ def gate_rounds(
             StopKind.CAP.value,
         ),
     ).fetchall()
+    decoded = [
+        {"type": r["type"], "payload": json.loads(r["payload"]), "created_at": r["created_at"]}
+        for r in rows
+    ]
+    rounds = fold_rounds(decoded)
+    if with_contents:
+        _attach_round_contents(conn, work_item_id, rounds)
+    return rounds
+
+
+def fold_rounds(evts, upto: int | None = None) -> dict[str, list[dict]]:
+    """The rounds `gate_rounds` describes, folded from `evts` (dicts with `type`, `payload`
+    (decoded) and `created_at`, oldest first), without the contents. It takes every event of
+    the item or only the round events: it applies the SQL's own filter itself, so a
+    `work_item_needs_human` that is not a cap stop never reaches the loop. `upto` folds only
+    `evts[:upto]`, without copying them."""
     rounds: dict[str, list[dict]] = {}
     opened: dict[str, dict] = {}  # gate -> its round with no ending yet
 
@@ -479,8 +497,12 @@ def gate_rounds(
         r.update(ended_at=at, outcome=outcome, **ending)
         return r
 
-    for row in rows:
-        kind, at, p = row["type"], row["created_at"], json.loads(row["payload"])
+    for e in itertools.islice(evts, upto):
+        kind, p, at = e["type"], e["payload"], e["created_at"]
+        if kind not in ROUND_EVENT_TYPES:
+            continue
+        if kind == WorkItemEvent.NEEDS_HUMAN and p.get("kind") != StopKind.CAP.value:
+            continue  # only the cap's stop is a round event (the SQL's `json_extract` filter)
         gate = p.get("gate")
         if kind == ChainEvent.NODE_SKIPPED and not gate and p.get("node_id") in rounds:
             gate = p["node_id"]  # a skip after the reject cap names no gate, only the node
@@ -527,12 +549,10 @@ def gate_rounds(
                     "kind": _REVIEW_VERDICT[p["reason"]],
                     "note": str(p.get("note") or "").strip(),
                 }
-        elif kind == WorkItemEvent.NEEDS_HUMAN:  # only the cap's, by the query
+        elif kind == WorkItemEvent.NEEDS_HUMAN:  # only the cap's, by the filter above
             newest = (rounds.get(p.get("node_id")) or [None])[-1]
             if newest is not None and newest["outcome"] == "rejected":
                 newest["sent_to"] = None
-    if with_contents:
-        _attach_round_contents(conn, work_item_id, rounds)
     return rounds
 
 

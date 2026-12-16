@@ -19,7 +19,7 @@ import pytest
 from support.open_agent import agent_record, fixture_open_agent  # noqa: F401 -- the fixture
 from support.remote import until
 
-from kraft import caps, open_agents, proc_identity, store, supervisor, usage
+from kraft import caps, events, open_agents, proc_identity, store, supervisor, usage
 from kraft.adapters import subprocess as sp
 from kraft.adapters.launched import Launched
 from kraft.remote import local_link
@@ -316,15 +316,29 @@ async def test_a_message_that_cannot_be_sent_fails_the_turn_and_closes_the_agent
     await until(lambda: agent_record(database) is None)
 
 
-@pytest.mark.parametrize("idle_for", [0.3, 60], ids=["closes-when-idle-long-enough", "not-before"])
+@pytest.mark.parametrize(
+    "idle_for",
+    [0.3, 60, "a-delivery-won"],
+    ids=["closes-when-idle-long-enough", "not-before", "a-delivery-won"],
+)
 async def test_an_idle_agent_closes_after_the_idle_time(
     open_agent, database, monkeypatch, idle_for
 ):
     monkeypatch.setattr(supervisor, "POLL_S", 0.05)
-    monkeypatch.setattr(supervisor, "IDLE_CLOSE_S", idle_for)
+    monkeypatch.setattr(
+        supervisor, "IDLE_CLOSE_S", 0.3 if idle_for == "a-delivery-won" else idle_for
+    )
     sup = await open_agent([{}])
     await asyncio.wait_for(sup.first, 5)
 
+    if idle_for == "a-delivery-won":
+        # A delivery committed a turn the loop has not been told of: the record decides.
+        await database.write(lambda c: store.agents.set_turn(c, "w1", "committed"))
+        sup.idle_since -= 10  # long past the limit, so only the record can hold the close off
+        seen = sup.ticks
+        await until(lambda: sup.ticks >= seen + 2)
+        assert sup.state == supervisor.IDLE and agent_record(database).closing_at is None
+        return
     if idle_for == 60:
         await asyncio.sleep(0.6)
         assert sup.state == supervisor.IDLE and agent_record(database) is not None
@@ -424,3 +438,35 @@ async def test_a_server_that_is_stopping_neither_settles_a_turn_nor_deletes_the_
     rec = agent_record(database)
     assert rec is not None and rec.current_turn_sid == "s1"
     assert (rec.closing_at is not None) is closing  # a door's own mark; the supervisor wrote none
+
+
+@pytest.mark.parametrize(
+    ("entry", "idle_s", "poke", "reason"),
+    [
+        ({}, 0.2, None, "idle"),
+        ({"exit": 0}, 60, None, "exit"),
+        # Reasons the loop reaches only through a turn's caps, a left job or the agent's own
+        # frame: the supervisor is told the reason it would have found, and the divider follows.
+        ({}, 60, "gone", "exit"),
+        ({}, 60, "job", "job"),
+        ({}, 60, "watchdog", "watchdog"),
+    ],
+    ids=["idle", "exit", "gone", "job", "watchdog"],
+)
+async def test_a_close_the_agents_own_life_caused_is_noted_for_the_chat(
+    open_agent, database, monkeypatch, entry, idle_s, poke, reason
+):
+    """The chat draws its divider from the event, written once, before the wind-down."""
+    monkeypatch.setattr(supervisor, "POLL_S", 0.05)
+    monkeypatch.setattr(supervisor, "IDLE_CLOSE_S", idle_s)
+    sup = await open_agent([entry])
+    if poke == "gone":
+        sup.gone_why = "bye"
+    elif poke is not None:
+        sup.close_reason = poke
+    if poke is not None:
+        sup.wake.set()
+    await asyncio.wait_for(sup.closed.wait(), 5)
+
+    noted = database.read(lambda c: events.read_after(c, 0, "w1"))
+    assert [e["payload"] for e in noted if e["type"] == "open_agent_closed"] == [{"reason": reason}]

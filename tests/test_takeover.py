@@ -112,6 +112,24 @@ async def _at_a_reviewed_gate(it, monkeypatch):
     await it.session("r1", "review.auto_review", "done")
 
 
+async def _at_a_gate_nothing_ran_on(it, monkeypatch):
+    # Pending, the target `work` has never run: the step is the gate's target's, not the gate's.
+    await _no_session(it, monkeypatch)
+    await it.database.write(lambda c: store.request_gate(c, it.id, "review", "review"))
+
+
+async def _at_a_gate_of_a_workspace(it, monkeypatch):
+    await it.database.write(lambda c: store.request_gate(c, it.id, "review", "review"))
+    await it.database.write(
+        lambda c: c.execute(
+            "INSERT INTO work_item_repos "
+            "(work_item_id, repo_path, role, merge_rank, created_at, updated_at) "
+            "VALUES (?, ?, 'root', 1, 'now', 'now')",
+            (it.id, str(it.repo)),
+        )
+    )
+
+
 async def _escalating(it, monkeypatch):
     await it.session("e1", "escalation", running=(1, 0.0))
 
@@ -159,6 +177,7 @@ async def _escalating(it, monkeypatch):
             "nothing has run on this step yet; resume it instead",
             id="only-the-judge-ran",
         ),
+        # Neither a pending gate nor a cap stop: today's refusal.
         pytest.param(
             _at_a_reviewed_gate,
             {},
@@ -166,6 +185,22 @@ async def _escalating(it, monkeypatch):
             "needs_human",
             "nothing has run on this step yet; resume it instead",
             id="at-a-reviewed-gate",
+        ),
+        pytest.param(
+            _at_a_gate_nothing_ran_on,
+            {},
+            GATED,
+            "needs_human",
+            "nothing has run on work yet",
+            id="gate-never-ran",
+        ),
+        pytest.param(
+            _at_a_gate_of_a_workspace,
+            {},
+            GATED,
+            "needs_human",
+            "takeover at a gate doesn't support a workspace item yet",
+            id="gate-workspace",
         ),
         pytest.param(
             _gemini,

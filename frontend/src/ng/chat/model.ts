@@ -79,16 +79,38 @@ export const STATE_WORD: Record<ChatState, string> = {
   taken_over: "taken over",
   read_only: "read-only",
   working: "working",
+  closing: "closing",
   not_started: "not started",
   refused: "refused",
   failed: "failed",
+  your_turn: "your turn",
   closed: "closed",
 };
 
 /** Whether the chat takes a message at all: a takeover or a closed door has no composer. */
-export const hasComposer = (state: ChatState) => state !== "taken_over" && state !== "read_only";
+export const hasComposer = (state: ChatState) => state !== "taken_over" && state !== "read_only" && state !== "closing";
 /** Whether Send works now: not while a turn runs or a message waits to start (the draft is kept). */
 export const sendsNow = (state: ChatState) => hasComposer(state) && state !== "working" && state !== "not_started";
+
+/** What an idle open agent says of its own end: how long it has before it closes by itself. */
+export function closesIn(closesAt: string | null | undefined, now: number): string | null {
+  if (!closesAt) return null;
+  const left = Date.parse(closesAt) - now;
+  if (Number.isNaN(left)) return null;
+  return left <= 0 ? "Closing soon" : `Closes in ${Math.max(1, Math.ceil(left / 60000))} min`;
+}
+
+export const CLOSING_WHY = "Closing the agent…";
+export const STUCK_WHY = "Couldn't stop the agent: restart Kraft";
+
+/** What a closing agent says: that it is closing, or once the close has outlasted the door's wait that only a
+ * restart ends it. Worked out here from `closing_since` and `closing_wait_s`, as the page's clock keeps running
+ * between fetches (`chat_view.closing_why` is the server's own reading at fetch time). */
+export function closingLine(chat: { why?: string | null; closing_since?: string | null; closing_wait_s?: number | null }, now: number): string {
+  const began = chat.closing_since ? Date.parse(chat.closing_since) : NaN;
+  if (!Number.isNaN(began) && chat.closing_wait_s != null && now - began > chat.closing_wait_s * 1000) return STUCK_WHY;
+  return chat.why ?? CLOSING_WHY;
+}
 
 /** A turn that has not ended. */
 export const live = (t: ChatTurn) => t.status === "running" || t.status === "pending";

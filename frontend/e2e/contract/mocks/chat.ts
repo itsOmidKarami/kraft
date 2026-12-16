@@ -23,6 +23,13 @@ const DAILY_WHERE = "raise budget.daily_usd on Settings › Policy, or wait for 
 /** `executor.stops.budget_reason`'s tail. */
 const TAIL = " Nothing new was started; a running agent was not interrupted.";
 
+/** `chat_view.CLOSING_WHY` and `STUCK_WHY`, and `deps.STOPPED_EXIT_S` the door's wait. */
+const CLOSING_WHY = "Closing the agent…";
+const STUCK_WHY = "Couldn't stop the agent: restart Kraft";
+const STOPPED_EXIT_S = 15;
+/** `supervisor.IDLE_CLOSE_S`. */
+const IDLE_CLOSE_S = 900;
+
 /** `chat_view._ENDED`: how a failed chat says its last turn ended. */
 const ENDED: Record<string, string> = { failed: "The agent's last turn failed.", config_error: "The agent's last turn couldn't start." };
 
@@ -78,11 +85,13 @@ export function chatStateOf(b: ItemBundle): ChatState {
   const f = facts(b);
   if (f.it.takeover) return "taken_over";
   if (f.turnLive) return "working";
+  if (b.agent?.closing_at) return "closing";
   if (f.waiting) return "not_started";
   if (f.records.at(-1)?.state === "refused" && (f.doorOpen || f.refusal)) return "refused";
   if (!f.doorOpen) return "read_only";
   const last = escalations(b).at(-1)?.status;
   if (last && last in ENDED) return "failed";
+  if (b.agent && !b.agent.closing_at) return "your_turn";
   return "closed";
 }
 
@@ -133,6 +142,15 @@ export function turnsOf(b: ItemBundle): ChatTurn[] {
 
 /** `chat_view._CLOSES` and `_LEAVES`: what closes the conversation, and what makes it read as it stood. */
 const CLOSES: Record<string, string> = { work_item_retried: "Closed: you retried the item" };
+/** `chat_view._CLOSED` and `REOPENED_RULES`: the dividers an open agent's own closes and reopening draw. */
+const CLOSED: Record<string, string> = {
+  idle: `Closed: idle for ${Math.max(1, Math.round(IDLE_CLOSE_S / 60))} minutes`,
+  restart: "Kraft restarted",
+  watchdog: "Closed: the agent stopped responding",
+  job: "Closed: a background job was left running",
+  exit: "Closed: the agent exited",
+};
+const REOPENED_RULES = "Reopened under changed rules";
 const LEAVES = new Set(["gate_approved", "work_item_resumed", "node_skipped", "scope_skipped", "work_item_completed", "work_item_cancelled", "work_item_abandoned"]);
 
 /** `chat_view.dividers`: a retry after a turn closes the chat; the item leaving the escalate door after one makes it
@@ -150,6 +168,11 @@ export function dividersOf(b: ItemBundle): ChatDivider[] {
     } else if (turned && e.type in CLOSES && !e.payload.escalated) {
       out.push({ at: e.created_at, text: CLOSES[e.type] });
       turned = false;
+    } else if (e.type === "open_agent_closed") {
+      const text = CLOSED[e.payload.reason as string];
+      if (text) out.push({ at: e.created_at, text });
+    } else if (e.type === "open_agent_reopened") {
+      out.push({ at: e.created_at, text: REOPENED_RULES });
     } else if (turned && LEAVES.has(e.type)) {
       out.push({ at: e.created_at, text: "Read-only from here" });
       turned = false;
@@ -181,12 +204,16 @@ export function chatOf(b: ItemBundle): ItemChat {
     why = it.status === "queued" || it.status === "blocked" ? "waiting for the checkout" : "starting";
   }
   if (state === "taken_over") why = "A person has the item's session open.";
+  if (state === "closing" && b.agent?.closing_at) why = Date.now() - Date.parse(b.agent.closing_at) > STOPPED_EXIT_S * 1000 ? STUCK_WHY : CLOSING_WHY;
   if (state === "failed" && turns.length && why == null) why = ENDED[turns.at(-1)!.status ?? ""] ?? ENDED.failed;
   const cap = it.budget_cap?.cap_usd != null ? { scope: "item" as const, cap_usd: it.budget_cap.cap_usd, spent_usd: it.budget_cap.spent_usd ?? 0 } : null;
   return {
     state,
     why,
     since,
+    closes_at: b.agent && !b.agent.closing_at ? new Date(Date.parse(b.agent.last_turn_at ?? b.agent.created_at) + IDLE_CLOSE_S * 1000).toISOString() : null,
+    closing_since: b.agent?.closing_at ?? null,
+    closing_wait_s: b.agent?.closing_at ? STOPPED_EXIT_S : null,
     thread: latestThread(b) ?? 1,
     // `escalate.chat_agent`: Claude Code, Kraft's default escalation agent; it keeps nothing open yet, and says why only
     // where there is a reason beyond that.

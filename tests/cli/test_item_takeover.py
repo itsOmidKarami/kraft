@@ -8,7 +8,9 @@ import os
 import pytest
 from support.pidfile import dead_pid
 
+from kraft import answers as kraft_answers
 from kraft import cli
+from kraft.cli import takeover_exit
 
 BEGAN = {
     "argv": ["claude", "--session-id", "U"],
@@ -49,6 +51,34 @@ def takeover(monkeypatch):
         calls.append("end")
         return answers["ended"]
 
+    async def threads(wid, open_only=False):
+        calls.append("threads")
+        return answers.get("threads", [])
+
+    async def retry(steer=None, work_item_id=None, path=None, **kwargs):
+        calls.append("retry")
+        ran["retry"] = {"steer": steer, "work_item_id": work_item_id, "path": path}
+        if "retry_raises" in answers:
+            raise answers["retry_raises"]
+        return {"id": work_item_id}
+
+    def dirty_files(cwd):
+        calls.append("dirty")
+        return answers.get("dirty", [])
+
+    def commit_all(cwd, wid):
+        calls.append("commit")
+        if "commit_raises" in answers:
+            raise answers["commit_raises"]
+
+    def stash_to_ref(cwd, wid):
+        calls.append("stash")
+        return f"refs/kraft/takeover/{wid}"
+
+    def ask(question, choices, default):
+        calls.append(f"ask:{choices}")
+        return answers.get("asks", {}).get(choices, default)
+
     class Child:
         # a process psutil can read the start time of, unless a test names a vanished one
         @property
@@ -68,6 +98,12 @@ def takeover(monkeypatch):
     monkeypatch.setattr(cli.item.client, "takeover_begin", begin)
     monkeypatch.setattr(cli.item.client, "takeover_agent", agent)
     monkeypatch.setattr(cli.item.client, "takeover_end", end)
+    monkeypatch.setattr(cli.item.client, "threads", threads)
+    monkeypatch.setattr(cli.item.client, "retry", retry)
+    monkeypatch.setattr(takeover_exit, "dirty_files", dirty_files)
+    monkeypatch.setattr(takeover_exit, "commit_all", commit_all)
+    monkeypatch.setattr(takeover_exit, "stash_to_ref", stash_to_ref)
+    monkeypatch.setattr(takeover_exit, "ask", ask)
     monkeypatch.setattr(cli.item.subprocess, "Popen", popen)
     monkeypatch.delenv("KRAFT_WORK_ITEM_ID", raising=False)
     monkeypatch.delenv("KRAFT_SESSION_ID", raising=False)
@@ -270,3 +306,198 @@ def test_takeover_goes_on_when_the_agents_pid_cannot_be_recorded(takeover, capsy
     assert calls == ["begin", "starting", "run", "agent-pid", "wait", "end"]
     assert "could not record the agent's process" in err
     assert (_UNRECORDED in err) is in_place
+
+
+# -- at a review gate -----------------------------------------------------------------------
+
+AT_A_GATE = {**BEGAN, "resumed_from": None, "gate": "review", "handback": "work.tidy"}
+MOVED = {
+    "status": "needs_human",
+    "recorded": False,
+    "warnings": [],
+    "in_place": False,
+    "session_id": None,
+    "outcome": "moved",
+    "handback": "work.tidy",
+}
+UNCHANGED = {**MOVED, "outcome": "unchanged"}
+MUST_FIX = [{"id": "t1", "label": "must_fix", "state": "open"}]
+HEAD_LINE = "read the head again (`kraft view show w1`) before `approve --head`"
+#: Everything up to and including the agent's exit.
+RAN = ["begin", "starting", "run", "agent-pid", "wait"]
+
+
+@pytest.mark.parametrize(
+    ("answers_", "ended", "calls_after", "says", "retries"),
+    [
+        pytest.param(
+            {}, MOVED, ["threads", "dirty", "end", "retry"], "handed back", True, id="clean-moved"
+        ),
+        pytest.param(
+            {"dirty": ["a.py"], "asks": {"csk": "c"}},
+            MOVED,
+            ["threads", "dirty", "ask:csk", "commit", "end", "retry"],
+            "handed back",
+            True,
+            id="commit",
+        ),
+        pytest.param(
+            {"dirty": ["a.py"], "asks": {"csk": "s"}},
+            MOVED,
+            ["threads", "dirty", "ask:csk", "stash", "end", "retry"],
+            "refs/kraft/takeover/w1",
+            True,
+            id="stash",
+        ),
+        pytest.param(
+            {"dirty": ["a.py"], "asks": {"csk": "k"}},
+            MOVED,
+            ["threads", "dirty", "ask:csk", "end"],
+            "you kept uncommitted changes, so nothing was handed back",
+            False,
+            id="keep",
+        ),
+        pytest.param(
+            {},
+            UNCHANGED,
+            ["threads", "dirty", "end"],
+            "nothing was handed back: the branch didn't move, so review still waits",
+            False,
+            id="unchanged",
+        ),
+        pytest.param(
+            {"threads": MUST_FIX, "asks": {"hw": "w"}},
+            MOVED,
+            ["threads", "ask:hw", "end"],
+            "t1",
+            False,
+            id="must-fix-wait",
+        ),
+        pytest.param(
+            {"threads": MUST_FIX, "asks": {"hw": "h"}},
+            MOVED,
+            ["threads", "ask:hw", "dirty", "end", "retry"],
+            "handed back",
+            True,
+            id="must-fix-hand-back-anyway",
+        ),
+        pytest.param(
+            {"threads": MUST_FIX, "dirty": ["a.py"]},
+            MOVED,
+            ["threads", "ask:hw", "end"],
+            "t1",
+            False,
+            id="no-terminal",
+        ),
+        pytest.param(
+            {"dirty": ["a.py"]},
+            MOVED,
+            ["threads", "dirty", "ask:csk", "end"],
+            "you kept uncommitted changes",
+            False,
+            id="no-terminal-with-files",
+        ),
+        pytest.param(
+            {"dirty": ["a.py"], "asks": {"csk": "c"}, "commit_raises": ValueError("git refused")},
+            MOVED,
+            ["threads", "dirty", "ask:csk", "commit", "end"],
+            "you kept uncommitted changes",
+            False,
+            id="commit-refused",
+        ),
+    ],
+)
+def test_exit_at_a_gate(takeover, capsys, answers_, ended, calls_after, says, retries):
+    calls, ran, answers = takeover
+    answers["began"] = AT_A_GATE
+    answers["ended"] = ended
+    answers.update(answers_)
+
+    cli.main(["item", "takeover", "w1"])
+
+    out = capsys.readouterr().out
+    assert calls == [*RAN, *calls_after]
+    assert says in out
+    assert out.rstrip().splitlines()[-1] == HEAD_LINE
+    if retries:
+        assert ran["retry"] == {
+            "steer": kraft_answers.TAKEOVER_HANDBACK_STEER,
+            "work_item_id": "w1",
+            "path": "work.tidy",
+        }
+    else:
+        assert "retry" not in ran
+
+
+def test_a_refused_hand_back_retry_leaves_the_stop(takeover, capsys):
+    calls, _, answers = takeover
+    answers["began"] = AT_A_GATE
+    answers["ended"] = MOVED
+    answers["retry_raises"] = ValueError("kraft 409: a walk is already running for this work item")
+
+    cli.main(["item", "takeover", "w1"])  # exits 0: the commits are in, the stop says the rest
+
+    captured = capsys.readouterr()
+    assert "a walk is already running" in captured.err
+    assert "the item still says what to run: `kraft item retry w1 --path work.tidy`" in captured.out
+    assert calls[-2:] == ["end", "retry"]
+
+
+def test_exit_at_a_gate_on_ctrl_c_takes_the_defaults(takeover, monkeypatch, capsys):
+    """The SIGINT handler is back before the first question, and Ctrl-C at it answers."""
+    calls, ran, answers = takeover
+    answers["began"] = AT_A_GATE
+    answers["ended"] = MOVED
+    answers["dirty"] = ["a.py"]
+    monkeypatch.setattr(takeover_exit, "ask", lambda q, c, d: d)  # as `ask` does on Ctrl-C
+
+    cli.main(["item", "takeover", "w1"])
+
+    assert "commit" not in calls and "stash" not in calls and "retry" not in calls
+    assert calls[-1] == "end"
+
+
+def test_the_sigint_handler_is_back_before_the_exit_questions(takeover, monkeypatch):
+    """Ctrl-C belongs to the agent while it runs, and to the CLI once it has exited: a person
+    at the prompt can interrupt it."""
+    import signal
+
+    installed, replaced = [], []
+    real = cli.item.signal.signal
+
+    def spy(num, handler):
+        installed.append(handler)
+        replaced.append(real(num, handler))
+        return replaced[-1]
+
+    def asked(question, choices, default):
+        # The handler before the takeover is the last one set.
+        assert installed[-1] is replaced[0]
+        return default
+
+    _, _, answers = takeover
+    answers.update(began=AT_A_GATE, ended=UNCHANGED, dirty=["a.py"])
+    monkeypatch.setattr(cli.item.signal, "signal", spy)
+    monkeypatch.setattr(takeover_exit, "ask", asked)
+
+    cli.main(["item", "takeover", "w1"])
+
+    assert signal.SIG_IGN in installed  # the agent's Ctrl-C was not the CLI's
+
+
+def test_an_exit_not_at_a_gate_asks_nothing(takeover):
+    calls, _, answers = takeover
+    answers["began"] = {**BEGAN, "gate": None, "handback": None}
+
+    cli.main(["item", "takeover", "w1"])
+
+    assert calls == [*RAN, "end"]
+
+
+def test_release_flag_names_the_hand_back_retry(takeover, capsys):
+    _, _, answers = takeover
+    answers["ended"] = MOVED
+
+    cli.main(["item", "takeover", "w1", "--release"])
+
+    assert "kraft item retry w1 --path work.tidy" in capsys.readouterr().out

@@ -299,6 +299,17 @@
             }
           ],
           "default": null
+        },
+        "system_prompt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CapabilityInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "title": "InteractiveInput",

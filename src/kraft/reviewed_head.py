@@ -46,15 +46,40 @@ def branch_tip(checkout, branch: str) -> str | None:
     )
 
 
-def tips(db, work_item_id: str, row, worktree) -> Tips:
+def branch_tip_in(git_dir, branch: str) -> str | None:
+    """`branch`'s tip read from the repository's own git dir (`--git-dir`), running git beside
+    no worktree: what `branch_tip` reads in a checkout, for a checkout a sandbox may be writing.
+    A linked worktree's branch lives in its repository's common dir, so the answer is the same."""
+    git_dir = Path(git_dir)
+    return _config.git_read(
+        git_dir,
+        f"--git-dir={git_dir}",
+        "rev-parse",
+        f"refs/heads/{branch}",
+        expected_failure=True,
+    )
+
+
+def tips(
+    db, work_item_id: str, row, worktree, *, git_dirs: Mapping[str, Path | None] | None = None
+) -> Tips:
     """The item's branch tip in its own checkout and in every workspace member
-    whose merge request has not merged: everything a later merge could push."""
+    whose merge request has not merged: everything a later merge could push.
+
+    `git_dirs`, for an item whose open agent may be writing its worktree: each checkout's
+    repository git dir (`executor.stops.tip_dirs`), which the tip is read from instead of
+    running git in the checkout. A checkout with none reads as None, which counts as moved."""
     checkouts = [str(worktree)] + [
         r["path"]
         for r in db.read(lambda c: store.repos_for(c, work_item_id))
         if r["role"] == "submodule" and r["state"] != "merged"
     ]
     branch = store.branch_for(row)
+    if git_dirs is not None:
+        return {
+            path: branch_tip_in(git_dirs[path], branch) if git_dirs.get(path) else None
+            for path in dict.fromkeys(checkouts)
+        }
     return {path: branch_tip(path, branch) for path in dict.fromkeys(checkouts)}
 
 
@@ -82,12 +107,14 @@ def final_gate(row) -> str | None:
     )
 
 
-def pin_for(db, row, node_id: str | None, worktree) -> Tips | None:
+def pin_for(
+    db, row, node_id: str | None, worktree, *, git_dirs: Mapping[str, Path | None] | None = None
+) -> Tips | None:
     """The tips approving or skipping `node_id` pins: the item's own when it
     is its chain's final gate, None for any other node."""
     if node_id is None or node_id != final_gate(row):
         return None
-    return tips(db, row["id"], row, worktree)
+    return tips(db, row["id"], row, worktree, git_dirs=git_dirs)
 
 
 def token(tips: Mapping[str, str | None]) -> str | None:

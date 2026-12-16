@@ -28,10 +28,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from kraft import caps, open_agents, store
+from kraft import caps, events, open_agents, store
 from kraft import usage as _usage
 from kraft.adapters import subprocess as _sp
 from kraft.remote import protocol
+from kraft.vocab import LIVE, EscalationEvent, SessionStatus
 
 if TYPE_CHECKING:
     from kraft.adapters.launched import Launched
@@ -61,6 +62,10 @@ STARTING, TURN, IDLE, CLOSING, CLOSED = "starting", "turn", "idle", "closing", "
 
 #: Why a close began, as the supervisor's own reasons name it.
 BY_DOOR = "close"
+#: The supervisor's own reasons that show in the chat as a divider, by the `reason` the
+#: `open_agent_closed` event carries. The rest (a door's close, a self-retry, a turn that never
+#: began, an error) have a divider of their own, or the failed turn says it.
+CLOSED_AS = {"idle": "idle", "watchdog": "watchdog", "job": "job", "exit": "exit", "gone": "exit"}
 
 
 @dataclass(frozen=True)
@@ -84,6 +89,9 @@ class Turn:
     offset: int
     time_cap: caps.Deadline | None
     idle_s: float | None
+    #: The newest event of the item when the turn began: a self-retry the turn asks for is one
+    #: after it (`store.agents.end_turn`).
+    cursor: int = 0
     began: float = field(default_factory=time.monotonic)
     #: The result status once the turn is over; set once, whatever ended it.
     done: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
@@ -184,17 +192,23 @@ class Supervisor:
         *,
         time_cap: caps.Deadline | None = None,
         idle_s: float | None = None,
+        cursor: int | None = None,
     ) -> Turn:
         """Send a turn's message and start watching its log. The turn is registered before the
         send: a send that fails, or a message the driver never gets, ends the turn and the
-        agent through the loop."""
+        agent through the loop. `cursor`: the item's newest event as the turn began, which
+        its caller already read; read here when it is not given."""
         if self.state not in (STARTING, IDLE):
             raise RuntimeError(f"an open agent in state {self.state} cannot start a turn")
         try:
             offset = log.stat().st_size
         except OSError:
             offset = 0
-        turn = Turn(sid, log, offset, time_cap, idle_s, usage_offset=offset, scanned=offset)
+        if cursor is None:
+            cursor = self.db.read(lambda c: events.last_seq(c, self.wid))
+        turn = Turn(
+            sid, log, offset, time_cap, idle_s, cursor=cursor, usage_offset=offset, scanned=offset
+        )
         # The agent is idle, so nothing is writing it: the result file is this turn's alone.
         # Left as it is, a turn that logs its end but writes none would settle on the last turn's.
         with contextlib.suppress(OSError):
@@ -244,6 +258,7 @@ class Supervisor:
                 reason = await self._check()
                 self.ticks += 1
             self.request_close(reason)
+            await self._note_closed(reason)
             # One close per item: a door that arrives meanwhile joins this task.
             open_agents.begin_close(self.db, self.wid)
             await self._wind_down()
@@ -259,6 +274,21 @@ class Supervisor:
                 logger.exception("open agent %s: could not be closed after a failure", self.wid)
         finally:
             await self._finish()
+
+    async def _note_closed(self, reason: str) -> None:
+        """The chat's divider for a close the agent's own life caused. It is the event that says
+        so, written before the wind-down: a failure to write it must not keep the agent open."""
+        as_ = CLOSED_AS.get(reason)
+        if as_ is None:
+            return
+        try:
+            await self.db.write(
+                lambda c: events.append(
+                    c, self.wid, EscalationEvent.OPEN_AGENT_CLOSED, {"reason": as_}
+                )
+            )
+        except Exception:
+            logger.exception("open agent %s: could not note that it closed (%s)", self.wid, as_)
 
     def _leave_for_stop(self) -> None:
         """Leave the turn unsettled. The walk waiting on it is cancelled only when the server is
@@ -298,7 +328,12 @@ class Supervisor:
         if self.state == TURN and self.turn is not None:
             return await self._check_turn(self.turn)
         if self.state == IDLE and time.monotonic() - self.idle_since >= IDLE_CLOSE_S:
-            return "idle"
+            # The record decides, not `state`: a delivery that committed a moment ago has a turn
+            # the loop has not been told of, and it wins.
+            if await self.db.write(
+                lambda c: store.agents.mark_closing(c, self.wid, idle_only=True)
+            ):
+                return "idle"
         return None
 
     async def _check_turn(self, turn: Turn) -> str | None:
@@ -355,12 +390,16 @@ class Supervisor:
         await launch.turn_end_sync()
         status = await launch.finish_turn(turn.sid, turn.log, returncode=0)
         jobs = self._reader.unfinished_jobs(turn.log) if self._reader is not None else []
-        await self.db.write(lambda c: store.agents.clear_turn(c, self.wid))
+        # One write: the turn is cleared, and the agent is closing when the turn left a job or
+        # asked for a retry, so no message is delivered to an agent that is about to close.
+        closing = await self.db.write(
+            lambda c: store.agents.end_turn(c, self.wid, retry_since=turn.cursor, job=bool(jobs))
+        )
         self.turn, self.state = None, IDLE
         self.idle_since = time.monotonic()
         if not turn.done.done():
             turn.done.set_result(status)
-        return "job" if jobs else None
+        return closing
 
     # -- closing ------------------------------------------------------------------------
     async def _wind_down(self) -> None:
@@ -378,6 +417,7 @@ class Supervisor:
             return self._leave_for_stop()
         if turn is not None:
             await self._settle(turn)
+        await self.settle_unwatched_turn()
         deadline = time.monotonic() + open_agents.GONE_WAIT_S
         while await open_agents._members_left(self.rec, killed=True):
             if time.monotonic() >= deadline:
@@ -396,6 +436,26 @@ class Supervisor:
         deadline = time.monotonic() + CLOSE_FRAME_S
         while self.launch.proc.poll() is None and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
+
+    async def settle_unwatched_turn(
+        self, why: str = "the agent closed before the turn began"
+    ) -> None:
+        """A turn row the record names that no `Turn` is watching: a delivery committed it and
+        the close came before `begin_turn` registered it, or `begin_turn` could not. It never
+        ran, so it is failed, as any turn a close ends is, and the record's turn is cleared."""
+
+        def settle(c) -> None:
+            rec = store.agents.get(c, self.wid)
+            sid = rec.current_turn_sid if rec is not None else None
+            if sid is None or (self.turn is not None and self.turn.sid == sid):
+                return
+            if store.session_status(c, sid, work_item_id=self.wid) in LIVE:
+                store.session_exited(
+                    c, sid, SessionStatus.FAILED, work_item_id=self.wid, reason=why
+                )
+            store.agents.clear_turn(c, self.wid)
+
+        await self.db.write(settle)
 
     async def _settle(self, turn: Turn) -> None:
         """The turn the agent was in when it closed. If its log shows it ended, that is its

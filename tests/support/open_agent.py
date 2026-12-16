@@ -39,14 +39,16 @@ class OpenRig:
         sid: str = "s1",
         reader: str = "claude-stream-json",
         prompt: str = "go",
+        policy_hash: str = "h",
+        harness: str = "fake",
         **kw,
     ) -> supervisor.Supervisor:
         before = len(self.started)
         spec = supervisor.OpenSpec(
             thread=1,
             job_ref=ids.session_ref("w1", sid),
-            policy_hash="h",
-            harness="fake",
+            policy_hash=policy_hash,
+            harness=harness,
             prompt=prompt,
         )
         first = asyncio.ensure_future(
@@ -77,6 +79,20 @@ class OpenRig:
         sup = self.started[-1]
         sup.first = first
         return sup
+
+    async def stuck(self) -> None:
+        """Item `w1` as a stopped item with a chain, the shape an escalation turn (and so a
+        delivered one) needs: a node to stand on and a policy to run under."""
+        from support.escalate import _CHAIN
+
+        def make(c):
+            c.execute(
+                "UPDATE work_items SET materialized_chain = ? WHERE id = 'w1'", (_CHAIN.to_json(),)
+            )
+            store.enter_node(c, "w1", "implementation")
+            store.mark_needs_human(c, "w1", "implementation", "stuck", kind="failed")
+
+        await self.database.write(make)
 
     async def turn(self, sup: supervisor.Supervisor, sid: str, prompt: str = "next", **kw):
         files = item_paths.session_files(self.run_dirs, "w1", sid)

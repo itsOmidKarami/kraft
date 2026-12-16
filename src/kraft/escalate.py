@@ -13,7 +13,11 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
+import json
+import logging
 import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from kraft import caps, events, executor, inplace, item_paths, reviewed_head, store
@@ -32,6 +36,8 @@ from kraft.vocab import LIVE, ChainEvent, EscalationEvent, GateEvent, LimitEvent
 from kraft.vocab.sql import in_list
 from kraft.worker import callback as _callback
 from kraft.worker import steering as _steering
+
+logger = logging.getLogger(__name__)
 
 _SESSIONS = ".engineering/sessions"
 
@@ -553,8 +559,18 @@ def turn_refusal(
     h = harnesses.valid.get(inv.harness)
     if h is None or h.kind != "acp":
         return None
+    return acp_refusal(reader, row, h, inv.model, budget)
+
+
+def acp_refusal(reader, row, h, model: str | None, budget) -> Refusal | None:
+    """The pre-turn check's ACP half: why a turn on ACP harness `h` and `model` may not start,
+    or None. Spend it cannot count under the caps in effect, or under the daily cap, ACP
+    launches today that reported no cost. Split from `turn_refusal` so a delivery, which has
+    the agent's harness and thread model on its record and needs no resolution, runs the same
+    two checks inside its write (`reader` is a `db` or `_On(conn)`)."""
+    wid, node = row["id"], row["current_node_id"]
     spend = _agent._spend_caps(reader, row, node, budget)
-    if why := _acp.cap_refusal(h, spend, inv.model):
+    if why := _acp.cap_refusal(h, spend, model):
         return Refusal(
             why,
             {
@@ -584,6 +600,26 @@ def _walk():
 _RUNTIME = ("command", "harness", "model", "effort", "permission_mode")
 
 
+def message_payload(
+    session_id, message, auto, thread, turn, runtime, *, merge_node: dict | None = None
+) -> dict:
+    """A turn's `escalation_message` payload. A turn on a merge node carries the node and its
+    branch tips (`merge_node`), which `walk.hold_after_escalation` compares once the turn is
+    over."""
+    payload = {
+        "session_id": session_id,
+        "message": message,
+        "auto": auto,
+        "thread": thread,
+        "turn": turn,
+    }
+    if runtime is not None:
+        payload["runtime"] = runtime
+    if merge_node is not None:
+        payload["merge_node"] = merge_node
+    return payload
+
+
 async def _record_message(
     db,
     work_item_id,
@@ -601,17 +637,9 @@ async def _record_message(
     included, so every turn counts toward the auto-escalation bound. A turn
     on a merge node carries the node and its branch tips (`merge_node`), which
     `walk.hold_after_escalation` compares once the turn is over."""
-    payload = {
-        "session_id": session_id,
-        "message": message,
-        "auto": auto,
-        "thread": thread,
-        "turn": turn,
-    }
-    if runtime is not None:
-        payload["runtime"] = runtime
-    if merge_node is not None:
-        payload["merge_node"] = merge_node
+    payload = message_payload(
+        session_id, message, auto, thread, turn, runtime, merge_node=merge_node
+    )
     await db.write(
         lambda c: events.append(
             c, work_item_id, EscalationEvent.ESCALATION_MESSAGE, payload, node_id=node_id
@@ -654,6 +682,10 @@ async def dispatch(
     #: consumes it, a refusal at the pre-turn check is kept on it, and a turn
     #: whose message was withdrawn first starts nothing ("withdrawn").
     chat_message_id: int | None = None,
+    #: Awaited once the turn's session row exists and holds the checkout, before the agent
+    #: starts: what the caller notes only for a turn that really began (a refusal, a withdrawn
+    #: message or a busy checkout never gets here).
+    on_started: Callable[[], Awaitable[None]] | None = None,
 ) -> str:
     """One escalation turn: send `message` into `work_item_id`'s escalation
     thread, resuming it if `work_items.escalation_session_id` is already set
@@ -747,10 +779,66 @@ async def dispatch(
             evts=evts,
             refuse=refuse,
             chat_message_id=chat_message_id,
+            on_started=on_started,
         )
     except store.MessageWithdrawn:
         # Withdrawn, or returned by a door, before its row: nothing started.
         return "withdrawn"
+
+
+def turn_prompt(db, row, *, message: str, auto: bool, sandbox: dict | None, evts=None) -> str:
+    """What an escalation turn is told: the item's state as it stands, then `message`. The
+    first turn's, and every later turn's, an open agent's delivered ones included."""
+    work_item_id = row["id"]
+    return _STATE.format(
+        opening=_AUTO_OPENING if auto else _MANUAL_OPENING,
+        status=row["status"],
+        node_id=row["current_node_id"],
+        reason_line=_reason_line(_last_stop(db, work_item_id, evts), row["status"]),
+        judge_line=_judge_line(db, work_item_id, row["current_node_id"], evts=evts),
+        description_line=_description_line(row),
+        action_line=_action_line(row["status"], sandbox),
+        merge_line=_merge_line(row),
+        hands_off=_HANDS_OFF.format(work_item_id=work_item_id),
+        push_line=_PUSH.format(branch=store.branch_for(row)),
+        message=message,
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class BegunTurn:
+    """What starting a turn leaves for its launch: the files it writes, and the tips its row
+    records (`reviewed_head.pin_for`)."""
+
+    files: item_paths.SessionFiles
+    tips: reviewed_head.Tips | None
+
+
+async def begin_turn(
+    db,
+    run_dirs,
+    *,
+    row,
+    launch,
+    worktree,
+    thread: int,
+    session_id: str,
+    agent_open: bool = False,
+) -> BegunTurn:
+    """What a turn needs before its row is written, once for the first turn of a thread
+    (`_launch`) and for each later one an open agent is delivered (`delivery`): the thread's
+    files, the last turn's result archived (idempotent: a second run finds nothing to move), and
+    the branch tips its row pins. While the item has an open agent (`agent_open`) the tips are
+    read through the repository's git dir, never by running git in a worktree its sandbox can
+    write. Nothing is written to the database."""
+    work_item_id = row["id"]
+    files = thread_files(db, run_dirs, work_item_id, thread, session_id)
+    await _archive_last_turn(db, run_dirs, work_item_id, files)
+    node_id = row["current_node_id"]
+    pinned = node_id is not None and node_id == reviewed_head.final_gate(row)
+    git_dirs = stops.tip_dirs(row, launch, worktree) if agent_open and pinned else None
+    tips = reviewed_head.pin_for(db, row, node_id, worktree, git_dirs=git_dirs)
+    return BegunTurn(files, tips)
 
 
 async def _launch(
@@ -770,6 +858,7 @@ async def _launch(
     evts: list | None,
     refuse,
     chat_message_id: int | None,
+    on_started: Callable[[], Awaitable[None]] | None = None,
 ) -> str:
     """`dispatch`'s turn, past the pre-turn check: resolve its agent and run it."""
     work_item_id = row["id"]
@@ -801,19 +890,7 @@ async def _launch(
         sandbox = executor.item_sandbox(row, launch)
     except executor.SandboxUnresolved as exc:
         return await refuse(f"{exc}\n")
-    task_instruction = _STATE.format(
-        opening=_AUTO_OPENING if auto else _MANUAL_OPENING,
-        status=row["status"],
-        node_id=row["current_node_id"],
-        reason_line=_reason_line(_last_stop(db, work_item_id, evts), row["status"]),
-        judge_line=_judge_line(db, work_item_id, row["current_node_id"], evts=evts),
-        description_line=_description_line(row),
-        action_line=_action_line(row["status"], sandbox),
-        merge_line=_merge_line(row),
-        hands_off=_HANDS_OFF.format(work_item_id=work_item_id),
-        push_line=_PUSH.format(branch=store.branch_for(row)),
-        message=message,
-    )
+    task_instruction = turn_prompt(db, row, message=message, auto=auto, sandbox=sandbox, evts=evts)
     harnesses = _agent.item_harnesses(executor.frozen_steering(row)["addons"], launch.item_repo_id)
     try:
         inv = _agent.resolve_agent_task(
@@ -859,9 +936,14 @@ async def _launch(
         time_cap = caps.Deadline(caps.monotonic() + hit.remaining_s, hit) if hit else None
     recorded = False
 
-    async def record() -> None:
+    async def record(*, began: bool = True) -> None:
         nonlocal recorded
         recorded = True
+        if began and on_started is not None:
+            try:
+                await on_started()
+            except Exception:  # the caller's note never fails the turn it is about
+                logger.exception("escalation %s: on_started failed", session_id)
         await _record_message(
             db,
             work_item_id,
@@ -873,12 +955,20 @@ async def _launch(
             runtime,
             node_id=row["current_node_id"],
             # Read once the session holds the checkout, before the agent runs.
-            merge_node=_walk().merge_node_tips(db, work_item_id, row, worktree),
+            merge_node=_walk().merge_node_tips(db, work_item_id, row, worktree, launch=launch),
         )
 
     try:
-        files = thread_files(db, run_dirs, work_item_id, thread, session_id)
-        await _archive_last_turn(db, run_dirs, work_item_id, files)
+        begun = await begin_turn(
+            db,
+            run_dirs,
+            row=row,
+            launch=launch,
+            worktree=worktree,
+            thread=thread,
+            session_id=session_id,
+        )
+        files = begun.files
         status = await _agent.run_agent_task(
             db,
             run_dirs,
@@ -915,7 +1005,7 @@ async def _launch(
             # The head it starts over when the item stands on its final gate:
             # a person's approval that stops it pins only a head it did not
             # move (`reviewed_head.moved_under`).
-            tips=reviewed_head.pin_for(db, row, row["current_node_id"], worktree),
+            tips=begun.tips,
             # Recorded once the session holds the checkout: a turn refused it
             # has started nothing, and its queued replay records the message.
             on_session=record,
@@ -931,7 +1021,7 @@ async def _launch(
         return await refuse(f"{exc}\n")  # a refused launch counts as a turn all the same
     except Exception:
         if not recorded:
-            await record()  # a refused launch counts as a turn all the same
+            await record(began=False)  # a refused launch counts as a turn all the same
         raise
 
     # The thread's own harness's reader: `inv.harness` is the provider the turn
@@ -1113,10 +1203,60 @@ def reader_of(h) -> str | None:
     return "acp" if h.kind == "acp" else _agent.log_reader(h)
 
 
+def stays_open(row, launch, h) -> bool:
+    """Whether the item's escalation agent is kept open between messages. False for every row
+    until the harnesses' drivers exist (parts 3 and 4): no production path opens an agent, and
+    a test that needs one patches this or starts it through the `open_agent` fixture."""
+    return False
+
+
+def policy_hash(db, row, launch) -> str | None:
+    """A digest of what the item's open agent was launched under, which a message delivered to
+    it is checked against (an agent runs under the rules it started with). It covers the policy
+    as resolved for the escalation turn (denied and allowed tools, grants, steering texts), the
+    item's sandbox, the repository's `env` and the names of its `env_passthrough`, and the
+    bytes of the harness profile's file (its `repr` when it has none).
+
+    It leaves out what a thread fixes by itself (`_RUNTIME`: command, harness, model, effort,
+    permission mode) and every cap (budget, tokens, time): a raised cap changes no rule the
+    agent is running under, so "Raise cap" never closes it. None when the policy cannot be
+    resolved, which counts as changed: an agent is only kept under rules that can be read."""
+    policy = _node_policy(row) if row["current_node_id"] else None
+    if policy is None:
+        return None
+    resolved = _turn_runtime(db, row, launch, policy, new_thread=False)
+    if resolved is None:
+        return None
+    inv, harnesses = resolved
+    try:
+        sandbox = executor.item_sandbox(row, launch)
+    except executor.SandboxUnresolved:
+        return None
+    h = harnesses.valid.get(inv.harness)
+    try:
+        harness = h.path.read_bytes().hex() if h is not None and h.path is not None else repr(h)
+    except OSError:
+        return None
+    # What the item's worker is given: a sandboxed item's env is cut to the names it was filed
+    # with, so a repos.yaml name added since changes nothing the agent runs under.
+    entry = executor.frozen_repo_entry(row, launch.repo_entry)
+    facts = {
+        "deny_tools": list(inv.deny_tools),
+        "allowed_tools": None if inv.allowed_tools is None else list(inv.allowed_tools),
+        "grants": list(inv.grants),
+        "steering": list(inv.steering_texts),
+        "sandbox": sandbox,
+        "env": dict(entry.env) if entry is not None else {},
+        "env_passthrough": sorted(entry.env_passthrough) if entry is not None else [],
+        "harness": harness,
+    }
+    return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def chat_agent(db, row, launch) -> dict:
     """Which agent the item's chat talks to, as the chat introduces it: the
     thread's own runtime once one exists, else the node's `escalation_harness`.
-    `stays_open` is False in every case today, and `why_not_open` says why
+    `stays_open` is False in every case today (`escalate.stays_open`), and `why_not_open` says why
     when there is a reason beyond that (a remote machine, an in-place item, an
     agent that is not kept open), else None."""
     policy = _node_policy(row) if row["current_node_id"] else None
@@ -1154,6 +1294,6 @@ def chat_agent(db, row, launch) -> dict:
         "streams": reader in STREAMING_READERS,
         # Gemini's `--resume` takes no session id: each message stands alone.
         "remembers": acp or h is None or "resume" in h.capabilities,
-        "stays_open": False,
+        "stays_open": stays_open(row, launch, h),
         "why_not_open": why,
     }

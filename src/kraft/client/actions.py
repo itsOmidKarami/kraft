@@ -365,8 +365,8 @@ async def takeover_begin(work_item_id: str | None, *, pid: int, pid_start: float
     """Take the lock a person's own agent session holds on a stopped item, for
     the process `pid` (the `kraft item takeover` CLI, never the agent). Answers
     the command to run, `{argv, cwd, session_id, resumed_from, in_place, agent,
-    env, warnings}`. No MCP tool: a
-    takeover is a terminal's."""
+    env, warnings, gate, handback}` (`gate` and `handback` are None unless the
+    takeover is at a review gate). No MCP tool: a takeover is a terminal's."""
     target = await context._forbid_self_action(work_item_id)
     return await transport._act(
         f"/work-items/{transport.segment(target)}/takeover",
@@ -393,8 +393,9 @@ async def takeover_agent(
 
 async def takeover_end(work_item_id: str | None = None) -> dict:
     """End the item's takeover, whoever holds it:
-    `{status, recorded, warnings, in_place, session_id}`. Also the way out of a lock a
-    crashed CLI left."""
+    `{status, recorded, warnings, in_place, session_id, outcome, handback}` (`outcome` and
+    `handback` are None unless the takeover was at a review gate). Also the way out of a
+    lock a crashed CLI left."""
     target = await context._forbid_self_action(work_item_id)
     answer = await transport._delete(f"/work-items/{transport.segment(target)}/takeover")
     return answer if isinstance(answer, dict) else {}

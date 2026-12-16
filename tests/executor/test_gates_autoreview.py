@@ -29,7 +29,7 @@ from types import SimpleNamespace
 import pytest
 from support import worktree as wtree
 from support.addons import drop_store, install_release, pinned_chain
-from support.executor_gates import _requested, _resolved, _review, _reviewed
+from support.executor_gates import _no_review, _requested, _resolved, _review, _reviewed
 from support.harness import (
     commit_all,
     entry_of,
@@ -543,3 +543,26 @@ async def test_the_reviewer_runs_where_its_gate_is_placed(item_on, tmp_path, mon
     _, _, launched = await _review_spec_gate(it, monkeypatch)
 
     assert [kw["runner"] for kw in launched] == ["gpu"]
+
+
+async def test_a_gate_review_starts_no_reviewer_on_a_gate_a_release_closed(item_on, monkeypatch):
+    """`held` releases a stale takeover lock whose branch moved, which closes the gate under
+    the review that asked: it reads the gate after `held`, finds none and starts nothing.
+    It hands back the status it was given, which isn't a pending gate."""
+    _no_review(monkeypatch, "a reviewer was started on a gate a release closed")
+    it = await item_on(_reviewed(), auto_gate=True)
+    await _requested(it)
+
+    async def held(db, run_dirs, work_item_id):
+        await db.write(
+            lambda c: events.append(
+                c, it.id, "gate_superseded", {"gate": "spec_approval", "by": "takeover"}
+            )
+        )
+
+    monkeypatch.setattr("kraft.takeover.held", held)
+
+    assert await _review(it) == "awaiting_gate"
+
+    assert not it.events("gate_auto_review_started")
+    assert it.database.read(lambda c: store.gate_waiting(c, it.id)) is None

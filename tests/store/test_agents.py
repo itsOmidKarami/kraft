@@ -35,6 +35,12 @@ def _rec(wid="w1", **kw):
         "by-launch",
         "turn-of",
         "slots-ended-at-stop",
+        "set-turn-while-a-turn-is-live",
+        "set-turn-while-closing",
+        "mark-closing-idle-only-skips-a-turn",
+        "end-turn-with-a-self-retry-closes",
+        "end-turn-with-an-older-self-retry-stays-open",
+        "end-turn-after-a-job-closes",
     ],
 )
 async def test_the_open_agent_record_contract(database, case):
@@ -91,6 +97,49 @@ async def test_the_open_agent_record_contract(database, case):
             )
         assert database.read(store.running_local_sessions) == 4
         assert database.read(agents.slots_ended_at_stop) == 2
+    elif case == "set-turn-while-a-turn-is-live":
+        assert await database.write(lambda c: agents.set_turn(c, "w1", "t1")) is True
+        assert await database.write(lambda c: agents.set_turn(c, "w1", "t2")) is False
+        assert database.read(lambda c: agents.get(c, "w1")).current_turn_sid == "t1"
+    elif case == "set-turn-while-closing":
+        await database.write(lambda c: agents.mark_closing(c, "w1"))
+        assert await database.write(lambda c: agents.set_turn(c, "w1", "t1")) is False
+        assert database.read(lambda c: agents.get(c, "w1")).current_turn_sid is None
+    elif case == "mark-closing-idle-only-skips-a-turn":
+        await database.write(lambda c: agents.set_turn(c, "w1", "t1"))
+        assert await database.write(lambda c: agents.mark_closing(c, "w1", idle_only=True)) is False
+        assert database.read(lambda c: agents.get(c, "w1")).closing_at is None
+        await database.write(lambda c: agents.clear_turn(c, "w1"))
+        assert await database.write(lambda c: agents.mark_closing(c, "w1", idle_only=True)) is True
+    elif case.startswith("end-turn"):
+        from kraft import events
+        from kraft.vocab import EscalationEvent
+
+        await database.write(lambda c: agents.set_turn(c, "w1", "t1"))
+        if case != "end-turn-after-a-job-closes":
+            ask = lambda c: events.append(  # noqa: E731
+                c, "w1", EscalationEvent.WORK_ITEM_SELF_RETRY_REQUESTED, {}
+            )
+            if case == "end-turn-with-an-older-self-retry-stays-open":
+                await database.write(ask)  # before the turn's cursor
+            cursor = database.read(lambda c: events.last_seq(c, "w1"))
+            if case == "end-turn-with-a-self-retry-closes":
+                await database.write(ask)
+        else:
+            cursor = None
+        why = await database.write(
+            lambda c: agents.end_turn(c, "w1", retry_since=cursor, job=cursor is None)
+        )
+        got = database.read(lambda c: agents.get(c, "w1"))
+        assert got.current_turn_sid is None and got.last_turn_at is not None
+        closes = case != "end-turn-with-an-older-self-retry-stays-open"
+        assert (why, got.closing) == (
+            {
+                "end-turn-with-a-self-retry-closes": "retry",
+                "end-turn-after-a-job-closes": "job",
+            }.get(case),
+            closes,
+        )
     else:
         assert database.read(lambda c: agents.turn_of(c, "w1", "launch-1")) == "launch-1"
         await database.write(lambda c: agents.set_turn(c, "w1", "t1"))

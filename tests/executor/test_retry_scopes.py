@@ -89,6 +89,20 @@ async def test_a_later_step_retry_keeps_the_steps_before_it(item_on, dispatched)
     assert dispatched[:1] == ["a.second.z"]
 
 
+async def test_a_step_retry_enters_its_node_and_spends_a_rewind_to_it(item_on, dispatched):
+    """A hand-back path is a step path: the walk's `node_started` for its node is what spends
+    the gate's own rewind to that node, so a later plain retry doesn't go back there."""
+    it = await _stopped_in_first_step(item_on)
+    await it.database.write(
+        lambda c: store.request_rewind(c, it.id, review_id="r1", target="a", note="n")
+    )
+    assert it.database.read(lambda c: store.pending_rewind(c, it.id)) is not None
+
+    await _retry(it, "a.second")
+
+    assert it.database.read(lambda c: store.pending_rewind(c, it.id)) is None
+
+
 async def test_node_retry_reruns_that_node_and_later_work(item_on, dispatched):
     """`node-retry-reruns-that-node-and-later-work`, and
     `retry-reopens-invalidated-gates`: the approved review gate is in the

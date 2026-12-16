@@ -156,6 +156,9 @@ class Interactive:
     #: Names the session the CLI starts, so Kraft knows it without parsing
     #: anything the CLI prints.
     session_id: Capability | None = None
+    #: Hands the session a system prompt, `{value}` the text. A takeover at a review
+    #: gate passes its seed here; a harness without it starts without one.
+    system_prompt: Capability | None = None
     #: A glob, `{value}` the minted id, `~` expanded: the file that proves the
     #: session was written, because a person may quit before any turn.
     session_file: str | None = None
@@ -637,6 +640,7 @@ class InteractiveInput(BaseModel):
     command_resume: Prefix = []
     resume: CapabilityInput | None = None
     session_id: CapabilityInput | None = None
+    system_prompt: CapabilityInput | None = None
     session_file: StrictStr | None = None
     fork: StrictBool = True
     lookup: StrictStr | None = None
@@ -802,7 +806,7 @@ def _interactive(
     if not raw.command:
         raise HarnessError(f"{where}: interactive 'command' must be a non-empty string or list")
     caps: dict[str, Capability | None] = {}
-    for name in ("resume", "session_id"):
+    for name in ("resume", "session_id", "system_prompt"):
         cap = getattr(raw, name)
         if cap is None:
             caps[name] = None
@@ -860,6 +864,7 @@ def _interactive(
         command_resume=tuple(raw.command_resume),
         resume=caps["resume"],
         session_id=caps["session_id"],
+        system_prompt=caps["system_prompt"],
         session_file=raw.session_file,
         fork=raw.fork,
         lookup=lookup,
@@ -1009,13 +1014,17 @@ def no_takeover(h: Harness) -> str:
     return f"takeover isn't supported for {h.id} yet: its harness file declares no `interactive:`"
 
 
-def build_interactive_argv(h: Harness, *, session_id: str, resume: str | None) -> list[str]:
+def build_interactive_argv(
+    h: Harness, *, session_id: str, resume: str | None, system_prompt: str | None = None
+) -> list[str]:
     """The command line a person's own terminal runs for `kraft item takeover`.
 
     The `command` prefix, the provider session to continue when there is one,
     and the id the new session takes. Nothing else: no prompt, no structured
     log, no approval channel, no tool lists, no context -- the person is the
-    policy and the instruction.
+    policy and the instruction. The one exception is `system_prompt`, a takeover at a
+    review gate's seed: it is ignored by a harness whose block declares no key for it,
+    and the caller decides whether to warn.
     """
     i = h.interactive
     if i is None:
@@ -1031,4 +1040,6 @@ def build_interactive_argv(h: Harness, *, session_id: str, resume: str | None) -
         argv += _fill(i.resume.argv, resume)
     if i.session_id is not None:
         argv += _fill(i.session_id.argv, session_id)
+    if i.system_prompt is not None and system_prompt is not None:
+        argv += _fill(i.system_prompt.argv, system_prompt)
     return argv

@@ -26,6 +26,9 @@ class StopKind(StrEnum):
     CHECKOUT = "checkout"
     #: A parent waiting for the child items of its slice group to end.
     SLICES = "slices"
+    #: A takeover at a review gate ended with the branch moved: the person's commits
+    #: aren't verified until a retry runs from the hand-back path.
+    TAKEOVER = "takeover"
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,7 @@ STOP_TRAITS = total(
         StopKind.RATE_LIMIT: StopTraits("rate_limited"),
         StopKind.CHECKOUT: StopTraits(_NH),
         StopKind.SLICES: StopTraits("waiting"),
+        StopKind.TAKEOVER: StopTraits(_NH),
     },
     name="STOP_TRAITS",
 )

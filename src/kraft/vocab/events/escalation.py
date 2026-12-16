@@ -18,6 +18,12 @@ class EscalationEvent(StrEnum):
     WORK_ITEM_AUTO_ESCALATE_CAPPED = "work_item_auto_escalate_capped"
     WORK_ITEM_SELF_RETRY_REQUESTED = "work_item_self_retry_requested"
     WORK_ITEM_SELF_RETRY_DROPPED = "work_item_self_retry_dropped"
+    #: An open agent closed for its own reasons (`{reason: idle|restart|watchdog|job|exit}`): the
+    #: chat's divider. A person's action (a retry, a new thread) closes it with its own event.
+    OPEN_AGENT_CLOSED = "open_agent_closed"
+    #: A message found the agent running under rules that have changed, and opened a new one
+    #: (`{why: rules}`).
+    OPEN_AGENT_REOPENED = "open_agent_reopened"
 
 
 _PLAIN = EventTraits()
@@ -32,6 +38,8 @@ ESCALATION_EVENT_TRAITS = total(
         EscalationEvent.WORK_ITEM_AUTO_ESCALATE_CAPPED: _PLAIN,
         EscalationEvent.WORK_ITEM_SELF_RETRY_REQUESTED: _PLAIN,
         EscalationEvent.WORK_ITEM_SELF_RETRY_DROPPED: _PLAIN,
+        EscalationEvent.OPEN_AGENT_CLOSED: _PLAIN,
+        EscalationEvent.OPEN_AGENT_REOPENED: _PLAIN,
     },
     name="ESCALATION_EVENT_TRAITS",
 )

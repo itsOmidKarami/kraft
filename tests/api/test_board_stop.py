@@ -694,3 +694,38 @@ def test_detail_test_result_counts_an_area_setup_only_when_it_failed(
     result = client.get(f"/api/work-items/{wid}").json()["test_result"]
 
     assert [(s["command"], s["passed"]) for s in result["scopes"]] == scopes
+
+
+@pytest.mark.parametrize(
+    ("type_", "payload"),
+    [
+        pytest.param("gate_requested", {"gate": "g", "node_id": "implement"}, id="gate-requested"),
+        pytest.param(
+            "gate_rejected",
+            {"gate": "g", "note": "n", "node": "implement", "by": "human"},
+            id="gate-rejected",
+        ),
+        pytest.param("work_item_resumed", {"steer": None}, id="resumed"),
+        pytest.param("work_item_retried", {}, id="retried"),
+        pytest.param("work_item_completed", {}, id="completed"),
+        pytest.param(
+            "work_item_rate_limited",
+            {"node_id": "implement", "retry_at": "2999-01-01T00:00:00+00:00"},
+            id="rate-limited",
+        ),
+        pytest.param(
+            "work_item_waiting",
+            {"node_id": "implement", "retry_at": "2999-01-01T00:00:00+00:00"},
+            id="waiting-without-a-reason",
+        ),
+        pytest.param("plan_progress", {"node_id": "implement", "task": 1}, id="not-a-boundary"),
+    ],
+)
+def test_only_a_boundary_event_ends_the_stop_it_follows(client, repo, type_, payload):
+    """`_STOP_BOUNDARY`: the newest of these supersedes a `work_item_needs_human`, so the
+    detail stops naming its reason. `plan_progress` is no boundary: the stop stays."""
+    wid = _stopped_item(client, repo)
+    assert client.get(f"/api/work-items/{wid}").json()["stop_reason"] == "task failed"
+    _run(lambda c: events.append(c, wid, type_, payload))
+    expected = "task failed" if type_ == "plan_progress" else None
+    assert client.get(f"/api/work-items/{wid}").json()["stop_reason"] == expected

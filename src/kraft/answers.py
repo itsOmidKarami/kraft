@@ -303,3 +303,8 @@ def reload_refused(result: dict) -> bool:
         or result.get("refused_workers")
         or result.get("refused_forges")
     )
+
+
+#: The steer a plain retry takes when it starts at a takeover's hand-back path: the person's
+#: own commits are what the next agent verifies, not what the default seed would have it redo.
+TAKEOVER_HANDBACK_STEER = "A person fixed this in a takeover. Verify it; don't redo it."

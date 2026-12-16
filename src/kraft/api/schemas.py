@@ -101,3 +101,91 @@ class WorkItemDetail(WorkItemRow):
     running_time: dict[str, Any] | None = None
     summary: dict[str, Any] | None = None
     worker_sessions: list[dict[str, Any]] = []
+
+
+class TimelineSegment(_Shape):
+    kind: str  # working | waiting | you | failed
+    start: str
+    end: str | None = None
+    start_seq: int
+    end_seq: int | None = None
+    start_index: int
+    end_index: int | None = None
+
+
+class TimelineVisit(_Shape):
+    node_id: str
+    number: int
+    of: int
+    send_back: bool
+    start: str
+    end: str | None = None
+    start_seq: int
+    end_seq: int | None = None
+    start_index: int
+    end_index: int | None = None
+    open: bool
+    segments: list[TimelineSegment]
+
+
+class TimelineQuiet(_Shape):
+    kind: str  # paused | queued | blocked
+    start: str
+    end: str | None = None
+    start_seq: int
+    end_seq: int | None = None
+    start_index: int
+    end_index: int | None = None
+    seconds: int | None = None
+
+
+class TimelineTick(_Shape):
+    seq: int
+    index: int
+    at: str
+    node_id: str | None = None
+    task: int | None = None
+    total: int | None = None
+    title: str | None = None
+
+
+class TimelineFrame(_Shape):
+    """The item's state after one write, closed by the event `seq` / `type`. `index` is that
+    event's 1-based place among the item's events (`seq` counts every item's). `gate_rounds`,
+    `node_passes` and `skipped_paths` appear only when they changed since the previous frame;
+    `worker_sessions` holds the sessions new or changed since then."""
+
+    seq: int
+    index: int
+    at: str
+    type: str
+    status: str
+    stop_kind: str | None = None
+    current_node_id: str | None = None
+    active_node_id: str | None = None
+    retry_at: str | None = None
+    archived_at: str | None = None
+    takeover: dict[str, Any] | None = None
+    paused_by_parent: bool
+    queued: dict[str, Any] | None = None
+    display_status: str
+    stop: dict[str, Any] | None = None
+    pending_gate: str | None = None
+    summary: dict[str, Any]
+    gate_rounds: dict[str, list[dict[str, Any]]] | None = None
+    node_passes: dict[str, Any] | None = None
+    skipped_paths: list[str] | None = None
+    worker_sessions: list[dict[str, Any]] | None = None
+
+
+class Timeline(_Shape):
+    """`GET /api/work-items/{wid}/timeline`. `events_total` is how many events were folded:
+    a frame is cut per write and dropped when it repeats, so it is not the frame count. A frame's
+    `index` is at most this."""
+
+    last_seq: int
+    events_total: int
+    visits: list[TimelineVisit]
+    quiet: list[TimelineQuiet]
+    ticks: list[TimelineTick]
+    frames: list[TimelineFrame]

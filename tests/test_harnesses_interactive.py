@@ -50,6 +50,45 @@ def test_interactive_argv_for_claude(name, resume, expected):
 
 
 @pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("claude", id="fresh-seeded"),
+        pytest.param("claude-acp", id="acp-fresh-seeded"),
+    ],
+)
+def test_interactive_argv_seeds_claude_through_append_system_prompt(name):
+    h = harness.load(_WITH_EXAMPLES).valid[name]
+    argv = harness.build_interactive_argv(h, session_id="U", resume=None, system_prompt="S")
+    assert argv == ["claude", "--session-id", "U", "--append-system-prompt", "S"]
+
+
+def test_interactive_argv_seeds_codex_through_developer_instructions():
+    h = harness.load(None).valid["codex"]
+    argv = harness.build_interactive_argv(h, session_id="U", resume=None, system_prompt="S")
+    assert argv == ["codex", "-c", "developer_instructions=S"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "opencode",
+        "amp",
+        "antigravity",
+        "cursor",
+        "opencode-acp",
+        "goose-acp",
+        "cline-acp",
+        "pi-acp",
+    ],
+)
+def test_a_harness_without_the_key_takes_no_seed(name):
+    h = harness.load(_WITH_EXAMPLES).valid[name]
+    assert h.interactive.system_prompt is None
+    argv = harness.build_interactive_argv(h, session_id="U", resume=None, system_prompt="S")
+    assert "S" not in argv
+
+
+@pytest.mark.parametrize(
     ("resume", "expected"),
     [
         pytest.param("X", ["codex", "fork", "X"], id="forks"),
@@ -128,6 +167,21 @@ _MINI = {
             {"command": ["x"], "fork": False, "config_dir": "shared"},
             "interactive 'config_dir' must be 'private'",
             id="config-dir-only-takes-private",
+        ),
+        pytest.param(
+            {"command": ["x"], "system_prompt": {"cli": ["--x", "{csv}"]}},
+            "uses placeholder {csv}",
+            id="system-prompt-only-value-exists",
+        ),
+        pytest.param(
+            {"command": ["x"], "system_prompt": {"via": "command_resume"}},
+            "'via' can only be 'command_resume' on 'resume'",
+            id="system-prompt-takes-no-via",
+        ),
+        pytest.param(
+            {"command": ["x"], "system_prompt": {}},
+            "needs a 'cli' binding",
+            id="system-prompt-binding-is-required",
         ),
     ],
 )

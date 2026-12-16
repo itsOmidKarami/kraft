@@ -681,7 +681,7 @@ async def test_an_escalation_that_commits_on_a_merge_node_sends_it_back_through_
 
     async def turn(database, run_dirs, *, work_item_id, message, launch, auto, evts=None):
         # What `escalate.dispatch` records before the agent runs, then the agent.
-        seen = walk.merge_node_tips(database, work_item_id, it.row(), it.worktree)
+        seen = walk.merge_node_tips(database, work_item_id, it.row(), it.worktree, launch=launch)
         message = {"auto": auto, "merge_node": seen}
         await database.write(
             lambda c: events.append(c, work_item_id, "escalation_message", message)

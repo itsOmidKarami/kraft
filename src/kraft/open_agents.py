@@ -25,8 +25,9 @@ import time
 from pathlib import Path
 from typing import Protocol
 
-from kraft import proc_identity, store
+from kraft import events, proc_identity, store
 from kraft.store.agents import AgentRecord
+from kraft.vocab import EscalationEvent
 from kraft.worker import backends as _backends
 
 logger = logging.getLogger(__name__)
@@ -211,6 +212,11 @@ async def close(db, wid: str, *, idle_only: bool = False, timeout: float) -> boo
     rec = db.read(lambda c: store.agents.get(c, wid))
     if rec is None or (idle_only and not rec.closing and not rec.idle):
         return False
+    if idle_only and not rec.closing:
+        # The read above is stale by the time anything is acted on: a delivery may commit a turn
+        # meanwhile. The write decides, and a turn that began first is left alone.
+        if not await db.write(lambda c: store.agents.mark_closing(c, wid, idle_only=True)):
+            return False
     _failed.pop(wid, None)
     task = _task(db, wid)
     await asyncio.wait({task}, timeout=timeout)
@@ -251,8 +257,9 @@ async def _settle_turn(db, rec: AgentRecord) -> None:
         usage = _usage.read(Path(row["log_path"]), Path(row["result_path"]), reader)
     except Exception:  # a log that cannot be read costs the figure, not the settling
         logger.exception("open agent %s: could not read the usage of turn %s", wid, sid)
-    await db.write(
-        lambda c: store.session_exited(
+
+    def settle(c) -> None:
+        store.session_exited(
             c,
             sid,
             SessionStatus.FAILED,
@@ -261,7 +268,8 @@ async def _settle_turn(db, rec: AgentRecord) -> None:
             work_item_id=wid,
             reason=RESTARTED,
         )
-    )
+
+    await db.write(settle)
 
 
 async def _settle_guarded(db, rec: AgentRecord) -> None:
@@ -302,7 +310,14 @@ async def _kill_at_startup(db, run_dirs, rec: AgentRecord) -> None:
         await _settle_guarded(db, rec)
         return
     await _settle_guarded(db, rec)
-    await db.write(lambda c: store.agents.delete(c, wid))
+
+    def done(c) -> None:
+        # The chat's divider, once per record and in the write that deletes it: an idle agent
+        # has no turn to settle, and a kill that failed leaves the record for the next start.
+        events.append(c, wid, EscalationEvent.OPEN_AGENT_CLOSED, {"reason": "restart"})
+        store.agents.delete(c, wid)
+
+    await db.write(done)
 
 
 async def kill_all_at_startup(db, run_dirs) -> list[str]:
