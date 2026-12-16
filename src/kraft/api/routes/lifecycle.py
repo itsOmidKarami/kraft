@@ -31,6 +31,7 @@ from kraft import (
     start_queue,
     storage,
     store,
+    supervisor,
     takeover,
     when_free,
 )
@@ -3681,7 +3682,8 @@ async def _return_messages(st, wid: str, reason: str) -> None:
 async def stop_escalation(wid: str, request: Request):
     """Kill the running escalation turn, or withdraw the message waiting to
     start one. A killed turn leaves the item needs_human at whatever it was
-    stopped for -- only the turn ends. A withdrawn message never starts: its
+    stopped for -- only the turn ends. An open ACP agent is not killed: its
+    turn is cancelled and the agent stays open. A withdrawn message never starts: its
     record goes, its text comes back in the answer (`withdrawn`), and the
     queued start or slot wait carrying it ends with it. The person's own:
     an agent, its own escalation turn included, neither ends a turn nor
@@ -3705,6 +3707,12 @@ async def stop_escalation(wid: str, request: Request):
         ).fetchone()
     )
     await st.db.write(lambda c: store.stop_escalation_session(c, wid, running, by_person=True))
+    sup = supervisor.get(wid)
+    if sup is not None and sup.launch.reader == "acp" and sup.turn and sup.turn.sid == running:
+        # An open ACP agent: the turn is cancelled and the agent stays, "your turn" (spec §2).
+        # Every other door, and every other harness's Stop, still ends the agent.
+        await sup.cancel_turn()
+        return {"id": wid, "session_id": running, "status": WorkItemStatus.PAUSED}
     _terminate(row and row["pid"], started=row and row["pid_start_time"])
     open_agents.begin_close(st.db, wid)  # an open agent's turn: the driver is dying with it
     return {"id": wid, "session_id": running, "status": WorkItemStatus.PAUSED}

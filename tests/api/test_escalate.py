@@ -358,9 +358,34 @@ def test_resume_refuses_while_an_escalation_turn_is_running(client, repo):
     assert "running-turn" in r.json()["detail"]
 
 
-def test_stop_escalation_kills_the_turn_without_changing_item_status(client, repo):
+@pytest.mark.parametrize("held_by", ["no-supervisor", "claude-agent", "acp-agent"])
+def test_stop_escalation_kills_the_turn_without_changing_item_status(
+    client, repo, monkeypatch, held_by
+):
+    """A one-shot turn, and an open agent of any harness but ACP, is killed and its agent closed;
+    an open ACP agent's turn is cancelled by frame and the agent stays."""
+    from types import SimpleNamespace
+
+    from kraft import open_agents, supervisor
+    from kraft.api.routes import lifecycle
+
     wid = _needs_human_item(client, repo)
     _seed_running_escalation(client, wid, session_id="turn-1")
+    killed, closed, cancelled = [], [], []
+
+    async def cancel_turn():
+        cancelled.append(wid)
+
+    if held_by != "no-supervisor":
+        reader = "acp" if held_by == "acp-agent" else "claude-stream-json"
+        sup = SimpleNamespace(
+            launch=SimpleNamespace(reader=reader),
+            turn=SimpleNamespace(sid="turn-1"),
+            cancel_turn=cancel_turn,
+        )
+        monkeypatch.setattr(supervisor, "get", lambda w: sup if w == wid else None)
+    monkeypatch.setattr(lifecycle, "_terminate", lambda pid, **_: killed.append(pid))
+    monkeypatch.setattr(open_agents, "begin_close", lambda db, w: closed.append(w))
 
     r = client.post(f"/api/work-items/{wid}/escalate/stop")
     assert r.status_code == 200
@@ -374,6 +399,12 @@ def test_stop_escalation_kills_the_turn_without_changing_item_status(client, rep
         "WHERE work_item_id = ? AND type = 'worker_session_paused'",
         wid,
     ) == [("person",)]
+    cancels = held_by == "acp-agent"
+    assert (len(killed) == 1, closed == [wid], cancelled == [wid]) == (
+        not cancels,
+        not cancels,
+        cancels,
+    )
 
 
 def test_stop_escalation_refuses_when_none_is_running(client, repo):
