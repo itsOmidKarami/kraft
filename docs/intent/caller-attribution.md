@@ -38,3 +38,9 @@ origin: src/kraft/client/transport.py §_caller_headers
 WHERE `KRAFT_AGENT` is set, the `kraft` client SHALL send its value as `X-Kraft-Agent`.
 enforced-by: tests/client/test_transport.py::test_kraft_agent_is_sent_as_it_is[alone], tests/client/test_transport.py::test_kraft_agent_is_sent_as_it_is[with-cli-client], tests/client/test_transport.py::test_kraft_agent_is_sent_as_it_is[in-a-shell]
 origin: src/kraft/client/transport.py §_caller_headers
+
+## REQ mcp-server-names-its-clients-harness
+
+WHEN an MCP client calls a Kraft tool and `KRAFT_AGENT` is unset, the MCP server SHALL set `KRAFT_AGENT` to the slug of the client's `clientInfo.name`, on both protocol eras.
+enforced-by: tests/test_mcp_identity.py::test_a_tool_call_names_the_clients_harness[claude-code-2025-initialize], tests/test_mcp_identity.py::test_a_tool_call_names_the_clients_harness[claude-code-2026-meta], tests/test_mcp_identity.py::test_a_tool_call_names_the_clients_harness[hostile-name-2025-initialize], tests/test_mcp_identity.py::test_a_tool_call_names_the_clients_harness[hostile-name-2026-meta]
+origin: src/kraft/mcp.py §_learns_the_harness
