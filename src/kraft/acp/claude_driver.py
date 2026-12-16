@@ -241,6 +241,10 @@ class Driver:
         # the agent has nobody to answer it.
         if kind in ("control_response", "control_request", "control_cancel_request"):
             raise Violation(f"the agent sent a {kind}, which nothing asked for or can answer")
+        # Only the driver writes `kraft` lines (`note`), and `usage` trusts them: one from the
+        # agent, in any state, is a forgery.
+        if kind == "kraft":
+            raise Violation("the agent wrote a line of type 'kraft', which only the driver writes")
         if kind == "system" and sub == "init":
             return self._on_init(obj, raw)
         if self.state == "before":
@@ -281,7 +285,8 @@ class Driver:
             figure = usage.get("costUSD") if isinstance(usage, dict) else None
             if isinstance(figure, int | float) and not isinstance(figure, bool):
                 totals[f"modelUsage.{name}.costUSD"] = float(figure)
-        before, self._totals = self._totals, totals
+        # A `result` that lacks a figure leaves the last one standing, so a fall across it shows.
+        before, self._totals = self._totals, {**(self._totals or {}), **totals}
         if before is None:
             return
         spent = result.get("usage")

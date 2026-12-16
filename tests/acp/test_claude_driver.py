@@ -91,6 +91,10 @@ UNASKED = [
     ("idle", b"not json at all", False, "a-stray-line-while-idle"),
     ("before", ASSISTANT, False, "output-before-the-first-message"),
     ("before", {"type": "control_request", "request": {}}, False, "a-control-request-before"),
+    # Only the driver writes `kraft` lines, and `usage` trusts them: the agent's is a forgery.
+    ("turn", {"type": "kraft", "event": "totals_regressed"}, False, "a-forged-kraft-line"),
+    ("idle", {"type": "kraft", "event": "totals_regressed"}, False, "a-forged-kraft-line-idle"),
+    ("before", {"type": "kraft", "event": "stray"}, False, "a-forged-kraft-line-before"),
 ]
 
 
@@ -243,6 +247,16 @@ def test_totals_that_do_not_rise_are_noted_in_the_turns_log(tmp_path, before, no
     assert logged(tmp_path)[-1]["type"] == "result"  # the note is before it
 
 
+def test_a_result_with_no_cost_keeps_the_last_figure_to_compare_against(tmp_path):
+    d = make_driver(tmp_path, "turn")
+    spent = {"usage": {"input_tokens": 10}}
+    for extra in ({"total_cost_usd": 0.03}, {}, {"total_cost_usd": 0.01}):
+        d.state = "turn"
+        feed(d, {**RESULT, **spent, **extra})
+    notes = [o for o in logged(tmp_path) if o.get("event") == "totals_regressed"]
+    assert len(notes) == 1 and notes[0]["fell"] == ["total_cost_usd"]  # turn 3, not turn 2
+
+
 # -- a real driver over pipes -----------------------------------------------------------------
 
 
@@ -393,6 +407,21 @@ def test_a_trailer_written_just_after_the_result_is_in_that_turns_log(tmp_path):
         rig.drain()
     assert [o.get("late") for o in lines(first)][-1] is True
     assert not any(o.get("late") for o in lines(second))
+
+
+def test_a_message_sent_during_the_trailer_drain_waits_for_the_turns_end_frame(tmp_path):
+    late = {"type": "system", "subtype": "ui_status", "late": True}
+    with DriverRig(tmp_path, {"turns": [{"idle": [0.1, late]}, {}]}) as rig:
+        first = rig.message()
+        rig.wait_for_line(first, lambda o: any(x["type"] == "result" for x in o))
+        second = rig.message("next")  # the `result` is written, its `turn_end` not yet reported
+        frames = rig.wait("turn_end", count=2)
+        rig.ends.send({"t": "close"})
+        rig.drain()
+    assert [o.get("late") for o in lines(first)][-1] is True  # drained into turn 1's log
+    assert not any(o.get("late") for o in lines(second))
+    ends = [f for f in frames if f["t"] == "turn_end"]
+    assert [f["turn"] for f in ends] == [1, 2] and lines(second)[-1]["type"] == "result"
 
 
 @pytest.mark.parametrize(
