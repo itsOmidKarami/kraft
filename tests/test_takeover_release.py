@@ -704,6 +704,15 @@ async def test_a_takeover_not_at_a_gate_releases_as_before(item_on):
     assert not it.events("gate_superseded")
 
 
+async def test_a_release_with_no_lock_changes_nothing_and_reports_no_outcome(item_on):
+    it = await _item(item_on)
+
+    released = await takeover.release(it.database, it.run_dirs, it.id, HARNESSES)
+
+    assert released.outcome is None and released.recorded is False
+    assert not it.events("takeover_ended")
+
+
 async def test_a_second_takeover_after_a_moved_release_supersedes_nothing(item_on):
     """A person whose terminal crashed after committing takes over from the hand-back stop,
     commits again and leaves: no second gate_superseded, and the stop names the retry again."""

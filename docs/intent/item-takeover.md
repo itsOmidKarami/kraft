@@ -300,3 +300,10 @@ WHEN a person stashes uncommitted changes at exit, the system SHALL keep them un
 earlier stash used.
 enforced-by: tests/cli/test_takeover_exit.py::test_a_second_stash_keeps_the_first
 origin: src/kraft/cli/takeover_exit.py
+
+## REQ takeover-no-lock-release-claims-nothing
+
+WHEN a takeover's CLI exit finds no lock held, it SHALL say the takeover was already released
+and not that the branch did not move.
+enforced-by: tests/cli/test_item_takeover.py::test_exit_at_a_gate[no-lock], tests/test_takeover_release.py::test_a_release_with_no_lock_changes_nothing_and_reports_no_outcome
+origin: src/kraft/cli/item.py §_after_a_gate_takeover

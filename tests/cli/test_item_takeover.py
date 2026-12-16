@@ -321,6 +321,7 @@ MOVED = {
     "handback": "work.tidy",
 }
 UNCHANGED = {**MOVED, "outcome": "unchanged"}
+NO_LOCK = {**MOVED, "outcome": None}
 MUST_FIX = [{"id": "t1", "label": "must_fix", "state": "open"}]
 HEAD_LINE = "read the head again (`kraft view show w1`) before `approve --head`"
 #: Everything up to and including the agent's exit.
@@ -404,6 +405,14 @@ RAN = ["begin", "starting", "run", "agent-pid", "wait"]
             "you kept uncommitted changes",
             False,
             id="commit-refused",
+        ),
+        pytest.param(
+            {},
+            NO_LOCK,
+            ["threads", "dirty", "end"],
+            "this takeover was already released elsewhere",
+            False,
+            id="no-lock",
         ),
     ],
 )
