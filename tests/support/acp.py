@@ -63,6 +63,60 @@ def client_env(tmp_path: Path, flags: str = "", **extra: str) -> dict:
     return {**env, **extra}
 
 
+class ControlEnds:
+    """The worker's ends of a driver's two control pipes, for a test that plays the worker."""
+
+    def __init__(self) -> None:
+        self.child_in, self.send_fd = os.pipe()  # worker writes, driver reads
+        self.frames_fd, self.child_out = os.pipe()  # driver writes, worker reads
+
+    @property
+    def env(self) -> dict[str, str]:
+        return {"KRAFT_CONTROL_FDS": f"{self.child_in},{self.child_out}"}
+
+    def handed_over(self) -> None:
+        """The child holds its ends now: close the parent's copies, so EOF can reach both."""
+        os.close(self.child_in)
+        os.close(self.child_out)
+
+    def drop_reader(self) -> None:
+        """The worker stopped reading: the driver's writes meet a closed pipe."""
+        os.close(self.frames_fd)
+        self.frames_fd = -1
+
+    def send(self, frame: dict) -> None:
+        os.write(self.send_fd, json.dumps(frame).encode() + b"\n")
+
+    def eof(self) -> None:
+        """The worker went away: the driver's in-pipe reaches EOF."""
+        if self.send_fd >= 0:
+            os.close(self.send_fd)
+            self.send_fd = -1
+
+    def read(self, *, until: str | None = None, timeout: float = 30.0) -> list[dict]:
+        """The driver's frames up to EOF, or up to the first of type `until`."""
+        import select
+        import time
+
+        frames, buf, end = [], b"", time.monotonic() + timeout
+        while time.monotonic() < end:
+            if not select.select([self.frames_fd], [], [], 0.1)[0]:
+                continue
+            data = os.read(self.frames_fd, 65536)
+            if not data:
+                return frames
+            *lines, buf = (buf + data).split(b"\n")
+            frames += [json.loads(line) for line in lines]
+            if until and any(f["t"] == until for f in frames):
+                return frames
+        raise TimeoutError(f"no {until or 'EOF'} from the driver: {frames}")
+
+    def close(self) -> None:
+        self.eof()
+        if self.frames_fd >= 0:
+            os.close(self.frames_fd)
+
+
 @contextmanager
 def client_process(
     tmp_path: Path,
@@ -71,6 +125,7 @@ def client_process(
     argv: list[str] | None = None,
     stderr: int | None = None,
     env: dict[str, str] | None = None,
+    control: ControlEnds | None = None,
     **fields,
 ) -> Iterator[subprocess.Popen]:
     """Kraft's client as a child, in a session of its own, and its whole process group killed on the
@@ -82,13 +137,18 @@ def client_process(
         stdout=subprocess.PIPE,
         stderr=stderr,
         text=True,
-        env=client_env(tmp_path, flags, **(env or {})),
+        env=client_env(tmp_path, flags, **{**(control.env if control else {}), **(env or {})}),
         cwd=tmp_path,
         start_new_session=True,
+        pass_fds=(control.child_in, control.child_out) if control else (),
     )
+    if control:
+        control.handed_over()
     try:
         yield proc
     finally:
+        if control:
+            control.close()
         with suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
