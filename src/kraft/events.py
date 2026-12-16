@@ -72,6 +72,15 @@ def read_after(
     return [_row_dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
+def last_seq(conn: sqlite3.Connection, work_item_id: str) -> int:
+    """The newest event's seq on `work_item_id`, 0 with none: a turn's cursor."""
+    return int(
+        conn.execute(
+            "SELECT COALESCE(MAX(seq), 0) FROM events WHERE work_item_id = ?", (work_item_id,)
+        ).fetchone()[0]
+    )
+
+
 def read_before(
     conn: sqlite3.Connection,
     before_seq: int,
