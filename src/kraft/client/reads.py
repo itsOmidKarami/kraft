@@ -391,8 +391,12 @@ async def permission_request(
     cli_tool: str | None = None,
     fail_closed: bool = False,
     also: tuple[str, ...] = (),
+    ask: bool = False,
 ) -> dict:
     """Ask Kraft whether this worker session may use `tool_name` (Kraft-oor).
+
+    `ask` says the caller can put an unlisted tool to the person: the answer may then be a denial
+    marked `askable`. Only an ACP driver that holds a control channel sets it.
 
     Fails closed in `prompt` mode, and returns rather than raises: the caller
     is an MCP tool the agent CLI is waiting on, and every failure has to come
@@ -434,6 +438,7 @@ async def permission_request(
                 "cli_tool": cli_tool,
                 "fail_closed": fail_closed,
                 "also": list(also),
+                **({"ask": True} if ask else {}),
             },
             **({"timeout": ENFORCE_TIMEOUT} if mode == "enforce" else {}),
         )

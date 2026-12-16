@@ -489,6 +489,18 @@
               }
             ]
           },
+          "asks": {
+            "anyOf": [
+              {
+                "default": true,
+                "title": "Asks",
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "asks_everything": {
             "anyOf": [
               {
@@ -639,6 +651,9 @@
   "description": "One harness file as written. Everything is defaulted so that a missing\nkey reaches `Harness.from_input`, which refuses it in the same words as a\nwrong one.",
   "properties": {
     "always_deny": {
+      "description": "`kind: acp` only; a `kind: cli` file ignores it."
+    },
+    "asks": {
       "description": "`kind: acp` only; a `kind: cli` file ignores it."
     },
     "asks_everything": {

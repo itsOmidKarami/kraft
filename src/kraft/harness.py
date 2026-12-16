@@ -453,8 +453,8 @@ class Harness:
                     f"{where}: {key!r} is not available on kind 'acp': an ACP agent tells "
                     "Kraft what it can do at initialize; an entry declares only command, "
                     "reports, asks_everything, tool_names, tool_name, always_deny, settles_itself, "
-                    "options, interactive, launch_env, network, proxy_aware, credentials and "
-                    "min_version"
+                    "asks, options, interactive, launch_env, network, proxy_aware, credentials "
+                    "and min_version"
                 )
         given = {k: v for k in AcpOnlyInput.model_fields if (v := getattr(parsed, k)) is not None}
         try:
@@ -468,6 +468,7 @@ class Harness:
             acp.settles_itself,
             acp.options,
             acp.tool_name,
+            person_asks=acp.asks,
             where=where,
         )
         requires = _check_shared(parsed, where)
@@ -680,6 +681,7 @@ class HarnessInput(BaseModel):
     reports: object = None
     always_deny: object = None
     settles_itself: object = None
+    asks: object = None
     options: object = None
     tool_name: object = None
     interactive: InteractiveInput | None = None
@@ -694,6 +696,7 @@ class AcpOnlyInput(BaseModel):
     reports: list[StrictStr] = []
     always_deny: list[StrictStr] = []
     settles_itself: list[StrictStr] = []
+    asks: StrictBool = True
     options: dict[StrictStr, OptionInput] = {}
     tool_name: ToolNameInput | None = None
 
@@ -759,6 +762,8 @@ def _shape_problem(exc: ValidationError) -> str:
             )
         case ("proxy_aware", *_):
             return "'proxy_aware' must be true or false"
+        case ("asks", *_):
+            return "'asks' must be true or false"
         case ("config_dir", *_):
             return "'config_dir' needs an 'env' string and 'files' mapping names to mappings"
         case ("asks_everything", *_):

@@ -2,7 +2,13 @@
 
 A leaf module (stdlib only): the local worker and the driver both import it, and neither may
 load the server's code. The worker names the channel's two descriptors to the driver in
-`KRAFT_CONTROL_FDS` as `<in_r>,<out_w>`."""
+`KRAFT_CONTROL_FDS` as `<in_r>,<out_w>`.
+
+Asking the person (`kraft.acp.asks`): the driver sends `ask` (`id`, `call`, `tool`, `names`,
+`title`, `input`, `sha`, `why`, `ask_s`), again every 30 s until answered, and `ask_end` (`id`,
+`why`: withdrawn, cancelled, timeout or ended) for an ask that ended unanswered; the worker
+answers with `answer` (`id`, `allow`, `sha`, `by`). A driver that cannot be answered sends no
+`ask`, and denies one nobody answers `ask_s` plus a grace after it was sent."""
 
 from __future__ import annotations
 
