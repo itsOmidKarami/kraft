@@ -324,7 +324,9 @@ async def test_prepare_refuses_a_gate_that_closed_between_the_decision_and_the_l
 
     monkeypatch.setattr(takeover_gate, "gate_of", closed_after_the_first_read)
 
-    with pytest.raises(takeover.TakeoverRefused, match="last session is still stopping"):
+    with pytest.raises(
+        takeover.TakeoverRefused, match="the gate this takeover was decided on has closed"
+    ):
         await _prepare(it)
 
     assert len(calls) == 2

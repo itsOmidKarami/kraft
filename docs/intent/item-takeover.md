@@ -286,3 +286,10 @@ from the hand-back path with the hand-back steer only when the branch moved and 
 kept or waited on, and SHALL NOT retry otherwise.
 enforced-by: tests/cli/test_item_takeover.py::test_exit_at_a_gate[clean-moved], tests/cli/test_item_takeover.py::test_exit_at_a_gate[commit], tests/cli/test_item_takeover.py::test_exit_at_a_gate[stash], tests/cli/test_item_takeover.py::test_exit_at_a_gate[keep], tests/cli/test_item_takeover.py::test_exit_at_a_gate[unchanged], tests/cli/test_item_takeover.py::test_exit_at_a_gate[must-fix-wait], tests/cli/test_item_takeover.py::test_exit_at_a_gate[must-fix-hand-back-anyway], tests/cli/test_item_takeover.py::test_exit_at_a_gate[no-terminal], tests/cli/test_item_takeover.py::test_exit_at_a_gate[no-terminal-with-files], tests/cli/test_item_takeover.py::test_exit_at_a_gate[commit-refused], tests/cli/test_item_takeover.py::test_a_refused_hand_back_retry_leaves_the_stop, tests/cli/test_item_takeover.py::test_exit_at_a_gate_on_ctrl_c_takes_the_defaults, tests/cli/test_item_takeover.py::test_the_sigint_handler_is_back_before_the_exit_questions, tests/cli/test_item_takeover.py::test_an_exit_not_at_a_gate_asks_nothing, tests/cli/test_item_takeover.py::test_release_flag_names_the_hand_back_retry, tests/cli/test_takeover_exit.py::test_stash_to_ref_keeps_the_changes_off_the_branch, tests/cli/test_takeover_exit.py::test_commit_all_moves_the_tip
 origin: src/kraft/cli/item.py §_cmd_takeover
+
+## REQ takeover-refuses-a-closed-gate-by-name
+
+WHEN the gate a takeover was decided on has closed before the lock is taken, the system SHALL
+refuse with a message that says the gate closed.
+enforced-by: tests/test_takeover_gate.py::test_prepare_refuses_a_gate_that_closed_between_the_decision_and_the_lock
+origin: src/kraft/takeover.py §prepare
