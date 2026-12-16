@@ -27,6 +27,10 @@ class EscalationEvent(StrEnum):
     #: An ACP agent put a tool call to the person (`{ask_id, session_id, node_id}`, never the
     #: arguments): the chat shows the card, and a notification can send.
     AGENT_ASKING = "agent_asking"
+    #: A person's turn ended without a Stop or a restart (`{session_id, status, thread, turn}`, no
+    #: text): written with the exit, so the chat already shows the answer when a notification
+    #: fires. A failed turn counts: a person waiting on a locked phone should hear that too.
+    AGENT_REPLIED = "agent_replied"
 
 
 _PLAIN = EventTraits()
@@ -44,6 +48,7 @@ ESCALATION_EVENT_TRAITS = total(
         EscalationEvent.OPEN_AGENT_CLOSED: _PLAIN,
         EscalationEvent.OPEN_AGENT_REOPENED: _PLAIN,
         EscalationEvent.AGENT_ASKING: _PLAIN,
+        EscalationEvent.AGENT_REPLIED: _PLAIN,
     },
     name="ESCALATION_EVENT_TRAITS",
 )
