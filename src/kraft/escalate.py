@@ -16,7 +16,7 @@ import dataclasses
 import os
 from pathlib import Path
 
-from kraft import caps, events, executor, inplace, item_paths, open_agents, reviewed_head, store
+from kraft import caps, events, executor, inplace, item_paths, reviewed_head, store
 from kraft import config as _config
 from kraft import harness as _harness
 from kraft import policy as _policy
@@ -1157,13 +1157,3 @@ def chat_agent(db, row, launch) -> dict:
         "stays_open": False,
         "why_not_open": why,
     }
-
-
-async def close_idle_agent(db, run_dirs, work_item_id: str) -> None:
-    """Close the item's chat agent if it is open and idle, before another
-    launch runs in the item's worktree. An idle open agent holds no task slot,
-    so `deps.spawn` alone doesn't keep a second process out; every launch into
-    the worktree outside the lifecycle doors calls this first. A turn that runs
-    is left (`deps.spawn` refuses beside it). Raises `AgentCloseTimeout` when the
-    sandbox does not empty."""
-    await open_agents.close(db, work_item_id, idle_only=True, timeout=open_agents.CLOSE_WAIT_S)

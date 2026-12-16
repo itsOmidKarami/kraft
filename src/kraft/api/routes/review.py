@@ -13,7 +13,7 @@ from fastapi import HTTPException, Query, Request
 from pydantic import BaseModel, field_validator, model_validator
 
 from kraft import config as config_mod
-from kraft import escalate, executor, inplace, review_reply, store, when_free
+from kraft import executor, inplace, review_reply, store, when_free
 from kraft import review as review_mod
 from kraft.api import api_router, deps
 from kraft.api.routes import board, lifecycle
@@ -502,10 +502,11 @@ async def _start_reply(st, request: Request, row, gate: str, nodes) -> dict:
         )
         return {"reply_agent": False, **held}
     headers = deps.caller_headers(request)
+    # The reply agent works in the item's worktree: an idle chat agent there goes first, here and
+    # not in the task below, where a close that times out would be nobody's 409.
+    await deps.close_open_agent(st, wid, idle_only=True)
 
     async def reply() -> None:
-        # The reply agent works in the item's worktree: an idle chat agent there goes first.
-        await escalate.close_idle_agent(st.db, st.run_dirs, wid)
         try:
             await review_reply.run(
                 st.db, st.run_dirs, work_item_id=wid, gate=gate, nodes=nodes, launch=launch
