@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChatAsk } from "../../types";
 import { useModal } from "../../useModal";
@@ -19,20 +19,32 @@ type Props = {
   reload: () => void;
 };
 
+/** A line for a screen reader, said once when a pending ask appears in the open chat (the toast steps aside there, so
+ *  nothing else tells a reader that the agent is waiting). The polite region is on the page empty and gets its words
+ *  after, which is what makes a reader speak them; it never holds the countdown, so no tick says it again. */
+function useAnnounced(pending: boolean, line: string) {
+  const [said, setSaid] = useState("");
+  useEffect(() => { if (pending) setSaid(line); }, [pending]); // eslint-disable-line react-hooks/exhaustive-deps
+  return said;
+}
+
 /** One tool call the agent asked to run. The headline is Kraft's resolved tool name and not the agent's own title,
  *  and the arguments are the exact text the answer is bound to, shown as plain text and never as markup. */
 export function AskCard({ ask, now, device, phone, answer, reload }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
+  // `now` is this browser's clock: a skewed one reads the wrong time left, and a refused answer (409) reloads the real state.
   const open = answerable(ask, now);
   const tools = ask.tools.join(", ");
+  const announced = useAnnounced(open, `The agent asks to use ${tools}`);
   const respond = async (allow: boolean) => {
     setBusy(true);
     setError(null);
     const r = await answer(ask, allow);
-    setBusy(false);
-    if (!r.ok) setError(r.error);
+    // After a success the buttons stay off: the card is still pending until the reload brings the decided ask, and
+    // a second click in that gap would send a second answer and be refused with a 409.
+    if (!r.ok) { setBusy(false); setError(r.error); }
     else setSheet(false);
     // A refusal (409) means the ask was decided meanwhile: the reload shows the card as it stands, and says by whom.
     reload();
@@ -53,6 +65,7 @@ export function AskCard({ ask, now, device, phone, answer, reload }: Props) {
   );
   return (
     <article className="chat-ask is-pending" aria-label={`Request to use ${tools}`}>
+      <span className="board-visually-hidden" role="status">{announced}</span>
       <p className="chat-ask-head">The agent asks to use <span className="chat-ask-tool">{tools}</span><span className="chat-ask-time" aria-hidden="true">{countdown(ask.expires_at, now)} left</span></p>
       <p className="chat-line">{ask.why}</p>
       {phone ? (
@@ -81,7 +94,7 @@ function Sheet({ tools, why, left, onClose, children }: { tools: string; why: st
   return createPortal(
     <div ref={ref} role="dialog" aria-modal="true" aria-label={`Request to use ${tools}`} tabIndex={-1} className="chat-sheet">
       <div className="chat-sheet-head">
-        <p className="chat-ask-head"><span className="chat-ask-tool">{tools}</span><span className="chat-ask-time" aria-hidden="true">{left} left</span></p>
+        <p className="chat-ask-head">The agent asks to use <span className="chat-ask-tool">{tools}</span><span className="chat-ask-time" aria-hidden="true">{left} left</span></p>
         <LinkButton onClick={onClose}>Close</LinkButton>
       </div>
       <p className="chat-line">{why}</p>

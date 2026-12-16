@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { answerable, countdown, decidedWord } from "./ask";
 import { deviceId } from "./device";
 import { ask } from "./testkit";
 
-afterEach(() => localStorage.clear());
+afterEach(() => { vi.restoreAllMocks(); localStorage.clear(); });
 
 describe("this browser's id", () => {
   it("is made once and the same on every read, even after the page forgets it", () => {
@@ -11,6 +11,13 @@ describe("this browser's id", () => {
     expect(first).toMatch(/^[A-Za-z0-9._-]{8,64}$/);
     expect(deviceId()).toBe(first);
     expect(localStorage.getItem("kraft.ng.device")).toBe(first);
+  });
+  it("is stable within the page where storage is closed (a private window)", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("denied", "SecurityError"); });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("denied", "SecurityError"); });
+    const first = deviceId();
+    expect(first).toMatch(/^[A-Za-z0-9._-]{8,64}$/);
+    expect(deviceId()).toBe(first);
   });
   it("is the stored one when another tab of the browser already made it", () => {
     localStorage.setItem("kraft.ng.device", "kept-by-a-tab-1");
