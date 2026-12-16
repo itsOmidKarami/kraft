@@ -862,6 +862,10 @@ class Client:
             return self.fail(
                 f"cannot start the agent {self.spec.agent_argv[0]!r}: {exc}", config=True
             )
+        if self.closed:
+            # A `close` read while the agent was spawning found no process to end.
+            await self.end()
+            return TERMINATED_EXIT
         loop = asyncio.get_running_loop()
         loop.add_signal_handler(signal.SIGINT, self.interrupted.set)
         loop.add_signal_handler(signal.SIGTERM, self.on_term)

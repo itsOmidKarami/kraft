@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import time
 
@@ -93,3 +94,56 @@ def test_a_close_before_the_agent_spawns_spawns_none(tmp_path):
     assert [f["t"] for f in frames] == ["hello", "gone", "turn_end"]
     assert not marker.exists() and recorded(tmp_path) == []  # no agent was ever started
     assert not (tmp_path / "result.json").exists()
+
+
+async def test_a_close_read_while_the_agent_spawns_ends_it_before_its_prompt(tmp_path, monkeypatch):
+    """The `close` lands while `create_subprocess_exec` is awaited: `end()` then found no process
+    and returned, and the agent went on to run its whole turn."""
+    import asyncio
+
+    from support.acp import spec
+
+    from kraft.acp.client import CLIENT_ENV, TERMINATED_EXIT, Client
+    from kraft.acp.spec import LaunchSpec
+
+    class Channel:
+        def __init__(self) -> None:
+            self.queue: asyncio.Queue = asyncio.Queue()
+            self.sent: list[dict] = []
+
+        def emit(self, frame: dict) -> None:
+            self.sent.append(frame)
+
+        async def frames(self):
+            while (frame := await self.queue.get()) is not None:
+                yield frame
+
+        async def aclose(self) -> None:
+            pass
+
+    for name, value in {
+        "KRAFT_FAKE_ACP": "",
+        "KRAFT_FAKE_ACP_RECORD": str(tmp_path / "rec"),
+        "KRAFT_RESULT_PATH": str(tmp_path / "result.json"),
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv(CLIENT_ENV, raising=False)
+    channel = Channel()
+    real = asyncio.create_subprocess_exec
+
+    async def spawn(*args, **kwargs):
+        channel.queue.put_nowait({"t": "close"})
+        for _ in range(5):  # the watcher reads it and ends the agent, which is not yet there
+            await asyncio.sleep(0)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    client = Client(
+        LaunchSpec.model_validate_json(spec(tmp_path).read_text()), io.StringIO(), control=channel
+    )
+
+    code = await asyncio.wait_for(client.run(), 20)
+
+    assert code == TERMINATED_EXIT
+    assert client.proc is not None and client.proc.returncode is not None
+    assert not any(m.get("method") == "session/prompt" for m in recorded(tmp_path))
