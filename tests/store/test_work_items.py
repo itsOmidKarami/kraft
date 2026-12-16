@@ -40,7 +40,12 @@ async def test_create_work_item_writes_row_and_event(database):
     assert row["bead_id"] == "B-1"
     evs = database.read(lambda c: events.read_after(c, 0))
     assert [e["type"] for e in evs] == ["work_item_created"]
-    assert evs[0]["payload"] == {"title": "t", "repo": "/r", "chain_template": "quick-task"}
+    assert evs[0]["payload"] == {
+        "title": "t",
+        "repo": "/r",
+        "chain_template": "quick-task",
+        "status": "active",
+    }
 
 
 _PLAN = [{"kind": "plan", "path": ".engineering/plans/p.md"}]
@@ -74,7 +79,7 @@ def test_create_work_item_stores_its_column(conn, kwargs, column, stored, extra_
     _mk_item(conn, **kwargs)
     assert conn.execute(f"SELECT {column} FROM work_items WHERE id='w1'").fetchone()[0] == stored
     evs = events.read_after(conn, 0, "w1")
-    assert set(evs[0]["payload"]) == {"title", "repo", "chain_template"}
+    assert set(evs[0]["payload"]) == {"title", "repo", "chain_template", "status"}
     assert [e["type"] for e in evs[1:]] == ([extra_event] if extra_event else [])
 
 
@@ -601,7 +606,10 @@ async def test_a_queued_item_is_put_back_exactly_where_it_was(database, came_fro
         is None
     )
     types = [e["type"] for e in database.read(lambda c: events.read_after(c, 0, "w1"))]
-    assert types[-2:] == ["work_item_queued", "work_item_dequeued"]
+    assert [t for t in types if t != "work_item_state_recorded"][-2:] == [
+        "work_item_queued",
+        "work_item_dequeued",
+    ]
 
 
 async def test_queueing_refuses_a_status_the_door_does_not_start_from(database):
@@ -699,7 +707,7 @@ async def test_a_held_item_moved_by_anything_but_the_queue_leaves_the_hold_and_s
     assert dequeued == ([{"why": "superseded", "detail": dropped, "to": to}] if hold else [])
     # Left the hold, then why: the mover's own event comes after.
     tail = ["work_item_dequeued", then] if hold else [then]
-    assert [e["type"] for e in log][-len(tail) :] == tail
+    assert [e["type"] for e in log if e["type"] != "work_item_state_recorded"][-len(tail) :] == tail
 
 
 async def test_the_queue_is_read_earliest_first_and_a_kept_place_survives(database):

@@ -272,6 +272,15 @@ def reject_gate(
     """
     holder = checkout_holder(conn, work_item_id) if reopen else None
     status = "status" if not reopen else "'active'" if holder is None else "'paused'"
+    # What the row holds after the write, and where the cursor goes: a replay
+    # has no other way to know either.
+    if reopen:
+        to = "active" if holder is None else "paused"
+    else:
+        to = conn.execute("SELECT status FROM work_items WHERE id = ?", (work_item_id,)).fetchone()[
+            0
+        ]
+    cursor = node if holder is not None else None
     if not write_status(
         conn,
         f"UPDATE work_items SET status = {status}, updated_at = ? WHERE id = ?",
@@ -282,7 +291,15 @@ def reject_gate(
         conn,
         work_item_id,
         GateEvent.REJECTED,
-        {"gate": gate, "note": note, "node": node, "by": by, "verdict": verdict},
+        {
+            "gate": gate,
+            "note": note,
+            "node": node,
+            "by": by,
+            "verdict": verdict,
+            "to": to,
+            "cursor": cursor,
+        },
     )
     if reopen:
         reset_fix_loops(conn, work_item_id, list(rerun), by)

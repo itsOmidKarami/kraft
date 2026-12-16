@@ -604,6 +604,7 @@
     { "name": "quiet-worker-session-created", "event": { "type": "worker_session_created", "node_id": null, "payload": {} }, "line": null },
     { "name": "quiet-worker-session-exited", "event": { "type": "worker_session_exited", "node_id": null, "payload": {} }, "line": null },
     { "name": "quiet-chain-loaded", "event": { "type": "chain_loaded", "node_id": null, "payload": {} }, "line": null },
+    { "name": "quiet-state-recorded", "event": { "type": "work_item_state_recorded", "node_id": "implementation", "payload": {} }, "line": null },
     { "name": "quiet-worktree-prepared", "event": { "type": "worktree_prepared", "node_id": null, "payload": {} }, "line": null },
     { "name": "quiet-steer-context-set", "event": { "type": "steer_context_set", "node_id": null, "payload": {} }, "line": null },
     { "name": "quiet-permission-decision", "event": { "type": "permission_decision", "node_id": null, "payload": {} }, "line": null },

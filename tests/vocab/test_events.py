@@ -1,4 +1,4 @@
-"""The event-type vocabulary: ten families, 128 types, three shared groups."""
+"""The event-type vocabulary: ten families, 129 types, three shared groups."""
 
 from __future__ import annotations
 
@@ -50,9 +50,9 @@ SECTIONS = {
 
 def test_the_families_are_the_ten_in_docs_order_and_hold_every_type():
     assert FAMILIES == tuple(SECTIONS)
-    assert [len(f) for f in FAMILIES] == [36, 29, 19, 9, 9, 7, 34, 6, 5, 7]
+    assert [len(f) for f in FAMILIES] == [37, 29, 19, 9, 9, 7, 34, 6, 5, 7]
     assert EVENT_TYPES == tuple(m for f in FAMILIES for m in f)
-    assert len(BY_VALUE) == len(EVENT_TYPES) == 161
+    assert len(BY_VALUE) == len(EVENT_TYPES) == 162
     assert list(EVENT_TRAITS) == list(EVENT_TYPES)
 
 

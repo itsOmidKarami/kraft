@@ -20,6 +20,7 @@ async def test_node_lifecycle_events_and_current_node(database):
     assert types == [
         "work_item_created",
         "chain_loaded",
+        "work_item_state_recorded",
         "node_started",
         "node_completed",
         "node_started",
@@ -98,6 +99,8 @@ async def test_last_rejection_reads_the_note_and_the_target_back(database):
         # verdict -- the key is always present so a reader never has to
         # tell "no verdict" from "event predates the field".
         "verdict": None,
+        "to": "active",
+        "cursor": None,
     }
 
 

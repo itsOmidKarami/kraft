@@ -562,6 +562,7 @@ QUIET = frozenset(
         "worker_session_created",
         "worker_session_exited",
         "chain_loaded",
+        "work_item_state_recorded",
         "plan_progress",
         "worktree_prepared",
         "steer_context_set",
