@@ -107,8 +107,108 @@ def _learns_the_harness(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awai
     return tool
 
 
+#: Set once this process asks for a role (`request_role`): `{identity, kind,
+#: grants}`. From then on it is in role mode (`_role_refusal`).
+_role: dict | None = None
+
+#: What a session that asked for a role may still call: reads, and its own
+#: role's tools. Text an agent in a role reads can come from an issue tracker,
+#: so it holds no write that text could steer (Agents in Kraft, the trust model).
+ROLE_MODE_TOOLS = frozenset(
+    {
+        "list_work_items",
+        "get_work_item",
+        "get_gate_artifact",
+        "get_attachment",
+        "search",
+        "list_workers",
+        "list_threads",
+        "forge_mr",
+        "forge_pipelines",
+        "forge_jobs",
+        "forge_job_log",
+        "forge_merged_mrs",
+        "forge_labels",
+        "compare_changes",
+        "request_role",
+        "get_role_request",
+    }
+)
+
+_CREATES = frozenset({"create_work_item", "ensure_repo"})
+
+
+def _same_path(a: str | None, b: str | None) -> bool:
+    return bool(a and b) and os.path.realpath(os.path.expanduser(a)) == os.path.realpath(
+        os.path.expanduser(b)
+    )
+
+
+async def _coordinator_covers(grant: dict, tool: str, kwargs: dict) -> bool:
+    if grant["scope"] == "all":
+        return True
+    if tool in _CREATES:
+        repo = kwargs.get("repo") or kwargs.get("path") or await client.resolve_repo()
+        return grant["scope"] == "repo" and _same_path(repo, grant["repo"])
+    if "work_item_id" not in inspect.signature(_TOOLS[tool]).parameters:
+        return False
+    try:
+        wid = await client.resolve_work_item(kwargs.get("work_item_id"))
+        item = await client.get_work_item(wid, full=True)
+    except (ValueError, PermissionError):
+        return False
+    if grant["scope"] == "item":
+        return grant["work_item_id"] in (item["id"], item.get("parent_id"))
+    return grant["scope"] == "repo" and _same_path(item.get("repo"), grant["repo"])
+
+
+async def _role_refusal(tool: str, kwargs: dict) -> str | None:
+    """Why a role session may not call `tool`, or None. A `coordinator` grant
+    lifts role mode for what its scope covers, re-read on every call so a
+    revoke takes effect at once."""
+    if _role is None or tool in ROLE_MODE_TOOLS:
+        return None
+    held = [g for g in _role["grants"] if g["kind"] == "coordinator"]
+    if held:
+        live = {g["id"] for g in (await client.list_grants())["grants"]}
+        for grant in held:
+            if grant["id"] in live and await _coordinator_covers(grant, tool, kwargs):
+                return None
+    return (
+        f"this session asked Kraft for a role ({_role['kind']}), so through Kraft it may"
+        f" only read and answer its own requests, not call {tool}"
+    )
+
+
+def _role_mode(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+    """`fn`, refused in role mode unless `_role_refusal` lets it through."""
+
+    @functools.wraps(fn)
+    async def tool(*args: Any, **kwargs: Any) -> Any:
+        if (why := await _role_refusal(fn.__name__, kwargs)) is not None:
+            raise ToolError(why)
+        return await fn(*args, **kwargs)
+
+    return tool
+
+
+def _hold(asked: dict, kind: str, grant: dict | None) -> None:
+    """Enter role mode as `asked` (the identity Kraft answered), keeping any grant."""
+    global _role
+    os.environ["KRAFT_AGENT"] = identity.format(identity.AgentIdentity(**asked))
+    if _role is None:
+        _role = {"identity": asked, "kind": kind, "grants": []}
+    _role["identity"] = asked
+    if grant is not None and all(g["id"] != grant["id"] for g in _role["grants"]):
+        _role["grants"].append(grant)
+
+
+#: Each registered tool by name, for `_coordinator_covers` to read its parameters.
+_TOOLS: dict[str, Callable] = {}
+
+
 class _Server(MCPServer):
-    """`MCPServer`, with every tool it registers wrapped by
+    """`MCPServer`, with every tool it registers wrapped by `_role_mode`,
     `_refusals_reach_the_agent` and `_learns_the_harness`, so no tool can be
     added without them."""
 
@@ -120,7 +220,8 @@ class _Server(MCPServer):
             # rather than here, where its author sees it.
             if not inspect.iscoroutinefunction(fn):
                 raise TypeError(f"MCP tool {fn.__name__} must be `async def`")
-            return register(_learns_the_harness(_refusals_reach_the_agent(fn)))
+            _TOOLS[fn.__name__] = fn
+            return register(_learns_the_harness(_refusals_reach_the_agent(_role_mode(fn))))
 
         return wrap
 
@@ -176,6 +277,45 @@ def build() -> MCPServer:
         summaries. Use this before writing a spec, to find whether the decision
         was already made somewhere else."""
         return await client.search(q, limit)
+
+    @server.tool()
+    async def request_role(
+        name: str,
+        kind: str,
+        reason: str,
+        gates: list[str] | None = None,
+        repo: str | None = None,
+        work_item_id: str | None = None,
+        decides: bool = False,
+    ) -> dict:
+        """Ask Kraft for a role, as the agent `name` (lower-case letters,
+        digits and hyphens). `gate_review` reviews the gates `gates` names
+        (`chain:gate`, `*:gate`, or `*` for every gate but the final review);
+        `questions` answers the questions a stopped item asks; `coordinator`
+        files, steers and decides as the person would. `reason` (at most 280
+        characters) is shown to the person. Name a `work_item_id` or a `repo`
+        to ask for that much only; `decides` asks to decide rather than
+        advise. Returns at once: `pending`, or `granted` with a grant this
+        agent already holds. A person approves or rejects it in Kraft's web
+        UI; read the outcome with get_role_request. From this call on, this
+        session can only read and answer its own requests through Kraft,
+        unless it holds a `coordinator` grant."""
+        answer = await client.request_role(
+            name, kind, reason, gates=gates, repo=repo, work_item_id=work_item_id, decides=decides
+        )
+        _hold(answer["identity"], kind, answer.get("grant"))
+        return answer
+
+    @server.tool()
+    async def get_role_request(request_id: str) -> dict:
+        """A role request you made: `pending`, `approved` with its `grant`,
+        `rejected` with the person's `note`, or `withdrawn` (unanswered for
+        24 hours)."""
+        answer = await client.get_role_request(request_id)
+        if answer.get("grant") and not answer["grant"].get("revoked_at"):
+            asked = {k: answer[k] for k in ("harness", "name", "session")}
+            _hold(asked, answer["kind"], answer["grant"])
+        return answer
 
     @server.tool()
     async def create_work_item(

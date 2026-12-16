@@ -34,6 +34,8 @@ def test_the_tools_are_registered():
         "get_gate_artifact",
         "get_attachment",
         "search",
+        "request_role",
+        "get_role_request",
         "create_work_item",
         "ensure_repo",
         "add_worker",
