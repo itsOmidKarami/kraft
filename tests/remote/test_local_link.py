@@ -589,6 +589,19 @@ async def test_a_released_session_is_forgotten_and_an_empty_subscription_list_go
         kill_group(proc.pid)
 
 
+async def test_releasing_a_slot_keeps_the_control_an_open_agent_still_has(driver_link, tmp_path):
+    link, *_ = driver_link
+    proc = await _driver(link, tmp_path, "sleep 30")
+    try:
+        assert link.take("w/s") and link._held == {"w/s"}
+        link.release_slot("w/s")
+        assert link._held == set() and link.has_control("w/s")
+        link.forget("w/s")
+        assert not link.has_control("w/s")
+    finally:
+        kill_group(proc.pid)
+
+
 async def test_a_full_subscriber_queue_drops_the_new_frame_and_keeps_the_old(tmp_path):
     link = DirectLink(LocalJobs(tmp_path / "state"))
     sub = link.subscribe("w/s")
