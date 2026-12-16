@@ -47,8 +47,13 @@ POLL_S = 0.5
 START_WAIT_S = 60.0
 #: How often a running turn's log is folded into the live usage on its row.
 PROGRESS_S = 5.0
-#: How long `SupervisorCloser` waits for the supervisor's own close before it kills by key.
-SOFT_CLOSE_S = 10.0
+#: Slack on top of one wind-down's own bounds (`soft_close_s`) for the database writes and the
+#: scheduler.
+WIND_DOWN_SLACK_S = 5.0
+#: How long `_ask_to_leave` gives the `close` frame to be sent.
+CLOSE_SEND_S = 1.0
+#: How long `stop_watcher` may wait for the watcher thread.
+WATCHER_JOIN_S = 2.0
 #: How long a `close` frame is given to end the agent before its group is signalled.
 CLOSE_FRAME_S = 2.0
 
@@ -82,21 +87,19 @@ class Turn:
     began: float = field(default_factory=time.monotonic)
     #: The result status once the turn is over; set once, whatever ended it.
     done: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
-    #: The end the last tick named, for a reader whose end can be taken back.
-    pending_end: int | None = None
+    #: Where the log was last scanned to: the end of its last whole line with no end of the
+    #: turn among those read. The next look starts here, so each line is read once.
+    scanned: int = 0
     #: Whether the log shows the agent's session line yet.
     started: bool = False
     seen: dict = field(default_factory=dict)
     usage_offset: int = 0
     next_progress: float = 0.0
     last_size: int = 0
-    active_at: float = field(default_factory=caps.monotonic)
+    active_at: float = field(default_factory=lambda: caps.monotonic())
 
 
-class AgentLeftForStop(RuntimeError):
-    """The supervisor left because the server is stopping: nothing was settled or deleted, and
-    the record stays for the next start."""
-
+AgentLeftForStop = open_agents.AgentLeftForStop
 
 _registry: dict[str, Supervisor] = {}
 
@@ -191,7 +194,12 @@ class Supervisor:
             offset = log.stat().st_size
         except OSError:
             offset = 0
-        turn = Turn(sid, log, offset, time_cap, idle_s, usage_offset=offset)
+        turn = Turn(sid, log, offset, time_cap, idle_s, usage_offset=offset, scanned=offset)
+        # The agent is idle, so nothing is writing it: the result file is this turn's alone.
+        # Left as it is, a turn that logs its end but writes none would settle on the last turn's.
+        with contextlib.suppress(OSError):
+            if self.launch.result_path.exists():
+                self.launch.result_path.write_text("")
         self.turns += 1
         self.turn, self.state = turn, TURN
         self.wake.set()
@@ -253,13 +261,21 @@ class Supervisor:
             await self._finish()
 
     def _leave_for_stop(self) -> None:
+        """Leave the turn unsettled. The walk waiting on it is cancelled only when the server is
+        stopping, as a stop cancels walks; any other leaver (a cancelled supervisor) fails it
+        in `_finish`, so the walk never sees a cancel it was not sent."""
         self.left_for_stop = True
         turn = self.turn
-        if turn is not None and not turn.done.done():
+        if turn is not None and not turn.done.done() and _sp.server_is_stopping():
             turn.done.cancel()
 
     async def _finish(self) -> None:
         self.state = CLOSED
+        turn = self.turn
+        if turn is not None and not turn.done.done() and not _sp.server_is_stopping():
+            # Whatever ended the supervisor without settling its turn (a wind-down that raised):
+            # a walk waiting on it must not wait for ever.
+            turn.done.set_result("failed")
         if _registry.get(self.wid) is self:
             del _registry[self.wid]
         self.link.forget(self.ref)
@@ -288,10 +304,9 @@ class Supervisor:
     async def _check_turn(self, turn: Turn) -> str | None:
         reader = self._reader
         if reader is not None:
-            end = await asyncio.to_thread(reader.turn_end, turn.log, turn.offset)
-            if end is not None and (not reader.turn_end_settles or turn.pending_end == end):
+            end, turn.scanned = await asyncio.to_thread(reader.turn_scan, turn.log, turn.scanned)
+            if end is not None:
                 return await self._end_turn(turn)
-            turn.pending_end = end
             if not turn.started:
                 turn.started = (await asyncio.to_thread(reader.session_id, turn.log)) is not None
         if time.monotonic() - turn.began >= START_WAIT_S and not turn.started:
@@ -367,8 +382,7 @@ class Supervisor:
         while await open_agents._members_left(self.rec, killed=True):
             if time.monotonic() >= deadline:
                 logger.warning("open agent %s: something of it is still running", self.wid)
-                self.closed.set()
-                return
+                return  # `_finish` sets `closed`, last
             await asyncio.sleep(open_agents._POLL_S)
         self.clean = True
 
@@ -376,7 +390,7 @@ class Supervisor:
         """A `close` frame, and a moment for the agent to go by itself; the group is signalled
         after, whether it did or not."""
         try:
-            await self.link.send(self.ref, {"t": "close"}, timeout=1.0)
+            await self.link.send(self.ref, {"t": "close"}, timeout=CLOSE_SEND_S)
         except (protocol.Closed, OSError):
             return
         deadline = time.monotonic() + CLOSE_FRAME_S
@@ -388,7 +402,7 @@ class Supervisor:
         status; otherwise it did not finish, whatever the process's exit code says."""
         code = self.launch.proc.returncode
         reader = self._reader
-        ended = reader is not None and reader.turn_end(turn.log, turn.offset) is not None
+        ended = reader is not None and reader.turn_end(turn.log, turn.scanned) is not None
         if not ended:
             # Never a success, whatever the agent exits with or an earlier turn left in the
             # thread's shared result file.
@@ -402,6 +416,21 @@ class Supervisor:
             turn.done.set_result(status)
 
 
+def soft_close_s(sup: Supervisor) -> float:
+    """How long the closer gives a supervisor's own close: one wind-down's bounds (the frame
+    sent, the agent given `CLOSE_FRAME_S` to go, the watcher joined, the group killed with its
+    grace, then up to `GONE_WAIT_S` for the last member to leave) and `WIND_DOWN_SLACK_S`. Read
+    at call time, so a patched bound moves it."""
+    return (
+        CLOSE_SEND_S
+        + CLOSE_FRAME_S
+        + WATCHER_JOIN_S
+        + sup.launch.group_kill_grace
+        + open_agents.GONE_WAIT_S
+        + WIND_DOWN_SLACK_S
+    )
+
+
 class SupervisorCloser(open_agents.KeyCloser):
     """The closer a running server installs: the agent's own supervisor first, the record's
     launch key for an agent with none (one that survived nothing) or one that does not answer."""
@@ -412,11 +441,11 @@ class SupervisorCloser(open_agents.KeyCloser):
             return await super().close(rec)
         sup.request_close(BY_DOOR)
         try:
-            await asyncio.wait_for(sup.closed.wait(), SOFT_CLOSE_S)
+            await asyncio.wait_for(sup.closed.wait(), soft_close_s(sup))
         except TimeoutError:
             return await super().close(rec)
         if sup.left_for_stop:
-            raise AgentLeftForStop("the server is stopping")
+            raise open_agents.AgentLeftForStop("the server is stopping")
         if sup.clean and not await open_agents._members_left(rec, killed=True):
             return
         await super().close(rec)

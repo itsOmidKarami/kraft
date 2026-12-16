@@ -33,13 +33,51 @@ _TEXT = json.dumps({"type": "assistant"}) + "\n"
             "claude-stream-json", _TEXT + _RESULT[:-1], 0, False, id="claude-half-written-line"
         ),
         pytest.param("acp", _acp_line("prompting"), 0, False, id="acp-no-stop-yet"),
-        pytest.param("acp", _acp_line("prompting") + _acp_line("stop"), 0, True, id="acp-stop"),
+        pytest.param(
+            "acp",
+            _acp_line("prompting") + _acp_line("stop"),
+            0,
+            False,
+            id="acp-a-stop-alone-is-not-the-end",  # however long the log then stays as it is
+        ),
         pytest.param(
             "acp",
             _acp_line("stop") + _acp_line("continuing"),
             0,
             False,
             id="acp-stop-then-continuing-goes-on",
+        ),
+        pytest.param(
+            "acp",
+            _acp_line("stop") + _acp_line("turn_end"),
+            0,
+            True,
+            id="acp-turn-end",
+        ),
+        pytest.param(
+            "acp",
+            _acp_line("stop")
+            + _acp_line("continuing")
+            + _acp_line("stop")
+            + _acp_line("turn_end")
+            + _acp_line("prompting"),
+            0,
+            "after-turn-end",
+            id="acp-ends-after-the-turn-end-whatever-follows",
+        ),
+        pytest.param(
+            "acp",
+            _acp_line("turn_end"),
+            len(_acp_line("turn_end")),
+            False,
+            id="acp-an-earlier-turns-end-is-not-this-ones",
+        ),
+        pytest.param(
+            "acp",
+            json.dumps({"kraft_acp": 1, "dir": "to_agent", "event": "turn_end"}) + "\n",
+            0,
+            False,
+            id="acp-only-a-client-event-ends-it",
         ),
     ],
 )
@@ -49,4 +87,33 @@ def test_a_turns_end_is_read_off_its_log(tmp_path, reader, text, offset, ended):
 
     end = usage.READERS[reader].turn_end(log, offset)
 
-    assert end == (len(text) if ended else None)
+    if ended == "after-turn-end":
+        assert end == len(text) - len(_acp_line("prompting"))
+    else:
+        assert end == (len(text) if ended else None)
+
+
+@pytest.mark.parametrize(
+    ("reader", "line"),
+    [("claude-stream-json", _TEXT), ("acp", _acp_line("prompting"))],
+    ids=["claude", "acp"],
+)
+def test_a_look_from_the_cursor_reads_only_the_lines_written_since(
+    tmp_path, monkeypatch, reader, line
+):
+    """`turn_scan` returns where it read to, so a caller that looks every tick parses each line
+    once: the second look, from the cursor, decodes only the one new line."""
+    log = tmp_path / "s.log"
+    log.write_text(line * 3 + line[:-1])  # the last line is half written
+    scan = usage.READERS[reader].turn_scan
+
+    end, cursor = scan(log, 0)
+    assert end is None and cursor == len(line) * 3  # not past the half line
+    with log.open("a") as fh:
+        fh.write("\n")
+    calls = []
+    real = json.loads
+    monkeypatch.setattr(json, "loads", lambda *a, **k: calls.append(1) or real(*a, **k))
+
+    assert scan(log, cursor) == (None, len(line) * 4)
+    assert len(calls) == 1

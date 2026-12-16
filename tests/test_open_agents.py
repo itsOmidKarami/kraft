@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 
 import pytest
@@ -17,8 +18,8 @@ from kraft.worker import backends
 
 
 class _Closer:
-    def __init__(self, *, fail=False, hang=False):
-        self.calls, self.fail, self.hang = [], fail, hang
+    def __init__(self, *, fail=False, hang=False, left_for_stop=False):
+        self.calls, self.fail, self.hang, self.left = [], fail, hang, left_for_stop
 
     async def close(self, rec):
         self.calls.append(rec.work_item_id)
@@ -26,6 +27,8 @@ class _Closer:
             await asyncio.sleep(30)
         if self.fail:
             raise RuntimeError("docker went away")
+        if self.left:
+            raise open_agents.AgentLeftForStop("the server is stopping")
 
 
 def _rec(**kw):
@@ -52,6 +55,19 @@ def closer():
 async def _open(database, **kw):
     await mk_item(database)
     await database.write(lambda c: store.agents.create(c, _rec(**kw)))
+
+
+@pytest.mark.parametrize("left_for_stop", [True, False], ids=["left-for-stop", "docker-failed"])
+async def test_only_a_close_that_failed_is_logged_with_a_traceback(database, caplog, left_for_stop):
+    open_agents.install(_Closer(left_for_stop=left_for_stop, fail=not left_for_stop))
+    await _open(database)
+
+    with caplog.at_level(logging.DEBUG, logger="kraft.open_agents"):
+        with pytest.raises(open_agents.AgentCloseTimeout):
+            await open_agents.close(database, "w1", timeout=5)
+
+    assert any(r.exc_info for r in caplog.records) is not left_for_stop
+    open_agents.install(None)
 
 
 @pytest.mark.parametrize(
@@ -212,7 +228,7 @@ async def test_a_settle_that_raises_still_drops_the_record_and_fails_the_turn(
 async def test_the_supervisors_closer_asks_it_first_and_kills_by_key_when_it_cannot(
     open_agent, database, monkeypatch, how
 ):
-    monkeypatch.setattr(supervisor, "SOFT_CLOSE_S", 0.3)
+    monkeypatch.setattr(supervisor, "soft_close_s", lambda _sup: 0.3)
     killed_by_key = []
     real_kill = open_agents.kill_by_key
 

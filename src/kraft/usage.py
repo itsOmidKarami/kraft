@@ -740,33 +740,38 @@ def _complete_lines_after(log_path: Path, offset: int) -> Iterable[tuple[int, st
         yield pos, raw.decode(errors="replace")
 
 
-def _turn_end_claude(log_path: Path, offset: int) -> int | None:
+def _scan_claude(log_path: Path, offset: int) -> tuple[int | None, int]:
     """The offset just past the first `type: "result"` line from `offset`: Claude Code
     writes one at the end of each turn, and a session that goes on writes the next turn's
-    lines after it."""
+    lines after it. With it, the offset to scan from next time when there is none yet: the
+    end of the last whole line looked at."""
+    cursor = offset
     for end, line in _complete_lines_after(log_path, offset):
+        cursor = end
         try:
             obj = json.loads(line)
         except (json.JSONDecodeError, RecursionError):
             continue
         if isinstance(obj, dict) and obj.get("type") == "result":
-            return end
-    return None
+            return end, cursor
+    return None, cursor
 
 
-def _turn_end_acp(log_path: Path, offset: int) -> int | None:
-    """The end of the log when its last whole line from `offset` is a client `stop` event.
-    A rejected tool logs `stop`, then `continuing`, and the prompt goes on: a `stop` is the
-    turn's end only if it is still last one tick later (`Reader.turn_end_settles`)."""
-    last = None
+def _scan_acp(log_path: Path, offset: int) -> tuple[int | None, int]:
+    """The offset just past the first client `turn_end` event (`acp.log.TURN_END`) from
+    `offset`, and the cursor as `_scan_claude` gives it.
+
+    `stop` is not the end: a rejected tool logs `stop`, then (after the client has settled,
+    which can take seconds) `continuing`, and the prompt goes on, so no look at the log can
+    tell a `stop` that ends the turn from one that does not. The open-mode driver writes
+    `turn_end` once it will not prompt again, and that line alone ends the turn."""
+    cursor = offset
     for end, line in _complete_lines_after(log_path, offset):
-        last = (end, line)
-    if last is None:
-        return None
-    rec = next(_acp_log.records([last[1]]), None)
-    if rec is not None and rec.get("dir") == "client" and rec.get("event") == "stop":
-        return last[0]
-    return None
+        cursor = end
+        rec = next(_acp_log.records([line]), None)
+        if rec is not None and rec.get("dir") == "client" and rec.get("event") == _acp_log.TURN_END:
+            return end, cursor
+    return None, cursor
 
 
 def _json_lines(lines: Iterable[str]) -> Iterable[dict]:
@@ -1459,11 +1464,18 @@ class Reader:
     answer: Callable[[Path], str | None] = lambda _log_path: None
     #: Where the turn that began at byte `offset` of the log ended, as the offset just past its
     #: last line, or None while it has not. The log decides a turn's end, never a control
-    #: frame. None for every offset on a schema that marks no turn's end.
-    turn_end: Callable[[Path, int], int | None] = lambda _log_path, _offset: None
-    #: True when `turn_end` can name an end the turn then goes past (ACP's `stop` before a
-    #: `continuing`): the caller takes it only when a later tick names the same offset.
-    turn_end_settles: bool = False
+    #: frame. None for every offset on a schema that marks no turn's end. `turn_scan` also
+    #: returns the offset to look from next time (the end of the last whole line it read), so
+    #: a caller that looks every tick reads each line once; a later call with that offset names
+    #: the same end as one with the first.
+    turn_scan: Callable[[Path, int], tuple[int | None, int]] = lambda _log_path, offset: (
+        None,
+        offset,
+    )
+
+    def turn_end(self, log_path: Path, offset: int) -> int | None:
+        """`turn_scan`'s end alone: where the turn that began at `offset` ended, or None."""
+        return self.turn_scan(log_path, offset)[0]
 
 
 READERS: dict[str, Reader] = {
@@ -1475,7 +1487,7 @@ READERS: dict[str, Reader] = {
         session_id=_session_id_claude,
         unfinished_jobs=_unfinished_jobs_claude,
         answer=_answer_claude,
-        turn_end=_turn_end_claude,
+        turn_scan=_scan_claude,
     ),
     "codex-json": Reader(
         name="codex-json",
@@ -1545,8 +1557,7 @@ READERS: dict[str, Reader] = {
         session_id=_session_id_acp,
         running_totals=False,
         answer=_answer_acp,
-        turn_end=_turn_end_acp,
-        turn_end_settles=True,
+        turn_scan=_scan_acp,
     ),
 }
 

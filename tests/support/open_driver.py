@@ -13,6 +13,7 @@ An entry's keys (all optional):
   sleep    seconds to wait after `lines`, before the end
   no_session  write no session line (the message "was lost": the turn never begins)
   hang     never end the turn
+  no_result  end the turn in the log but write no result file
   frame    "drop" (no `turn_end` frame) or "lie" (the frame, with no end in the log)
   exit     exit the process with this code once the turn has ended
   die      exit with this code in the middle of the turn, writing no end"""
@@ -62,7 +63,8 @@ async def run_turn(ch, frame: dict, entry: dict) -> None:
     if entry.get("frame") == "lie":
         ch.emit(sent)
         await asyncio.sleep(3600)
-    write_result()  # the result file first: the log's end is what Kraft acts on
+    if not entry.get("no_result"):
+        write_result()  # the result file first: the log's end is what Kraft acts on
     say({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
     if entry.get("frame") != "drop":
         ch.emit(sent)

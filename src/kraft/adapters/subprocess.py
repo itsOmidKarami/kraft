@@ -1716,6 +1716,10 @@ async def _run_task(
     cancelled = False  # the poll loop was cancelled: a pause, a skip, a stop
     handed = False  # an open agent's supervisor owns the launch from here on
 
+    def hand_over() -> None:
+        nonlocal handed
+        handed = True
+
     try:
         launch.started = await db.write(
             lambda c: store.session_running(
@@ -1729,12 +1733,12 @@ async def _run_task(
             # launched, as it does for a pause that cancels the poll loop.
             return SessionStatus.PAUSED
         if open_agent is not None:
-            handed = True
             return await _open_the_agent(
                 launch,
                 sub,
                 open_agent,
                 ids.session_ref(work_item_id, session_id),
+                hand_over,
                 time_cap=time_cap,
                 idle_s=idle_s,
             )
@@ -1818,12 +1822,22 @@ async def _run_task(
 
 
 async def _open_the_agent(
-    launch, sub, spec: OpenSpec, ref: str, *, time_cap: caps.Deadline | None, idle_s: float | None
+    launch,
+    sub,
+    spec: OpenSpec,
+    ref: str,
+    hand_over: Callable[[], None],
+    *,
+    time_cap: caps.Deadline | None,
+    idle_s: float | None,
 ) -> str:
     """Hand a launched driver to its supervisor and wait for the first turn, which is this
     launch's own row. The supervisor, not this call, tears the agent down: this call's end
     leaves it running. A cancel that is a stop (a pause, a skip, a person's Stop) asks the
-    supervisor to close and waits for it; a server stopping leaves the agent to the stop."""
+    supervisor to close and waits for it; a server stopping leaves the agent to the stop.
+
+    `hand_over` is called once the supervisor has started: until then the launch is the
+    caller's, and a failure or a cancel on the way (the record's write) is torn down there."""
     from kraft import supervisor
     from kraft.remote import local_link
 
@@ -1842,9 +1856,16 @@ async def _open_the_agent(
         egress=bool(launch.network),
         current_turn_sid=launch.session_id,
     )
-    await db.write(lambda c: store.agents.create(c, rec))
+    try:
+        await db.write(lambda c: store.agents.create(c, rec))
+    except BaseException:
+        # A cancel can land after the write went through; a refused write (the item already has
+        # an agent) wrote nothing, and that agent's record is not ours to drop.
+        await uncancellable(db.write(lambda c: _drop_own_record(c, wid, launch.session_id)))
+        raise
     sup = supervisor.Supervisor(launch, rec, link, ref, sub, db)
     sup.start()
+    hand_over()
     try:
         turn = await sup.begin_turn(
             launch.session_id, launch.log_path, spec.prompt, time_cap=time_cap, idle_s=idle_s
@@ -1857,10 +1878,16 @@ async def _open_the_agent(
         raise
 
 
+def _drop_own_record(c, wid: str, launch_session_id: str) -> None:
+    rec = store.agents.get(c, wid)
+    if rec is not None and rec.launch_session_id == launch_session_id:
+        store.agents.delete(c, wid)
+
+
 async def _closed(sup) -> None:
     from kraft import supervisor
 
     try:
-        await asyncio.wait_for(sup.closed.wait(), supervisor.SOFT_CLOSE_S)
+        await asyncio.wait_for(sup.closed.wait(), supervisor.soft_close_s(sup))
     except TimeoutError:
         logger.warning("open agent %s: still closing after its walk was cancelled", sup.wid)
