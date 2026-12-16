@@ -596,6 +596,26 @@ def _walk():
 _RUNTIME = ("command", "harness", "model", "effort", "permission_mode")
 
 
+def message_payload(
+    session_id, message, auto, thread, turn, runtime, *, merge_node: dict | None = None
+) -> dict:
+    """A turn's `escalation_message` payload. A turn on a merge node carries the node and its
+    branch tips (`merge_node`), which `walk.hold_after_escalation` compares once the turn is
+    over."""
+    payload = {
+        "session_id": session_id,
+        "message": message,
+        "auto": auto,
+        "thread": thread,
+        "turn": turn,
+    }
+    if runtime is not None:
+        payload["runtime"] = runtime
+    if merge_node is not None:
+        payload["merge_node"] = merge_node
+    return payload
+
+
 async def _record_message(
     db,
     work_item_id,
@@ -613,17 +633,9 @@ async def _record_message(
     included, so every turn counts toward the auto-escalation bound. A turn
     on a merge node carries the node and its branch tips (`merge_node`), which
     `walk.hold_after_escalation` compares once the turn is over."""
-    payload = {
-        "session_id": session_id,
-        "message": message,
-        "auto": auto,
-        "thread": thread,
-        "turn": turn,
-    }
-    if runtime is not None:
-        payload["runtime"] = runtime
-    if merge_node is not None:
-        payload["merge_node"] = merge_node
+    payload = message_payload(
+        session_id, message, auto, thread, turn, runtime, merge_node=merge_node
+    )
     await db.write(
         lambda c: events.append(
             c, work_item_id, EscalationEvent.ESCALATION_MESSAGE, payload, node_id=node_id
@@ -765,6 +777,61 @@ async def dispatch(
         return "withdrawn"
 
 
+def turn_prompt(db, row, *, message: str, auto: bool, sandbox: dict | None, evts=None) -> str:
+    """What an escalation turn is told: the item's state as it stands, then `message`. The
+    first turn's, and every later turn's, an open agent's delivered ones included."""
+    work_item_id = row["id"]
+    return _STATE.format(
+        opening=_AUTO_OPENING if auto else _MANUAL_OPENING,
+        status=row["status"],
+        node_id=row["current_node_id"],
+        reason_line=_reason_line(_last_stop(db, work_item_id, evts), row["status"]),
+        judge_line=_judge_line(db, work_item_id, row["current_node_id"], evts=evts),
+        description_line=_description_line(row),
+        action_line=_action_line(row["status"], sandbox),
+        merge_line=_merge_line(row),
+        hands_off=_HANDS_OFF.format(work_item_id=work_item_id),
+        push_line=_PUSH.format(branch=store.branch_for(row)),
+        message=message,
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class BegunTurn:
+    """What starting a turn leaves for its launch: the files it writes, and the tips its row
+    records (`reviewed_head.pin_for`)."""
+
+    files: item_paths.SessionFiles
+    tips: reviewed_head.Tips | None
+
+
+async def begin_turn(
+    db,
+    run_dirs,
+    *,
+    row,
+    launch,
+    worktree,
+    thread: int,
+    session_id: str,
+    agent_open: bool = False,
+) -> BegunTurn:
+    """What a turn needs before its row is written, once for the first turn of a thread
+    (`_launch`) and for each later one an open agent is delivered (`delivery`): the thread's
+    files, the last turn's result archived (idempotent: a second run finds nothing to move), and
+    the branch tips its row pins. While the item has an open agent (`agent_open`) the tips are
+    read through the repository's git dir, never by running git in a worktree its sandbox can
+    write. Nothing is written to the database."""
+    work_item_id = row["id"]
+    files = thread_files(db, run_dirs, work_item_id, thread, session_id)
+    await _archive_last_turn(db, run_dirs, work_item_id, files)
+    node_id = row["current_node_id"]
+    pinned = node_id is not None and node_id == reviewed_head.final_gate(row)
+    git_dirs = stops.tip_dirs(row, launch, worktree) if agent_open and pinned else None
+    tips = reviewed_head.pin_for(db, row, node_id, worktree, git_dirs=git_dirs)
+    return BegunTurn(files, tips)
+
+
 async def _launch(
     db,
     run_dirs,
@@ -813,19 +880,7 @@ async def _launch(
         sandbox = executor.item_sandbox(row, launch)
     except executor.SandboxUnresolved as exc:
         return await refuse(f"{exc}\n")
-    task_instruction = _STATE.format(
-        opening=_AUTO_OPENING if auto else _MANUAL_OPENING,
-        status=row["status"],
-        node_id=row["current_node_id"],
-        reason_line=_reason_line(_last_stop(db, work_item_id, evts), row["status"]),
-        judge_line=_judge_line(db, work_item_id, row["current_node_id"], evts=evts),
-        description_line=_description_line(row),
-        action_line=_action_line(row["status"], sandbox),
-        merge_line=_merge_line(row),
-        hands_off=_HANDS_OFF.format(work_item_id=work_item_id),
-        push_line=_PUSH.format(branch=store.branch_for(row)),
-        message=message,
-    )
+    task_instruction = turn_prompt(db, row, message=message, auto=auto, sandbox=sandbox, evts=evts)
     harnesses = _agent.item_harnesses(executor.frozen_steering(row)["addons"], launch.item_repo_id)
     try:
         inv = _agent.resolve_agent_task(
@@ -889,8 +944,16 @@ async def _launch(
         )
 
     try:
-        files = thread_files(db, run_dirs, work_item_id, thread, session_id)
-        await _archive_last_turn(db, run_dirs, work_item_id, files)
+        begun = await begin_turn(
+            db,
+            run_dirs,
+            row=row,
+            launch=launch,
+            worktree=worktree,
+            thread=thread,
+            session_id=session_id,
+        )
+        files = begun.files
         status = await _agent.run_agent_task(
             db,
             run_dirs,
@@ -927,7 +990,7 @@ async def _launch(
             # The head it starts over when the item stands on its final gate:
             # a person's approval that stops it pins only a head it did not
             # move (`reviewed_head.moved_under`).
-            tips=reviewed_head.pin_for(db, row, row["current_node_id"], worktree),
+            tips=begun.tips,
             # Recorded once the session holds the checkout: a turn refused it
             # has started nothing, and its queued replay records the message.
             on_session=record,
