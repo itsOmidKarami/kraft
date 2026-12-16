@@ -33,6 +33,7 @@ __all__ = [
     "create_role_request",
     "decide_role_request",
     "gate_matches",
+    "get_grant",
     "get_role_request",
     "list_grants",
     "list_role_requests",
@@ -356,10 +357,10 @@ def decide_role_request(
             now,
         ),
     )
-    return {"request": get_role_request(conn, rid), "grant": _get_grant(conn, gid)}
+    return {"request": get_role_request(conn, rid), "grant": get_grant(conn, gid)}
 
 
-def _get_grant(conn: sqlite3.Connection, gid: str) -> dict | None:
+def get_grant(conn: sqlite3.Connection, gid: str) -> dict | None:
     r = conn.execute("SELECT * FROM agent_grants WHERE id = ?", (gid,)).fetchone()
     return _grant(r) if r else None
 
@@ -374,13 +375,13 @@ def list_grants(conn: sqlite3.Connection, *, include_revoked: bool = False) -> l
 
 
 def revoke_grant(conn: sqlite3.Connection, gid: str) -> dict:
-    g = _get_grant(conn, gid)
+    g = get_grant(conn, gid)
     if g is None:
         raise RoleRefused(404, f"no grant {gid}")
     if g["revoked_at"]:
         raise RoleRefused(409, f"grant {gid} was revoked at {g['revoked_at']}")
     conn.execute("UPDATE agent_grants SET revoked_at = ? WHERE id = ?", (_now(), gid))
-    return _get_grant(conn, gid)
+    return get_grant(conn, gid)
 
 
 def gate_matches(pattern: str, chain: str | None, gate: str) -> bool:
@@ -448,7 +449,7 @@ def use_grant(
 ) -> dict:
     """Count a use. A `once` grant's first use binds it to this item and,
     for a gate review, to this one gate."""
-    g = _get_grant(conn, gid)
+    g = get_grant(conn, gid)
     if g is None:
         raise RoleRefused(404, f"no grant {gid}")
     if g["scope"] == "once" and not g["uses"]:
@@ -458,4 +459,4 @@ def use_grant(
             (work_item_id, json.dumps(bound) if bound is not None else None, gid),
         )
     conn.execute("UPDATE agent_grants SET uses = uses + 1 WHERE id = ?", (gid,))
-    return _get_grant(conn, gid)
+    return get_grant(conn, gid)

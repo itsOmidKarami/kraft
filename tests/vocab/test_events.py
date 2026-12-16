@@ -52,9 +52,9 @@ SECTIONS = {
 
 def test_the_families_are_the_ten_in_docs_order_and_hold_every_type():
     assert FAMILIES == tuple(SECTIONS)
-    assert [len(f) for f in FAMILIES] == [37, 29, 19, 9, 9, 9, 34, 6, 5, 7, 1]
+    assert [len(f) for f in FAMILIES] == [37, 29, 19, 9, 9, 9, 34, 6, 5, 7, 5]
     assert EVENT_TYPES == tuple(m for f in FAMILIES for m in f)
-    assert len(BY_VALUE) == len(EVENT_TYPES) == 165
+    assert len(BY_VALUE) == len(EVENT_TYPES) == 169
     assert list(EVENT_TRAITS) == list(EVENT_TYPES)
 
 
