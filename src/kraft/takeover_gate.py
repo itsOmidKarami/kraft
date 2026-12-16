@@ -78,7 +78,7 @@ def gate_of(
     wid = row["id"]
     if (gate := store.gate_waiting(conn, wid)) is not None:
         return gate, True
-    if row["status"] != "needs_human" or row["stop_kind"] not in (StopKind.CAP, "takeover"):
+    if row["status"] != "needs_human" or row["stop_kind"] not in (StopKind.CAP, StopKind.TAKEOVER):
         return None
     stop = conn.execute(
         "SELECT json_extract(payload, '$.node_id') AS node_id FROM events "

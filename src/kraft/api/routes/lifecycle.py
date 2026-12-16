@@ -2112,6 +2112,14 @@ async def _retry(wid: str, body: Retry, request: Request):
                     "steer": "\n\n".join(filter(None, [rewind["note"], body.steer])),
                 }
             )
+    if body.path and (body.steer or "").strip() == answers.TAKEOVER_HANDBACK_STEER:
+        # The takeover CLI's own retry names the hand-back path and its steer. They are
+        # Kraft's, so the steer is what a plain retry there takes (it needs no agent task
+        # downstream to be reachable): only this exact text on this exact path is.
+        pending = st.db.read(lambda c: store.pending_handback(c, wid))
+        if pending is not None and pending["path"] == body.path:
+            body = body.model_copy(update={"steer": None})
+            handback_steer = answers.TAKEOVER_HANDBACK_STEER
     chain = chain_or_409(row)
     if body.path is None and not body.restart:
         body = body.model_copy(update={"path": _stopped_step(st, wid, chain, row)})

@@ -389,7 +389,9 @@ async def test_a_stop_outside_the_stuck_set_goes_straight_to_a_human(
 async def test_a_takeover_hand_back_stop_is_not_escalated(item_on, monkeypatch):
     """A person's commits wait for their own retry: no agent is sent to run it with nobody
     there. The stop carries no `stuck` marker, which is all auto-escalation reads."""
-    it = await item_on([_node()], "build", status="needs_human")
+    # No declared escalation: the node's own would stand the generic one aside whatever the stop.
+    node = {"id": "build", "kind": "exec", "tasks": [_sub("check")]}
+    it = await item_on([node], "build", status="needs_human")
     await it.database.write(
         lambda c: store.mark_needs_human(
             c,
