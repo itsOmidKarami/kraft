@@ -58,7 +58,7 @@ def test_two_messages_are_two_prompts_on_one_session(tmp_path):
             },
             True,
         ),
-        ("unprompted=150:stderr", {}, {}, False),
+        ("unprompted=400:stderr", {}, {}, False),
     ],
     ids=["plain", "after-a-continuing-round", "stderr-between-turns"],
 )
@@ -71,7 +71,7 @@ def test_every_turn_log_ends_with_its_turn_end(tmp_path, flags, fields, env, set
         ends.send(message(1, "one", tmp_path / "turn-1.log"))
         ends.read(until="turn_end")
         if "unprompted" in flags:
-            time.sleep(0.4)  # the agent's stderr line lands while no turn is running
+            time.sleep(0.7)  # the agent's stderr line lands while no turn is running
         ends.send(message(2, "two", tmp_path / "turn-2.log"))
         ends.read(until="turn_end")
         ends.send({"t": "close"})
@@ -99,11 +99,11 @@ def test_what_the_agent_wrote_to_stderr_between_turns_is_in_the_log_when_the_dri
     """Held lines wait for the next turn's log; with no next turn they go into the last one,
     after its `turn_end`, rather than being lost with the process."""
     ends = ControlEnds()
-    with client_process(tmp_path, "unprompted=50:stderr", control=ends, open=True) as proc:
+    with client_process(tmp_path, "unprompted=400:stderr", control=ends, open=True) as proc:
         ends.read(until="ready")
         ends.send(message(1, "one", tmp_path / "turn-1.log"))
         ends.read(until="turn_end")
-        time.sleep(0.4)  # the agent's stderr line lands while no turn is running
+        time.sleep(0.7)  # the agent's stderr line lands while no turn is running
         if how == "close":
             ends.send({"t": "close"})
         else:

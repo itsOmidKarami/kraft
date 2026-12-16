@@ -19,6 +19,7 @@ from support.acp import (
     message,
     open_inprocess,
     recorded,
+    run_client,
 )
 
 from kraft.acp import log
@@ -40,7 +41,7 @@ def _one_turn(tmp_path, flags, wait_for="turn_end", **fields):
     "kind", ["chunk", "stray", "response"], ids=["a-notification", "a-stray-line", "an-answer"]
 )
 def test_an_agent_that_speaks_between_turns_is_ended_with_the_violation_last(tmp_path, kind):
-    frames, code = _one_turn(tmp_path, f"unprompted=150:{kind}")
+    frames, code = _one_turn(tmp_path, f"unprompted=500:{kind}")
 
     assert code == 77
     assert frames[-1] == {"t": "gone", "why": "violation"}
@@ -51,6 +52,23 @@ def test_an_agent_that_speaks_between_turns_is_ended_with_the_violation_last(tmp
     ]
     assert recs[-1]["event"] == "policy_violation"  # what it wrote is in the message, not the log
     assert "no prompt started" in recs[-1]["message"]
+
+
+def test_an_idle_kill_writes_no_result_of_its_own(tmp_path):
+    """No turn is running, so the previous turn's result stands: the kill does not write a
+    `failed` one over a turn that wrote none."""
+    _, code = _one_turn(tmp_path, "unprompted=500:chunk,noresult")
+
+    assert code == 77
+    assert not (tmp_path / "result.json").exists()
+
+
+@pytest.mark.parametrize("kind", ["unknown", "reuse"])
+def test_an_answer_nobody_asked_for_is_ignored_when_the_launch_is_not_open(tmp_path, kind):
+    done, recs = run_client(tmp_path, f"stray_response={kind}")
+
+    assert done.returncode == 0
+    assert not events(recs, "policy_violation")
 
 
 @pytest.mark.parametrize(
@@ -149,3 +167,17 @@ async def test_a_check_that_denies_after_the_prompt_answered_ends_the_driver_wit
     assert events(recs, "policy_violation") and not events(recs, "turn_end")
     assert not any(f["t"] == "turn_end" for f in control.sent)
     assert control.sent[-1] == {"t": "gone", "why": "violation"}
+
+
+async def test_a_second_copy_of_a_late_answer_is_a_violation(tmp_path, monkeypatch):
+    client, control, _out, task = open_inprocess(tmp_path, monkeypatch)
+    await control.until("ready")
+    late = {"jsonrpc": "2.0", "id": 4242, "result": {}}
+    client._gave_up.add(4242)  # a request whose waiter timed out
+
+    await client._dispatch(late)
+    assert client.violation is None  # its one late answer is fine
+    await client._dispatch(late)
+
+    assert client.violation is not None and "already answered" in client.violation
+    assert await asyncio.wait_for(task, 20) == 77
