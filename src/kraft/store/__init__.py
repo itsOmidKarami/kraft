@@ -12,6 +12,7 @@ from kraft.store.gates import *  # noqa: F403
 from kraft.store.intake import *  # noqa: F403
 from kraft.store.passes import *  # noqa: F403
 from kraft.store.repos import *  # noqa: F403
+from kraft.store.roles import *  # noqa: F403
 from kraft.store.review import *  # noqa: F403
 from kraft.store.sessions import *  # noqa: F403
 from kraft.store.slices import *  # noqa: F403

@@ -26,7 +26,7 @@ T = TypeVar("T")
 
 _STOP = object()
 
-SCHEMA_VERSION = 66
+SCHEMA_VERSION = 67
 
 _SCHEMA_TEMPLATE = """
 CREATE TABLE work_items (
@@ -501,6 +501,50 @@ CREATE TABLE open_agents (
   created_at        TEXT NOT NULL,
   last_turn_at      TEXT
 )
+;
+
+CREATE TABLE agent_role_requests (
+  id           TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  harness      TEXT NOT NULL,
+  session      TEXT NOT NULL,
+  kind         TEXT NOT NULL CHECK (kind IN ('gate_review', 'questions', 'coordinator')),
+  -- JSON ["chain:gate" | "*:gate" | "*"] for gate_review, NULL otherwise
+  gates        TEXT,
+  repo         TEXT,
+  work_item_id TEXT,
+  reason       TEXT NOT NULL,
+  decides      INTEGER NOT NULL DEFAULT 0,
+  status       TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'withdrawn')),
+  created_at   TEXT NOT NULL,
+  decided_at   TEXT,
+  note         TEXT
+)
+;
+
+CREATE INDEX idx_agent_role_requests_asker ON agent_role_requests(harness, session, status)
+;
+
+CREATE TABLE agent_grants (
+  id           TEXT PRIMARY KEY,
+  request_id   TEXT,
+  name         TEXT NOT NULL,
+  harness      TEXT NOT NULL,
+  -- set for a session grant, NULL for an agent grant (any session)
+  session      TEXT,
+  kind         TEXT NOT NULL,
+  gates        TEXT,
+  scope        TEXT NOT NULL CHECK (scope IN ('once', 'item', 'repo', 'all')),
+  work_item_id TEXT,
+  repo         TEXT,
+  decides      INTEGER NOT NULL,
+  granted_at   TEXT NOT NULL,
+  revoked_at   TEXT,
+  uses         INTEGER NOT NULL DEFAULT 0
+)
+;
+
+CREATE INDEX idx_agent_grants_agent ON agent_grants(name, harness)
 """
 
 #: The DDL with the vocabulary filled in. A placeholder, not an f-string: the
@@ -1615,6 +1659,45 @@ SELECT rowid, id, work_item_id, node_id, hook_point, pid, pid_start_time, log_pa
   created_at        TEXT NOT NULL,
   last_turn_at      TEXT
 )""",
+    ],
+    # Agents' role requests and grants (Kraft asks agents, PR 3).
+    66: [
+        """CREATE TABLE agent_role_requests (
+  id           TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  harness      TEXT NOT NULL,
+  session      TEXT NOT NULL,
+  kind         TEXT NOT NULL CHECK (kind IN ('gate_review', 'questions', 'coordinator')),
+  -- JSON ["chain:gate" | "*:gate" | "*"] for gate_review, NULL otherwise
+  gates        TEXT,
+  repo         TEXT,
+  work_item_id TEXT,
+  reason       TEXT NOT NULL,
+  decides      INTEGER NOT NULL DEFAULT 0,
+  status       TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'withdrawn')),
+  created_at   TEXT NOT NULL,
+  decided_at   TEXT,
+  note         TEXT
+)""",
+        "CREATE INDEX idx_agent_role_requests_asker ON agent_role_requests(harness, session, status)",
+        """CREATE TABLE agent_grants (
+  id           TEXT PRIMARY KEY,
+  request_id   TEXT,
+  name         TEXT NOT NULL,
+  harness      TEXT NOT NULL,
+  -- set for a session grant, NULL for an agent grant (any session)
+  session      TEXT,
+  kind         TEXT NOT NULL,
+  gates        TEXT,
+  scope        TEXT NOT NULL CHECK (scope IN ('once', 'item', 'repo', 'all')),
+  work_item_id TEXT,
+  repo         TEXT,
+  decides      INTEGER NOT NULL,
+  granted_at   TEXT NOT NULL,
+  revoked_at   TEXT,
+  uses         INTEGER NOT NULL DEFAULT 0
+)""",
+        "CREATE INDEX idx_agent_grants_agent ON agent_grants(name, harness)",
     ],
 }
 
