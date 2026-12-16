@@ -16,6 +16,8 @@ from support.acp import (
     client_inprocess,
     events,
     fake_gate,
+    message,
+    open_inprocess,
     play_asks,
     recorded,
 )
@@ -211,8 +213,8 @@ async def test_two_asks_are_answered_by_id(tmp_path, monkeypatch):
     first, second = (
         next(f for f in control.sent if f["t"] == "ask" and f["call"] == c) for c in ("c1", "c2")
     )
-    control.answer(second, True)
     control.answer(first, False)
+    control.answer(second, True)
     assert await asyncio.wait_for(task, 30) == 0
     assert (_option(tmp_path, "c1"), _option(tmp_path, "c2")) == ("no", "once")
 
@@ -261,3 +263,27 @@ async def test_a_turns_asks_and_allows_are_forgotten_when_it_ends():
     ts.reset()
     assert (ts.asks.held, ts.asks.allowed) == ({}, {})
     assert ts.asks.count == 1  # ids never repeat within a launch
+
+
+async def test_an_open_agents_turn_that_ends_with_an_ask_out_ends_the_ask_with_the_turn(
+    tmp_path, monkeypatch
+):
+    """The agent stays open: nothing else would end the ask or tell the agent."""
+    _, control, _, task = open_inprocess(
+        tmp_path,
+        monkeypatch,
+        "ask_all",
+        ask=fake_gate({"Bash": "askable"}, []),
+        env={"KRAFT_FAKE_ACP_PROMPTS": json.dumps([{"calls": [{**CALL, "abandon": True}]}])},
+        policy=True,
+        allowlist=True,
+        tool_names=TOOLS,
+    )
+    await control.until("ready")
+    control.send(message(1))
+    await control.until("turn_end")
+    kinds = [f["t"] for f in control.sent]
+    assert kinds.index("ask_end") < kinds.index("turn_end")
+    assert _option(tmp_path) == "cancelled"
+    control.send({"t": "close"})
+    await asyncio.wait_for(task, 30)

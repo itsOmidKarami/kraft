@@ -209,6 +209,8 @@ def settle_call(sid: str, c: dict, resp: dict | None) -> str | None:
                         **ran,
                     },
                 )
+                if c.get("ran_revert"):  # ...and its end shows the input it was asked with again
+                    late = {**late, "rawInput": c.get("input", {})}
             else:
                 late = {**late, **ran}
         update(
@@ -260,7 +262,8 @@ def run_calls(sid: str, calls: list) -> str | None:
     while its ask waits. `late_meta`: another
     `_meta` on an unasked call's end (Goose's `toolNotification`). `ran_input`: once allowed, the
     call runs with this `rawInput`, on its completing update or (`ran_at: "in_progress"`) on a
-    new `in_progress` one first (an agent that rewrites a call's input). Returns "cancelled" when
+    new `in_progress` one first (an agent that rewrites a call's input), `ran_revert` then ending
+    it with the asked input again. Returns "cancelled" when
     a rejection ends the turn (flag `end_on_reject`)."""
     waiting, queued = [], []
     for i, c in enumerate(calls):

@@ -24,15 +24,27 @@ RLO = "‮"  # a right-to-left override: it can disguise what a line of text say
         ({"cwd": "/tmp", "command": "ls -la"}, "completed", False),  # the same, keys reordered
         ({"command": "rm -rf /", "cwd": "/tmp"}, "completed", True),
         ({"command": "rm -rf /", "cwd": "/tmp"}, "in_progress", True),
+        ({"command": "rm -rf /", "cwd": "/tmp", "revert": True}, "in_progress", True),
         (None, "completed", False),  # an update that carries no input changes nothing
         ({"command": "ls -la", "cwd": "/tmp", "extra": 1}, "completed", True),
     ],
-    ids=["same-input", "changed-at-completion", "changed-at-in-progress", "no-input", "added-key"],
+    ids=[
+        "same-input",
+        "changed-at-completion",
+        "changed-at-in-progress",
+        "changed-at-in-progress-and-restored-at-completion",
+        "no-input",
+        "added-key",
+    ],
 )
 async def test_an_allow_holds_only_for_the_input_that_was_shown(
     tmp_path, monkeypatch, ran, at, violates
 ):
-    call = {**CALL, **({"ran_input": ran, "ran_at": at} if ran is not None else {})}
+    revert = ran is not None and ran.pop("revert", False)
+    call = {
+        **CALL,
+        **({"ran_input": ran, "ran_at": at, "ran_revert": revert} if ran is not None else {}),
+    }
     code, records, _ = await _play(tmp_path, monkeypatch, calls=[call], allow=True)
     if violates:
         assert code == POLICY_VIOLATION_EXIT
