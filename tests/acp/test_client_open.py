@@ -4,6 +4,7 @@ the turn's end last in it."""
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 from support.acp import (
@@ -70,8 +71,6 @@ def test_every_turn_log_ends_with_its_turn_end(tmp_path, flags, fields, env, set
         ends.send(message(1, "one", tmp_path / "turn-1.log"))
         ends.read(until="turn_end")
         if "unprompted" in flags:
-            import time
-
             time.sleep(0.4)  # the agent's stderr line lands while no turn is running
         ends.send(message(2, "two", tmp_path / "turn-2.log"))
         ends.read(until="turn_end")
@@ -91,6 +90,30 @@ def test_every_turn_log_ends_with_its_turn_end(tmp_path, flags, fields, env, set
             "prompting",
         ]
         assert not events(first, "stderr")
+
+
+@pytest.mark.parametrize("how", ["close", "eof"])
+def test_what_the_agent_wrote_to_stderr_between_turns_is_in_the_log_when_the_driver_ends_idle(
+    tmp_path, how
+):
+    """Held lines wait for the next turn's log; with no next turn they go into the last one,
+    after its `turn_end`, rather than being lost with the process."""
+    ends = ControlEnds()
+    with client_process(tmp_path, "unprompted=50:stderr", control=ends, open=True) as proc:
+        ends.read(until="ready")
+        ends.send(message(1, "one", tmp_path / "turn-1.log"))
+        ends.read(until="turn_end")
+        time.sleep(0.4)  # the agent's stderr line lands while no turn is running
+        if how == "close":
+            ends.send({"t": "close"})
+        else:
+            ends.eof()
+        ends.read(timeout=10)
+        assert proc.wait(30) == 143
+    recs = log_records(tmp_path / "turn-1.log")
+    seen = [r["event"] for r in recs if r["dir"] == "client"]
+    assert seen[-2:] == ["turn_end", "stderr"]
+    assert events(recs, "stderr")[0]["text"] == "idle-noise"
 
 
 def test_a_later_turns_log_opens_with_the_session_line_naming_the_model(tmp_path):
@@ -136,8 +159,6 @@ def test_the_context_is_sent_once_per_process_not_per_message(tmp_path, flags, s
 
 
 def test_a_message_while_a_turn_runs_is_ignored_and_logged(tmp_path):
-    import time
-
     ends = ControlEnds()
     with client_process(tmp_path, "slow", control=ends, open=True) as proc:
         ends.read(until="ready")
