@@ -104,3 +104,18 @@ origin: src/kraft/api/routes/board.py §chat_state
 WHEN a person, the clock, a turn's end or the policy decides an ask, the `permission_decision` SHALL carry `decided_by`, and a decision of the gate itself SHALL carry none.
 enforced-by: tests/store/test_asks.py::test_the_first_answer_wins_and_names_who_and_where, tests/test_asks.py::test_a_frame_that_does_not_hold_up_is_refused_by_policy[empty-arguments], tests/api/test_permission_ask.py::test_anything_else_gets_the_policys_own_answer_and_its_event[no-allowlist-allows-it]
 origin: src/kraft/store/asks.py
+
+## REQ a-pending-ask-counts-under-needs-you
+WHILE an ask is pending and in time, the item's display status SHALL be `needs_you` on the list, on the detail and on its parent's detail, ahead of the escalation that is running, and an archive or a takeover SHALL still outrank it.
+enforced-by: tests/api/test_board_display.py::test_an_item_whose_agent_asks_needs_you_whatever_it_is_otherwise_doing, tests/api/test_board_display.py::test_an_ask_does_not_outrank_an_archive_or_a_takeover, tests/api/test_asks.py::test_a_pending_ask_counts_under_needs_you_on_the_list_and_the_detail_until_it_is_answered
+origin: src/kraft/item_rules.py §display_status
+
+## REQ an-ask-is-a-card-with-the-arguments-and-two-answers
+WHEN the chat holds an ask, it SHALL show a card with Kraft's resolved tool name, why it asked, the exact arguments as plain text (in a full-screen sheet on the phone) and a countdown, SHALL answer Allow once and Deny with the digest of the arguments shown, SHALL say who decided a decided card and from which device, SHALL read the chat again when the answer is refused, and SHALL NOT send a message while the chat is asking.
+enforced-by: frontend/src/ng/chat/AskCard.test.tsx::an ask on a laptop, frontend/src/ng/chat/AskCard.test.tsx::a decided ask, frontend/src/ng/chat/AskCard.test.tsx::an ask on the phone, frontend/src/ng/chat/ask.test.ts::a card's clock, frontend/src/ng/chat/ask.test.ts::this browser's id, frontend/src/ng/chat/forItem.test.ts::the chat's calls on a work item
+origin: frontend/src/ng/chat/AskCard.tsx
+
+## REQ an-ask-is-a-toast-until-it-is-decided
+WHILE an item's chat is asking and not open in front of the person, the app SHALL show a toast with an Open the chat action that has no timer and no dismiss and is not counted against the toast limit, and a decision of an ask SHALL read the item again, as the ask itself does.
+enforced-by: frontend/src/ng/chat/AskToasts.test.tsx::the ask toast on the desktop, frontend/src/ng/chat/AskToasts.test.tsx::the ask toast on the phone, frontend/src/store.test.ts::applyEvent
+origin: frontend/src/ng/chat/AskToasts.tsx
