@@ -23,6 +23,7 @@ from kraft.vocab import (
     EscalationEvent,
     GateEvent,
     SessionEvent,
+    SettingsEvent,
     WorkItemEvent,
     WorkItemStatus,
 )
@@ -199,7 +200,23 @@ _SESSION_EVENTS = (
     SessionEvent.WORKER_SESSION_EXITED,
 )
 _SESSION_KEYS = ("id", "node_id", "hook_point", "round", "attempt", "status")
-_HEAVY = ("gate_rounds", "node_passes", "skipped_paths", "chain")
+_HEAVY = (
+    "gate_rounds",
+    "node_passes",
+    "skipped_paths",
+    "chain",
+    "node_overrides",
+    "policy_override",
+    "agent_overrides",
+)
+#: What each override reads as when unset, as `store.work_item_payload` decodes the columns.
+_EMPTY = {"node_overrides": {}, "policy_override": None, "agent_overrides": None}
+#: event type -> (the frame key it sets, the payload key that carries the full new value)
+_OVERRIDES = {
+    SettingsEvent.NODE_OVERRIDES_CHANGED: ("node_overrides", "overrides"),
+    SettingsEvent.POLICY_OVERRIDE_CHANGED: ("policy_override", "policy"),
+    SettingsEvent.AGENT_OVERRIDES_CHANGED: ("agent_overrides", "overrides"),
+}
 _CONTENTS = ("review", "threads", "first_threads")  # fetched live, not folded
 
 
@@ -214,8 +231,9 @@ class _Fold:
     """The state `build` carries from event to event. `state` is the light read made after
     every event; `frame` is the heavy snapshot made only where a write ends."""
 
-    def __init__(self, chain: dict, now: datetime):
+    def __init__(self, chain: dict, now: datetime, overrides: Mapping | None = None):
         self.chain, self.now = chain, now
+        self.overrides = dict(overrides or _EMPTY)
         self.order = [n["id"] for n in chain.get("nodes") or []]
         self.row = Row(status=WorkItemStatus.PAUSED.value)
         self.sessions: dict[str, dict] = {}
@@ -243,6 +261,9 @@ class _Fold:
 
     def take(self, e: Mapping) -> None:
         t, p = e["type"], e["payload"]
+        if t in _OVERRIDES:
+            key, field = _OVERRIDES[t]
+            self.overrides[key] = p.get(field) or _EMPTY[key]
         before = self.row.status
         self.row = advance(self.row, e)
         if self.row.status != before:  # `stop_payload` reads the status
@@ -391,6 +412,7 @@ class _Fold:
             "skipped_paths": sorted(self.skipped_paths),
             "worker_sessions": self._sessions_out,
             "chain": self.chain,
+            **self.overrides,
         }
 
     def _window_open(self, clock: datetime) -> bool:
@@ -416,16 +438,27 @@ def build(
     chain: dict,
     now: datetime,
     history: timeline_chain.History | None = None,
+    overrides: Mapping | None = None,
 ) -> dict:
     """Fold `events` (one item's, oldest first, payloads decoded) into the timeline.
 
     `chain` is `store.chain_view(row)`, the chain the item runs now: the fallback when no
-    `history` says what it ran at each event. `now` is the clock the last event's state and
-    frame are read at, every earlier one is read at its own event time. The log is read once
-    and passed to every rule by index."""
+    `history` says what it ran at each event. `overrides` is the row's `node_overrides`,
+    `policy_override` and `agent_overrides`, which stand until an event changes them. `now` is
+    the clock the last event's state and frame are read at, every earlier one is read at its own
+    event time. The log is read once and passed to every rule by index."""
     evs = list(events)
     hist = history or timeline_chain.single(chain)
-    fold = _Fold(hist.spans[0].chain, now)
+    log = timeline_chain.Log.of(evs)
+    first_change: dict[str, int] = {}
+    for e in evs:
+        if e["type"] in _OVERRIDES:
+            first_change.setdefault(_OVERRIDES[e["type"]][0], e["seq"])
+    # The row holds what the item has now. Intake never records what it was filed with, so a
+    # value an event changed starts empty (and its stretch is a gap); one none changed is exact.
+    current = overrides or {}
+    start = {k: _EMPTY[k] if k in first_change else current.get(k, _EMPTY[k]) for k in _EMPTY}
+    fold = _Fold(hist.spans[0].chain, now, start)
     states: list[dict] = []
     full_frames: list[dict] = []
     previous: dict | None = None
@@ -443,6 +476,11 @@ def build(
         full_frames.append(frame)
         previous = frame
     visits, quiet = _spans(states, hist.rank)
+    gaps = [*hist.gaps]
+    for key, seq in first_change.items():
+        if g := timeline_chain.gap(f"{key}_unrecorded", log.span(0, seq)):
+            gaps.append(g)
+    gaps.sort(key=lambda g: (g["start_index"], g["kind"]))
     return {
         "last_seq": evs[-1]["seq"] if evs else 0,
         "events_total": len(evs),
@@ -451,7 +489,7 @@ def build(
         "quiet": quiet,
         "ticks": _ticks(evs),
         "frames": _compact(full_frames),
-        "gaps": list(hist.gaps),
+        "gaps": gaps,
         "changes": list(hist.changes),
     }
 

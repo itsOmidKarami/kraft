@@ -175,8 +175,8 @@ class TimelineChange(_Shape):
 class TimelineFrame(_Shape):
     """The item's state after one write, closed by the event `seq` / `type`. `index` is that
     event's 1-based place among the item's events (`seq` counts every item's). `gate_rounds`,
-    `node_passes`, `skipped_paths` and `chain` appear only when they changed since the previous
-    frame; `worker_sessions` holds the sessions new or changed since then."""
+    `node_passes`, `skipped_paths`, `chain` and the three overrides appear only when they changed
+    since the previous frame; `worker_sessions` holds the sessions new or changed since then."""
 
     seq: int
     index: int
@@ -200,6 +200,9 @@ class TimelineFrame(_Shape):
     skipped_paths: list[str] | None = None
     worker_sessions: list[dict[str, Any]] | None = None
     chain: dict[str, Any] | None = None
+    node_overrides: dict[str, Any] | None = None
+    policy_override: dict[str, Any] | None = None
+    agent_overrides: dict[str, Any] | None = None
 
 
 class Timeline(_Shape):
