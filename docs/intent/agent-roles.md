@@ -127,7 +127,7 @@ origin: src/kraft/agent_asks.py §_gate_ended
 
 ## REQ an-ask-verdict-applies-only-while-current
 IF an agent's verdict on an ask arrives after a person decided the gate, after a run boundary, after the grant was revoked, after the gate's document changed, or on a closed ask, THEN the system SHALL refuse it inside the write that would apply it and answer with the reason.
-enforced-by: tests/api/test_gates_ask.py::test_an_ask_verdict[a-person-decided-first], tests/api/test_gates_ask.py::test_an_ask_verdict[moved-since-the-request], tests/api/test_gates_ask.py::test_an_ask_verdict[revoked], tests/api/test_gates_ask.py::test_an_ask_verdict[document-changed], tests/api/test_gates_ask.py::test_an_ask_verdict[closed-ask], tests/api/test_gates_ask.py::test_an_ask_verdict[ask-is-about-another-gate], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[guard-refuses-in-the-write], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[guard-refuses-a-rejection]
+enforced-by: tests/api/test_gates_ask.py::test_an_ask_verdict[a-person-decided-first], tests/api/test_gates_ask.py::test_an_ask_verdict[moved-since-the-request], tests/api/test_gates_ask.py::test_an_ask_verdict[revoked], tests/api/test_gates_ask.py::test_an_ask_verdict[document-changed], tests/api/test_gates_ask.py::test_an_ask_verdict[closed-ask], tests/api/test_gates_ask.py::test_an_ask_verdict[ask-is-about-another-gate], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[guard-refuses-in-the-write], tests/store/test_gates.py::test_a_verdict_writes_only_over_its_own_request[guard-refuses-a-rejection], tests/api/test_gates_ask.py::test_the_guard_runs_inside_the_verdicts_write[approve-revoked-inside-the-write], tests/api/test_gates_ask.py::test_the_guard_runs_inside_the_verdicts_write[approve-document-edited-inside-the-write], tests/api/test_gates_ask.py::test_the_guard_runs_inside_the_verdicts_write[reject-revoked-inside-the-write]
 origin: src/kraft/agent_asks.py §verdict_guard
 
 ## REQ an-approve-that-cannot-clear-is-a-recommendation
@@ -159,3 +159,8 @@ origin: src/kraft/agent_asks.py §note_caller
 WHEN an agent session follows the event stream, the system SHALL send it only its own asks' events and role decisions, in replay and live.
 enforced-by: tests/api/test_sessions_ws_agents.py::test_the_event_stream_by_caller[agent-sees-only-its-asks], tests/api/test_sessions_ws_agents.py::test_replay_is_filtered, tests/api/test_sessions_ws_agents.py::test_a_nameless_stream_gets_its_sessions_asks_and_listens, tests/api/test_sessions_ws_agents.py::test_a_role_decision_reaches_only_that_sessions_connections
 origin: src/kraft/api/routes/sessions.py §ws_events
+
+## REQ a-final-review-never-goes-to-an-agent
+The system SHALL NOT give a chain's final review to an agent as an ask, SHALL NOT hold its page for one, and IF an agent's verdict on an ask names a final review, THEN the system SHALL refuse it and hand the gate back to the person, whatever the agent's grant names.
+enforced-by: tests/test_agent_asks.py::test_open_gate_ask[a-final-review-never-goes-to-an-agent], tests/test_agent_asks.py::test_holds_page[a-final-review-is-never-held], tests/api/test_gates_ask.py::test_an_ask_verdict_on_a_final_review_is_refused
+origin: src/kraft/agent_asks.py §open_gate_ask

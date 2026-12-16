@@ -473,11 +473,17 @@ async def ws_events(websocket: WebSocket, after_seq: int = 0, live: bool = False
         return st.db.read(lambda c: agent_asks.visible(c, ev, who, seen))
 
     bc = st.broadcaster
+    await websocket.accept()
+    # Registered only once accepted: a handshake that fails leaves no client
+    # behind, and no agent session counted as listening.
     client = bc.register(live=live, who=who)
     live_start = bc.cursor
     if who is not None:
-        st.db.read(lambda c: agent_asks.hear_stream(c, st.listening, who))
-    await websocket.accept()
+        try:
+            st.db.read(lambda c: agent_asks.hear_stream(c, st.listening, who))
+        except BaseException:
+            bc.unregister(client)
+            raise
     # Uvicorn's graceful shutdown asks every open connection to close and then
     # waits for its handler to return; Starlette delivers that ask as a
     # `websocket.disconnect` message to `receive()`. A handler that only ever

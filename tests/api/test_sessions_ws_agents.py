@@ -137,3 +137,20 @@ def test_an_open_watcher_is_listening_and_closing_ends_it(client):
             break
         time.sleep(0.01)
     assert st.listening.last_heard(HOLDER) is None
+
+
+def test_a_stream_whose_accept_fails_never_listens(client, monkeypatch):
+    from starlette.websockets import WebSocket
+
+    st = client.app.state
+    st.listening = agent_asks.Listening()
+
+    async def refuse(self, *a, **kw):
+        raise RuntimeError("the client went away during the handshake")
+
+    monkeypatch.setattr(WebSocket, "accept", refuse)
+    with pytest.raises(RuntimeError, match="during the handshake"):
+        with client.websocket_connect("/api/ws/events", headers=AGENT) as ws:
+            ws.receive_json()
+    assert st.listening.last_heard(HOLDER) is None
+    assert all(c.who is None for c in st.broadcaster._clients)

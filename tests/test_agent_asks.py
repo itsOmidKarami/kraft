@@ -171,6 +171,11 @@ async def _listening_grantee(database, run_dirs):
     return listening_to()
 
 
+async def _star_grantee(database, run_dirs):
+    await grant(database, gates=["*"], decides=1)
+    return listening_to()
+
+
 async def _grantee_not_listening(database, run_dirs):
     await grant_gate(database)
     return Listening()
@@ -215,10 +220,14 @@ async def _repo_grant_one_member_only(database, run_dirs):
         pytest.param(_revoked_grant, True, False, id="revoked"),
         pytest.param(_repo_grant_one_member_only, True, False, id="multi-repo-needs-every-repo"),
         pytest.param(_listening_grantee, False, True, id="a-gate-with-no-reviewer-is-askable"),
+        pytest.param(_star_grantee, "final", False, id="a-final-review-never-goes-to-an-agent"),
     ],
 )
 async def test_open_gate_ask(database, run_dirs, setup, auto_review, opens):
-    await seed_gate(database, run_dirs, auto_review=auto_review)
+    if auto_review == "final":
+        await seed_gate(database, run_dirs, chain_finalized=True)
+    else:
+        await seed_gate(database, run_dirs, auto_review=auto_review)
     lst = await setup(database, run_dirs)
     ask_id = await agent_asks.open_gate_ask(database, run_dirs, "w1", GATE, listening=lst)
     started = [e for e in events_of(database) if e["type"] == AgentEvent.ASK_STARTED]
@@ -323,14 +332,17 @@ async def test_no_krafts_review_after_a_hand_back(database, run_dirs, monkeypatc
         pytest.param(False, True, False, id="auto-gate-off-sends"),
         pytest.param(True, False, False, id="no-listening-grantee-sends"),
         pytest.param(True, True, True, id="listening-grantee-holds"),
+        pytest.param(True, "final", False, id="a-final-review-is-never-held"),
     ],
 )
 async def test_holds_page(database, run_dirs, auto_gate, listening, held):
-    await seed_gate(database, run_dirs)
+    await seed_gate(
+        database, run_dirs, **({"chain_finalized": True} if listening == "final" else {})
+    )
     await database.write(
         lambda c: c.execute("UPDATE work_items SET auto_gate = ?", (int(auto_gate),))
     )
-    await grant_gate(database)
+    await grant(database, gates=["*"]) if listening == "final" else await grant_gate(database)
     (ev,) = [e for e in events_of(database) if e["type"] == "gate_requested"]
     st = SimpleNamespace(
         db=database,

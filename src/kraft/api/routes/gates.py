@@ -611,6 +611,10 @@ async def _ask_verdict(
     row = deps._live_work_item_row(st, wid)
     nodes = gate_nodes(st, row)
     node = _gate_or_404(nodes, gate)
+    if node.node.chain_finalized:
+        # Never asked (`open_gate_ask`), and refused here too: the merge stays a person's.
+        await st.db.write(lambda c: agent_asks.close_ask(c, ask_id, "refused", hand_back="refused"))
+        raise HTTPException(409, f"{ask_id}: the final review stays a person's")
     grant = st.db.read(lambda c: store.get_grant(c, ask["grant_id"])) or {}
     guard = agent_asks.verdict_guard(st.run_dirs, ask, verdict)
     request_of = {"round": ask["round"], "requested_seq": ask["requested_seq"]}

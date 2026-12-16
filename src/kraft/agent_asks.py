@@ -255,14 +255,16 @@ def close_ask(
     note: str | None = None,
     extra: dict | None = None,
 ) -> bool:
-    """Close the ask with `outcome`, and with `hand_back` page the person.
-    False, writing nothing, when it is already closed."""
+    """Close the ask with `outcome`, and with `hand_back` page the person,
+    unless it was handed back already. False, writing nothing, when it is
+    already closed."""
     ask = ask_of(conn, ask_id)
     if ask is None or ask["outcome"] is not None:
         return False
     payload = {"ask_id": ask_id, "outcome": outcome, **({"note": note} if note else {})}
     events.append(conn, ask["work_item_id"], AgentEvent.ASK_CLOSED, payload)
-    if hand_back:
+    # A person already paged at the deadline isn't paged again for the same ask.
+    if hand_back and ask["handed_at"] is None:
         _handed(conn, ask, hand_back, extra)
     return True
 
@@ -735,6 +737,19 @@ async def note_caller(request, call_next):
             if not _ROLE_PATHS.match(request.url.path):
                 listening.saw_other_work(who.agent)
     return await call_next(request)
+
+
+def decline(conn: sqlite3.Connection, ask_id: str, note: str | None) -> str:
+    """The agent abstains: the gate goes to the person, who is paged, unless
+    the gate moved on first (a person decided it), when the ask closes as
+    that, with no page. The outcome written."""
+    ask = ask_of(conn, ask_id)
+    ended = _gate_ended(conn, ask) if ask and ask["kind"] == "gate_review" else None
+    if ended is not None:
+        close_ask(conn, ask_id, ended)
+        return ended
+    close_ask(conn, ask_id, "declined", hand_back="declined", note=note)
+    return "declined"
 
 
 def revoke_asks(conn: sqlite3.Connection, gid: str) -> list[str]:

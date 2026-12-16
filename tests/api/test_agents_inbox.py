@@ -251,3 +251,24 @@ def test_a_role_request_says_when_its_session_also_does_other_work(client, path,
     else:
         client.get(path, headers=AGENT)
     assert client.get(f"/api/agents/role-requests/{rid}").json()["other_work"] is other
+
+
+def test_a_decline_after_a_person_decided_pages_nobody(client, repo):
+    from support.api import _orchestrator_db
+
+    from kraft import events, store
+
+    wid = at_gate(client, repo)
+    ask_id = seat_agent(client, wid)
+    with _orchestrator_db() as c, c:
+        import sqlite3
+
+        c.row_factory = sqlite3.Row
+        store.approve_gate(c, wid, "plan_approval")
+    r = client.post(f"/api/agents/asks/{ask_id}/decline", json={}, headers=AGENT)
+    assert r.json() == {"ask_id": ask_id, "outcome": "person_decided"}
+    assert [
+        e
+        for e in read_db(client, lambda c: events.read_after(c, 0, wid))
+        if e["type"] == "agent_ask_handed_to_person"
+    ] == []

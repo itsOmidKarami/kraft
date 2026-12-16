@@ -362,11 +362,10 @@ class Decline(BaseModel):
 
 @api_router.post("/agents/asks/{ask_id}/decline")
 async def decline_ask(ask_id: str, body: Decline, request: Request):
-    """The agent abstains: the gate goes to the person, who is paged."""
+    """The agent abstains: the gate goes to the person, who is paged, unless a
+    person decided it first."""
     who = _an_agent(request)
     st = request.app.state
     _its_open_ask(st, ask_id, who)
-    await st.db.write(
-        lambda c: agent_asks.close_ask(c, ask_id, "declined", hand_back="declined", note=body.note)
-    )
-    return {"ask_id": ask_id, "outcome": "declined"}
+    outcome = await st.db.write(lambda c: agent_asks.decline(c, ask_id, body.note))
+    return {"ask_id": ask_id, "outcome": outcome}

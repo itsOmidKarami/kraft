@@ -57,6 +57,11 @@ async def deadline_handed(st, ask, clock, database):
     await database.write(lambda c: agent_asks.hand_back(c, ask["ask_id"], "deadline"))
 
 
+async def deadline_handed_then_revoked(st, ask, clock, database):
+    await deadline_handed(st, ask, clock, database)
+    await revoke_grant(st, ask, clock, database)
+
+
 async def revoke_grant(st, ask, clock, database):
     await database.write(lambda c: store.revoke_grant(c, ask["grant_id"]))
 
@@ -135,6 +140,13 @@ def _reasons(database):
             deadline_handed, (ANSWER_BY, 86400), "undecided", None, id="closes-a-day-after"
         ),
         pytest.param(revoke_grant, (T0, 1), "revoked", "revoked", id="revoked"),
+        pytest.param(
+            deadline_handed_then_revoked,
+            (ANSWER_BY, 60),
+            "revoked",
+            None,
+            id="no-second-page-after-the-deadline",
+        ),
         pytest.param(person_approves, (T0, 1), "person_decided", None, id="person-decided"),
         pytest.param(abandon_item, (T0, 1), "stopped", None, id="abandoned"),
         pytest.param(cancel_item, (T0, 1), "stopped", None, id="cancelled"),

@@ -348,3 +348,99 @@ def test_a_verdict_while_kraft_works_at_the_gate_is_refused_and_leaves_the_ask(
         if e["type"] in ("gate_approved", "gate_rejected")
     ]
     assert decided == []
+
+
+def test_an_ask_verdict_on_a_final_review_is_refused(client, repo):
+    """However an ask came to sit on a final review, an agent's verdict never
+    clears it: the merge stays a person's, and the gate goes back to them."""
+    from support.agent_asks import HOLDER
+
+    wid = at_gate(client, repo, "final_review")
+    decides_gate(wid, "final_review")
+    seat_agent(client, at_gate(client, repo), decides=1, gates='["*"]')
+    st = client.app.state
+
+    def plant(c):
+        grant = store.get_grant(c, "gr_seeded")
+        rnd, seq = store.gate_request(c, wid, "final_review")
+        return agent_asks.open_ask(
+            c,
+            wid,
+            kind="gate_review",
+            grant=grant,
+            holder=HOLDER,
+            answer_by="2099-01-01T00:00:00+00:00",
+            gate="final_review",
+            round=rnd,
+            requested_seq=seq,
+            document_sha256=None,
+        )
+
+    ask_id = client.portal.call(lambda: st.db.write(plant))
+    r = client.post(
+        f"/api/work-items/{wid}/gates/final_review/approve", json={"ask_id": ask_id}, headers=AGENT
+    )
+    assert r.status_code == 409 and "final review" in r.json()["detail"]
+    evts = read_db(client, lambda c: events.read_after(c, 0, wid))
+    assert [e for e in evts if e["type"] == "gate_approved"] == []
+    assert read_db(client, lambda c: agent_asks.ask_of(c, ask_id))["outcome"] == "refused"
+    assert [e["payload"]["reason"] for e in evts if e["type"] == "agent_ask_handed_to_person"] == [
+        "refused"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("verdict", "meanwhile"),
+    [
+        pytest.param("approve", "revoke", id="approve-revoked-inside-the-write"),
+        pytest.param("approve", "edit-document", id="approve-document-edited-inside-the-write"),
+        pytest.param("reject", "revoke", id="reject-revoked-inside-the-write"),
+    ],
+)
+def test_the_guard_runs_inside_the_verdicts_write(client, repo, monkeypatch, verdict, meanwhile):
+    """The grant is revoked, or the document edited, after the verdict's first
+    read and before its write: the write itself refuses it."""
+    from kraft import item_paths
+    from kraft.api.routes import gates as gates_route
+    from kraft.executor import gates as executor_gates
+
+    wid = at_gate(client, repo)
+    ask_id = (
+        deciding_grant_decides_gate(client, wid)
+        if verdict == "approve"
+        else advising_grant(client, wid)
+    )
+
+    def change():
+        if meanwhile == "revoke":
+            _write(lambda c: c.execute("UPDATE agent_grants SET revoked_at = 'now'"))
+        else:
+            run_dirs = client.app.state.run_dirs
+            path = item_paths.path_of(run_dirs, wid, item_paths.document_name(wid, "plan"))
+            path.write_text("edited meanwhile")
+
+    if verdict == "approve":
+        real = gates_route.apply_approval
+
+        async def approval(*a, **kw):
+            change()
+            return await real(*a, **kw)
+
+        monkeypatch.setattr(gates_route, "apply_approval", approval)
+        r = approve(client, wid, ask_id)
+    else:
+        real_reject = executor_gates.apply_rejection
+
+        async def rejection(*a, **kw):
+            change()
+            return await real_reject(*a, **kw)
+
+        monkeypatch.setattr(executor_gates, "apply_rejection", rejection)
+        r = reject_with_note(client, wid, ask_id)
+    assert r.status_code == 409, r.text
+    evts = read_db(client, lambda c: events.read_after(c, 0, wid))
+    assert [e for e in evts if e["type"] in ("gate_approved", "gate_rejected")] == []
+    reason = "revoked" if meanwhile == "revoke" else "stale"
+    assert [e["payload"]["reason"] for e in evts if e["type"] == "agent_ask_handed_to_person"] == [
+        reason
+    ]
