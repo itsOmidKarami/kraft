@@ -1,16 +1,42 @@
 import json
+import re
+from pathlib import Path
 
 import pytest
 from support.harness import write
 
 from kraft import harness, policy
 from kraft.templates import environment as template_environment
+from kraft.yamlload import safe_load
 
 
 def test_bundled_harnesses_all_load():
     hs = harness.load(None)
     assert hs.invalid == {}
-    assert sorted(hs.valid) == "amp antigravity claude codex cursor gemini opencode".split()
+    assert (
+        sorted(hs.valid)
+        == "amp antigravity claude codex cursor gemini opencode opencode-acp pi-acp".split()
+    )
+
+
+def test_no_default_names_an_acp_profile():
+    """Bundling an ACP entry makes it available, never the default: nothing the
+    shipped config selects without being told (the escalation harness, a profile's
+    provider, a library task's `harness:`) names a `kind: acp` harness."""
+    acp = {name for name, h in harness.load(None).valid.items() if h.kind == "acp"}
+    assert {"opencode-acp", "pi-acp"} <= acp  # the pin means nothing over an empty set
+    config = Path(__file__).resolve().parents[1] / "config"
+    named = {policy.DEFAULT_ESCALATION_HARNESS}
+    for spec in safe_load((config / "harnesses.yaml").read_text())["harnesses"].values():
+        named.add(spec["provider"])
+    for path in config.rglob("*.yaml"):
+        named.update(
+            re.findall(
+                r"^\s*-?\s*(?:harness|escalation_harness): *([\w-]+)", path.read_text(), re.M
+            )
+        )
+    assert named, "the scan found nothing to check"
+    assert named & acp == set()
 
 
 def test_only_cursor_is_refused_under_a_network_policy():
@@ -60,6 +86,8 @@ def test_the_shipped_harnesses_declare_how_their_keys_are_proxy_managed():
         "opencode": [],
         "cursor": [],
         "antigravity": [],
+        "opencode-acp": [],
+        "pi-acp": [],
     }
 
 
