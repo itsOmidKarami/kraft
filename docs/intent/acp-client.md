@@ -193,12 +193,12 @@ enforced-by: tests/adapters/test_subprocess_acp_sandbox.py::test_only_the_agent_
 origin: src/kraft/adapters/subprocess.py
 
 ## REQ acp-docker-attaches-stdin-without-a-tty
-WHEN docker runs an ACP agent, the system SHALL keep the agent's stdin attached, and SHALL NOT allocate a terminal, which would join its stderr to the stdout the protocol speaks on.
-enforced-by: tests/worker/backends/test_docker.py::test_docker_attaches_stdin_only_for_a_command_that_speaks_acp[acp-stdin-attached], tests/worker/backends/test_docker.py::test_docker_attaches_stdin_only_for_a_command_that_speaks_acp[session-stdin-closed], tests/worker/backends/test_docker.py::test_the_docker_backend_attaches_stdin_when_wrap_is_told_the_command_speaks_acp[acp-launch], tests/worker/backends/test_docker.py::test_the_docker_backend_attaches_stdin_when_wrap_is_told_the_command_speaks_acp[cli-launch]
+WHEN docker runs a command that runs Kraft's driver, the system SHALL keep the agent's stdin attached, and SHALL NOT allocate a terminal, which would join its stderr to the stdout the protocol speaks on.
+enforced-by: tests/worker/backends/test_docker.py::test_docker_attaches_stdin_only_for_a_command_that_speaks_acp[acp-stdin-attached], tests/worker/backends/test_docker.py::test_docker_attaches_stdin_only_for_a_command_that_speaks_acp[session-stdin-closed], tests/worker/backends/test_docker.py::test_the_docker_backend_attaches_stdin_when_wrap_is_told_the_command_speaks_acp[acp-launch], tests/worker/backends/test_docker.py::test_the_docker_backend_attaches_stdin_when_wrap_is_told_the_command_speaks_acp[cli-launch], tests/adapters/test_subprocess_acp_sandbox.py::test_only_a_driver_launch_gets_control_pipes_and_attached_stdin[acp-launch], tests/adapters/test_subprocess_acp_sandbox.py::test_only_a_driver_launch_gets_control_pipes_and_attached_stdin[cli-launch]
 origin: src/kraft/worker/backends/docker.py
 
 ## REQ acp-os-sandbox-keeps-stderr-off-stdout
-WHEN the `os` sandbox runs an ACP agent, the launcher SHALL leave the agent the client's own stdin, stdout and stderr, and SHALL NOT copy its stderr into its stdout.
+WHEN the `os` sandbox runs a command that runs Kraft's driver, the launcher SHALL leave the agent the client's own stdin, stdout and stderr, and SHALL NOT copy its stderr into its stdout.
 enforced-by: tests/worker/test_os_init_acp.py::test_a_split_launch_keeps_stdin_attached_and_stdout_and_stderr_apart, tests/worker/backends/test_seatbelt_launch.py::test_the_launcher_is_told[split-stdio-for-acp], tests/worker/backends/test_seatbelt_launch.py::test_the_launcher_is_told[joined-stdio-by-default], tests/worker/backends/test_bwrap.py::test_argv_has[split-stdio-for-acp], tests/worker/backends/test_bwrap.py::test_argv_has[joined-stdio-by-default], tests/worker/backends/test_bwrap.py::test_wrap_splits_the_commands_stdio_only_for_an_acp_command[acp-launch], tests/worker/backends/test_bwrap.py::test_wrap_splits_the_commands_stdio_only_for_an_acp_command[cli-launch]
 origin: src/kraft/worker/os_init.py
 
@@ -236,3 +236,28 @@ origin: src/kraft/acp/launch.py
 The ACP client and `kraft admin doctor`'s ACP handshake SHALL each open a session with an empty `mcpServers` list.
 enforced-by: tests/acp/test_client.py::test_one_launch_is_one_session_one_prompt_and_exit_zero, tests/acp/test_probe.py::test_the_probe_sends_no_host_access_and_an_empty_mcp_server_list
 origin: src/kraft/acp/client.py §conversation; src/kraft/acp/probe.py
+
+## REQ driver-control-channel-is-two-pipes-off-the-loop
+WHEN the local worker starts a launch that runs the driver, the worker SHALL give it two pipes, one reader and one non-blocking writer with a bounded queue, and SHALL name their descriptors only in the driver's environment.
+enforced-by: tests/remote/test_control.py::test_spawn_control_hands_the_child_two_working_pipes, tests/remote/test_control.py::test_a_stuck_driver_never_blocks_the_loop, tests/remote/test_control.py::test_control_reader_caps_the_line_and_drains_on_close[a-line-over-1-MiB-ends-the-channel], tests/remote/test_control.py::test_control_reader_caps_the_line_and_drains_on_close[the-last-frame-is-drained-when-the-job-is-reaped]
+origin: src/kraft/remote/control.py
+
+## REQ control-pipes-never-reach-the-agent
+The driver SHALL remove its control descriptors from its environment and SHALL NOT pass them to the agent.
+enforced-by: tests/acp/test_client_control.py::test_the_driver_strips_the_control_env_and_never_leaks_the_fds
+origin: src/kraft/acp/control.py
+
+## REQ a-readopted-job-has-no-control
+WHEN a worker adopts a job it did not start, the worker SHALL report `control: false` and SHALL refuse a `send` to it.
+enforced-by: tests/remote/test_local_serve.py::test_a_worker_restart_reports_no_control, tests/remote/test_local_jobs.py::test_hold_adopts_an_unknown_live_process_only_by_identity[same-process-adopted]
+origin: src/kraft/remote/local_serve.py
+
+## REQ driver-reports-hello-and-turn-end
+The driver SHALL write `hello{v:1,pid}` first and `turn_end{turn,stop,code}` after its prompt, and SHALL end the agent on a `close` frame.
+enforced-by: tests/acp/test_client_control.py::test_the_driver_says_hello_first_and_turn_end_last[finished], tests/acp/test_client_control.py::test_the_driver_says_hello_first_and_turn_end_last[worker-stopped-reading], tests/acp/test_client_control.py::test_the_driver_says_hello_first_and_turn_end_last[agent-died], tests/acp/test_client_control.py::test_close_frame_ends_the_agent_and_eof_does_not[close], tests/acp/test_client_control.py::test_close_frame_ends_the_agent_and_eof_does_not[eof]
+origin: src/kraft/acp/client.py
+
+## REQ control-frames-are-never-resent
+The system SHALL NOT resend a `send` or an `out` frame; a frame lost to a disconnect is visible as a seq gap, and the turn log is the truth.
+enforced-by: tests/remote/test_local_link.py::test_subscribe_survives_a_reconnect_and_sees_a_gap[direct], tests/remote/test_local_link.py::test_subscribe_survives_a_reconnect_and_sees_a_gap[local], tests/remote/test_local_link.py::test_send_after_disconnect_raises_closed[direct], tests/remote/test_local_link.py::test_send_after_disconnect_raises_closed[local]
+origin: src/kraft/remote/local_link.py

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TextIO
 
 from kraft.acp import log, tools, wire
+from kraft.acp.control import DriverChannel, open_from_env
 from kraft.acp.spec import LaunchSpec
 
 CONFIG_ERROR_EXIT = 78  # EX_CONFIG; `agent._resolve_status` reads the logged event, not this
@@ -65,8 +66,14 @@ def _code(rc: int) -> int:
 
 
 class Client:
-    def __init__(self, spec: LaunchSpec, out: TextIO, ask=None):
+    def __init__(
+        self, spec: LaunchSpec, out: TextIO, ask=None, control: DriverChannel | None = None
+    ):
         self.spec, self.out = spec, out
+        #: The worker's control channel, when this launch has one (`kraft.acp.control`).
+        self.control = control
+        self.closed = False  # the worker sent `close`: the agent is ended, whatever it answers
+        self.last_stop: str | None = None  # the last turn's stop reason, for `turn_end`
         #: The permission gate: `reads.permission_request`'s signature; None means that function,
         #: imported on first use so a launch with no tool policy never imports it.
         self.ask = ask
@@ -530,7 +537,10 @@ class Client:
             if isinstance(got, int):
                 return got
             reason = got.get("stopReason")
+            self.last_stop = reason if isinstance(reason, str) else None
             self.emit(log.event("stop", stop_reason=reason))
+            if self.closed:  # ended by `close`: what the agent made of it is not the result
+                return TERMINATED_EXIT
             self.resolve_turn(reason if isinstance(reason, str) else "")
             # OpenCode ends the turn `cancelled` once Kraft rejects a tool (spec §10): the task is
             # not over, so the same session is prompted again, naming what is not available.
@@ -789,6 +799,35 @@ class Client:
             os.replace(tmp, path)
 
     async def run(self) -> int:
+        """The launch, reported on the control channel when there is one: `hello` first and
+        `turn_end` last, after everything else (the result file, a violation's exit code)."""
+        control = self.control
+        if control is None:
+            return await self._run()
+        control.emit({"t": "hello", "v": 1, "pid": os.getpid()})
+        watcher = asyncio.ensure_future(self._watch_control(control))
+        try:
+            code = await self._run()
+        finally:
+            watcher.cancel()
+        control.emit({"t": "turn_end", "turn": 1, "stop": self.last_stop, "code": code})
+        await control.aclose()
+        return code
+
+    async def _watch_control(self, control: DriverChannel) -> None:
+        """The worker's frames. Only `close` is acted on in this part: it ends the agent. The rest
+        belong to the multi-prompt driver. EOF is not `close` here: it means the worker went away,
+        and a one-shot launch the next worker adopts must finish its prompt."""
+        async for frame in control.frames():
+            kind = frame.get("t")
+            if kind == "close":
+                self.closed = self.terminated = True
+                control.emit({"t": "gone", "why": "close"})
+                await self.end()
+                return
+            self.emit(log.event("control_ignored", frame=str(kind)))
+
+    async def _run(self) -> int:
         self.emit(log.event("starting", agent=self.spec.logged_agent_argv or self.spec.agent_argv))
         if os.environ.get(CLIENT_ENV):
             return self.fail("the agent argv is itself a Kraft ACP client", config=True)
@@ -853,6 +892,11 @@ class Client:
                 self.proc.terminate()
 
 
+async def _launch(spec: LaunchSpec) -> int:
+    control = await open_from_env()  # first: it removes the control variable from `os.environ`
+    return await Client(spec, sys.stdout, control=control).run()
+
+
 def main(spec_path: str) -> int:
     spec = LaunchSpec.model_validate_json(Path(spec_path).read_text())
-    return asyncio.run(Client(spec, sys.stdout).run())
+    return asyncio.run(_launch(spec))

@@ -22,6 +22,7 @@ client does; only a kill of the whole process group stops it.
 `refuse_mode`: `session/set_mode` fails. `mute_new`: `session/new` is never answered.
 `KRAFT_FAKE_ACP_CALLS` is a JSON list of scripted tool calls, see `run_calls`.
 
+`KRAFT_FAKE_ACP_ENVDUMP` is a path the agent writes its environment and open descriptors to.
 `KRAFT_FAKE_ACP_RECORD` is a path: every line read from stdin is appended to it, so a test sees
 exactly what the client sent. `KRAFT_FAKE_ACP_STATUS` is the status written to
 `$KRAFT_RESULT_PATH` after the turn (default `done`); `KRAFT_FAKE_ACP_TERM_MARK` and
@@ -428,6 +429,12 @@ def main() -> None:
     if pidfile:
         with open(pidfile, "w") as out:
             out.write(str(os.getpid()))
+    dump = os.environ.get("KRAFT_FAKE_ACP_ENVDUMP")
+    if dump:  # what this agent inherited: its environment and its open descriptors
+        with open(dump, "w") as out:
+            json.dump(
+                {"env": dict(os.environ), "fds": sorted(map(int, os.listdir("/dev/fd")))}, out
+            )
     if "term" in FLAGS:
 
         def on_term(*_):

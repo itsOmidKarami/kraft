@@ -28,6 +28,10 @@ from kraft.remote.transport import FRAME_LIMIT, StreamTransport
 
 log = logging.getLogger(__name__)
 
+#: Frames from drivers that may wait on one connection's socket at once; past it they are
+#: dropped (the `seq` gap shows it), so a server that stops reading cannot grow the worker.
+OUT_IN_FLIGHT = 256
+
 
 def install_id(kraft_version: str) -> str:
     """Names one installed kraft: its version, and a hash of where its package is and when it
@@ -84,11 +88,14 @@ class _Worker:
         self.writers: set[asyncio.StreamWriter] = set()
         self.wake = asyncio.Event()
         self._stopping: set[asyncio.Task] = set()
+        self._pushing: set[asyncio.Task] = set()
+        self._in_flight: dict[protocol.Transport, int] = {}
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.connections += 1
         self.writers.add(writer)
         t = StreamTransport(reader, writer)
+        self._in_flight[t] = 0
         try:
             await protocol.machine_handshake(t, kraft_version=self.kraft_version)
             await protocol.pump(t, on_frame=lambda frame: self._frame(t, frame))
@@ -99,6 +106,7 @@ class _Worker:
         finally:
             self.connections -= 1
             self.writers.discard(writer)
+            self._in_flight.pop(t, None)
             writer.close()
             self.wake.set()
 
@@ -110,7 +118,16 @@ class _Worker:
             held = self.jobs.hold(
                 key, pid=int(frame["pid"]), pid_start_time=frame.get("pid_start_time")
             )
-            await t.send({"t": "held", "id": key, "running": held})
+            await t.send(
+                {
+                    "t": "held",
+                    "id": key,
+                    "running": held,
+                    "control": held and self.jobs.controlled(key),
+                }
+            )
+        elif kind == "send":
+            await t.send(self._send(key, frame))
         elif kind == "stop":
             task = asyncio.create_task(self._stop(t, key))
             self._stopping.add(task)
@@ -126,15 +143,51 @@ class _Worker:
                 cwd=frame["cwd"],
                 env=dict(frame["env"]),
                 log_path=frame["log_path"],
+                control=bool(frame.get("control", False)),
             )
         except SpawnRefused as exc:
             return {"t": "refused", "id": key, "missing": exc.missing, "reason": str(exc)}
+        control = self.jobs.control(key)
+        if control is not None:  # nothing awaits between `Popen` and here: `hello` is not missed
+            control.attach(asyncio.get_running_loop(), lambda seq, body: self._out(key, seq, body))
         return {
             "t": "spawned",
             "id": key,
             "pid": spawned.pid,
             "pid_start_time": spawned.pid_start_time,
+            "control": spawned.control,
         }
+
+    def _send(self, key: str, frame: dict) -> dict:
+        """Queue a frame for a driver. Answered at once, so answers stay in the order asked."""
+        control, body = self.jobs.control(key), frame.get("body")
+        if control is None:
+            ok, why = False, "no control"
+        elif not isinstance(body, dict):
+            ok, why = False, "not a frame"
+        else:
+            ok, why = control.send(body)
+        return {"t": "sent", "id": key, "seq": frame.get("seq"), "ok": ok, "why": why}
+
+    def _out(self, key: str, seq: int, body: dict) -> None:
+        """A driver's frame, to every connected server. One task per frame and connection:
+        `StreamTransport.send` writes before it first waits, so creation order is write order."""
+        frame = {"t": "out", "id": key, "seq": seq, "body": body}
+        for t, count in list(self._in_flight.items()):
+            if count >= OUT_IN_FLIGHT:
+                continue
+            self._in_flight[t] = count + 1
+            task = asyncio.create_task(self._push(t, frame))
+            self._pushing.add(task)
+            task.add_done_callback(self._pushing.discard)
+
+    async def _push(self, t: protocol.Transport, frame: dict) -> None:
+        try:
+            with contextlib.suppress(protocol.Closed):
+                await t.send(frame)
+        finally:
+            if t in self._in_flight:
+                self._in_flight[t] -= 1
 
     async def _stop(self, t: protocol.Transport, key: str) -> None:
         had = await self.jobs.stop(key)
@@ -154,7 +207,7 @@ class _Worker:
             self.wake.clear()
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self.wake.wait(), reap_s)
-        for task in list(self._stopping):
+        for task in [*self._stopping, *self._pushing]:
             task.cancel()
         for writer in list(self.writers):
             writer.close()  # the server learns at once that this worker is gone
@@ -194,6 +247,7 @@ async def serve(
             await worker.run(stop, idle_exit_s, reap_s)
         finally:
             server.close()
+            jobs.close_controls()  # sessions run on; their drivers just see the pipe close
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()
             with contextlib.suppress(FileNotFoundError):

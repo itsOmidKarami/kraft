@@ -138,3 +138,57 @@ def _local_worker(tmp_path_factory):
 def bare_env() -> dict[str, str]:
     """The environment a launch is given when only a command is wanted: `PATH` and nothing else."""
     return {"PATH": os.environ["PATH"]}
+
+
+#: What a stand-in driver starts with: its two descriptors come from the environment, as the real
+#: driver's do, and a worker that went away is not an error (the real one ignores EPIPE too).
+_DRIVER_PRELUDE = (
+    "trap '' PIPE; IN=${KRAFT_CONTROL_FDS%,*}; OUT=${KRAFT_CONTROL_FDS#*,}; "
+    'say() { echo "$1" >&$OUT; }; '
+)
+
+
+def driver_argv(script: str) -> list[str]:
+    """A shell script standing in for the driver: `say '<json>'` writes a frame to the worker,
+    `read x <&$IN` takes one from it."""
+    # bash, not /bin/sh: dash (Linux's sh) takes only one-digit descriptors in `>&$OUT`.
+    return ["bash", "-c", _DRIVER_PRELUDE + script]
+
+
+def open_fds() -> int:
+    """How many descriptors this process holds (`/dev/fd` lists them on macOS and Linux)."""
+    return len(os.listdir("/dev/fd"))
+
+
+class Inbox:
+    """Every frame the worker sends on `t`, kept in order, so a test can ask for the ones it
+    wants (`out` frames arrive between answers) without losing the rest."""
+
+    def __init__(self, t: StreamTransport) -> None:
+        self.t, self.frames = t, []
+        self._task = asyncio.create_task(self._pump())
+
+    async def _pump(self) -> None:
+        with contextlib.suppress(protocol.Closed, asyncio.CancelledError):
+            while True:
+                self.frames.append(await self.t.recv())
+
+    async def got(self, kind: str, *, id: str | None = None, count: int = 1) -> list[dict]:
+        """The first `count` frames of `kind` (for `id`), waiting for them."""
+        async with asyncio.timeout(5):
+            while True:
+                found = [f for f in self.frames if f.get("t") == kind and id in (None, f.get("id"))]
+                if len(found) >= count:
+                    return found[:count]
+                await asyncio.sleep(0.01)
+
+    async def ask(self, frame: dict, *, answer: str) -> dict:
+        n = len(self.got_all(answer, frame["id"]))
+        await self.t.send(frame)
+        return (await self.got(answer, id=frame["id"], count=n + 1))[n]
+
+    def got_all(self, kind: str, id: str) -> list[dict]:
+        return [f for f in self.frames if f.get("t") == kind and f.get("id") == id]
+
+    def close(self) -> None:
+        self._task.cancel()

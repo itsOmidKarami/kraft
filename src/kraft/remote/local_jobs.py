@@ -18,7 +18,9 @@ from pathlib import Path
 
 import psutil
 
+from kraft import control_frames
 from kraft.proc_identity import group_alive, identity_ok, kill_group
+from kraft.remote.control import Control
 
 GRACE_S = 10.0
 _GONE_S = 2.0  # after SIGKILL, how long a stop waits for the kernel to clear the group
@@ -28,6 +30,7 @@ _GONE_S = 2.0  # after SIGKILL, how long a stop waits for the kernel to clear th
 class Spawned:
     pid: int
     pid_start_time: float | None
+    control: bool = False
 
 
 class SpawnRefused(Exception):
@@ -58,6 +61,21 @@ class LocalJobs:
         self.dir.mkdir(parents=True, exist_ok=True)
         self._children: dict[str, subprocess.Popen] = {}
         self._adopted: dict[str, tuple[int, float | None]] = {}
+        self._controls: dict[str, Control] = {}
+
+    def control(self, key: str) -> Control | None:
+        """The control channel of a session this worker started with one. A session it
+        adopted has none: its pipes died with the worker that made them."""
+        return self._controls.get(key)
+
+    def controlled(self, key: str) -> bool:
+        control = self._controls.get(key)
+        return control is not None and control.alive
+
+    def close_controls(self) -> None:
+        """Release every control pipe, for a worker that is shutting down."""
+        for key in list(self._controls):
+            self._controls.pop(key).close(deliver=False)
 
     def _record_path(self, key: str) -> Path:
         if not _valid(key):
@@ -79,40 +97,77 @@ class LocalJobs:
     def _drop(self, key: str) -> None:
         self._children.pop(key, None)
         self._adopted.pop(key, None)
+        control = self._controls.pop(key, None)
+        if control is not None:
+            control.close()
         if _valid(key):
             self._record_path(key).unlink(missing_ok=True)
 
     def spawn(
-        self, key: str, argv: list[str], *, cwd: str, env: dict[str, str], log_path: str
+        self,
+        key: str,
+        argv: list[str],
+        *,
+        cwd: str,
+        env: dict[str, str],
+        log_path: str,
+        control: bool = False,
     ) -> Spawned:
         """Start `argv` as a session of its own: a new process group, output appended to
-        `log_path` (the server created and truncated it), stdin closed."""
+        `log_path` (the server created and truncated it), stdin closed. With `control`, also
+        two pipes to it, named only in its environment (`control_frames.ENV`); the worker keeps
+        the other ends, in `self.control(key)`, for `Control.attach`."""
         if not _valid(key):
             raise SpawnRefused(f"not a session key: {key!r}")
         if self._group(key) is not None:
             # One session per key, whatever order frames from two connections arrive in.
             raise SpawnRefused(f"session {key} is already running")
+        ends: tuple[int, ...] = ()
+        channel: Control | None = None
+        pass_fds: tuple[int, ...] = ()
         try:
-            with open(log_path, "ab") as log:
-                proc = subprocess.Popen(
-                    argv,
-                    cwd=cwd,
-                    env=env,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
-        except OSError as exc:
-            missing = "working directory" if not os.path.exists(cwd) else None
-            raise SpawnRefused(str(exc), missing=missing) from exc
+            if control:
+                # Kept as each pipe is made, so a second pipe that can't be made (EMFILE) still
+                # closes the first.
+                ends = os.pipe()
+                ends += os.pipe()
+                in_r, in_w, out_r, out_w = ends
+                env = {**env, control_frames.ENV: f"{in_r},{out_w}"}
+                pass_fds = (in_r, out_w)
+                # Made before the child starts: if it cannot be, no session runs unwatched.
+                channel = Control(in_w, out_r)
+            try:
+                with open(log_path, "ab") as log:
+                    proc = subprocess.Popen(
+                        argv,
+                        cwd=cwd,
+                        env=env,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        stdin=subprocess.DEVNULL,
+                        start_new_session=True,
+                        pass_fds=pass_fds,
+                    )
+            except OSError as exc:
+                missing = "working directory" if not os.path.exists(cwd) else None
+                raise SpawnRefused(str(exc), missing=missing) from exc
+        except BaseException:
+            for fd in ends:
+                os.close(fd)
+            raise
+        if ends and channel is not None:
+            # The child holds its own copies. A parent copy left open would keep the driver from
+            # ever seeing EOF on its in-pipe, and this worker from seeing EOF on the out-pipe.
+            os.close(ends[0])
+            os.close(ends[3])
+            self._controls[key] = channel
         try:
             start = psutil.Process(proc.pid).create_time()
         except psutil.Error:
             start = None
         self._children[key] = proc
         self._write(key, proc.pid, start, log_path)
-        return Spawned(proc.pid, start)
+        return Spawned(proc.pid, start, control=control)
 
     def hold(self, key: str, *, pid: int, pid_start_time: float | None) -> bool:
         """Whether `key` is a live session this table holds. A key it does not know is

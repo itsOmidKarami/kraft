@@ -10,10 +10,12 @@ import time
 
 import psutil
 import pytest
-from support.local_worker import RunningWorker, bare_env, kill_group
+from support.local_worker import RunningWorker, bare_env, driver_argv, kill_group
+from support.remote import until
 
 from kraft.remote import local_link, local_serve, protocol
-from kraft.remote.local_link import LocalLink, LocalProc
+from kraft.remote.local_jobs import LocalJobs
+from kraft.remote.local_link import DirectLink, LocalLink, LocalProc
 
 
 @pytest.fixture(autouse=True)
@@ -472,3 +474,153 @@ async def test_a_waiting_take_stands_down_when_abandoned(hold, group):
     with pytest.raises(protocol.StepAbandoned):
         await asyncio.wait_for(waiter, 1)
     assert row._held == set() and row._groups == {}  # it took nothing
+
+
+#: A stand-in driver that says hello, then one `turn_end` for each file `go<n>` that appears.
+_TURNS = (
+    'say \'{"t":"hello","v":1}\'; '
+    "for n in 1 2; do while [ ! -f go$n ]; do sleep 0.05; done; "
+    'say "{\\"t\\":\\"turn_end\\",\\"turn\\":$n}"; touch said$n; done; sleep 30'
+)
+
+
+async def _cut(link):
+    """Cut `link` from its worker, and keep it from finding the worker again until `_mend`."""
+    link.install, link._installed = "nowhere", link.install
+    await link._t.close()
+    assert await _until(lambda: not link.connected)
+
+
+async def _mend(link):
+    link.install = link._installed
+    assert await _until(lambda: link.connected, 10)
+
+
+@pytest.fixture(params=["direct", "local"])
+async def driver_link(request, tmp_path):
+    """`(link, cut, mend, seqs)`: a connected link, how to cut it from the worker and join it
+    again, and the `seq`s a subscriber sees across the cut. A `DirectLink` has no connection:
+    it is marked down and up, and its frames are not lost."""
+    if request.param == "direct":
+
+        async def down(link):
+            link.set_connected(False)
+
+        async def up(link):
+            link.set_connected(True)
+
+        yield DirectLink(LocalJobs(tmp_path / "state")), down, up, [1, 2, 3]
+        return
+    async with _Rig(tmp_path / "run") as rig:
+        await asyncio.wait_for(rig.link.wait_connected(), 10)
+        yield rig.link, _cut, _mend, [1, 3]
+
+
+async def _driver(link, tmp_path, script):
+    log = tmp_path / "log"
+    log.write_bytes(b"")
+    return await link.spawn(
+        "w/s",
+        driver_argv(script),
+        cwd=str(tmp_path),
+        env=bare_env(),
+        log_path=log,
+        exit_path=tmp_path / "x.exit",
+        control=True,
+    )
+
+
+async def test_subscribe_survives_a_reconnect_and_sees_a_gap(driver_link, tmp_path):
+    link, cut, mend, seqs = driver_link
+    sub = link.subscribe("w/s")  # before `spawn`, or `hello` can be missed
+    proc = await _driver(link, tmp_path, _TURNS)
+    seen = []
+    try:
+        assert proc.control
+        seen.append((await asyncio.wait_for(anext(sub), 5))["seq"])
+        await cut(link)
+        (tmp_path / "go1").touch()  # frame 2 is written while no server is connected
+        assert await _until((tmp_path / "said1").exists)
+        await asyncio.sleep(0.2)
+        await mend(link)
+        (tmp_path / "go2").touch()
+        while seen[-1] != 3:
+            seen.append((await asyncio.wait_for(anext(sub), 5))["seq"])
+        assert seen == seqs
+    finally:
+        await sub.aclose()
+        kill_group(proc.pid)
+
+
+async def test_send_after_disconnect_raises_closed(driver_link, tmp_path):
+    link, cut, mend, _ = driver_link
+    proc = await _driver(link, tmp_path, 'say \'{"t":"hello","v":1}\'; sleep 30')
+    try:
+        assert link.has_control("w/s")
+        assert await link.send("w/s", {"t": "message"}) == (True, None)
+        await cut(link)
+        assert not link.has_control("w/s")  # unknown until the next `hold`
+        with pytest.raises(protocol.Closed):
+            await link.send("w/s", {"t": "message"})
+        await mend(link)
+        assert not link.has_control("w/s")
+        assert await link.hold([("w/s", proc.pid, proc.pid_start_time)]) == {"w/s": True}
+        assert link.has_control("w/s")
+    finally:
+        kill_group(proc.pid)
+
+
+async def test_a_released_session_is_forgotten_and_an_empty_subscription_list_goes(
+    driver_link, tmp_path
+):
+    link, *_ = driver_link
+    sub = link.subscribe("w/s")
+    proc = await _driver(link, tmp_path, "sleep 30")
+    try:
+        assert link.has_control("w/s")
+        link.release("w/s")
+        assert not link.has_control("w/s") and "w/s" not in link._control
+        other = link.subscribe("w/s")
+        await sub.aclose()
+        assert "w/s" in link._subscriptions  # another subscriber is still listening
+        await other.aclose()
+        assert "w/s" not in link._subscriptions
+    finally:
+        kill_group(proc.pid)
+
+
+async def test_a_full_subscriber_queue_drops_the_new_frame_and_keeps_the_old(tmp_path):
+    link = DirectLink(LocalJobs(tmp_path / "state"))
+    sub = link.subscribe("w/s")
+    for seq in range(1, local_link._SUBSCRIBER_QUEUE + 3):
+        link._deliver("w/s", {"t": "out", "seq": seq})
+    kept = [(await anext(sub))["seq"] for _ in range(local_link._SUBSCRIBER_QUEUE)]
+    assert kept == list(range(1, local_link._SUBSCRIBER_QUEUE + 1))  # 1025 and 1026 never arrived
+    await sub.aclose()
+    assert [f async for f in sub] == []
+
+
+class _Wire:
+    """The server's end of a worker connection that never answers by itself."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    async def send(self, frame):
+        self.sent.append(frame)
+
+
+async def test_a_late_answer_to_a_send_that_timed_out_is_dropped(tmp_path):
+    link = LocalLink(tmp_path, kraft_version="2.3.0", start_worker=lambda: None)
+    link._t = _Wire()
+    assert await link.send("w/s", {"n": 1}, timeout=0.01) == (False, "timeout")
+    second = asyncio.create_task(link.send("w/s", {"n": 2}, timeout=1))
+    await until(lambda: len(link._t.sent) == 2, 1)
+    first_seq, second_seq = (f["seq"] for f in link._t.sent)
+    assert first_seq != second_seq
+    await link._on_frame({"t": "sent", "id": "w/s", "seq": first_seq, "ok": False, "why": "x"})
+    await asyncio.sleep(0)
+    assert not second.done()  # the late answer was not taken for this send's
+    await link._on_frame({"t": "sent", "id": "w/s", "seq": second_seq, "ok": True, "why": None})
+    assert await second == (True, None)
+    assert not link._pending

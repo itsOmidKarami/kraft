@@ -11,8 +11,9 @@ import time
 
 import psutil
 import pytest
-from support.local_worker import bare_env
+from support.local_worker import bare_env, driver_argv, open_fds
 
+from kraft.remote import local_jobs
 from kraft.remote.local_jobs import LocalJobs, SpawnRefused
 
 
@@ -93,6 +94,8 @@ def test_hold_adopts_an_unknown_live_process_only_by_identity(tmp_path, start_sh
         assert jobs.hold("w/s", pid=outside.pid, pid_start_time=start) is held
         assert (jobs.running() == ["w/s"]) is held
         assert (tmp_path / "jobs" / "w__s.json").exists() is held
+        # Its pipes died with the worker that made them: an adopted session has no control.
+        assert jobs.control("w/s") is None and not jobs.controlled("w/s")
     finally:
         outside.kill()
         outside.wait()
@@ -103,20 +106,28 @@ def test_hold_adopts_an_unknown_live_process_only_by_identity(tmp_path, start_sh
     [("absent", "working directory"), ("a-file", None)],
     ids=["missing-working-directory", "cwd-is-a-file"],
 )
-def test_spawn_refused(tmp_path, cwd_is, missing):
+@pytest.mark.parametrize("control", [False, True], ids=["no-control", "control-pipes-closed"])
+def test_spawn_refused(tmp_path, cwd_is, missing, control):
     cwd = tmp_path / "nope"
     if cwd_is == "a-file":
         cwd.write_text("x")
     log = tmp_path / "l"
     log.write_bytes(b"")
     jobs = LocalJobs(tmp_path / "state")
+    before = open_fds()
     with pytest.raises(SpawnRefused) as caught:
         jobs.spawn(
-            "w/s", [sys.executable, "-c", "pass"], cwd=str(cwd), env=bare_env(), log_path=str(log)
+            "w/s",
+            [sys.executable, "-c", "pass"],
+            cwd=str(cwd),
+            env=bare_env(),
+            log_path=str(log),
+            control=control,
         )
     assert caught.value.missing == missing
     assert str(caught.value)
-    assert jobs.running() == []
+    assert jobs.running() == [] and jobs.control("w/s") is None
+    assert open_fds() == before
 
 
 def _gone(process):
@@ -187,3 +198,67 @@ def test_a_key_that_is_not_a_session_ref_never_becomes_a_path(tmp_path, key):
         jobs.spawn(key, ["true"], cwd=str(tmp_path), env=bare_env(), log_path=str(log))
     assert jobs.hold(key, pid=os.getpid(), pid_start_time=None) is False
     assert list((tmp_path / "state" / "jobs").iterdir()) == []
+
+
+@pytest.mark.parametrize("fails", ["control", "second-pipe"])
+def test_a_control_that_cannot_be_made_starts_nothing_and_leaks_nothing(
+    tmp_path, monkeypatch, fails
+):
+    def refuse(*_args):
+        raise OSError("no more descriptors")
+
+    if fails == "control":
+        monkeypatch.setattr(local_jobs, "Control", refuse)
+    else:
+        real, made = os.pipe, []
+
+        def pipe():
+            if made:
+                refuse()
+            made.append(1)
+            return real()
+
+        monkeypatch.setattr(os, "pipe", pipe)
+    jobs = LocalJobs(tmp_path / "state")
+    before = open_fds()
+    with pytest.raises(OSError, match="no more"):
+        jobs.spawn(
+            "w/s", ["true"], cwd=str(tmp_path), env=bare_env(), log_path=str(tmp_path / "l"),
+            control=True,
+        )  # fmt: skip
+    assert open_fds() == before
+    assert jobs.running() == [] and jobs.control("w/s") is None
+
+
+def test_closing_controls_at_shutdown_ends_the_drivers_pipe_and_delivers_nothing(tmp_path):
+    jobs = LocalJobs(tmp_path / "state")
+    done = tmp_path / "eof"
+    spawned = jobs.spawn(
+        "w/s",
+        driver_argv(f'say \'{{"t":"late"}}\'; read x <&$IN || touch {done}; sleep 30'),
+        cwd=str(tmp_path),
+        env=bare_env(),
+        log_path=str(tmp_path / "l"),
+        control=True,
+    )
+    got: list = []
+    jobs.control("w/s").attach(_Loop(), lambda seq, body: got.append(body))
+    try:
+        time.sleep(0.3)  # the driver has written its frame; nobody read it
+        jobs.close_controls()
+        assert _wait(done.exists)  # its in-pipe closed: it saw EOF
+        assert got == []  # shutdown starts no delivery task
+        assert jobs.control("w/s") is None
+    finally:
+        with contextlib.suppress(OSError):
+            os.killpg(spawned.pid, signal.SIGKILL)
+        _wait(lambda: jobs.reap() == ["w/s"])
+
+
+class _Loop:
+    """Enough of an event loop for `Control.attach`: reads are never called back."""
+
+    def add_reader(self, *_a): ...
+    def remove_reader(self, *_a): ...
+    def add_writer(self, *_a): ...
+    def remove_writer(self, *_a): ...

@@ -599,6 +599,7 @@ async def _start_locally(
     node_id: str,
     hook_point: str,
     time_cap: caps.Deadline | None,
+    control: bool = False,
 ):
     """`(proc, time_cap)`: the local worker starts `argv` and this server supervises it by pid and
     by the files it writes. A wait for the worker (it is starting, or being restarted) is
@@ -628,6 +629,7 @@ async def _start_locally(
         log_path=log_path,
         exit_path=exit_path,
         on_wait=note_wait,
+        control=control,
     )
     waited = caps.monotonic() - began
     if time_cap is not None and waited > 0.05:
@@ -1136,6 +1138,10 @@ async def _run_task(
     #: An ACP launch: the backend wraps the agent's argv inside the spec, never the client `cmd`.
     acp_spec = Path(cmd[-1]) if reader == "acp" else None
     agent = _acp.read_spec(acp_spec) if acp_spec is not None else None
+    #: The launch runs Kraft's driver (the ACP client): the sandbox keeps its stdin attached, and
+    #: the local worker gives it control pipes. Today only an ACP launch does; a launch that
+    #: runs something else on the driver's seam keys on this, never on `reader`.
+    runs_driver = acp_spec is not None
     # What the agent is, never what an earlier wrap of this same spec left in the file.
     agent_argv = (agent.logged_agent_argv or agent.agent_argv) if agent else []
 
@@ -1428,7 +1434,7 @@ async def _run_task(
                     ro_paths=ro_paths,
                     ca_bundle=ca_bundle,
                     sentinels=sentinels,
-                    **({"acp": True} if agent else {}),
+                    **({"acp": True} if runs_driver else {}),
                 )
             )
             if not agent:
@@ -1575,6 +1581,7 @@ async def _run_task(
                         node_id=node_id,
                         hook_point=hook_point,
                         time_cap=time_cap,
+                        control=runs_driver,
                     )
                 # `start_new_session=True` makes this the group's pgid for life,
                 # captured now rather than re-derived after the leader exits.
