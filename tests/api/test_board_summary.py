@@ -13,7 +13,7 @@ from support.api_board import _append, _seed_events, _seed_repo
 from support.api_board_stop import _paused_item, _run
 from support.harness import v1_chain
 
-from kraft import store
+from kraft import events, store
 
 # ── daily total (B10) ───────────────────────────────────────────────────────
 
@@ -235,6 +235,16 @@ def test_summary_counts_nodes_gates_and_the_current_step(client, repo):
     }
 
 
+def test_a_node_completed_twice_counts_once_in_nodes_done(client, repo):
+    """`nodes_done` is the distinct `node_completed` ids over every event: a re-run
+    that completes a node again is still one node."""
+    wid = _paused_item(client, repo, materialized_chain=_two_gate_chain(repo).to_json())
+    _run(lambda c: store.load_chain(c, wid, "a"))
+    _run(lambda c: store.complete_node(c, wid, "a"))
+    _run(lambda c: events.append(c, wid, "node_completed", {"node_id": "a"}))
+    assert client.get(f"/api/work-items/{wid}").json()["summary"]["nodes_done"] == 1
+
+
 def test_summary_step_is_null_for_a_single_step_node(client, repo):
     chain = _two_gate_chain(repo)
     wid = _paused_item(client, repo, materialized_chain=chain.to_json())
@@ -355,3 +365,26 @@ def test_step_of_a_task_path_without_step_and_task_segments_has_no_name():
         "name": "a",
         "task": "b",
     }
+
+
+@pytest.mark.parametrize(
+    ("status", "marked"),
+    [pytest.param("pending", True, id="unfinished"), pytest.param("done", False, id="finished")],
+)
+def test_a_session_of_a_skipped_task_is_marked_skipped_unless_it_finished(
+    client, repo, status, marked
+):
+    """`_sessions_out`'s `cut_short`: the newest session of a skipped task shows `skipped`, but
+    one that had already finished keeps its own status."""
+    wid = _paused_item(client, repo)
+    _seed_session(
+        client, wid, session_id="s1", hook_point="implement.main.work", node_id="implement"
+    )
+    _run(lambda c: c.execute("UPDATE worker_sessions SET status = ? WHERE id = 's1'", (status,)))
+    _run(
+        lambda c: events.append(
+            c, wid, "scope_skipped", {"path": "implement.main.work", "note": None}
+        )
+    )
+    session = client.get(f"/api/work-items/{wid}").json()["worker_sessions"][0]
+    assert session["skipped"] is marked
