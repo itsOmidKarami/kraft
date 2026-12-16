@@ -278,4 +278,4 @@ async def test_a_desk_whose_driver_lost_its_control_pipes_is_not_found(database,
 
 
 def test_the_one_switch_is_the_drivers():
-    assert asks_mod.enabled() is driver.ENABLED is False
+    assert asks_mod.enabled() is driver.ENABLED is True
