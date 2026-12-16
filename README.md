@@ -152,7 +152,7 @@
 | src/kraft/console/status.py                      |       91 |        0 |    100% |           |
 | src/kraft/console/tail.py                        |       49 |        1 |     98% |        68 |
 | src/kraft/console/theme.py                       |        3 |        0 |    100% |           |
-| src/kraft/console/words.py                       |      461 |        5 |     99% |113, 426, 464, 596, 624 |
+| src/kraft/console/words.py                       |      461 |        5 |     99% |113, 426, 464, 597, 625 |
 | src/kraft/db.py                                  |      151 |        4 |     97% |1613, 1639-1641 |
 | src/kraft/detect.py                              |     1085 |       63 |     94% |202, 357-359, 366-368, 455-462, 483, 578-579, 593, 601, 615, 635, 680, 686, 900, 913, 931, 949, 951, 1012-1013, 1087-1088, 1102, 1178, 1181, 1260, 1272, 1285, 1314-1316, 1326, 1467-1468, 1579, 1669-1670, 1672, 1845-1863, 1950 |
 | src/kraft/doctor.py                              |      917 |       44 |     95% |107-108, 202, 366-367, 447-448, 512, 516, 589, 593, 639-640, 658-659, 747-748, 794-801, 888, 936-937, 1206-1207, 1260, 1272-1273, 1429-1430, 1501-1502, 1596, 1641, 1651, 1707-1708, 1723, 1819-1820, 1848, 1852-1853, 1879-1880 |
@@ -178,7 +178,7 @@
 | src/kraft/executor/dispatch.py                   |     1325 |       36 |     97% |153-154, 354, 413, 442, 460, 471, 506, 605, 641-642, 792, 1540-1542, 1596-1597, 1861-1863, 2187-2188, 2200-2202, 2274, 2308-2311, 2794, 2804, 3667, 3727, 4140, 4146 |
 | src/kraft/executor/entry.py                      |      220 |        1 |     99% |       521 |
 | src/kraft/executor/fallback.py                   |       87 |        0 |    100% |           |
-| src/kraft/executor/gates.py                      |      497 |       10 |     98% |281, 498, 501, 504, 509, 1043, 1057, 1188-1189, 1632 |
+| src/kraft/executor/gates.py                      |      497 |       11 |     98% |281, 498, 501, 504, 509, 1043, 1057, 1074, 1188-1189, 1632 |
 | src/kraft/executor/join.py                       |      368 |       32 |     91% |97, 104, 142-143, 152, 162, 197, 209, 316, 318, 321-324, 430-432, 435-437, 452-459, 490, 496, 526-528, 623-626, 708-709 |
 | src/kraft/executor/prompts.py                    |      212 |        7 |     97% |245-252, 371, 685 |
 | src/kraft/executor/read\_only.py                 |       82 |        2 |     98% |   84, 105 |
@@ -243,17 +243,17 @@
 | src/kraft/remote/launch.py                       |      220 |       15 |     93% |100-101, 147-158, 175-176, 217-218, 246, 249-251, 306, 333, 467 |
 | src/kraft/remote/lfs.py                          |      141 |        4 |     97% |119, 212-213, 251 |
 | src/kraft/remote/listener.py                     |       76 |        0 |    100% |           |
-| src/kraft/remote/local\_jobs.py                  |      145 |       20 |     86% |33, 59, 73, 77, 120-121, 135-136, 141-142, 158-160, 186-189, 204-206 |
+| src/kraft/remote/local\_jobs.py                  |      145 |       17 |     88% |59, 73, 77, 120-121, 135-136, 141-142, 158-160, 186-189, 205 |
 | src/kraft/remote/local\_link.py                  |      279 |        7 |     97% |89, 322-324, 350, 370, 418 |
 | src/kraft/remote/local\_serve.py                 |      130 |        7 |     95% |42-43, 74-75, 97-98, 158 |
-| src/kraft/remote/machine.py                      |      435 |       43 |     90% |52, 127-130, 144-153, 250, 281-283, 308, 475, 496-504, 507-508, 520-522, 565-566, 674, 680-685, 698-700, 707-712, 733 |
+| src/kraft/remote/machine.py                      |      435 |       42 |     90% |52, 127-130, 144-153, 250, 281-283, 308, 475, 502-504, 507-508, 520-522, 565-566, 674, 680-685, 698-700, 707-712, 733 |
 | src/kraft/remote/machine\_config.py              |       23 |        0 |    100% |           |
 | src/kraft/remote/paths.py                        |       19 |        0 |    100% |           |
 | src/kraft/remote/placement.py                    |       85 |        1 |     99% |       120 |
 | src/kraft/remote/protocol.py                     |      120 |        4 |     97% |211, 270-271, 279 |
 | src/kraft/remote/registry.py                     |      155 |        0 |    100% |           |
 | src/kraft/remote/respawn.py                      |       16 |        0 |    100% |           |
-| src/kraft/remote/runs.py                         |      393 |       15 |     96% |103-104, 288-289, 327, 470-471, 512, 527-528, 564-565, 567, 592-593 |
+| src/kraft/remote/runs.py                         |      393 |       16 |     96% |103-104, 288-289, 327, 376, 470-471, 512, 527-528, 564-565, 567, 592-593 |
 | src/kraft/remote/sandboxed.py                    |      146 |       19 |     87% |94, 99, 115-116, 235, 252-254, 271, 284-289, 296, 338-343 |
 | src/kraft/remote/sockets.py                      |       27 |        2 |     93% |    31, 33 |
 | src/kraft/remote/standin.py                      |       72 |       55 |     24% |44-45, 57-125 |
@@ -270,21 +270,21 @@
 | src/kraft/start\_queue.py                        |      146 |        6 |     96% |107, 152, 297-300 |
 | src/kraft/storage.py                             |      304 |       18 |     94% |110-111, 140-141, 176-177, 193-194, 214, 264-271, 416, 551-554 |
 | src/kraft/store/\_\_init\_\_.py                  |       16 |        0 |    100% |           |
-| src/kraft/store/\_common.py                      |       53 |        2 |     96% |  140, 158 |
+| src/kraft/store/\_common.py                      |       56 |        2 |     96% |  140, 158 |
 | src/kraft/store/budget.py                        |       87 |        3 |     97% |   147-153 |
-| src/kraft/store/chain.py                         |      308 |        6 |     98% |334, 338, 676, 772-774 |
+| src/kraft/store/chain.py                         |      312 |        6 |     98% |336, 340, 694, 790-792 |
 | src/kraft/store/chat.py                          |       91 |        1 |     99% |       198 |
 | src/kraft/store/counters.py                      |       57 |        0 |    100% |           |
 | src/kraft/store/forge\_pins.py                   |       10 |        0 |    100% |           |
 | src/kraft/store/forks.py                         |       43 |        0 |    100% |           |
-| src/kraft/store/gates.py                         |      197 |        0 |    100% |           |
+| src/kraft/store/gates.py                         |      201 |        0 |    100% |           |
 | src/kraft/store/intake.py                        |       14 |        0 |    100% |           |
 | src/kraft/store/passes.py                        |       62 |        0 |    100% |           |
 | src/kraft/store/repos.py                         |       19 |        0 |    100% |           |
 | src/kraft/store/review.py                        |      181 |        4 |     98% |212, 217, 224-225 |
 | src/kraft/store/sessions.py                      |      219 |        0 |    100% |           |
 | src/kraft/store/slices.py                        |      132 |        7 |     95% |126-127, 143-144, 242, 301, 319 |
-| src/kraft/store/work\_items.py                   |      415 |        6 |     99% |154, 438, 484, 612, 811, 818 |
+| src/kraft/store/work\_items.py                   |      422 |        6 |     99% |154, 438, 484, 613, 813, 820 |
 | src/kraft/subagents.py                           |      132 |        3 |     98% | 30, 34-35 |
 | src/kraft/takeover.py                            |      265 |       12 |     95% |104, 230-233, 254, 303, 356, 410, 434, 439, 461 |
 | src/kraft/takeover\_lookup.py                    |       72 |        5 |     93% |48, 64, 72, 75-76 |
@@ -316,7 +316,7 @@
 | src/kraft/vocab/events/session.py                |       17 |        0 |    100% |           |
 | src/kraft/vocab/events/settings.py               |       15 |        0 |    100% |           |
 | src/kraft/vocab/events/traits.py                 |        8 |        0 |    100% |           |
-| src/kraft/vocab/events/work\_item.py             |       44 |        0 |    100% |           |
+| src/kraft/vocab/events/work\_item.py             |       45 |        0 |    100% |           |
 | src/kraft/vocab/review.py                        |       22 |        0 |    100% |           |
 | src/kraft/vocab/session.py                       |       43 |        0 |    100% |           |
 | src/kraft/vocab/sql.py                           |       29 |        0 |    100% |           |
@@ -352,7 +352,7 @@
 | src/kraft/worker/worktree\_read.py               |       90 |        8 |     91% |52, 165-167, 170-174, 182-183 |
 | src/kraft/ws.py                                  |       72 |        3 |     96% |     77-79 |
 | src/kraft/yamlload.py                            |       11 |        0 |    100% |           |
-| **TOTAL**                                        | **70288** | **3365** | **95%** |           |
+| **TOTAL**                                        | **70307** | **3363** | **95%** |           |
 
 
 ## Setup coverage badge
