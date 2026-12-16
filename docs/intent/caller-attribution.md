@@ -35,7 +35,7 @@ origin: src/kraft/client/transport.py §_caller_headers
 
 ## REQ kraft-agent-variable-is-the-agent-header
 
-WHERE `KRAFT_AGENT` is set, the `kraft` client SHALL send its value as `X-Kraft-Agent`.
+WHERE `KRAFT_AGENT` is set to a well-formed value, the `kraft` client SHALL send its value as `X-Kraft-Agent`.
 enforced-by: tests/client/test_transport.py::test_kraft_agent_is_sent_as_it_is[alone], tests/client/test_transport.py::test_kraft_agent_is_sent_as_it_is[with-cli-client], tests/client/test_transport.py::test_kraft_agent_is_sent_as_it_is[in-a-shell]
 origin: src/kraft/client/transport.py §_caller_headers
 
@@ -78,5 +78,11 @@ origin: src/kraft/api/deps.py §Caller
 ## REQ kraft-reviewer-readers-skip-outside-agents
 
 WHEN a gate decision is recorded `by: agent` with an `agent`, the system SHALL NOT read it as Kraft's own reviewer's: no reviewer verdict on its round, no `gate_review` steer source, and not "passed on its own".
-enforced-by: tests/store/test_gates.py::test_a_rounds_reviewer_verdict[an-outside-agents-decision-is-no-reviewer], tests/store/test_gates.py::test_an_outside_agents_rejection_note_is_a_persons_steer[an-outside-agents-note-is-a-persons-steer], tests/console/test_item_chain.py::test_a_gate_node_says_waiting_or_every_decision_in_the_servers_words[an-outside-agent-is-named-not-passed-on-its-own]
+enforced-by: tests/store/test_gates.py::test_a_rounds_reviewer_verdict[an-outside-agents-decision-is-no-reviewer], tests/store/test_gates.py::test_an_outside_agents_rejection_note_is_a_persons_steer[an-outside-agents-note-is-a-persons-steer], tests/store/test_gates.py::test_a_rejection_held_for_the_checkout_queues_its_steer_source[an-outside-agents-rejection-is-no-reviewers], tests/console/test_item_chain.py::test_a_gate_node_says_waiting_or_every_decision_in_the_servers_words[an-outside-agent-is-named-not-passed-on-its-own]
 origin: src/kraft/store/gates.py §gate_rounds
+
+## REQ malformed-kraft-agent-is-left-off
+
+IF `KRAFT_AGENT` is malformed, THEN the `kraft` client SHALL send no `X-Kraft-Agent` from it and SHALL warn once on stderr naming the variable, and SHALL NOT fail the command.
+enforced-by: tests/client/test_transport.py::test_a_malformed_kraft_agent_is_left_off_with_one_warning
+origin: src/kraft/client/transport.py §_kraft_agent

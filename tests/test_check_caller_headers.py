@@ -30,6 +30,10 @@ def cc():
         ("worker/session_mcp.py", '(ctx.headers or {}).get("x-kraft-session-id")', 0),
         ("client/transport.py", 'headers = {"X-Kraft-Session-Id": sid}', 0),
         ("client/transport.py", 'headers["X-Kraft-Client"] = client', 0),
+        ("api/routes/x.py", '"x-kraft-client" in request.headers', 1),
+        ("api/routes/x.py", "request.headers.get(identity.HEADER)", 1),
+        ("api/routes/x.py", 'request.headers.getlist("x-kraft-agent")', 1),
+        ("client/transport.py", "headers[identity.HEADER] = agent", 0),
     ],
     ids=[
         "get",
@@ -39,6 +43,10 @@ def cc():
         "session-mcp-allowed",
         "sending-is-not-reading",
         "setting-is-not-reading",
+        "membership",
+        "identity-header-constant",
+        "getlist",
+        "setting-the-agent-header-is-not-reading",
     ],
 )
 def test_a_direct_read_is_refused(cc, tmp_path, file, code, found):
@@ -49,7 +57,7 @@ def test_a_direct_read_is_refused(cc, tmp_path, file, code, found):
     assert len(got) == found
     if found:
         assert f"{file}:1:" in got[0]
-        assert code.split('"')[1] in got[0]
+        assert (code.split('"')[1] if '"' in code else "identity.HEADER") in got[0]
 
 
 def test_the_tree_reads_the_caller_only_through_deps(cc):

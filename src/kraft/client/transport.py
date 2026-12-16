@@ -14,6 +14,7 @@ import enum
 import os
 import re
 import ssl
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -187,12 +188,29 @@ def _caller_headers() -> dict[str, str]:
         headers["X-Kraft-Client"] = client
     # KRAFT_AGENT is the MCP server's (`mcp._learns_the_harness`) or a caller's own. A
     # person who set KRAFT_CLIENT to be recorded as themselves gets no harness from the shell.
-    agent = os.environ.get("KRAFT_AGENT")
+    agent = _kraft_agent()
     if not agent and shell and not explicit:
         agent = identity.format(identity.AgentIdentity(identity.slug(shell)))
     if agent:
         headers[identity.HEADER] = agent
     return headers
+
+
+_warned_kraft_agent: set[str] = set()
+
+
+def _kraft_agent() -> str | None:
+    """`KRAFT_AGENT`, or None when it is unset or malformed. The API answers 400
+    to a malformed header, which would make every call fail, `admin health`
+    included; so a bad value is left off, with one warning per value."""
+    value = os.environ.get("KRAFT_AGENT")
+    try:
+        return value if identity.parse(value) else None
+    except ValueError as exc:
+        if value not in _warned_kraft_agent:
+            _warned_kraft_agent.add(value)
+            print(f"kraft: KRAFT_AGENT is ignored: {exc}", file=sys.stderr)
+        return None
 
 
 def http() -> httpx.AsyncClient:

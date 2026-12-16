@@ -384,6 +384,15 @@ describe("the node screen (D)", () => {
     expect(screen.queryByText("gate · approved")).toBeNull();
   });
 
+  it.each([
+    ["an outside agent is named, not taken for Kraft's reviewer", { by: "agent", agent: { harness: "claude-code", name: null, session: null } }, "approved by assistant"],
+    ["a person's approval says approved", { by: "human" }, "approved"],
+  ])("a passed gate's path: %s", async (_, over, words) => {
+    mount(item("done", null, { gate_rounds: { plan_approval: [round(1, over)] } }), "/work-items/w1/nodes/plan_approval", { "GET /work-items/w1/events": [200, []] });
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.queryByText("decides when the chain reaches it")).toBeNull();
+  });
+
   // plan_approval asked, sent back with a long note, asked again, approved: what 510ysadf did.
   const NOTE = "The plan skips the invalidation story. Add a section on what happens when git_scan sees a blob_sha change mid-query. ".repeat(6).trim();
   const resent = { gate_rounds: { plan_approval: [round(1, { outcome: "rejected", note: NOTE, sent_to: "plan" }), round(2)] } };

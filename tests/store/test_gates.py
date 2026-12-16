@@ -275,6 +275,32 @@ async def test_an_outside_agents_rejection_note_is_a_persons_steer(database, pay
     assert database.read(lambda c: store.steer_source(c, "w1", "n")) == source
 
 
+@pytest.mark.parametrize(
+    ("agent", "queued"),
+    [(None, {"steer_source": "gate_review"}), (CC, {})],
+    ids=["kraft-reviewers-rejection", "an-outside-agents-rejection-is-no-reviewers"],
+)
+async def test_a_rejection_held_for_the_checkout_queues_its_steer_source(
+    database, monkeypatch, agent, queued
+):
+    """The held re-run's queued body is what `walk.run` reads the steer source
+    from: only Kraft's own reviewer's note gets the reviewer's prompt."""
+    from kraft.store import gates as gates_store
+
+    bodies = []
+    monkeypatch.setattr(gates_store, "checkout_holder", lambda c, wid: "w2")
+    monkeypatch.setattr(
+        gates_store, "hold_for_checkout", lambda c, wid, holder, body: bodies.append(body)
+    )
+    await mk_item(database)
+    await database.write(
+        lambda c: store.reject_gate(
+            c, "w1", "g", "redo", reopen=True, node="plan", by="agent", agent=agent
+        )
+    )
+    assert bodies == [{"node": "plan", **queued}]
+
+
 def at(minute: int) -> str:
     return f"2026-11-10T10:{minute:02d}:00+00:00"
 

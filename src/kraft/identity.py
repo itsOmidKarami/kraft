@@ -26,6 +26,9 @@ _TITLES = {slug: label for label, slug in HARNESS_SLUGS.items() if label != slug
 
 _PARTS = {"harness": NAME_PATTERN, "name": NAME_PATTERN, "session": SESSION_PATTERN}
 
+#: How much of a caller's own value a refusal repeats back.
+_SHOWN = 60
+
 
 @dataclass(frozen=True)
 class AgentIdentity:
@@ -51,15 +54,19 @@ def parse(value: str | None) -> AgentIdentity | None:
     for part in value.strip().split(";"):
         key, eq, val = (s.strip() for s in part.partition("="))
         if key not in _PARTS:
-            raise ValueError(f"unknown part {key!r}")
+            raise ValueError(f"unknown part {_shown(key)}")
         if key in parts:
             raise ValueError(f"{key} is given twice")
         if not eq or not re.fullmatch(_PARTS[key], val):
-            raise ValueError(f"{key} {val!r} is not a valid value")
+            raise ValueError(f"{key} {_shown(val)} is not a valid value")
         parts[key] = val
     if "harness" not in parts:
         raise ValueError("harness is required")
     return AgentIdentity(parts["harness"], parts.get("name"), parts.get("session"))
+
+
+def _shown(value: str) -> str:
+    return repr(value if len(value) <= _SHOWN else value[:_SHOWN] + "…")
 
 
 def format(identity: AgentIdentity) -> str:  # noqa: A001 -- the name later PRs import

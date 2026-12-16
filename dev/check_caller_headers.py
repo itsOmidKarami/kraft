@@ -2,8 +2,9 @@
 
 Who is calling (`X-Kraft-Session-Id`, `X-Kraft-Client`, `X-Kraft-Agent`) is
 read in one place, `api.deps.caller`, so the rule that a worker's session
-outranks every other header holds at every door. A read is a `.get("...")`
-or a `[...]` with one of those headers as a string constant, in any case;
+outranks every other header holds at every door. A read is a `.get(...)`,
+`.getlist(...)`, `[...]` or `... in` with one of those headers as a string
+constant in any case, or as `identity.HEADER`;
 sending one (a dict literal, or `headers["..."] = v`) is not a read.
 
     uv run python dev/check_caller_headers.py
@@ -30,12 +31,30 @@ ALLOWED = {
 
 
 def _header(node: ast.AST) -> str | None:
+    """The caller header `node` names: a string constant in any case, or
+    `identity.HEADER`, the constant that holds `X-Kraft-Agent`."""
     if (
         isinstance(node, ast.Constant)
         and isinstance(node.value, str)
         and node.value.lower() in HEADERS
     ):
         return node.value
+    if isinstance(node, ast.Attribute) and node.attr == "HEADER":
+        return "identity.HEADER"
+    return None
+
+
+def _read(node: ast.AST) -> str | None:
+    """The caller header `node` reads: `.get(h)`, `.getlist(h)`, `[h]` or `h in ...`."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        if node.func.attr in ("get", "getlist") and node.args:
+            return _header(node.args[0])
+    elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+        return _header(node.slice)
+    elif isinstance(node, ast.Compare) and any(
+        isinstance(op, ast.In | ast.NotIn) for op in node.ops
+    ):
+        return _header(node.left)
     return None
 
 
@@ -46,13 +65,7 @@ def violations(src: Path) -> list[str]:
         if rel in ALLOWED:
             continue
         for node in ast.walk(ast.parse(path.read_text(), str(path))):
-            header = None
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if node.func.attr == "get" and node.args:
-                    header = _header(node.args[0])
-            elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
-                header = _header(node.slice)
-            if header:
+            if header := _read(node):
                 found.append(
                     f"{path}:{node.lineno}: reads {header} directly; use deps.caller(request)"
                 )

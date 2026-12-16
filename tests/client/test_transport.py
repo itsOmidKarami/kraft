@@ -479,3 +479,15 @@ def test_a_remote_client_says_who_is_calling(remote_server, plain_env, env, sent
     assert {k: v for k, v in headers.items() if k.startswith("x-kraft-")} == sent
     assert "authorization" not in headers
     assert headers["cookie"] == "kraft_session=tok-1"
+
+
+def test_a_malformed_kraft_agent_is_left_off_with_one_warning(plain_env, capsys):
+    """The API refuses a malformed header with a 400, so sending it would fail
+    every call; the client sends none and says why, once."""
+    plain_env.setenv("KRAFT_AGENT", "name=no-harness")
+    plain_env.setattr(client.transport, "_warned_kraft_agent", set())
+    for _ in range(2):
+        assert "X-Kraft-Agent" not in client.transport.http().headers
+    err = capsys.readouterr().err
+    assert err.count("KRAFT_AGENT is ignored") == 1
+    assert "harness is required" in err

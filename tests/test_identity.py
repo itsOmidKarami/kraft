@@ -82,6 +82,17 @@ def test_parse_refuses_a_malformed_header(value, says):
         identity.parse(value)
 
 
+@pytest.mark.parametrize(
+    "value",
+    ["harness=a; name=" + "X" * 5000, "harness=a; " + "y" * 5000 + "=1"],
+    ids=["long-value", "long-key"],
+)
+def test_a_refusal_repeats_at_most_60_characters_of_the_value(value):
+    with pytest.raises(ValueError) as caught:
+        identity.parse(value)
+    assert len(str(caught.value)) < 100
+
+
 @pytest.mark.parametrize("value", [None, ""], ids=["absent", "empty"])
 def test_no_header_is_no_identity(value):
     assert identity.parse(value) is None
