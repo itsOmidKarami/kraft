@@ -1331,7 +1331,7 @@ origin: src/kraft/executor/gates.py §review_gates -- `gate_review.review` maps 
 
 ## REQ a-gate-reviewers-verdict-on-a-decided-gate-is-discarded
 
-WHEN Kraft's own gate reviewer returns a verdict after a person has decided its gate, the system SHALL record `gate_auto_review_discarded` and SHALL NOT approve, reject or re-enter the walk.
+WHEN Kraft's own gate reviewer returns a verdict after a person has decided its gate and the gate is no longer pending, the system SHALL record `gate_auto_review_discarded` and SHALL NOT approve, reject or re-enter the walk.
 enforced-by: tests/skills/test_gate_review.py::test_a_human_decision_taken_during_the_review_wins[reject], tests/skills/test_gate_review.py::test_a_human_decision_taken_during_the_review_wins[approve]
 origin: src/kraft/executor/gates.py §review_gates
 

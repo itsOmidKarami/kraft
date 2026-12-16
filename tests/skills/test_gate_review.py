@@ -558,6 +558,10 @@ async def test_approve_without_an_approval_door_leaves_the_gate_for_a_human(
     assert status == "awaiting_gate"
     assert calls == []
     assert executor.pending_gate(database, "w1") == "human_review_approval"
+    row = database.read(
+        lambda c: c.execute("SELECT status FROM work_items WHERE id = 'w1'").fetchone()
+    )
+    assert row["status"] == "needs_human"
 
 
 async def test_approve_parks_the_item_when_the_approval_refuses(monkeypatch, database, run_dirs):
