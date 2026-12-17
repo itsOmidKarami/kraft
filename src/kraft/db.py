@@ -26,7 +26,7 @@ T = TypeVar("T")
 
 _STOP = object()
 
-SCHEMA_VERSION = 69
+SCHEMA_VERSION = 70
 
 _SCHEMA_TEMPLATE = """
 CREATE TABLE work_items (
@@ -290,7 +290,8 @@ CREATE TABLE auth_sessions (
   ip           TEXT,
   created_at   TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,
-  expires_at   TEXT NOT NULL
+  expires_at   TEXT NOT NULL,
+  kind         TEXT NOT NULL DEFAULT 'unknown'
 );
 
 CREATE TABLE review_viewed (
@@ -1768,6 +1769,12 @@ SELECT rowid, id, work_item_id, node_id, hook_point, pid, pid_start_time, log_pa
     ],
     # A role decision an agent's inbox has shown (Kraft asks agents, PR 4).
     68: ["ALTER TABLE agent_role_requests ADD COLUMN read_at TEXT"],
+    # The kind of client each sign-in is (`auth.SESSION_KINDS`). A console signed
+    # in before kinds existed is a console; every other older session is unknown.
+    69: [
+        "ALTER TABLE auth_sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'unknown'",
+        "UPDATE auth_sessions SET kind = 'console' WHERE label LIKE 'Kraft console on %'",
+    ],
 }
 
 # Two branches picking the same migration key merges as a silent last-write-wins

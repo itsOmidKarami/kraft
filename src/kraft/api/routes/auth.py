@@ -4,6 +4,7 @@ import asyncio
 import math
 import os
 import time
+from typing import Literal
 from dataclasses import asdict
 from datetime import date
 
@@ -28,6 +29,8 @@ LOGIN_WINDOW_S = 15 * 60
 class Login(BaseModel):
     password: str
     stay_signed_in: bool = True
+    #: Which client signs in; none named is stored `unknown` (a client can't claim it).
+    kind: Literal["browser", "console", "mcp"] | None = None
 
 
 @api_router.post("/login")
@@ -61,6 +64,7 @@ async def login(body: Login, request: Request):
             label=request.headers.get("user-agent", "unknown"),
             ip=request.client.host if request.client else "",
             expiry_days=int(st.access["session_expiry_days"]),
+            kind=body.kind or "unknown",
         )
     )
     response = JSONResponse({"ok": True})

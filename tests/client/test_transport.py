@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from kraft import client
+from support.sign_in import mock_http
 
 
 @pytest.mark.parametrize(
@@ -341,15 +342,6 @@ def test_a_local_client_still_sends_the_token(tmp_path, monkeypatch):
     assert "cookie" not in session.headers
 
 
-def _mock_http(monkeypatch, handler):
-    real = httpx.AsyncClient
-    monkeypatch.setattr(
-        client.transport.httpx,
-        "AsyncClient",
-        lambda **kw: real(**{**kw, "transport": httpx.MockTransport(handler)}),
-    )
-
-
 def test_a_redirect_is_not_followed_so_the_cookie_stays_on_its_host(remote_server, monkeypatch):
     seen = []
 
@@ -357,7 +349,7 @@ def test_a_redirect_is_not_followed_so_the_cookie_stays_on_its_host(remote_serve
         seen.append(str(request.url))
         return httpx.Response(302, headers={"location": "https://elsewhere.example/api/work-items"})
 
-    _mock_http(monkeypatch, handler)
+    mock_http(monkeypatch, handler)
     with pytest.raises(client.ClientError) as caught:
         asyncio.run(client.transport._get("/work-items"))
     assert seen == ["https://kraft.example/api/work-items"]
@@ -370,7 +362,7 @@ def test_a_certificate_that_is_not_trusted_names_the_variable_to_set(remote_serv
     def handler(request):
         raise httpx.ConnectError("tls") from ssl.SSLCertVerificationError("self signed")
 
-    _mock_http(monkeypatch, handler)
+    mock_http(monkeypatch, handler)
     with pytest.raises(client.ClientError) as caught:
         asyncio.run(client.transport._get("/work-items"))
     assert "certificate is not trusted" in str(caught.value)
@@ -384,7 +376,7 @@ def test_a_remote_server_that_is_not_there_says_so_without_advice_for_this_machi
     def handler(request):
         raise httpx.ConnectError("refused")
 
-    _mock_http(monkeypatch, handler)
+    mock_http(monkeypatch, handler)
     with pytest.raises(client.ClientError) as caught:
         asyncio.run(client.transport._get("/work-items"))
     assert str(caught.value) == "no Kraft server at https://kraft.example:443"

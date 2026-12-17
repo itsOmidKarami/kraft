@@ -541,12 +541,12 @@ async def ws_events(websocket: WebSocket, after_seq: int = 0, live: bool = False
         )
         if not authorised:
             token = websocket.cookies.get(auth_mod.COOKIE)
-            authorised = bool(
-                token
-                and await websocket.app.state.db.write(
-                    lambda c, token=token: auth_mod.touch_session(c, token)
-                )
+            kind = token and await websocket.app.state.db.write(
+                lambda c, token=token: auth_mod.touch_session(c, token)
             )
+            authorised = bool(kind)
+            if kind:
+                websocket.state.session_kind = kind
         if not authorised:
             await websocket.close(code=1008)
             return

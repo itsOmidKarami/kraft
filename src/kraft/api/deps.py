@@ -391,6 +391,13 @@ def caller(request) -> Caller:
     return Caller("human", None, None)
 
 
+def session_kind(request) -> str | None:
+    """The kind of sign-in session the call came on (`auth.SESSION_KINDS`), or
+    None when no session was checked: a loopback caller, a bearer token, a
+    queued start's replay."""
+    return getattr(getattr(request, "state", None), "session_kind", None)
+
+
 def names_agent(request) -> bool:
     """Whether the call sends `X-Kraft-Agent` at all: `caller` doesn't read
     it for a worker, which may still claim one."""

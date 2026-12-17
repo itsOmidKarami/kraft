@@ -51,7 +51,7 @@ describe("SignIn", () => {
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1));
     expect(login.mock.calls[0][0]).toBe("/api/login");
     expect(login.mock.calls[0][1]?.credentials).toBe("same-origin");
-    expect(sent()).toEqual({ password: "hunter2", stay_signed_in: true });
+    expect(sent()).toEqual({ password: "hunter2", stay_signed_in: true, kind: "browser" });
   });
 
   it("sends stay_signed_in false for This visit only", async () => {
