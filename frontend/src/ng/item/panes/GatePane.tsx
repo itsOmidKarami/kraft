@@ -16,19 +16,30 @@ import { OUTCOME } from "../reviewOutcome";
 import { rejectTarget } from "../graph";
 import { roundReviewUrl } from "../../review/url";
 import { totals, useDiffFiles } from "../Top";
+import { useEventLog } from "../useEvents";
 import { runVersion, type ItemDetail } from "../useItem";
 import { holdsText, isEscape, sendOnModEnter } from "../../keys";
 
-type ThreadRow = { id: string; state: string; gate: string | null; node_id: string | null; file_path: string | null; comments?: { body: string }[] };
+export const THREADS_LEFT_OUT = "Whether a thread was open or resolved then is not recorded, so none is marked. Drafts, and anything the log cannot date, are left out.";
+type ThreadRow = { id: string; state: string; gate: string | null; node_id: string | null; file_path: string | null; created_at?: string; draft?: boolean; comments?: { body: string; author?: string; review_id?: string | null; created_at?: string; draft?: boolean }[] };
 
 /** The gate's pane (Decisions §5 Gate pane, §6 Gates): the change it decides
  *  on, open threads, what it decides on, where reject goes, its status, and its
  *  History: every round with who decided; the note is read from the canvas. `picked` is the round
- *  shown (undefined: the newest); a past one describes that round, not now. */
-export function GateBody({ item, version, gate, picked, onPick }: { item: ItemDetail; version: string; gate: ChainNode; picked?: number; onPick?: (n: number | undefined) => void }) {
+ *  shown (undefined: the newest); a past one describes that round, not now. `until` is a past moment's time: the
+ *  page is looking at it, so the files, the document and the tests (today's) are left out, the threads are the ones
+ *  this gate had sent by then, and none is marked open or resolved (a resolve leaves only the last state). */
+export function GateBody({ item, version, gate, picked, onPick, until }: { item: ItemDetail; version: string; gate: ChainNode; picked?: number; onPick?: (n: number | undefined) => void; until?: number }) {
   const past = isPastRound(item, gate.id, picked);
+  const dated = until !== undefined;
+  // What is today's and not the moment's: the changed files, the document the gate decides on, concerns and the tests.
+  const gone = past || dated;
   // A past round's files are not the gate's now: nothing is fetched for them.
-  const files = useDiffFiles(item.id, runVersion(item), item.worktree_exists === false || past);
+  const files = useDiffFiles(item.id, runVersion(item), item.worktree_exists === false || gone);
+  // A person's comment is dated by when its review was sent (a draft's own time is when it was typed): the log's
+  // `review_submitted` says when. An agent's reply has no review and is dated by itself.
+  const log = useEventLog(item.id, version, dated);
+  const sent = new Map((log ?? []).filter((e) => e.type === "review_submitted").map((e) => [String(e.payload.review_id), e.created_at]));
   const [threads, setThreads] = useState<ThreadRow[]>([]);
   useEffect(() => {
     let live = true;
@@ -36,6 +47,11 @@ export function GateBody({ item, version, gate, picked, onPick }: { item: ItemDe
     return () => { live = false; };
   }, [item.id, version]);
   const open = threads.filter((t) => t.state !== "resolved");
+  const sentBy = (iso?: string) => !!iso && Date.parse(iso) <= until!;
+  const seen = !dated ? [] : threads
+    .filter((t) => !t.draft && t.gate === gate.id)
+    .map((t) => ({ ...t, comments: (t.comments ?? []).filter((c) => !c.draft && sentBy(c.review_id ? sent.get(c.review_id) : c.created_at)) }))
+    .filter((t) => t.comments.length > 0);
   const pending = item.pending_gate === gate.id;
   const rounds = roundsOf(item, gate.id);
   const round = roundShown(item, gate.id, picked);
@@ -47,7 +63,7 @@ export function GateBody({ item, version, gate, picked, onPick }: { item: ItemDe
   const who = round && byWord(round);
   return (
     <>
-      {!past && files && files.length > 0 && (
+      {!gone && files && files.length > 0 && (
         <>
           <p className="ip-files-head">{files.length} {files.length === 1 ? "file" : "files"} <span className="item-add">+{t!.add}</span> <span className="item-del">−{t!.del}</span></p>
           <ul className="ip-files">
@@ -56,13 +72,22 @@ export function GateBody({ item, version, gate, picked, onPick }: { item: ItemDe
           {files.length > 3 && <p className="item-muted">+ {files.length - 3} more</p>}
         </>
       )}
-      {open.length > 0 && (
+      {dated && log === null ? (
+        // A person's comment is dated by its review's event: until the log is read none can be, and "Threads · 0" would be a claim.
+        <p role="status" className="item-muted">Loading…</p>
+      ) : dated ? (
+        <>
+          <h3 className="ip-h">Threads · {seen.length}</h3>
+          <ul className="ip-notes">{seen.map((x) => <li key={x.id}>{x.comments[0].body}{x.comments.slice(1).map((c, i) => <p key={i} className="ip-thread-reply">{c.body}</p>)}</li>)}</ul>
+          <p className="item-muted">{THREADS_LEFT_OUT}</p>
+        </>
+      ) : open.length > 0 && (
         <>
           <h3 className="ip-h">Open threads · {open.length}</h3>
           <ul className="ip-notes">{open.slice(0, 3).map((x) => <li key={x.id}>{x.comments?.[0]?.body ?? x.file_path ?? "a thread"}</li>)}</ul>
         </>
       )}
-      {pending && !past && concerns.length > 0 && (
+      {pending && !gone && concerns.length > 0 && (
         <>
           <h3 className="ip-h">Concerns · {concerns.length}</h3>
           <ul className="ip-notes">{concerns.map((c, i) => <li key={i}>{c}</li>)}</ul>
@@ -76,10 +101,10 @@ export function GateBody({ item, version, gate, picked, onPick }: { item: ItemDe
         </>
       )}
       <dl className="item-facts ip-facts ip-gap">
-        {!past && item.test_result && <div><dt>tests</dt><dd><TestsLine workItemId={item.id} result={item.test_result} /></dd></div>}
-        {item.gate_artifact && pending && !past && <div><dt>decides on</dt><dd className="is-mono">{item.gate_artifact.split("/").pop()}</dd></div>}
-        {past && round && <div><dt>decided</dt><dd>{outcomeWord(round)}{who ? ` · ${who}` : ""}{round.ended_at ? ` · ${localTime(round.ended_at)}` : ""}</dd></div>}
-        {past && round?.requested_at && <div><dt>asked</dt><dd>{localTime(round.requested_at)}</dd></div>}
+        {!gone && item.test_result && <div><dt>tests</dt><dd><TestsLine workItemId={item.id} result={item.test_result} /></dd></div>}
+        {item.gate_artifact && pending && !gone && <div><dt>decides on</dt><dd className="is-mono">{item.gate_artifact.split("/").pop()}</dd></div>}
+        {gone && round && round.outcome !== "pending" && <div><dt>decided</dt><dd>{outcomeWord(round)}{who ? ` · ${who}` : ""}{round.ended_at ? ` · ${localTime(round.ended_at)}` : ""}</dd></div>}
+        {gone && round?.requested_at && <div><dt>asked</dt><dd>{localTime(round.requested_at)}</dd></div>}
         {to && <div><dt>reject to</dt><dd>{nameOf(item.chain_definition.nodes, to)}</dd></div>}
         {!past && <div><dt>status</dt><dd>{gateState(item, gate.id).words}</dd></div>}
       </dl>

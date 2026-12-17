@@ -35,6 +35,48 @@ function shortWindow(short: boolean) {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("TimeBar", () => {
+  it("settles when the pointer is released or cancelled and not on each pixel of the drag", () => {
+    widthOf(600);
+    const onMove = vi.fn(), onSettle = vi.fn();
+    render(<TimeBar {...props({ onMove, onSettle })} />);
+    const bar = screen.getByRole("slider", { name: "Time bar" });
+    bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 20, right: 600, bottom: 20, x: 0, y: 0, toJSON() {} });
+    fireEvent.pointerDown(bar, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerMove(bar, { clientX: 200, pointerId: 1, buttons: 1 });
+    expect(onMove).toHaveBeenCalledTimes(2);
+    expect(onSettle).not.toHaveBeenCalled();
+    fireEvent.pointerUp(bar, { clientX: 200, pointerId: 1 });
+    expect(onSettle).toHaveBeenCalledTimes(1);
+    expect(onSettle).toHaveBeenCalledWith(onMove.mock.calls.at(-1)![0]);
+    fireEvent.pointerUp(bar, { clientX: 200, pointerId: 1 });
+    expect(onSettle).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(bar, { clientX: 300, pointerId: 1 });
+    fireEvent.pointerCancel(bar, { pointerId: 1 });
+    expect(onSettle).toHaveBeenCalledTimes(2);
+  });
+  it("settles on a key that moves and shows the note it is given", async () => {
+    widthOf(600);
+    const onMove = vi.fn(), onSettle = vi.fn();
+    render(<TimeBar {...props({ onMove, onSettle, moment: { seq: 2, ms: ms(10) }, note: "plan_approval did not exist then so this is the chain." })} />);
+    screen.getByRole("slider", { name: "Time bar" }).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(onSettle).toHaveBeenCalledTimes(1);
+    expect(onSettle).toHaveBeenCalledWith(onMove.mock.calls[0][0]);
+    expect(screen.getByText("plan_approval did not exist then so this is the chain.")).toBeInTheDocument();
+  });
+  it("dims the blocks of the nodes other than the one in focus and underlines its own", () => {
+    widthOf(600);
+    const { container, rerender } = render(<TimeBar {...props({ focus: "implementation" })} />);
+    const segs = [...container.querySelectorAll<HTMLElement>(".tb-seg")];
+    expect(segs.filter((s) => s.dataset.node === "implementation")).toHaveLength(2);
+    for (const s of segs) {
+      const own = s.dataset.node === "implementation";
+      expect(s.classList.contains("is-focus")).toBe(own);
+      expect(s.classList.contains("is-dim")).toBe(!own);
+    }
+    rerender(<TimeBar {...props()} />);
+    expect(container.querySelectorAll(".is-dim, .is-focus")).toHaveLength(0);
+  });
   it("draws a block for each visit, a folded piece, a send-back, a tick, an inner mark and a quiet piece", () => {
     widthOf(600);
     const { container } = render(<TimeBar {...props()} />);

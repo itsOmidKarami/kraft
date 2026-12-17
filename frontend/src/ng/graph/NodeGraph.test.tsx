@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { NodeGraph, type NodeSel } from "./NodeGraph";
+import { RoundPicker } from "./RoundPicker";
 import { fitCam } from "./camera";
 import { nodeLayout } from "./nodeLayout";
 import type { Rounds } from "../item/nodeGraph";
@@ -222,6 +223,20 @@ describe("NodeGraph", () => {
       await user.click(button);
       await user.click(screen.getByRole("menuitemradio", { name: /^Round 2/ }));
       expect(onRound).toHaveBeenLastCalledWith(undefined);
+    });
+
+    it("hides `latest ↩` and the words latest and now when the graph is a past moment's", async () => {
+      const user = userEvent.setup();
+      const picker = { rows: [{ n: 1, outcome: "a" }, { n: 2, outcome: "b" }], selected: 1, latest: 2, total: 2 };
+      const { rerender } = render(<RoundPicker rounds={picker} onPick={() => {}} />);
+      expect(screen.getByRole("button", { name: "latest ↩" })).toBeInTheDocument();
+      rerender(<RoundPicker rounds={picker} onPick={() => {}} past />);
+      expect(screen.queryByRole("button", { name: "latest ↩" })).toBeNull();
+      rerender(<RoundPicker rounds={{ ...picker, selected: 2 }} onPick={() => {}} past />);
+      const button = screen.getByRole("button", { name: /round 2 of 2$/ });
+      expect(button).toBeInTheDocument();
+      await user.click(button);
+      expect(screen.getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["Round 2b", "Round 1a"]);
     });
 
     it("tints the button and offers 'latest ↩' while an earlier round is picked", async () => {

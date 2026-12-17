@@ -63,7 +63,7 @@ export function frameAt(frames: Whole[], seq: number): Whole | undefined {
 
 /** The empty review keys a frame's gate round lacks (the server strips them: a frame has no reviews to fetch, and its
  *  defaults would read as "0 threads"). The gate views read `threads.total` and `first_threads`, so a past moment after a
- *  gate round would throw without them. They are "none", never today's: reviews at a past moment are part 5's. */
+ *  gate round would throw without them. They are "none", never today's: the gate pane reads the threads itself and filters them by date (`GateBody`'s `until`). */
 function withReviewKeys(rounds: Record<string, unknown[]> | undefined): ItemDetail["gate_rounds"] {
   const none = { review: null, threads: { total: 0, open: 0, by_label: { must_fix: 0, question: 0, nit: 0 } }, first_threads: [] };
   return Object.fromEntries(Object.entries(rounds ?? {}).map(([gate, list]) => [gate, list.map((r) => ({ ...none, ...(r as object) }))])) as never;
@@ -97,7 +97,7 @@ export function asOf(live: ItemDetail, f: Whole): ItemDetail {
     worker_sessions, actions: [],
     progress: null, group: null, mr_ref: null, usage: undefined, running_time: null, budget_cap: undefined, worktree_exists: undefined,
     // Fields the frame does not carry, each today's value if left: hidden here (the HTTP docs name them as not in a frame).
-    stop_reason: null, ended_reason: null, needs_context_question: null, test_result: null, scope_runs: undefined,
+    stop_reason: null, ended_reason: null, pending_steer_context: undefined, judge_stop_note: undefined, gate_artifact: undefined, review_head: undefined, needs_context_question: null, test_result: null, scope_runs: undefined,
     deferred_findings: undefined, concerns: undefined, rate_limit: null, dependencies: undefined, step: null,
   };
 }

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GateRound } from "../../../types";
 import { acceptWrites, detail, holdFetch, SLICED, stubFetch, V1 } from "../testkit";
 import type { ItemDetail } from "../useItem";
-import { GateBody, GateFooter } from "./GatePane";
+import { GateBody, GateFooter, THREADS_LEFT_OUT } from "./GatePane";
 
 /** The writes these pages send; any other write is refused. */
 const WRITES = acceptWrites("POST /work-items/w1/gates/plan_approval/approve", "POST /work-items/w1/gates/plan_approval/reject");
@@ -369,5 +369,91 @@ describe("GateBody", () => {
     answers["GET /work-items/w1/diff"] = [200, { files: [{ path: "a.py", insertions: 1, deletions: 0 }, { path: "b.py", insertions: 2, deletions: 0 }] }];
     rerender(at({ ...pending, worker_sessions: [{ id: "s9", status: "done" } as never] }));
     expect(await screen.findByText("b.py")).toBeInTheDocument();
+  });
+});
+
+describe("GateBody at a past moment", () => {
+  const scope = (n: number, passed: boolean) => ({ command: `cmd${n}`, scope: `s${n}/**`, passed, exit_code: 0, session_id: `sess${n}` });
+  const T = (min: number) => new Date(2026, 9, 24, 0, min).toISOString();
+  // A person's comment is dated by the review that sent it (`review_id`); an agent's reply has none and is dated by itself.
+  const comment = (body: string, min: number, over = {}) => ({ body, author: "plan", review_id: null, created_at: T(min), draft: false, ...over });
+  const sentBy = (review_id: string, drafted: number, body: string) => comment(body, drafted, { author: "you", review_id });
+  const thread = (id: string, comments: object[], over = {}) => ({ id, state: "open", gate: "plan_approval", node_id: "plan", file_path: null, created_at: T(1), draft: false, comments, ...over });
+  const rows = [
+    thread("t1", [sentBy("r1", 2, "Add the invalidation story."), comment("Done in the second round.", 100)]),
+    // Typed before the moment and sent after it: it did not exist at the moment, whatever its own date says.
+    thread("t2", [sentBy("r2", 15, "Typed early and sent late.")]),
+    thread("t3", [comment("A draft nobody sent.", 20, { author: "you", draft: true })], { draft: true }),
+    thread("t4", [comment("Undated.", 30, { created_at: undefined })]),
+    // Another gate's thread is not this gate's.
+    thread("t5", [sentBy("r1", 2, "A thread of another gate.")], { gate: "final_review" }),
+  ];
+  const sent = (review_id: string, min: number) => ({ seq: min, work_item_id: "w1", type: "review_submitted", payload: { review_id }, node_id: "plan_approval", created_at: T(min) });
+  const events = [sent("r1", 10), sent("r2", 100)];
+  const answers = (): Record<string, [number, unknown]> => ({ "GET /work-items/w1/threads": [200, rows], "GET /work-items/w1/events": [200, events], "GET /work-items/w1/diff": [200, { files: [{ path: "a.py", insertions: 1, deletions: 0 }] }] });
+  const mountAt = (min: number, item = pending) => { stubFetch(answers()); return render(<GateBody item={item} version="1" gate={gate} until={Date.parse(T(min))} />); };
+
+  it("shows the threads and comments sent by the moment and none that came later or belong to another gate", async () => {
+    mountAt(60);
+    expect(await screen.findByText("Add the invalidation story.")).toBeInTheDocument();
+    // Without the date filter today's reply, the late review, the draft and the other gate's thread would all show.
+    expect(screen.queryByText("Done in the second round.")).toBeNull();
+    expect(screen.queryByText("Typed early and sent late.")).toBeNull();
+    expect(screen.queryByText("A draft nobody sent.")).toBeNull();
+    expect(screen.queryByText("Undated.")).toBeNull();
+    expect(screen.queryByText("A thread of another gate.")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Threads · 1" })).toBeInTheDocument();
+    expect(screen.getByText(THREADS_LEFT_OUT)).toBeInTheDocument();
+  });
+  it("shows a comment typed early once its review was sent", async () => {
+    mountAt(150);
+    expect(await screen.findByText("Typed early and sent late.")).toBeInTheDocument();
+    expect(screen.getByText("Done in the second round.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Threads · 2" })).toBeInTheDocument();
+  });
+  it("marks no thread open or resolved and does not say the gate was decided when the frame had it waiting", async () => {
+    // The item handed in is the moment's: the round was still pending then.
+    const then = { ...pending, ...rounds(round(1, { outcome: "pending", ended_at: null, by: null })) };
+    mountAt(60, then);
+    await screen.findByText("Add the invalidation story.");
+    expect(screen.queryByText(/Open threads/)).toBeNull();
+    expect(screen.queryByText("decided")).toBeNull();
+    expect(screen.queryByText(/approved/i)).toBeNull();
+    expect(screen.getByText("waiting for you")).toBeInTheDocument();
+  });
+  it("shows a decided round as the frame had it, with its own words", async () => {
+    mountAt(60, { ...pending, pending_gate: null, ...rounds(round(1, { outcome: "rejected", sent_to: "plan", by: "human" })) } as never);
+    await screen.findByText("Add the invalidation story.");
+    expect(screen.getByText("decided")).toBeInTheDocument();
+    expect(screen.getByText("asked")).toBeInTheDocument();
+  });
+  it("says Loading… and not Threads · 0 while the log that dates a person's comments is being read", async () => {
+    const held = holdFetch(/\/work-items\/w1\/events/, { "GET /work-items/w1/threads": [200, rows] });
+    render(<GateBody item={pending} version="1" gate={gate} until={Date.parse(T(60))} />);
+    expect(await screen.findByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /^Threads/ })).toBeNull();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await act(async () => { held[0](events); });
+    expect(await screen.findByRole("heading", { name: "Threads · 1" })).toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+  it("draws no changed files, no decides-on row, no concerns and no tests at a past moment, and reads no diff", async () => {
+    // The same page without a moment: its own control, so the checks below can fail.
+    const today = { ...pending, concerns: ["Mind the cache."], test_result: { passed: true, scopes: [scope(1, true)] } as never };
+    const control = stubFetch(answers());
+    const { unmount } = render(<GateBody item={today} version="1" gate={gate} />);
+    expect(await screen.findByText("a.py")).toBeInTheDocument();
+    expect(screen.getByText("decides on")).toBeInTheDocument();
+    expect(screen.getByText("Mind the cache.")).toBeInTheDocument();
+    expect(control.some((c) => c.path.includes("/diff"))).toBe(true);
+    unmount();
+    const calls = stubFetch(answers());
+    render(<GateBody item={today} version="1" gate={gate} until={Date.parse(T(60))} />);
+    await screen.findByText("Add the invalidation story.");
+    expect(screen.queryByText("a.py")).toBeNull();
+    expect(screen.queryByText("Mind the cache.")).toBeNull();
+    expect(screen.queryByText("decides on")).toBeNull();
+    expect(screen.queryByText("tests")).toBeNull();
+    expect(calls.some((c) => c.path.includes("/diff"))).toBe(false);
   });
 });
