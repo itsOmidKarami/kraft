@@ -214,6 +214,21 @@ def permission_tool(repo: Path | None) -> tuple[str, str, list[tuple[str, dict]]
     return None
 
 
+def remote_server(repo: Path | None) -> str | None:
+    """The URL after `--server` in the direct `kraft` registration Claude
+    starts for `repo` (user, local, repo or managed scope), else None: a
+    `kraft admin init --server` registration, which serves another machine's
+    Kraft and refuses a worker."""
+    found = permission_tool(repo)
+    if found is None or found[0] != DIRECT:
+        return None
+    args = found[2][0][1].get("args")
+    if not isinstance(args, list) or "--server" not in args[:-1]:
+        return None
+    url = args[args.index("--server") + 1]
+    return url if isinstance(url, str) else None
+
+
 def on_disk(*folders: Path) -> list[tuple[str, dict]]:
     """`(where, entry)` for each `.mcp.json` naming `kraft` in `folders` or any
     folder above them: Claude loads the one where it runs whether committed or

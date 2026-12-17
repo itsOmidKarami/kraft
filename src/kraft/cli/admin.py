@@ -1979,9 +1979,21 @@ def _cmd_permission_hook(ns: argparse.Namespace) -> None:
 def _cmd_init(ns: argparse.Namespace) -> None:
     from kraft.init import install
 
-    raise SystemExit(
-        install(ns.repo, agents=ns.agent, plugins=ns.plugins, assume_yes=ns.yes, channel=ns.channel)
+    code = install(
+        ns.repo,
+        agents=ns.agent,
+        plugins=ns.plugins,
+        assume_yes=ns.yes,
+        channel=ns.channel,
+        server=ns.server,
     )
+    if ns.server:
+        from kraft.client import remote
+
+        base = remote.normalize_url(ns.server)
+        if remote.SessionStore(remote.mcp_sessions_path()).get(base) is None:
+            print(f"kraft: sign in once with `{remote.sign_in_command(base)}`")
+    raise SystemExit(code)
 
 
 def _names(allowed) -> Callable[[str], tuple[str, ...]]:
@@ -2496,6 +2508,14 @@ def _add_admin(subs, common: argparse.ArgumentParser) -> None:
         "--channel",
         action="store_true",
         help="also register kraft-channel, which pushes Kraft's asks into a Claude Code session",
+    )
+    init.add_argument(
+        "--server",
+        metavar="URL",
+        help=(
+            "register the MCP server against the Kraft at URL; sign in once with "
+            "`kraft admin mcp --server URL --sign-in`"
+        ),
     )
     init.set_defaults(func=_cmd_init)
 

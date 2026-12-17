@@ -342,3 +342,13 @@ def test_a_directory_marketplace_is_read_from_its_folder(home, tmp_path, layout,
     _json(home / ".claude" / "settings.json", {"enabledPlugins": {"kraft@kraft-local": True}})
 
     assert registration.permission_tool(None)[2][0][1]["command"] == command
+
+
+@pytest.mark.parametrize(
+    ("args", "url"),
+    [(["admin", "mcp", "--server", "https://k:443"], "https://k:443"), (["admin", "mcp"], None)],
+    ids=["server-form", "local-form"],
+)
+def test_remote_server_reads_the_url_a_direct_registration_serves(home, args, url):
+    _json(home / ".claude.json", {"mcpServers": {"kraft": {"command": "kraft", "args": args}}})
+    assert registration.remote_server(None) == url
