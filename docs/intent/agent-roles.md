@@ -169,3 +169,8 @@ origin: src/kraft/role_asks.py §open_gate_ask
 WHILE an agent session's channel event stream is open, the system SHALL count that session as listening, and SHALL hand an ask it gave that session back to the person when nobody calls get_ask within 5 minutes.
 enforced-by: tests/api/test_sessions_ws_agents.py::test_a_channel_only_session_gets_the_ask_and_the_backstop_hands_it_back[session-grant], tests/api/test_sessions_ws_agents.py::test_a_channel_only_session_gets_the_ask_and_the_backstop_hands_it_back[agent-grant], tests/api/test_sessions_ws_agents.py::test_an_open_watcher_is_listening_and_closing_ends_it[channel]
 origin: src/kraft/api/routes/sessions.py §ws_events
+
+## REQ channel-push-carries-only-kraft-strings
+WHEN Kraft pushes a pointer into a channel session, the system SHALL send only Kraft's own strings (kind, ids, deadline), with meta keys of letters, digits and underscores.
+enforced-by: tests/test_channel.py::test_pointer[ask-started-with-item-text], tests/test_channel.py::test_pointer[ask-started]
+origin: src/kraft/channel.py §pointer
