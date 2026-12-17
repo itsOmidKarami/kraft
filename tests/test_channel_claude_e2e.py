@@ -5,6 +5,8 @@ gate ask (`.github/workflows/channel-nightly.yml`;
 The screens before the prompt, measured on Claude Code 2.1.351 on a pty with a
 fresh HOME and a placeholder API key (no model call):
 
+- an API key: given through `apiKeyHelper`, the session asks nothing (one in
+  `ANTHROPIC_API_KEY` has to be approved first);
 - folder trust: its default is "No, exit", so `.claude.json` pre-accepts it
   (`projects.<dir>.hasTrustDialogAccepted`) rather than a key answering it;
 - "WARNING: Loading development channels ... Channels: server:kraft-channel",
@@ -49,6 +51,7 @@ TURN = (
     " ask_id, then approve_gate with that ask_id and a one-line note."
 )
 OWN = {"approved", "rejected", "recommended"}
+KEY_VAR = "KRAFT_E2E_ANTHROPIC_KEY"
 
 
 def _db(run_dir: Path, sql: str, *args) -> list[tuple]:
@@ -70,7 +73,8 @@ def _kraft() -> str:
 
 def _session(tmp_path: Path, env: dict[str, str]) -> Path:
     """A folder `kraft admin init --repo --channel` set up, its servers
-    pointed at the instance under test, and a HOME that has seen it."""
+    pointed at the instance under test, and a HOME that has seen it. An
+    API key moves from `env` to an `apiKeyHelper`."""
     session = tmp_path / "session"
     session.mkdir()
     subprocess.run(
@@ -87,17 +91,19 @@ def _session(tmp_path: Path, env: dict[str, str]) -> Path:
         server["env"] = pinned
     (session / ".mcp.json").write_text(json.dumps(mcp))
     (session / ".claude").mkdir(exist_ok=True)
-    (session / ".claude" / "settings.local.json").write_text(
-        json.dumps({"enableAllProjectMcpServers": True})
-    )
-    seed: dict = {
+    settings: dict = {"enableAllProjectMcpServers": True}
+    if key := env.pop("ANTHROPIC_API_KEY", None):
+        # A key in the environment needs approving, which `.claude.json` records
+        # by part of the key; a helper needs none, and nothing of it is written.
+        env[KEY_VAR] = key
+        settings["apiKeyHelper"] = f"printenv {KEY_VAR}"
+    (session / ".claude" / "settings.local.json").write_text(json.dumps(settings))
+    seed = {
         "hasCompletedOnboarding": True,
         "projects": {
             str(session): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}
         },
     }
-    if key := env.get("ANTHROPIC_API_KEY"):
-        seed["customApiKeyResponses"] = {"approved": [key[-20:]], "rejected": []}
     (Path(env["HOME"]) / ".claude.json").write_text(json.dumps(seed))
     return session
 
