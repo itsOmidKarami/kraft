@@ -900,7 +900,7 @@ describe("the time bar", () => {
       expect(where()).not.toContain("chat=1");
       expect(screen.queryByRole("textbox")).toBeNull();
     });
-    it("shows the gate's round as the frame had it: decided then, and not the rounds it has today", async () => {
+    it("shows the gate's round as the frame had it: decided then and not the rounds it has today", async () => {
       const done = (n: number, outcome: string, over = {}) => ({ n, requested_at: at(n * 100), ended_at: at(n * 100 + 20), outcome, by: "human", note: null, sent_to: null, verdict: null, reopened: false, reviewer: null, review: null, threads: { total: 0, open: 0, by_label: { must_fix: 0, question: 0, nit: 0 } }, first_threads: [], ...over });
       const gf = [frame(1, at(0), { current_node_id: "plan" }), frame(2, at(130), { current_node_id: "plan", gate_rounds: { plan_approval: [done(1, "rejected", { sent_to: "plan" })] } as never }), frame(3, at(300), { current_node_id: "verification" })];
       stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf(gf, { visits: [] })], "GET /work-items/w1/threads": [200, []] });
