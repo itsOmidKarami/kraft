@@ -94,7 +94,8 @@ def _write_repo_mcp_json(cwd: Path, *, channel: bool = False) -> str:
     servers["kraft"] = {"command": "kraft", "args": ["admin", "mcp"]}
     if channel:
         program, *args = agent_setup.CHANNEL_COMMAND
-        servers[agent_setup.CHANNEL] = {"command": program, "args": args}
+        # A re-run keeps the entry as it is: a person may have given it `env`.
+        servers.setdefault(agent_setup.CHANNEL, {"command": program, "args": args})
     path.write_text(json.dumps(config, indent=2) + "\n")
     return str(path)
 

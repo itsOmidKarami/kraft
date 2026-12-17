@@ -88,14 +88,22 @@ def test_repo_scope_does_not_touch_claude_md(tmp_path):
     assert (tmp_path / "CLAUDE.md").read_text() == "# mine\n"
 
 
-def test_repo_scope_preserves_other_servers_in_an_existing_mcp_json(tmp_path):
-    (tmp_path / ".mcp.json").write_text(
-        json.dumps({"mcpServers": {"other": {"command": "other-server"}}})
-    )
-    init.install_repo(tmp_path)
+CHANNEL_ENTRY = {"command": "kraft", "args": ["agent", "channel"], "env": {"KRAFT_PORT": "9"}}
+
+
+@pytest.mark.parametrize(
+    ("existing", "channel"),
+    [
+        pytest.param({"other": {"command": "other-server"}}, False, id="other-server"),
+        pytest.param({"kraft-channel": CHANNEL_ENTRY}, True, id="a-channel-entry-a-person-edited"),
+    ],
+)
+def test_repo_scope_preserves_other_servers_in_an_existing_mcp_json(tmp_path, existing, channel):
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": existing}))
+    init.install_repo(tmp_path, channel=channel)
 
     servers = json.loads((tmp_path / ".mcp.json").read_text())["mcpServers"]
-    assert set(servers) == {"other", "kraft"}
+    assert servers == {**existing, "kraft": {"command": "kraft", "args": ["admin", "mcp"]}}
 
 
 def test_the_status_skill_carries_the_phase_line_and_a_bounded_follow(tmp_path):

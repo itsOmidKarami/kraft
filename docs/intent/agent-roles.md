@@ -157,7 +157,7 @@ origin: src/kraft/role_asks.py §note_caller
 
 ## REQ an-agent-stream-carries-only-its-own-asks
 WHEN an agent session follows the event stream, the system SHALL send it only its own asks' events and role decisions, in replay and live.
-enforced-by: tests/api/test_sessions_ws_agents.py::test_the_event_stream_by_caller[agent-sees-only-its-asks], tests/api/test_sessions_ws_agents.py::test_replay_is_filtered, tests/api/test_sessions_ws_agents.py::test_a_nameless_stream_gets_its_sessions_asks_and_listens, tests/api/test_sessions_ws_agents.py::test_a_role_decision_reaches_only_that_sessions_connections
+enforced-by: tests/api/test_sessions_ws_agents.py::test_the_event_stream_by_caller[agent-sees-only-its-asks], tests/api/test_sessions_ws_agents.py::test_replay_is_filtered, tests/api/test_sessions_ws_agents.py::test_a_nameless_stream_gets_its_sessions_asks_and_listens, tests/api/test_sessions_ws_agents.py::test_a_role_decision_reaches_only_that_sessions_connections, tests/api/test_sessions_ws_agents.py::test_live_frames_by_caller[agent-gets-only-its-decisions]
 origin: src/kraft/api/routes/sessions.py §ws_events
 
 ## REQ a-final-review-never-goes-to-an-agent
@@ -166,11 +166,16 @@ enforced-by: tests/test_role_asks.py::test_open_gate_ask[a-final-review-never-go
 origin: src/kraft/role_asks.py §open_gate_ask
 
 ## REQ a-channel-stream-listens
-WHILE an agent session's channel event stream is open, the system SHALL count that session as listening, and SHALL hand an ask it gave that session back to the person when nobody calls get_ask within 5 minutes.
-enforced-by: tests/api/test_sessions_ws_agents.py::test_a_channel_only_session_gets_the_ask_and_the_backstop_hands_it_back[session-grant], tests/api/test_sessions_ws_agents.py::test_a_channel_only_session_gets_the_ask_and_the_backstop_hands_it_back[agent-grant], tests/api/test_sessions_ws_agents.py::test_an_open_watcher_is_listening_and_closing_ends_it[channel]
+WHILE an agent session's channel event stream is open, the system SHALL count that session as listening, SHALL hand an ask it gave that session back to the person when nobody calls get_ask within 5 minutes, and SHALL give an agent grant's ask to a session that called Kraft over one whose stream is all it has open.
+enforced-by: tests/test_role_asks.py::test_an_agent_identity_without_a_session_hears_its_freshest_session[a-caller-beats-a-bare-stream], tests/api/test_sessions_ws_agents.py::test_a_channel_only_session_gets_the_ask_and_the_backstop_hands_it_back[session-grant], tests/api/test_sessions_ws_agents.py::test_a_channel_only_session_gets_the_ask_and_the_backstop_hands_it_back[agent-grant], tests/api/test_sessions_ws_agents.py::test_an_open_watcher_is_listening_and_closing_ends_it[channel]
 origin: src/kraft/api/routes/sessions.py §ws_events
 
 ## REQ channel-push-carries-only-kraft-strings
 WHEN Kraft pushes a pointer into a channel session, the system SHALL send only Kraft's own strings (kind, ids, deadline), with meta keys of letters, digits and underscores.
 enforced-by: tests/test_channel.py::test_pointer[ask-started-with-item-text], tests/test_channel.py::test_pointer[ask-started]
 origin: src/kraft/channel.py §pointer
+
+## REQ a-channel-pushes-only-its-sessions-new-asks
+WHEN kraft agent channel follows the event stream, the system SHALL push only asks Kraft gave the channel's own session after the channel started.
+enforced-by: tests/test_channel.py::test_the_channel_follows_a_real_kraft_as_its_own_session, tests/test_channel.py::test_pointer[another-sessions-ask]
+origin: src/kraft/channel.py §follow

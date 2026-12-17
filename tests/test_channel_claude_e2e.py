@@ -38,7 +38,9 @@ from support.harness import connect_repo, fake_templates_dir, make_repo
 from support.interactive_cli import NeedsSetup, _plain, drive
 from support.server import child_env, running_server
 
-pytestmark = [pytest.mark.e2e("claude"), pytest.mark.timeout(600)]
+from kraft import role_asks
+
+pytestmark = [pytest.mark.e2e("claude"), pytest.mark.timeout(900)]
 
 #: What the session replies once its role is granted; the turn never types it.
 MARKER = "KRAFTOK"
@@ -162,6 +164,8 @@ def test_a_pushed_pointer_wakes_an_idle_session_that_answers_the_gate(tmp_path):
             ).raise_for_status()
             if not ready.wait(300):
                 return
+            # Past the session's last call, so only the channel's stream can be what listens.
+            time.sleep(role_asks.LISTEN_S + 10)
             found["wid"] = srv.client.post(
                 "/api/work-items",
                 json={
@@ -197,9 +201,9 @@ def test_a_pushed_pointer_wakes_an_idle_session_that_answers_the_gate(tmp_path):
                 turns=[TURN],
                 answers=[(r"local\s*development", "\r"), (r"Claude\s*Code\s*v\d", "")],
                 until=answered,
-                hold_s=420,
+                hold_s=600,
                 turn_cap_s=240,
-                timeout_s=560,
+                timeout_s=820,
             )
         except NeedsSetup as stop:
             pytest.fail(str(stop))  # never a skip: an unproved channel would ship

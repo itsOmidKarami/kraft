@@ -3,14 +3,19 @@ pushes, and the follow loop."""
 
 from __future__ import annotations
 
+import os
 import re
+import sqlite3
 
 import anyio
 import pytest
 from mcp.shared.message import SessionMessage
 from mcp_types import jsonrpc_message_adapter
+from support.api import _FAKE_CLAUDE, _paused
+from support.harness import connect_repo, fake_templates_dir, make_repo
+from support.server import running_server
 
-from kraft import channel, role_asks
+from kraft import channel, events, role_asks
 from kraft.client import transport
 from kraft.identity import AgentIdentity
 
@@ -25,6 +30,7 @@ ASK = {
         "kind": "gate_review",
         "gate": "plan_approval",
         "round": 1,
+        "requested_seq": 1,
         "agent": {"harness": "claude-code", "name": "rev", "session": "s1"},
         "answer_by": "2026-12-16T14:05:00Z",
     },
@@ -158,10 +164,21 @@ _CLOSED = {**ASK, "type": "agent_role_ask_closed"}
         pytest.param(
             {**ASK, "type": "work_item_created", "payload": {"title": "t"}}, None, id="item-event"
         ),
+        pytest.param(
+            {
+                **ASK,
+                "payload": {
+                    **ASK["payload"],
+                    "agent": {**ASK["payload"]["agent"], "session": "s2"},
+                },
+            },
+            None,
+            id="another-sessions-ask",
+        ),
     ],
 )
 def test_pointer(frame, meta):
-    got = channel.pointer(frame)
+    got = channel.pointer(frame, AgentIdentity("claude-code", None, "s1"))
     if meta is None:
         assert got is None
         return
@@ -198,7 +215,7 @@ def test_identity_from_env(env, expected):
     assert channel.identity_from_env(env) == expected
 
 
-class _Stop(Exception):
+class _Stop(BaseException):  # as cancellation is: follow catches every Exception
     pass
 
 
@@ -264,3 +281,80 @@ async def test_follow_waits_with_capped_backoff_while_kraft_is_down(capsys):
     out, err = capsys.readouterr()
     assert out == ""
     assert err.count("kraft-channel: ") == 7
+
+
+async def test_a_frame_it_cannot_read_is_skipped_and_an_error_backs_off(capsys):
+    malformed = {"seq": 41, "work_item_id": "wi_1", "type": "agent_role_ask_started"}
+    calls, pushed, sleeps = await _run_follow(
+        [40], [[malformed, _frame(42), ValueError("not json")]]
+    )
+    assert calls == [40, 42]
+    assert [m["ask_id"] for _, m in pushed] == ["ask_42"]
+    assert sleeps == [1]
+    err = capsys.readouterr().err
+    assert "skipped a frame" in err and "not json" in err
+
+
+def _ask_event(c, wid: str, ask_id: str, session: str) -> None:
+    payload = {
+        **ASK["payload"],
+        "ask_id": ask_id,
+        "agent": {**ASK["payload"]["agent"], "session": session},
+    }
+    events.append(c, wid, "agent_role_ask_started", payload)
+
+
+def test_the_channel_follows_a_real_kraft_as_its_own_session(tmp_path, monkeypatch):
+    """`claim` and `follow` with their real defaults against a live Kraft: the
+    stream names the session, so another session's asks never arrive, and it
+    starts at the board's cursor, so an ask from before it started isn't
+    replayed."""
+    templates = fake_templates_dir(tmp_path, str(_FAKE_CLAUDE))
+    repo = connect_repo(make_repo(tmp_path), templates)
+    run_dir = tmp_path / "run"
+    with running_server(run_dir=run_dir, templates_dir=templates) as srv:
+        for var, value in (
+            ("KRAFT_RUN_DIR", run_dir),
+            ("KRAFT_CONFIG_DIR", templates),
+            ("KRAFT_PORT", srv.port),
+            ("CLAUDE_CODE_SESSION_ID", "s1"),
+        ):
+            monkeypatch.setenv(var, str(value))
+        for var in ("KRAFT_AGENT", "KRAFT_SESSION_ID", "KRAFT_WORK_ITEM_ID"):
+            monkeypatch.delenv(var, raising=False)
+        wid = _paused(srv.client, repo)
+        with sqlite3.connect(run_dir / "orchestrator.db") as c:
+            _ask_event(c, wid, "ask_before", "s1")
+        # Kraft's own writes wake its broadcaster at once; this one stands in for that.
+        _paused(srv.client, repo)
+        assert channel.claim(os.environ) == AgentIdentity("claude-code", None, "s1")
+
+        async def run() -> list[str]:
+            pushed: list[str] = []
+
+            async def push(_content, meta):
+                pushed.append(meta["ask_id"])
+
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(lambda: channel.follow(push))
+                await anyio.sleep(2)  # connected
+                with sqlite3.connect(run_dir / "orchestrator.db") as c:
+                    _ask_event(c, wid, "ask_theirs", "s2")
+                    events.append(
+                        c,
+                        wid,
+                        "agent_role_ask_closed",
+                        {"ask_id": "ask_theirs", "outcome": "person_decided"},
+                    )
+                    _ask_event(c, wid, "ask_mine", "s1")
+                await anyio.to_thread.run_sync(
+                    lambda: _paused(srv.client, repo)
+                )  # wakes the broadcaster
+                with anyio.fail_after(15):
+                    while "ask_mine" not in pushed:
+                        await anyio.sleep(0.1)
+                await anyio.sleep(1)  # anything else in flight
+                tg.cancel_scope.cancel()
+            return pushed
+
+        assert anyio.run(run) == ["ask_mine"]

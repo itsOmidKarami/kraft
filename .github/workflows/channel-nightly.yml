@@ -32,7 +32,7 @@ jobs:
   channel-e2e:
     name: e2e (Claude Code channel)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ACP_E2E_ANTHROPIC_API_KEY }}
     steps:
