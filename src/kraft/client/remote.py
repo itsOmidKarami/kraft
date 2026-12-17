@@ -118,7 +118,7 @@ class SessionStore:
     def _write(self, sessions: dict[str, str]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # mkstemp creates the file 0600, from the first byte: it holds credentials.
-        fd, temp = tempfile.mkstemp(dir=self.path.parent, prefix=".console-sessions-")
+        fd, temp = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.stem}-")
         try:
             with os.fdopen(fd, "w") as out:
                 out.write(json.dumps(sessions))
@@ -134,6 +134,48 @@ def console_label() -> str:
     return f"Kraft console on {socket.gethostname()}"
 
 
+MCP_SESSIONS_FILE = "mcp-sessions.json"
+
+
+def mcp_sessions_path() -> Path:
+    """`kraft admin mcp --server`'s stored sessions, apart from the console's so
+    neither sign-in overwrites the other."""
+    return sessions_path().parent / MCP_SESSIONS_FILE
+
+
+def mcp_label() -> str:
+    """The MCP server's session name in the web UI's signed-in list."""
+    return f"Kraft MCP on {socket.gethostname()}"
+
+
+def sign_in_command(base: str) -> str:
+    return f"kraft admin mcp --server {base} --sign-in"
+
+
+def mcp_target(url: str) -> Target:
+    """The MCP server's stored session for `url`, read from disk on every call
+    so a new sign-in reaches a running server. Refuses with the sign-in command
+    when none is stored: an MCP server on stdio can't prompt."""
+    base = normalize_url(url)
+    token = SessionStore(mcp_sessions_path()).get(base)
+    if token is None:
+        raise _refuse(
+            f"no session for {base}: sign in once in a terminal with `{sign_in_command(base)}`"
+        )
+    return Target(base, token)
+
+
+def mcp_session_ended(target: Target) -> transport_module.ClientError:
+    """The server rejected `target`'s session: forget it unless a sign-in
+    replaced it meanwhile, and say how to sign in again."""
+    SessionStore(mcp_sessions_path()).forget(target.base, target.session)
+    return transport_module.ClientError(
+        f"the session for {target.base} has ended; sign in again with "
+        f"`{sign_in_command(target.base)}`",
+        kind=transport_module.Failure.UNAUTHORIZED,
+    )
+
+
 def _cookie_value(response: httpx.Response) -> str | None:
     for line in response.headers.get_list("set-cookie"):
         name, _, rest = line.partition("=")
@@ -147,10 +189,12 @@ async def sign_in(
     password: str,
     label: str,
     *,
+    kind: str = "console",
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> Target:
     """Sign in with the password and return the session. `label` is sent as
-    the User-Agent, which the server stores as the session's name. The cookie
+    the User-Agent, which the server stores as the session's name, and `kind`
+    says which client this is (`auth.SESSION_KINDS`). The cookie
     is read from `Set-Cookie` by hand (the `Secure` flag is not checked), and
     redirects are not followed, so the password goes only where it was aimed."""
     base = normalize_url(url)
@@ -163,7 +207,7 @@ async def sign_in(
             transport=transport,
         ) as session:
             response = await session.post(
-                "/api/login", json={"password": password, "stay_signed_in": True}
+                "/api/login", json={"password": password, "stay_signed_in": True, "kind": kind}
             )
     except httpx.ConnectError as exc:
         raise (

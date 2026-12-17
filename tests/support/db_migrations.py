@@ -289,6 +289,11 @@ def _build_old_db(conn, version, *, drop_lines=(), skip_stmts=(), replace=()):
     schema = "\n".join(
         rewrite(ln) for ln in db.SCHEMA_SQL.splitlines() if not any(d in ln for d in drop_lines)
     )
+    if version < 70:
+        schema = schema.replace(
+            "expires_at   TEXT NOT NULL,\n  kind         TEXT NOT NULL DEFAULT 'unknown'",
+            "expires_at   TEXT NOT NULL",
+        )
     conn.execute("BEGIN")
     for stmt in (x.strip() for x in schema.split(";")):
         if stmt and not any(skip in stmt for skip in skip_stmts):

@@ -6,6 +6,7 @@ import os
 import time
 from dataclasses import asdict
 from datetime import date
+from typing import Literal
 
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -28,6 +29,10 @@ LOGIN_WINDOW_S = 15 * 60
 class Login(BaseModel):
     password: str
     stay_signed_in: bool = True
+    #: Which client signs in; none named is stored `unknown` (a client can't claim it).
+    #: A label the client sends, backed only by the password: what holds is that
+    #: no session but a browser's may change the password (`deps.browser_only`).
+    kind: Literal["browser", "console", "mcp"] | None = None
 
 
 @api_router.post("/login")
@@ -61,6 +66,7 @@ async def login(body: Login, request: Request):
             label=request.headers.get("user-agent", "unknown"),
             ip=request.client.host if request.client else "",
             expiry_days=int(st.access["session_expiry_days"]),
+            kind=body.kind or "unknown",
         )
     )
     response = JSONResponse({"ok": True})
@@ -106,7 +112,8 @@ async def list_sessions(request: Request):
 
 @api_router.delete("/sessions/{session_id}", status_code=204)
 async def revoke_session(session_id: str, request: Request):
-    """Sign one browser session out."""
+    """Sign one browser session out, from a browser's session."""
+    deps.browser_only(request)
     revoked = await request.app.state.db.write(lambda c: auth_mod.revoke_session(c, session_id))
     if not revoked:
         raise HTTPException(404, "unknown session")

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from support.api import _hold_storage
+from support.sign_in import set_password
 
 from kraft import auth as auth_mod
 from kraft.api.routes import auth as routes_auth
@@ -252,16 +253,9 @@ def test_stay_signed_in_true_sets_a_persistent_cookie(client, monkeypatch):
     assert "Max-Age" in resp.headers["set-cookie"]
 
 
-def _set_password(client, monkeypatch):
-    st = client.app.state
-    monkeypatch.setattr(
-        st, "access", {**st.access, "password_hash": auth_mod.hash_password("hunter2")}
-    )
-
-
 @pytest.mark.api_client(peer=("10.0.0.5", 54321))
 def test_the_fifth_failed_login_locks_the_address_out(client, monkeypatch):
-    _set_password(client, monkeypatch)
+    set_password(client, monkeypatch)
     for _ in range(routes_auth.LOGIN_MAX_FAILURES):
         assert client.post("/api/login", json={"password": "wrong"}).status_code == 401
     # locked out: even the right password is refused until the window passes
@@ -272,7 +266,7 @@ def test_the_fifth_failed_login_locks_the_address_out(client, monkeypatch):
 
 @pytest.mark.api_client(peer=("10.0.0.5", 54321))
 def test_a_successful_login_clears_the_failure_count(client, monkeypatch):
-    _set_password(client, monkeypatch)
+    set_password(client, monkeypatch)
     for _ in range(2):
         for _ in range(routes_auth.LOGIN_MAX_FAILURES - 1):
             assert client.post("/api/login", json={"password": "wrong"}).status_code == 401
@@ -290,7 +284,7 @@ def test_a_successful_login_clears_the_failure_count(client, monkeypatch):
 )
 @pytest.mark.api_client(peer=("10.0.0.5", 54321))
 def test_the_session_cookie_is_secure_only_over_https(client, monkeypatch, url, headers, secure):
-    _set_password(client, monkeypatch)
+    set_password(client, monkeypatch)
     resp = client.post(url, json={"password": "hunter2"}, headers=headers)
     assert resp.status_code == 200
     assert ("; secure" in resp.headers["set-cookie"].lower()) is secure
@@ -339,7 +333,7 @@ def _fail_logins(client, n=routes_auth.LOGIN_MAX_FAILURES):
 
 @pytest.mark.api_client(peer=("10.0.0.5", 54321))
 def test_a_lockout_ends_once_the_window_has_passed(client, monkeypatch, login_clock):
-    _set_password(client, monkeypatch)
+    set_password(client, monkeypatch)
     _fail_logins(client)
     login_clock.now += routes_auth.LOGIN_WINDOW_S - 1
     resp = client.post("/api/login", json={"password": "hunter2"})
@@ -353,7 +347,7 @@ def test_a_lockout_ends_once_the_window_has_passed(client, monkeypatch, login_cl
 def test_failures_older_than_the_window_do_not_count_toward_a_lockout(
     client, monkeypatch, login_clock
 ):
-    _set_password(client, monkeypatch)
+    set_password(client, monkeypatch)
     _fail_logins(client, routes_auth.LOGIN_MAX_FAILURES - 1)
     login_clock.now += routes_auth.LOGIN_WINDOW_S
     _fail_logins(client, 1)
@@ -364,7 +358,7 @@ def test_failures_older_than_the_window_do_not_count_toward_a_lockout(
 def test_one_addresss_failures_do_not_lock_out_another(client, monkeypatch):
     """Keyed per peer address, so a stranger guessing at the password cannot
     lock the owner out from their own machine."""
-    _set_password(client, monkeypatch)
+    set_password(client, monkeypatch)
     _fail_logins(client)
     assert client.post("/api/login", json={"password": "hunter2"}).status_code == 429
     # Starlette's test transport holds the peer address the app sees.
@@ -374,7 +368,7 @@ def test_one_addresss_failures_do_not_lock_out_another(client, monkeypatch):
 
 @pytest.mark.api_client(peer=("10.0.0.5", 54321))
 def test_logout_revokes_the_session_and_clears_its_cookie(client, monkeypatch):
-    _set_password(client, monkeypatch)
+    set_password(client, monkeypatch)
     assert client.post("/api/login", json={"password": "hunter2"}).status_code == 200
     token = client.cookies[auth_mod.COOKIE]
     assert client.get("/api/work-items").status_code == 200

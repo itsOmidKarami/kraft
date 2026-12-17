@@ -368,6 +368,7 @@ def caller(request) -> Caller:
       tags its own process) or from a coding agent's shell
       (`client.transport.agent_shell`). Not a worker deciding about its own
       artifact, and not a person either. A malformed `X-Kraft-Agent` is a 400.
+    * `assistant` too -- any call on a sign-in session of kind `mcp`.
     * `human` -- a browser, or `kraft item approve` typed at a person's own
       terminal.
 
@@ -388,7 +389,36 @@ def caller(request) -> Caller:
         raise HTTPException(400, f"{identity.HEADER}: {exc}") from None
     if agent is not None or headers.get("x-kraft-client") in ASSISTANT_CLIENTS:
         return Caller("assistant", agent, None)
+    # `kraft admin mcp --server` signs in as `mcp`: its calls are an assistant's
+    # even without a header, and off Kraft's machine that session is a lock.
+    if session_kind(request) == "mcp":
+        return Caller("assistant", None, None)
     return Caller("human", None, None)
+
+
+def session_kind(request) -> str | None:
+    """The kind of sign-in session the call came on (`auth.SESSION_KINDS`), or
+    None when no session was checked: a loopback caller, a bearer token, a
+    queued start's replay."""
+    return getattr(getattr(request, "state", None), "session_kind", None)
+
+
+#: Who may sign in, and from where, is changed only on a session the web UI
+#: signed in. Else a session of another kind could set a password and sign
+#: itself in again as a browser.
+BROWSER_ONLY_ACCESS = (
+    "the password, the bind and the sessions are changed in the web UI, signed in from a browser"
+)
+
+
+def browser_only(request, sentence: str = BROWSER_ONLY_ACCESS) -> None:
+    """403 with `sentence` unless the call came on a browser's session. A
+    loopback caller, on which no session is checked, passes: there the kind
+    is a label anyway. A session's kind is what its client said at sign-in,
+    backed only by the password; what holds is that no other kind can change
+    the password."""
+    if session_kind(request) not in (None, "browser"):
+        raise HTTPException(403, sentence)
 
 
 def names_agent(request) -> bool:

@@ -215,7 +215,8 @@ def test_a_lan_bind_locks_the_api_until_a_login(client):
     assert client.get("/api/health").status_code == 200
 
     assert client.post("/api/login", json={"password": "wrong"}).status_code == 401
-    assert client.post("/api/login", json={"password": "hunter2"}).status_code == 200
+    login = {"password": "hunter2", "kind": "browser"}
+    assert client.post("/api/login", json=login).status_code == 200
     assert client.get("/api/work-items").status_code == 200
 
     sessions = client.get("/api/sessions").json()["sessions"]
@@ -233,10 +234,10 @@ def test_a_lan_bind_locks_the_api_until_a_login(client):
 @pytest.mark.api_client(host="0.0.0.0")
 def test_changing_the_password_revokes_every_session(client):
     client.put("/api/access", json={"bind": "0.0.0.0", "password": "first"})
-    client.post("/api/login", json={"password": "first"})
+    client.post("/api/login", json={"password": "first", "kind": "browser"})
     assert client.get("/api/work-items").status_code == 200
 
-    client.put("/api/access", json={"password": "second"})
+    client.put("/api/access", json={"password": "second", "current_password": "first"})
     assert client.get("/api/work-items").status_code == 401
     assert client.post("/api/login", json={"password": "first"}).status_code == 401
     assert client.post("/api/login", json={"password": "second"}).status_code == 200

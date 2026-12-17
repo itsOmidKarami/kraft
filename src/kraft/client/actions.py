@@ -71,6 +71,8 @@ async def create_work_item(
     content in it waits for a person's approval in the web UI: this door never
     sends one.
     """
+    if attachments and transport.is_remote():
+        raise transport.ClientError(context.REMOTE_ATTACHMENT, kind=transport.Failure.REFUSED)
     if repo is None:
         work_item_id, _origin = await context.standing_item()
         if work_item_id is not None:
@@ -86,7 +88,7 @@ async def create_work_item(
         "/work-items",
         {
             "title": title,
-            "repo": context.absolute_path(repo),
+            "repo": context.repo_path(repo),
             **({"chain_template": chain} if chain else {}),
             "autostart": autostart,
             "auto_gate": auto_gate,
@@ -129,7 +131,7 @@ def _no_repo_message(cwd: Path | None = None) -> str:
     the fix is one `kraft repo connect` away (spec A §8).
     """
     if transport.is_remote():
-        return "no repo: name one the server has (the Repos screen lists them)"
+        return "no repo: name one the server has; `list_repos` or `kraft repo list` shows them"
     toplevel = config.git_read(
         cwd or Path.cwd(), "rev-parse", "--show-toplevel", expected_failure=True
     )
@@ -162,7 +164,7 @@ async def probe_repo(
     only the resolved path and the facts that need no detector table.
     `test_command`: the root's, as connecting with it would save it. `forge`: the
     one the caller knows, so the answer's `needs_forge` is false."""
-    path = context.absolute_path(path or os.getcwd())
+    path = context.repo_path(path)
     payload = {"path": path, "detect": detect}
     if test_command is not None:
         payload["test_command"] = test_command
@@ -192,7 +194,7 @@ async def ensure_repo(
     an already-connected repo keeps what it has -- a person changes it in Settings › Repos.
     `enabled` None lets the server decide (enabled when it has a test).
     """
-    path = context.absolute_path(path or os.getcwd())
+    path = context.repo_path(path)
     fields = {
         "test_command": test_command,
         "setup_command": setup_command,
@@ -249,7 +251,7 @@ async def update_repo(path: str, fields: dict) -> dict:
 async def _connected_path(path: str | None) -> str:
     """`path` (the cwd when None) as the connected entry it names: itself
     when it is one, else the checkout the probe finds for it."""
-    path = context.absolute_path(path or os.getcwd())
+    path = context.repo_path(path)
     if path not in {entry["path"] for entry in await reads.repos()}:
         status, probed = await transport._post("/repos/probe", {"path": path, "detect": False})
         if status < 400:
@@ -684,9 +686,14 @@ async def set_attachments(
         raise transport.ClientError(
             "kraft: set-attachments needs --spec, --plan or --drop", kind=transport.Failure.REFUSED
         )
+    remote = transport.is_remote()
+    if remote and (spec or plan):
+        raise transport.ClientError(context.REMOTE_ATTACHMENT, kind=transport.Failure.REFUSED)
     target = await context._forbid_self_action(work_item_id)
+    # a drop names no file, so a remote call sends no cwd of this machine's
+    where = {} if remote else {"cwd": str(Path.cwd())}
     return await transport._patch(
-        f"/work-items/{transport.segment(target)}", {"attachments": changes, "cwd": str(Path.cwd())}
+        f"/work-items/{transport.segment(target)}", {"attachments": changes, **where}
     )
 
 
@@ -1068,7 +1075,7 @@ async def request_role(
     session = os.environ.get("CLAUDE_CODE_SESSION_ID") or (held.session if held else None)
     for key, value in (
         ("gates", gates),
-        ("repo", context.absolute_path(repo) if repo else None),
+        ("repo", context.repo_path(repo) if repo else None),
         ("work_item_id", work_item_id),
         ("session", session),
     ):

@@ -73,6 +73,15 @@ describe("Access (O.3)", () => {
     expect(put).toHaveBeenCalledTimes(1);
   });
 
+  it("changing a set password asks for the current one first and sends both", async () => {
+    const put = setup();
+    await userEvent.click(await screen.findByRole("button", { name: /^password/ }));
+    await userEvent.type(screen.getByLabelText("Current password", { selector: "input" }), "old-pw{Enter}");
+    expect(put).not.toHaveBeenCalled();
+    await userEvent.type(await screen.findByLabelText("New password", { selector: "input" }), "hunter2{Enter}");
+    await waitFor(() => expect(put).toHaveBeenCalledWith({ password: "hunter2", current_password: "old-pw" }));
+  });
+
   it("on loopback with a password set, Local network switches at once", async () => {
     const put = setup({ bind: "127.0.0.1", password_set: true, auth_required: false });
     await userEvent.click(await screen.findByRole("radio", { name: /Local network/ }));
@@ -210,10 +219,10 @@ describe("Access (O.3)", () => {
   });
 
   it("the password is typed into a masked field, saved by the sheet, and warns that sessions end", async () => {
-    const put = setup();
+    const put = setup({ password_set: false });
     await userEvent.click(await screen.findByRole("button", { name: /^password/ }));
     expect(screen.getByText(/Every session is signed out, this one too\./)).toBeInTheDocument();
-    const box = screen.getByLabelText("Change password", { selector: "input" });
+    const box = screen.getByLabelText("Set a password", { selector: "input" });
     expect(box).toHaveAttribute("type", "password");
     await userEvent.type(box, "hunter2hunter2{Enter}");
     await waitFor(() => expect(put).toHaveBeenCalledWith({ password: "hunter2hunter2" }));

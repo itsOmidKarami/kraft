@@ -24,7 +24,7 @@ describe("PhoneSignIn (G.3)", () => {
     await userEvent.click(screen.getByRole("radio", { name: "This visit only" }));
     await userEvent.type(screen.getByLabelText("Password"), "pw{Enter}");
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1));
-    expect(calls.find((c) => c.path === "/api/login")?.body).toEqual({ password: "pw", stay_signed_in: false });
+    expect(calls.find((c) => c.path === "/api/login")?.body).toEqual({ password: "pw", stay_signed_in: false, kind: "browser" });
   });
 
   it("a wrong password is an answer, not a lost session", async () => {

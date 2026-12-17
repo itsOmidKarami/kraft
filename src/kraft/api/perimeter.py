@@ -225,10 +225,12 @@ async def _authenticate(request: Request, call_next):
     ):
         return await call_next(request)
     token = request.cookies.get(auth_mod.COOKIE)
-    if not token or not await app.state.db.write(
+    kind = token and await app.state.db.write(
         lambda c, token=token: auth_mod.touch_session(c, token)
-    ):
+    )
+    if not kind:
         return JSONResponse({"detail": "authentication required"}, status_code=401)
+    request.state.session_kind = kind
     return await call_next(request)
 
 

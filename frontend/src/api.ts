@@ -222,6 +222,8 @@ export const putAccess = (body: {
   bind?: string;
   port?: number;
   password?: string;
+  /** Needed to change a password already set. */
+  current_password?: string;
   session_expiry_days?: number;
   allowed_hosts?: string[];
 }) => req<Access>("/access", json("PUT", body));
@@ -244,7 +246,7 @@ export const revokeSession = (id: string) =>
   req<void>(`/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 export const login = (password: string, stay_signed_in = true) =>
-  req<{ ok: true }>("/login", json("POST", { password, stay_signed_in }));
+  req<{ ok: true }>("/login", json("POST", { password, stay_signed_in, kind: "browser" }));
 export const logout = () => req<void>("/logout", { method: "POST" });
 
 export const searchBeads = (q: string) =>

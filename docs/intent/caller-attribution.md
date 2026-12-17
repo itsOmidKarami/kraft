@@ -91,3 +91,8 @@ origin: src/kraft/client/transport.py §_kraft_agent
 WHEN an agent decides a gate through an ask Kraft gave it under a grant, the system SHALL record the decision `by: agent` with the agent and the ask, as nobody paged.
 enforced-by: tests/api/test_gates_ask.py::test_an_ask_verdict[deciding-approve-clears], tests/api/test_gates_ask.py::test_an_ask_verdict[reject-sends-it-back]
 origin: src/kraft/api/routes/gates.py §_ask_verdict
+
+## REQ mcp-session-is-an-assistants
+WHEN a call carries an `mcp` sign-in session and no caller header, the system SHALL record its caller as an assistant.
+enforced-by: tests/api/test_session_kind.py::test_a_sessions_kind_alone_says_whether_an_assistant_called[mcp]
+origin: src/kraft/api/deps.py §caller

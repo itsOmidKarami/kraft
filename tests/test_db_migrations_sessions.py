@@ -59,3 +59,22 @@ def test_migrate_v56_to_v57_adds_a_nullable_runner_column(tmp_path):
     assert conn2.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
     assert conn2.execute("SELECT runner FROM worker_sessions WHERE id = 's1'").fetchone()[0] is None
     conn2.execute("UPDATE worker_sessions SET runner = 'gpu' WHERE id = 's1'")
+
+
+def test_migrating_gives_every_sign_in_a_kind_and_old_console_ones_console(tmp_path):
+    """A console signed in before kinds existed is a console; anything else is unknown."""
+    path = tmp_path / "orchestrator.db"
+    conn = db._connect(path)
+    _build_old_db(conn, db.SCHEMA_VERSION - 1)
+    for sid, label in (("a", "Mozilla/5.0 (Macintosh...)"), ("b", "Kraft console on laptop")):
+        conn.execute(
+            "INSERT INTO auth_sessions (id, label, ip, created_at, last_seen_at, expires_at) "
+            "VALUES (?, ?, '', 'now', 'now', 'later')",
+            (sid, label),
+        )
+    conn.commit()
+    conn.close()
+    conn2 = db._connect(path)
+    db.migrate(conn2)
+    kinds = dict(conn2.execute("SELECT label, kind FROM auth_sessions").fetchall())
+    assert kinds == {"Mozilla/5.0 (Macintosh...)": "unknown", "Kraft console on laptop": "console"}

@@ -1091,6 +1091,17 @@ async def _mcp_check(health: dict | None) -> dict:
     so a miss there only warns.
     """
     server_up = health is not None
+    if url := registration.remote_server(None):
+        # Workers start it only where a Kraft runs. shortcut: a `kraft admin
+        # worker` machine runs no server, so it reads as a client here.
+        if server_up:
+            return _serves_elsewhere(url)
+        return _check(
+            "mcp server",
+            True,
+            f"uses `kraft admin mcp --server {url}`: a Kraft on another machine. Don't keep "
+            "this on a machine that runs Kraft's workers",
+        )
     found = registration.permission_tool(None)
     asking = sorted(_direct_askers(harness.load(None)))
     needed = True
@@ -1103,6 +1114,9 @@ async def _mcp_check(health: dict | None) -> dict:
             for r in await client.repos()
         ]
         per_repo = {Path(e.path): registration.permission_tool(Path(e.path)) for e in entries}
+        remote = (registration.remote_server(Path(e.path)) for e in entries)
+        if url := next((u for u in remote if u), None):
+            return _serves_elsewhere(url)
         refused = [str(repo) for repo, tool in per_repo.items() if tool is None]
         needed = _launches_direct_asker(entries)
         # None from a server older than the field.
@@ -1155,6 +1169,19 @@ async def _mcp_check(health: dict | None) -> dict:
         False,
         f"no kraft MCP server registered, so Claude workers are refused; {registration.FIX} "
         f"({_MCP_SCOPE})",
+    )
+
+
+def _serves_elsewhere(url: str) -> dict:
+    """The `mcp server` row for a `kraft admin init --server` registration on
+    a machine whose Kraft starts workers: their sessions start it, and it
+    refuses to serve a worker."""
+    return _check(
+        "mcp server",
+        False,
+        f"kraft is registered as `kraft admin mcp --server {url}`, which refuses to serve "
+        "Kraft's workers on this machine; register it without --server here "
+        "(claude mcp remove --scope user kraft, then kraft admin init)",
     )
 
 

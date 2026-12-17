@@ -9,7 +9,7 @@ import { showToast } from "../../ui/Toast";
 import { ConfirmSheet, useSheet } from "../nav/Sheet";
 import { SAVED } from "../../settings/savedWords";
 import { AreaScreen } from "./AreaScreen";
-import { Group, useEditor, useSaves, type RowSpec } from "./kit";
+import { Group, useEditor, useSaves, type Edit, type RowSpec } from "./kit";
 import { RESTART_KRAFT, RESTART_NEEDED } from "../../apply/sharedWords";
 import { ASKED_FOR_ON_NETWORK, SESSION_EXPIRY_HINT, NO_SIGN_IN_NEEDED, NOT_USED_ON_LOOPBACK, LOOPBACK_ONLY, REVOKE_THIS_SESSION, SESSION_EXPIRY, SESSION_REVOKED, SIGN_OUT_OF_THIS, PORT_HINT, NEW_PASSWORD_SIGNS_OUT } from "../../settings/sharedWords";
 
@@ -66,6 +66,9 @@ export function AccessScreen() {
   const back = afterRestart(access, health, items);
   const address = `${location.protocol}//${bindHost(back.bind)}:${back.port}`;
   const suggested = hostSuggestion(access);
+  // A set password is changed only with the current one: the server refuses it otherwise.
+  const newPassword = (current?: string): Edit => ({ kind: "text", title: current === undefined ? "Set a password" : "New password", help: "Every session is signed out, this one too.", value: "", secret: true, set: async (v) => (v ? put("password", { password: v, ...(current !== undefined && { current_password: current }) }) : "Enter a password.") });
+  const askCurrent = (): Edit => ({ kind: "text", title: "Current password", help: "The password in force now.", value: "", secret: true, set: async (v) => (v ? newPassword(v) : "Enter the current password.") });
   const undo = () => (health ? put("bind", { bind: health.bind ?? access.bind, port: health.port ?? access.port }) : Promise.resolve(null));
 
   const hosts = () =>
@@ -150,7 +153,7 @@ export function AccessScreen() {
           <Group
             title="Password"
             rows={[
-              { label: "password", value: access.password_set ? "•••••••• set" : "not set", sub: NEW_PASSWORD_SIGNS_OUT, ...mark("password"), onEdit: () => edit({ kind: "text", title: access.password_set ? "Change password" : "Set a password", help: "Every session is signed out, this one too.", value: "", secret: true, set: async (v) => (v ? put("password", { password: v }) : "Enter a password.") }) },
+              { label: "password", value: access.password_set ? "•••••••• set" : "not set", sub: NEW_PASSWORD_SIGNS_OUT, ...mark("password"), onEdit: () => edit(access.password_set ? askCurrent() : newPassword()) },
               { label: "session expiry", value: `${access.session_expiry_days} ${access.session_expiry_days === 1 ? "day" : "days"}`, sub: SESSION_EXPIRY_HINT, ...mark("expiry"), onEdit: () => edit({ kind: "choice", title: SESSION_EXPIRY, value: String(access.session_expiry_days), options: EXPIRIES.map((d) => ({ value: String(d), label: `${d} ${d === 1 ? "day" : "days"}` })), set: (v) => put("expiry", { session_expiry_days: Number(v) }) }) },
             ]}
           />

@@ -23,9 +23,9 @@ def test_mcp_still_dispatches(monkeypatch):
     called = []
     import kraft.mcp as mcp
 
-    monkeypatch.setattr(mcp, "serve_stdio", lambda: called.append(True))
+    monkeypatch.setattr(mcp, "serve_stdio", lambda server=None: called.append(server))
     cli.main(["admin", "mcp"])
-    assert called == [True]
+    assert called == [None]
 
 
 def _connect(repo):

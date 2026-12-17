@@ -27,6 +27,35 @@ def absolute_path(path: str) -> str:
     return os.path.abspath(os.path.expanduser(path))
 
 
+#: What a client given `--server` refuses, before it sends anything: the server
+#: would resolve this machine's paths against its own disk.
+REMOTE_ATTACHMENT = (
+    "a spec or plan is read from the server's own disk, so it can't be attached "
+    "from another machine: file the item without one"
+)
+REMOTE_REPO_PATH = "name the repo by its absolute path on the server's machine"
+REMOTE_NO_ITEM = "no work item: pass a work item id"
+
+
+def repo_path(path: str | None) -> str:
+    """The repo path to send: `path`, else the cwd, made absolute. From another
+    machine only a path on the server's disk will do: absolute, or `~/...`,
+    which the server expands against its own home."""
+    if transport.is_remote():
+        if not path or not (os.path.isabs(path) or path.startswith("~")):
+            raise transport.ClientError(REMOTE_REPO_PATH, kind=transport.Failure.REFUSED)
+        return path
+    return absolute_path(path or os.getcwd())
+
+
+def no_work_item(local: str) -> transport.ClientError:
+    """The refusal for a call that names no item and stands in none: `local`
+    names this machine's worktrees, which mean nothing to a remote server."""
+    return transport.ClientError(
+        REMOTE_NO_ITEM if transport.is_remote() else local, kind=transport.Failure.REFUSED
+    )
+
+
 def attachment_paths(spec: str | None, plan: str | None) -> list[dict] | None:
     """A spec and a plan to attach, as `create_work_item` takes them, each
     made absolute against the caller's cwd. The server joins a relative path
@@ -100,7 +129,9 @@ async def standing_item(cwd: Path | None = None) -> tuple[str | None, str]:
     """`resolve_context`, else the in-place item checked out where the
     session stands (`in_place_item`)."""
     wid, origin = resolve_context(cwd)
-    return (wid, origin) if wid else (await in_place_item(cwd), origin)
+    if wid or transport.is_remote():  # this machine's checkout is not the server's
+        return wid, origin
+    return await in_place_item(cwd), origin
 
 
 async def resolve_repo(cwd: Path | None = None) -> str | None:
@@ -160,9 +191,7 @@ async def _forbid_self_action(work_item_id: str | None) -> str:
     resolved, origin = resolve_context() if work_item_id else await standing_item()
     target = work_item_id or resolved
     if target is None:
-        raise transport.ClientError(
-            "no work item: pass an id, or run from a Kraft worktree", kind=transport.Failure.REFUSED
-        )
+        raise no_work_item("no work item: pass an id, or run from a Kraft worktree")
     own = target == resolved or (
         resolved is not None and len(target) >= _MIN_PREFIX and resolved.startswith(target)
     )
@@ -187,7 +216,5 @@ async def resolve_work_item(work_item_id: str | None) -> str:
         return work_item_id
     resolved, _origin = await standing_item()
     if resolved is None:
-        raise transport.ClientError(
-            "no work item: pass an id, or run from a Kraft worktree", kind=transport.Failure.REFUSED
-        )
+        raise no_work_item("no work item: pass an id, or run from a Kraft worktree")
     return resolved

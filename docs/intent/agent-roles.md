@@ -219,3 +219,8 @@ origin: src/kraft/channel.py §pointer
 WHEN kraft agent channel follows the event stream, the system SHALL push only asks Kraft gave the channel's own session after the channel started.
 enforced-by: tests/test_channel.py::test_the_channel_follows_a_real_kraft_as_its_own_session, tests/test_channel.py::test_pointer[another-sessions-ask]
 origin: src/kraft/channel.py §follow
+
+## REQ role-decision-needs-a-browser-session
+IF a role request is approved or rejected on a sign-in session that is not a browser's, THEN the system SHALL refuse it and leave the request pending.
+enforced-by: tests/api/test_session_kind.py::test_only_a_browser_session_decides_a_role_request[console-approves], tests/api/test_session_kind.py::test_only_a_browser_session_decides_a_role_request[unknown-approves], tests/api/test_session_kind.py::test_only_a_browser_session_decides_a_role_request[mcp-approves], tests/api/test_session_kind.py::test_only_a_browser_session_decides_a_role_request[mcp-rejects]
+origin: src/kraft/api/routes/agents.py §_from_a_browser

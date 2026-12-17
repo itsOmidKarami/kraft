@@ -22,6 +22,7 @@ from importlib import metadata
 from pathlib import Path
 
 from kraft import agent_setup, plugin_home
+from kraft.client import remote
 
 
 def skills_dir() -> Path:
@@ -118,9 +119,20 @@ def install(
     ask: Callable[[str], str] = input,
     tty: bool | None = None,
     channel: bool = False,
+    server: str | None = None,
 ) -> int:
     """Set Kraft up in the agents installed here, or in this repo with
-    `repo_scope`. Shows what it will do and asks first. Returns the exit code."""
+    `repo_scope`. Shows what it will do and asks first. Returns the exit code.
+    `server`: the URL of a Kraft on another machine for the MCP server (and
+    the channel) to serve."""
+    base = remote.normalize_url(server) if server else None
+    if repo_scope and base:
+        # A repo's .mcp.json is usually committed, so it reaches Kraft's own
+        # workers, and `kraft admin mcp --server` refuses a worker.
+        raise SystemExit(
+            "kraft admin init: --server isn't written into a repo's .mcp.json, which Kraft's "
+            "own workers would start and which refuses them; drop --repo to register it for you"
+        )
     if repo_scope:
         for path in install_repo(Path(cwd or Path.cwd()), channel=channel):
             print(f"kraft: wrote {path}")
@@ -134,12 +146,24 @@ def install(
             "until Claude Code knows the `kraft` server."
         )
     plan = [(agent, agent_setup.actions(agent, plugins, run)) for agent in chosen]
-    if channel:
-        if not any(agent.id == "claude" for agent in chosen):
-            raise SystemExit("kraft admin init --channel: a channel is Claude Code's")
-        for agent, acts in plan:
-            if agent.id == "claude":
-                acts.append(agent_setup.claude_channel(agent.program))
+    if channel and not any(agent.id == "claude" for agent in chosen):
+        raise SystemExit("kraft admin init --channel: a channel is Claude Code's")
+    for agent, acts in plan:
+        if agent.id == "claude":
+            if base:
+                acts.append(agent_setup.claude_remote(agent.program, base))
+            if channel:
+                acts.append(agent_setup.claude_channel(agent.program, base))
+        elif base:
+            # shortcut: only Claude Code is registered against a remote Kraft;
+            # the others are told how. Upgrade if one gets a measured `mcp add`.
+            acts.append(
+                agent_setup.Action(
+                    f"{agent.id}: point its kraft MCP server at "
+                    f"`{' '.join(agent_setup.remote_args(agent_setup.MCP_COMMAND, base))}`",
+                    printed=True,
+                )
+            )
     print(f"kraft admin init sets up {' and '.join(plugins)} in:")
     for agent, acts in plan:
         print(f"  {agent.id}  {agent.found}")

@@ -48,7 +48,7 @@ export function PhoneSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> })
     setError(null);
     try {
       // Not api.ts: its req() turns every 401 into `kraft:unauthenticated`, and a wrong password is an answer, not a lost session.
-      const res = await fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ password, stay_signed_in: stay === "days" }) });
+      const res = await fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ password, stay_signed_in: stay === "days", kind: "browser" }) });
       if (res.ok) {
         setPassword("");
         await onSignedIn();

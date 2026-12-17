@@ -583,7 +583,7 @@ def test_a_failed_write_does_not_sign_everyone_out(client, monkeypatch):
     """Revoking first and then failing to persist the new hash would sign every
     session out while leaving the old password live."""
     client.put("/api/access", json={"bind": "0.0.0.0", "password": "first"})
-    client.post("/api/login", json={"password": "first"})
+    client.post("/api/login", json={"password": "first", "kind": "browser"})
     before = [s["id"] for s in client.get("/api/sessions").json()["sessions"]]
     assert len(before) == 1
 
@@ -592,7 +592,7 @@ def test_a_failed_write_does_not_sign_everyone_out(client, monkeypatch):
         lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")),
     )
     with pytest.raises(OSError):
-        client.put("/api/access", json={"password": "second"})
+        client.put("/api/access", json={"password": "second", "current_password": "first"})
     # still signed in, still on the old password (last_seen_at moves; the
     # session itself is what must survive)
     assert [s["id"] for s in client.get("/api/sessions").json()["sessions"]] == before

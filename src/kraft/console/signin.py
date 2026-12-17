@@ -24,6 +24,9 @@ def _go_on(warning: str) -> bool:
 def connect(
     url: str,
     *,
+    label: str | None = None,
+    kind: str = "console",
+    fresh: bool = False,
     ask_password: Callable[[str], str] = _password,
     ask_continue: Callable[[str], bool] = _go_on,
     sign_in: Callable[..., Awaitable[remote.Target]] = remote.sign_in,
@@ -31,14 +34,16 @@ def connect(
 ) -> remote.Target:
     """The target to run the console against. Raises `ClientError` for a bad
     address, a wrong password or an unreachable server, and `ValueError` when
-    the person declines the plain-http warning."""
+    the person declines the plain-http warning. `label` names the session
+    (the console's by default); `fresh` asks for the password even with a
+    session stored, replacing it on success."""
     key = remote.normalize_url(url)
     store = store or remote.SessionStore(remote.sessions_path())
-    if (stored := store.get(key)) is not None:
+    if not fresh and (stored := store.get(key)) is not None:
         return remote.Target(key, stored)
     if remote.is_plain_http_remote(key) and not ask_continue(PLAIN_HTTP):
         raise ValueError("not signed in")
     password = ask_password(remote.shown(key))
-    target = asyncio.run(sign_in(key, password, remote.console_label()))
+    target = asyncio.run(sign_in(key, password, label or remote.console_label(), kind=kind))
     store.put(target.base, target.session)
     return target

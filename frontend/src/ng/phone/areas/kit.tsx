@@ -109,7 +109,7 @@ export function Group({ title, add, note, rows, foot, radios, children }: { titl
 export type Edit =
   | { kind: "menu"; title: string; help?: string; options: Option[]; pick: (v: string) => Edit | Promise<string | null> }
   | { kind: "choice"; title: string; help?: string; options: Option[]; value: string | null; set: (v: string) => Promise<string | null> }
-  | { kind: "text"; title: string; help?: string; value: string; placeholder?: string; secret?: boolean; multiline?: boolean; submit?: string; set: (v: string, none: boolean) => Promise<string | null>; listed?: Listed; none?: { label: string; on: boolean } };
+  | { kind: "text"; title: string; help?: string; value: string; placeholder?: string; secret?: boolean; multiline?: boolean; submit?: string; /** A refusal to show, null to close, or the next sheet to open in its place. */ set: (v: string, none: boolean) => Promise<string | null | Edit>; listed?: Listed; none?: { label: string; on: boolean } };
 
 /** The one edit sheet of an area: `edit(spec)` opens it, a refusal stays inside it, a taken value closes it. */
 export function useEditor() {
@@ -132,6 +132,7 @@ export function useEditor() {
     const err = await spec.set(v, none);
     setBusy(false);
     if (!err) return sheet.close();
+    if (typeof err === "object") return setSpec(err);
     // A choice sheet has no line for the refusal: say it, and leave the control as it was.
     if (spec.kind === "choice") {
       showToast(err);
@@ -156,7 +157,7 @@ export function useEditor() {
       ) : spec.kind === "choice" ? (
         <ChoiceSheet title={spec.title} text={spec.help} options={spec.options} value={spec.value} onPick={(v) => void submit(v)} onClose={sheet.close} />
       ) : (
-        <EditSheet title={spec.title} text={spec.help} initial={spec.value} placeholder={spec.placeholder} secret={spec.secret} multiline={spec.multiline} listed={spec.listed?.choices.length ? spec.listed : undefined} submitLabel={spec.submit ?? "Set"} none={spec.none} error={error} busy={busy} onSubmit={(v, none) => void submit(v, none)} onClose={sheet.close} />
+        <EditSheet key={spec.title} title={spec.title} text={spec.help} initial={spec.value} placeholder={spec.placeholder} secret={spec.secret} multiline={spec.multiline} listed={spec.listed?.choices.length ? spec.listed : undefined} submitLabel={spec.submit ?? "Set"} none={spec.none} error={error} busy={busy} onSubmit={(v, none) => void submit(v, none)} onClose={sheet.close} />
       )
     ) : null;
   return { edit, node, sheet };

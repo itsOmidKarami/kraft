@@ -58,6 +58,7 @@ def test_role_mode_leaves_only_reads():
         "get_gate_artifact",
         "get_attachment",
         "search",
+        "list_repos",
         "list_workers",
         "list_threads",
         "forge_mr",

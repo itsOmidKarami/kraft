@@ -60,6 +60,18 @@ def _a_person(request: Request, what: str = "approves or rejects an agent's role
         raise HTTPException(403, f"only a person {what}, in the web UI or a terminal of their own")
 
 
+#: Off Kraft's machine a role is decided only on a session the web UI signed
+#: in: the console, the MCP server and the VS Code extension can't.
+BROWSER_ONLY = (
+    "a role request is decided in the web UI, signed in from a browser; "
+    "a browser signed in before this was recorded must sign out and in again"
+)
+
+
+def _from_a_browser(request: Request) -> None:
+    deps.browser_only(request, BROWSER_ONLY)
+
+
 def _refused(exc: store.RoleRefused) -> HTTPException:
     return HTTPException(exc.status, str(exc))
 
@@ -218,6 +230,7 @@ async def get_role_request(rid: str, request: Request):
 
 async def _decide(request: Request, rid: str, **decision) -> dict:
     _a_person(request)
+    _from_a_browser(request)
     st = request.app.state
     try:
         answer = await st.db.write(lambda c: store.decide_role_request(c, rid, **decision))

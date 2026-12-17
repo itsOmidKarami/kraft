@@ -20,6 +20,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from kraft import client, identity
+from kraft.client import remote as remote_mod
 from kraft.update import installed
 
 
@@ -33,12 +34,25 @@ def _refusals_reach_the_agent(fn: Callable[..., Awaitable[Any]]) -> Callable[...
     and an agent needs that sentence to recover. So both go out as the line
     `kraft <verb>` prints. Anything else is still a crash, logged with its
     traceback.
+
+    Serving a Kraft on another machine (`_remote`), each call reads the stored
+    session again, so a new sign-in reaches it without a restart, and a session
+    the server rejects is said with the sign-in command and forgotten, unless
+    a sign-in replaced it meanwhile.
     """
 
     @functools.wraps(fn)
     async def tool(*args: Any, **kwargs: Any) -> Any:
+        target = None
         try:
+            if _remote is not None:
+                target = remote_mod.mcp_target(_remote)
+                client.set_remote(target)
             return await fn(*args, **kwargs)
+        except client.ClientError as exc:
+            if target is not None and exc.kind == client.Failure.UNAUTHORIZED:
+                raise ToolError(client.refusal(remote_mod.mcp_session_ended(target))) from exc
+            raise ToolError(client.refusal(exc)) from exc
         except (ValueError, PermissionError) as exc:
             raise ToolError(client.refusal(exc)) from exc
 
@@ -111,6 +125,10 @@ def _learns_the_harness(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awai
 #: grants}`. From then on it is in role mode (`_role_refusal`).
 _role: dict | None = None
 
+#: The normalized base of the Kraft this process serves with `--server`, or
+#: None for the local one. Each tool call reads its stored session again.
+_remote: str | None = None
+
 #: What a session that asked for a role may still call: reads, and its own
 #: role's tools. Text an agent in a role reads can come from an issue tracker,
 #: so it holds no write that text could steer (Agents in Kraft, the trust model).
@@ -121,6 +139,7 @@ ROLE_MODE_TOOLS = frozenset(
         "get_gate_artifact",
         "get_attachment",
         "search",
+        "list_repos",
         "list_workers",
         "list_threads",
         "forge_mr",
@@ -259,9 +278,10 @@ class _Server(MCPServer):
 StatusFilter = Literal[client.STATUS_FILTERS]
 
 
-def build() -> MCPServer:
+def build(*, remote: bool = False) -> MCPServer:
     """The server, tools registered. Split from `serve_stdio` so a test can list
-    the tools without owning a transport."""
+    the tools without owning a transport. `remote`: it serves a Kraft on
+    another machine (`serve_stdio(server=)`)."""
     server = _Server("kraft", version=installed())
 
     @server.tool()
@@ -305,6 +325,13 @@ def build() -> MCPServer:
         summaries. Use this before writing a spec, to find whether the decision
         was already made somewhere else."""
         return await client.search(q, limit)
+
+    @server.tool()
+    async def list_repos() -> list[dict]:
+        """The repos connected to Kraft, by their path on Kraft's own machine:
+        what create_work_item's `repo` and ensure_repo's `path` name. From
+        another machine, this is how to name one."""
+        return await client.repos()
 
     @server.tool()
     async def request_role(
@@ -1047,6 +1074,10 @@ def build() -> MCPServer:
         Only a human should decide this — ask first."""
         return await client.submit_review(outcome, work_item_id, summary, node, head)
 
+    if remote:
+        # A remote agent's harness asks its own Kraft's permission gate, if any.
+        return server
+
     @server.tool()
     async def permission_request(
         tool_name: str, input: dict, tool_use_id: str | None = None
@@ -1061,10 +1092,18 @@ def build() -> MCPServer:
     return server
 
 
-def serve_stdio() -> None:
+def serve_stdio(server: str | None = None) -> None:
+    """Serve over stdio, against the local Kraft or, with `server`, the Kraft
+    at that URL on the session `kraft admin mcp --server URL --sign-in`
+    stored. With none stored it refuses before serving: stdio can't prompt."""
+    global _remote
+    if server is not None:
+        target = remote_mod.mcp_target(server)
+        client.set_remote(target)
+        _remote = target.base
     # Tag every call this process makes through `kraft.client` as MCP's
     # (Kraft-s7c04.43). `setdefault`, so an embedder that has already named
     # itself keeps its own answer.
     os.environ.setdefault("KRAFT_CLIENT", "mcp")
     # `KRAFT_AGENT`, which the first tool call sets, is what `transport.http()` sends.
-    build().run(transport="stdio")
+    build(remote=server is not None).run(transport="stdio")

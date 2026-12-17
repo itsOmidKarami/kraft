@@ -184,14 +184,53 @@ def _claude(program: str, plugins: tuple[str, ...], run) -> list[Action]:
     return out
 
 
-def claude_channel(program: str) -> Action:
-    """`--channel`: register `kraft agent channel` with Claude Code, once."""
-    if CHANNEL in _dict(_read(Path.home() / ".claude.json").get("mcpServers")):
+def remote_args(command: tuple[str, ...], server: str | None) -> tuple[str, ...]:
+    """`command` pointed at the Kraft at `server` (a normalized base), if any."""
+    return (*command, "--server", server) if server else command
+
+
+def _registered_as(program: str, name: str, command: tuple[str, ...]) -> Action:
+    """`name` at user scope already runs something else: replacing it is the
+    person's call, since it would keep serving the Kraft it names."""
+    return Action(
+        f"an MCP server named {name} is already registered; if it isn't "
+        f"`{' '.join(command)}`, replace it: {program} mcp remove --scope user {name}, "
+        "then run this again",
+        printed=True,
+    )
+
+
+def claude_channel(program: str, server: str | None = None) -> Action:
+    """`--channel`: register `kraft agent channel` with Claude Code, once;
+    with `server`, against the Kraft there."""
+    command = remote_args(CHANNEL_COMMAND, server)
+    entry = _dict(_read(Path.home() / ".claude.json").get("mcpServers")).get(CHANNEL)
+    if entry is not None:
+        # One that follows another Kraft (or this one, when `server` names
+        # another) is the person's to replace.
+        if _dict(entry).get("args") != list(command[1:]):
+            return _registered_as(program, CHANNEL, command)
         return Action(f"{CHANNEL} is registered", done=True)
     return Action(
         f"register {CHANNEL}, which pushes Kraft's asks into a session",
-        argv=((program, "mcp", "add", "--scope", "user", CHANNEL, "--", *CHANNEL_COMMAND),),
+        argv=((program, "mcp", "add", "--scope", "user", CHANNEL, "--", *command),),
     )
+
+
+def claude_remote(program: str, server: str) -> Action:
+    """`--server`: register `kraft admin mcp --server URL` with Claude Code as
+    `kraft` at user scope. A direct registration is the one Claude starts
+    before the Kraft plugin's own (`registration.permission_tool`)."""
+    command = remote_args(MCP_COMMAND, server)
+    entry = _dict(_read(Path.home() / ".claude.json").get("mcpServers")).get("kraft")
+    if entry is None:
+        return Action(
+            f"register kraft against the Kraft at {server}",
+            argv=((program, "mcp", "add", "--scope", "user", "kraft", "--", *command),),
+        )
+    if _dict(entry).get("args") == list(command[1:]):
+        return Action(f"kraft is registered against {server}", done=True)
+    return _registered_as(program, "kraft", command)
 
 
 # Codex ----------------------------------------------------------------------

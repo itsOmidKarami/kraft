@@ -167,9 +167,8 @@ async def get_work_item(work_item_id: str | None = None, *, full: bool = False) 
         work_item_id, _origin = await context.standing_item()
     if work_item_id is None:
         worktrees = RunDirs(Path(os.environ.get("KRAFT_RUN_DIR") or default_run_dir())).worktrees
-        raise transport.ClientError(
-            f"no work item: pass an id, or run from a Kraft worktree under {worktrees}",
-            kind=transport.Failure.REFUSED,
+        raise context.no_work_item(
+            f"no work item: pass an id, or run from a Kraft worktree under {worktrees}"
         )
     item = await transport._get(f"/work-items/{transport.segment(work_item_id)}")
     if full:
@@ -664,7 +663,7 @@ async def reindex(repo: str | None = None) -> dict:
     `_post` only sends JSON bodies.
     """
     response = await transport._send(
-        "POST", "/index/rescan", params={"repo": context.absolute_path(repo)} if repo else None
+        "POST", "/index/rescan", params={"repo": context.repo_path(repo)} if repo else None
     )
     if response.status_code >= 400:
         raise transport.status_error(response.status_code, transport._detail(response))

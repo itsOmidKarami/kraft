@@ -1878,10 +1878,46 @@ def _cmd_reload(ns: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+WORKER_REFUSAL = "a Kraft worker doesn't use --server: it talks to the Kraft that started it"
+NEEDS_TERMINAL = (
+    "--sign-in asks for a password, so it needs a terminal: run it yourself, not from an agent"
+)
+NEEDS_SERVER = "--sign-in needs --server URL"
+
+
 def _cmd_mcp(ns: argparse.Namespace) -> None:
     from kraft.mcp import serve_stdio
 
-    serve_stdio()
+    if ns.sign_in and not ns.server:
+        raise ValueError(NEEDS_SERVER)
+    if ns.server and (os.environ.get("KRAFT_SESSION_ID") or os.environ.get("KRAFT_WORK_ITEM_ID")):
+        raise ValueError(WORKER_REFUSAL)
+    if ns.sign_in:
+        _mcp_sign_in(ns.server)
+        return
+    serve_stdio(server=ns.server)
+
+
+def _mcp_sign_in(url: str) -> None:
+    """Store a session of kind `mcp` for `url`, asking for the password even
+    when one is stored (it may be dead), and serve nothing."""
+    from kraft.client import remote
+    from kraft.console import signin
+
+    # An agent, or an `.mcp.json` by mistake, would hang on getpass over a pipe.
+    if not sys.stdin.isatty():
+        raise ValueError(NEEDS_TERMINAL)
+    label = remote.mcp_label()
+    target = signin.connect(
+        url,
+        label=label,
+        kind="mcp",
+        fresh=True,
+        store=remote.SessionStore(remote.mcp_sessions_path()),
+    )
+    print(
+        f"kraft: signed in to {remote.shown(target.base)}; the web UI lists this session as {label}"
+    )
 
 
 def _cmd_acp_client(ns: argparse.Namespace) -> None:
@@ -1943,9 +1979,21 @@ def _cmd_permission_hook(ns: argparse.Namespace) -> None:
 def _cmd_init(ns: argparse.Namespace) -> None:
     from kraft.init import install
 
-    raise SystemExit(
-        install(ns.repo, agents=ns.agent, plugins=ns.plugins, assume_yes=ns.yes, channel=ns.channel)
+    code = install(
+        ns.repo,
+        agents=ns.agent,
+        plugins=ns.plugins,
+        assume_yes=ns.yes,
+        channel=ns.channel,
+        server=ns.server,
     )
+    if ns.server:
+        from kraft.client import remote
+
+        base = remote.normalize_url(ns.server)
+        if remote.SessionStore(remote.mcp_sessions_path()).get(base) is None:
+            print(f"kraft: sign in once with `{remote.sign_in_command(base)}`")
+    raise SystemExit(code)
 
 
 def _names(allowed) -> Callable[[str], tuple[str, ...]]:
@@ -2461,9 +2509,30 @@ def _add_admin(subs, common: argparse.ArgumentParser) -> None:
         action="store_true",
         help="also register kraft-channel, which pushes Kraft's asks into a Claude Code session",
     )
+    init.add_argument(
+        "--server",
+        metavar="URL",
+        help=(
+            "register the MCP server against the Kraft at URL; sign in once with "
+            "`kraft admin mcp --server URL --sign-in`"
+        ),
+    )
     init.set_defaults(func=_cmd_init)
 
     mcp = subs.add_parser("mcp", help="serve the MCP tools over stdio")
+    mcp.add_argument(
+        "--server",
+        metavar="URL",
+        help=(
+            "serve the MCP tools of the Kraft at URL (http:// or https://), "
+            "with the session `--sign-in` stored"
+        ),
+    )
+    mcp.add_argument(
+        "--sign-in",
+        action="store_true",
+        help="ask for the password and store a session for --server, then exit",
+    )
     mcp.set_defaults(func=_cmd_mcp)
 
     hook = subs.add_parser(

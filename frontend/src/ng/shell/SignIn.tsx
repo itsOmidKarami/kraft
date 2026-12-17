@@ -63,7 +63,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ password, stay_signed_in: stay === "days" }),
+        body: JSON.stringify({ password, stay_signed_in: stay === "days", kind: "browser" }),
       });
       if (res.ok) {
         setPassword("");

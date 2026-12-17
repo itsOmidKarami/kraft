@@ -20,6 +20,7 @@ stdout is the MCP pipe, so diagnostics go to stderr only.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
@@ -32,7 +33,7 @@ from mcp.server.runner import serve_loop
 from mcp.server.stdio import stdio_server
 
 from kraft import identity, role_asks
-from kraft.client import reads, transport
+from kraft.client import reads, remote, transport
 from kraft.identity import AgentIdentity
 from kraft.update import installed
 
@@ -124,15 +125,23 @@ async def follow(
     stream=reads.stream_events,
     cursor: Callable[[], Awaitable[int]] = _board_cursor,
     sleep: Callable[[float], Awaitable[object]] = anyio.sleep,
+    server: str | None = None,
 ) -> None:
     """Push a pointer for every new frame until cancelled. Starts at the
     board's cursor (never replays history) and resumes after the last frame
     with a seq; retries with capped backoff while Kraft is down. Never reads
-    the inbox, which would mark role decisions read."""
+    the inbox, which would mark role decisions read. With `server`, each
+    connect reads the MCP server's stored session again; a session the server
+    rejects, or none stored, is said on stderr and ends the following, since
+    the channel can't tell its client."""
     after: int | None = None
     delay = 1
     while True:
+        target = None
         try:
+            if server:
+                target = remote.mcp_target(server)
+                transport.set_remote(target)
             if after is None:
                 after = await cursor()
             async for frame in stream(after):
@@ -148,6 +157,12 @@ async def follow(
                     after = frame["seq"]
             why = "it closed the event stream"
         except transport.ClientError as exc:
+            if server and target is None:
+                _say(str(exc))
+                return
+            if target is not None and exc.kind == transport.Failure.UNAUTHORIZED:
+                _say(str(remote.mcp_session_ended(target)))
+                return
             why = str(exc)
         except Exception as exc:  # noqa: BLE001 -- Claude Code shows an exited server as failed
             why = repr(exc)
@@ -199,12 +214,14 @@ def claim(env: MutableMapping[str, str]) -> AgentIdentity | None:
     return ident
 
 
-def serve_stdio() -> None:
+def serve_stdio(server: str | None = None) -> None:
+    """Serve over stdio, following the local Kraft or, with `server`, the
+    Kraft at that URL on the MCP server's stored session."""
     ident = claim(os.environ)
-    server, _ = build(ident)
+    mcp_server, _ = build(ident, follow=functools.partial(follow, server=server))
 
     async def main() -> None:
         async with stdio_server() as (r, w):
-            await serve(server, r, w)
+            await serve(mcp_server, r, w)
 
     anyio.run(main)
