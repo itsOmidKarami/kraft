@@ -115,9 +115,16 @@ async def test_dispatch_on_a_paused_item_does_not_claim_needs_human_or_offer_ret
     assert "will fail here" in instruction
 
 
+@pytest.mark.parametrize(
+    "description",
+    [None, "d" * (escalate.PART_MAX_BYTES + 1024)],
+    ids=["as-seeded", "a-description-over-a-delivered-turns-share"],
+)
 async def test_dispatch_sends_the_message_and_state_and_marks_the_session_non_worker(
-    monkeypatch, database, run_dirs
+    monkeypatch, database, run_dirs, description
 ):
+    """A launched turn is told the item whole: past 24 KiB its launch writes the instruction to a
+    file (`_bounded_instruction`), so only a delivered turn cuts the item's parts."""
     seen = {}
 
     async def fake_run_agent_task(db, run_dirs, *, session_id, cwd, task_instruction, **kw):
@@ -135,6 +142,10 @@ async def test_dispatch_sends_the_message_and_state_and_marks_the_session_non_wo
 
     wid = "w1"
     await _seed_needs_human(database, run_dirs, wid)
+    if description is not None:
+        await database.write(
+            lambda c: c.execute("UPDATE work_items SET description = ?", (description,))
+        )
     launch = executor.LaunchContext(repo_entry=None, skills_dir=None)
     status = await escalate.dispatch(
         database,
@@ -155,6 +166,9 @@ async def test_dispatch_sends_the_message_and_state_and_marks_the_session_non_wo
     assert seen["kwargs"]["resume_session_id"] is None  # first turn
     assert "the widget is at src/widget.py" in seen["task_instruction"]
     assert "task failed in node implementation" in seen["task_instruction"]
+    if description is not None:
+        assert f"Description: {description}\n" in seen["task_instruction"]
+        assert "[Kraft cut" not in seen["task_instruction"]
 
 
 async def test_dispatch_resumes_an_existing_thread(monkeypatch, database, run_dirs):

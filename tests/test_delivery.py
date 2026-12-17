@@ -65,11 +65,20 @@ def _recorded(database):
     ]
 
 
+@pytest.mark.parametrize(
+    "description", [None, "d" * (2 << 20)], ids=["a-short-item", "a-description-over-the-frame"]
+)
 async def test_a_message_is_delivered_as_a_turn_of_its_own_in_one_write(
-    open_agent, database, run_dirs, monkeypatch
+    open_agent, database, run_dirs, monkeypatch, description
 ):
+    """A description longer than a whole control frame is cut in the delivered prompt
+    (`turn_prompt(bound=True)`), so the turn is still sent and runs."""
     monkeypatch.setattr(supervisor, "POLL_S", 0.05)
     sup = await _idle_agent(open_agent, database, [{}, {"sleep": 0.4}])
+    if description is not None:
+        await database.write(
+            lambda c: c.execute("UPDATE work_items SET description = ?", (description,))
+        )
     mid = await _message(database)
 
     turn = asyncio.ensure_future(_deliver(database, run_dirs, mid))

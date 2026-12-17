@@ -166,7 +166,7 @@ origin: src/kraft/index/ingest.py §links_from_front_matter
 
 ## REQ the-running-escalation-is-the-newest
 WHILE more than one escalation session of a work item is pending or running, the system SHALL take the most recently created one as the item's running escalation, the one a retry from its session is told apart by. WHILE an open agent runs a turn, the system SHALL take that turn's row as its running escalation, and SHALL read a call that carries the agent's launch session id as the current turn's.
-enforced-by: tests/test_escalate.py::test_escalation_running_reports_a_pending_or_running_session, tests/api/test_retry_paths.py::test_an_escalation_retrying_its_own_item_is_told_apart_by_item_and_id[open-agent-launch-id], tests/test_delivery.py::test_a_message_is_delivered_as_a_turn_of_its_own_in_one_write
+enforced-by: tests/test_escalate.py::test_escalation_running_reports_a_pending_or_running_session, tests/api/test_retry_paths.py::test_an_escalation_retrying_its_own_item_is_told_apart_by_item_and_id[open-agent-launch-id], tests/test_delivery.py::test_a_message_is_delivered_as_a_turn_of_its_own_in_one_write[a-short-item], tests/test_delivery.py::test_a_message_is_delivered_as_a_turn_of_its_own_in_one_write[a-description-over-the-frame]
 origin: src/kraft/escalate.py §escalation_running
 
 ## REQ the-reattach-summary-names-each-session-with-its-item
