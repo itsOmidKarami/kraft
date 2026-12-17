@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -85,6 +86,28 @@ def test_an_acp_launch_runs_the_client_with_a_spec_and_the_agent_argv_in_it(run,
 def test_a_resumed_acp_launch_carries_the_agents_session_id(run, tmp_path):
     seen = _launch(run, tmp_path, resume_session_id="fake-session-1")
     assert json.loads(Path(seen["cmd"][7]).read_text())["resume"] == "fake-session-1"
+
+
+@pytest.mark.parametrize("runner", [None, "box"], ids=["local", "on-a-machine"])
+def test_an_open_acp_launch_gives_its_first_prompt_to_the_driver_not_the_spec(
+    run, tmp_path, runner
+):
+    """Kept open, the client's spec is `open` with no prompt and its context kept (sent once per
+    process), and the launch's final prompt is the open agent's first message. A launch on a
+    machine is never kept open, and runs once as it always did."""
+    from kraft.supervisor import OpenSpec
+
+    spec = OpenSpec(thread=1, job_ref="w1/s1", policy_hash="h", harness="fake-acp", prompt="")
+    seen = _launch(run, tmp_path, open_agent=spec, runner=runner)
+    launched = json.loads(Path(seen["cmd"][7]).read_text())
+    assert launched["context"] and "driver_spec" not in seen
+    if runner:
+        assert "open_agent" not in seen and launched["open"] is False
+        assert "do the thing" in launched["prompt"]
+        return
+    assert (launched["open"], launched["prompt"]) == (True, "")
+    assert "do the thing" in seen["open_agent"].prompt
+    assert dataclasses.replace(seen["open_agent"], prompt="") == spec
 
 
 def test_the_launch_door_refuses_what_it_cannot_hold(run, tmp_path):

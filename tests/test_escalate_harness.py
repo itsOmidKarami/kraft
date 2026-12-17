@@ -35,6 +35,7 @@ def profiles(tmp_path, monkeypatch):
             "claude": {"provider": "claude"},
             "cx": {"provider": "codex"},
             "cx-backup": {"provider": "codex"},
+            "cx-acp": {"provider": "codex-acp"},
         },
     )
     monkeypatch.setenv("KRAFT_CONFIG_DIR", str(templates))
@@ -239,3 +240,35 @@ async def test_only_a_persons_turn_may_put_a_call_to_them(database, run_dirs, la
         database, run_dirs, work_item_id="w1", message="help", launch=LAUNCH, auto=auto
     )
     assert launched[0]["asks"] is (not auto)
+
+
+@pytest.mark.parametrize(
+    ("harness_id", "auto", "opens"),
+    [("cx-acp", False, True), ("cx-acp", True, False), ("claude", False, False)],
+    ids=["an-acp-agent-on-a-persons-turn", "an-acp-agent-on-an-automatic-turn", "claude"],
+)
+async def test_a_persons_turn_on_an_acp_agent_launches_it_open(
+    database, run_dirs, launched, harness_id, auto, opens
+):
+    """The launch is handed the open agent's record: its thread, its turn's job, the harness and
+    the policy hash it runs under. Kraft's own turn, and a Claude agent, run once."""
+    from kraft import ids
+
+    await _item(database, run_dirs, {"escalation_harness": harness_id})
+    await escalate.dispatch(
+        database, run_dirs, work_item_id="w1", message="help", launch=LAUNCH, auto=auto
+    )
+
+    spec = launched[0]["open_agent"]
+    if not opens:
+        assert spec is None
+        return
+    row = database.read(lambda c: c.execute("SELECT * FROM work_items WHERE id = 'w1'").fetchone())
+    sid = launched[0]["files"].folder.name  # the turn's own session folder
+    assert (spec.thread, spec.job_ref, spec.harness, spec.prompt) == (
+        1,
+        ids.session_ref("w1", sid),
+        "codex-acp",  # the profile's harness, as delivery looks it up
+        "",
+    )
+    assert spec.policy_hash == escalate.policy_hash(database, row, LAUNCH) is not None
