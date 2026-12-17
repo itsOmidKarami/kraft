@@ -54,8 +54,8 @@
             </div>
         </aside>
         <h2>
-            <span class="text">18 statements &nbsp;</span>
-            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">18<span class="text"> run</span></button>
+            <span class="text">19 statements &nbsp;</span>
+            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">19<span class="text"> run</span></button>
             <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">0<span class="text"> missing</span></button>
             <button type="button" class="exc show_exc button_toggle_exc" value="exc" data-shortcut="x" title="Toggle lines excluded">0<span class="text"> excluded</span></button>
         </h2>
@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_78699a8e7e85a49c_forge_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-17 00:39 +0000
+            created at 2026-12-17 04:21 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -109,26 +109,31 @@
     <p class="pln"><span class="n"><a id="t27" href="#t27">27</a></span><span class="t">    <span class="com">#: An ACP agent put a tool call to the person (`{ask_id, session_id, node_id}`, never the</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t28" href="#t28">28</a></span><span class="t">    <span class="com">#: arguments): the chat shows the card, and a notification can send.</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t29" href="#t29">29</a></span><span class="t">    <span class="nam">AGENT_ASKING</span> <span class="op">=</span> <span class="str">&quot;agent_asking&quot;</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t30" href="#t30">30</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t31" href="#t31">31</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t32" href="#t32">32</a></span><span class="t"><span class="nam">_PLAIN</span> <span class="op">=</span> <span class="nam">EventTraits</span><span class="op">(</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t33" href="#t33">33</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t34" href="#t34">34</a></span><span class="t"><span class="nam">ESCALATION_EVENT_TRAITS</span> <span class="op">=</span> <span class="nam">total</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t35" href="#t35">35</a></span><span class="t">    <span class="nam">EscalationEvent</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t36" href="#t36">36</a></span><span class="t">    <span class="op">{</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t37" href="#t37">37</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">ESCALATION_MESSAGE</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t38" href="#t38">38</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">STUCK_ESCALATION_STARTED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t39" href="#t39">39</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">STUCK_ESCALATION_FINISHED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t40" href="#t40">40</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">WORK_ITEM_AUTO_ESCALATE_SKIPPED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t41" href="#t41">41</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">WORK_ITEM_AUTO_ESCALATE_CAPPED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t42" href="#t42">42</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">WORK_ITEM_SELF_RETRY_REQUESTED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t43" href="#t43">43</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">WORK_ITEM_SELF_RETRY_DROPPED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t44" href="#t44">44</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">OPEN_AGENT_CLOSED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t45" href="#t45">45</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">OPEN_AGENT_REOPENED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t46" href="#t46">46</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">AGENT_ASKING</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t47" href="#t47">47</a></span><span class="t">    <span class="op">}</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t48" href="#t48">48</a></span><span class="t">    <span class="nam">name</span><span class="op">=</span><span class="str">&quot;ESCALATION_EVENT_TRAITS&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t49" href="#t49">49</a></span><span class="t"><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t30" href="#t30">30</a></span><span class="t">    <span class="com">#: A person&#x27;s turn ended without a Stop or a restart (`{session_id, status, thread, turn}`, no</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t31" href="#t31">31</a></span><span class="t">    <span class="com">#: text): written with the exit, so the chat already shows the answer when a notification</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t32" href="#t32">32</a></span><span class="t">    <span class="com">#: fires. A failed turn counts: a person waiting on a locked phone should hear that too.</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t33" href="#t33">33</a></span><span class="t">    <span class="nam">AGENT_REPLIED</span> <span class="op">=</span> <span class="str">&quot;agent_replied&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t34" href="#t34">34</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t35" href="#t35">35</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t36" href="#t36">36</a></span><span class="t"><span class="nam">_PLAIN</span> <span class="op">=</span> <span class="nam">EventTraits</span><span class="op">(</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t37" href="#t37">37</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t38" href="#t38">38</a></span><span class="t"><span class="nam">ESCALATION_EVENT_TRAITS</span> <span class="op">=</span> <span class="nam">total</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t39" href="#t39">39</a></span><span class="t">    <span class="nam">EscalationEvent</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t40" href="#t40">40</a></span><span class="t">    <span class="op">{</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t41" href="#t41">41</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">ESCALATION_MESSAGE</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t42" href="#t42">42</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">STUCK_ESCALATION_STARTED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t43" href="#t43">43</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">STUCK_ESCALATION_FINISHED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t44" href="#t44">44</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">WORK_ITEM_AUTO_ESCALATE_SKIPPED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t45" href="#t45">45</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">WORK_ITEM_AUTO_ESCALATE_CAPPED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t46" href="#t46">46</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">WORK_ITEM_SELF_RETRY_REQUESTED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t47" href="#t47">47</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">WORK_ITEM_SELF_RETRY_DROPPED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t48" href="#t48">48</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">OPEN_AGENT_CLOSED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t49" href="#t49">49</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">OPEN_AGENT_REOPENED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t50" href="#t50">50</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">AGENT_ASKING</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t51" href="#t51">51</a></span><span class="t">        <span class="nam">EscalationEvent</span><span class="op">.</span><span class="nam">AGENT_REPLIED</span><span class="op">:</span> <span class="nam">_PLAIN</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t52" href="#t52">52</a></span><span class="t">    <span class="op">}</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t53" href="#t53">53</a></span><span class="t">    <span class="nam">name</span><span class="op">=</span><span class="str">&quot;ESCALATION_EVENT_TRAITS&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t54" href="#t54">54</a></span><span class="t"><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
 </main>
 <footer>
     <div class="content">
@@ -138,7 +143,7 @@
             <a class="nav" href="z_78699a8e7e85a49c_forge_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-17 00:39 +0000
+            created at 2026-12-17 04:21 +0000
         </p>
     </div>
 </footer>
