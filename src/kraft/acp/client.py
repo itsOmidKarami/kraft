@@ -35,6 +35,12 @@ TERMINATED_EXIT = 143  # ... and for SIGTERM
 PUMP_DRAIN_S = 1.0  # how long the readers get, after the agent is gone, to finish what is buffered
 
 
+#: What an open agent may write between turns: `session/update` notifications of these kinds, for
+#: its own session. codex-acp sends `available_commands_update` just after `session/new` and
+#: `session_info_update` about half a second after a turn ends (`7.acp-measured.md`); anything
+#: else between turns is output no prompt started (`Client.unprompted`).
+IDLE_OK = frozenset({"available_commands_update", "session_info_update"})
+
 #: How many calls `TurnState` carries from a turn into the next: a call's late end can come turns
 #: after it (`TurnState.reset`).
 CARRY_CAP = 512
@@ -217,6 +223,7 @@ class Client:
         self._messages: asyncio.Queue = asyncio.Queue()  # accepted `message` frames
         self._turn_open = False  # a message was accepted and its `turn_end` is not yet written
         self._handshaken = False
+        self._sid: str | None = None  # the session an open driver serves, once it is open
         self._halt = asyncio.Event()  # the agent is gone, or the worker closed it
         self._gone_sent = False  # a `gone` frame went out
         self._violation_logged = False  # the idle kill wrote its own `policy_violation`
@@ -315,8 +322,9 @@ class Client:
             if kind == "eof":
                 return
             if self.idle:  # nothing was asked of the agent: not even a line is logged
-                self.unprompted(kind, value)
-                continue
+                if not self.idle_ok(kind, value):
+                    self.unprompted(kind, value)
+                continue  # an allowed one is dropped: it is no turn's, and judges nothing
             if kind == "stray":
                 self.emit(log.stray(str(value)))
             elif kind == "long":
@@ -519,6 +527,22 @@ class Client:
         if result:
             self._write_failed(message)
         return POLICY_VIOLATION_EXIT
+
+    def idle_ok(self, kind: str, value) -> bool:
+        """Whether a line the agent wrote between turns is one it may write then: a
+        `session/update` notification of a kind in `IDLE_OK`, for the session this driver
+        serves. A request, a response, another kind or another session is not."""
+        if kind != "json" or not isinstance(value, dict) or "id" in value:
+            return False
+        params = value.get("params")
+        if value.get("method") != "session/update" or not isinstance(params, dict):
+            return False
+        update = params.get("update")
+        return (
+            params.get("sessionId") == self._sid
+            and isinstance(update, dict)
+            and update.get("sessionUpdate") in IDLE_OK
+        )
 
     def unprompted(self, kind: str, value) -> None:
         """The agent wrote something between turns, which nothing it was sent called for: the
@@ -796,6 +820,7 @@ class Client:
         if self.interrupted.is_set():  # a pause during the handshake: no turn is started
             self.emit(log.event("interrupted", before="prompt"))
             return INTERRUPTED_EXIT
+        self._sid = session.sid
         self._handshaken = True
         if self._open:
             return await self.serve_open(session)

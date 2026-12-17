@@ -22,7 +22,7 @@ from support.acp import (
     run_client,
 )
 
-from kraft.acp import log
+from kraft.acp import client, log
 
 
 def _one_turn(tmp_path, flags, wait_for="turn_end", **fields):
@@ -38,7 +38,15 @@ def _one_turn(tmp_path, flags, wait_for="turn_end", **fields):
 
 
 @pytest.mark.parametrize(
-    "kind", ["chunk", "stray", "response"], ids=["a-notification", "a-stray-line", "an-answer"]
+    "kind",
+    ["chunk", "stray", "response", "info_other", "info_request"],
+    ids=[
+        "a-notification",
+        "a-stray-line",
+        "an-answer",
+        "an-allowed-kind-for-another-session",
+        "an-allowed-kind-sent-as-a-request",
+    ],
 )
 def test_an_agent_that_speaks_between_turns_is_ended_with_the_violation_last(tmp_path, kind):
     frames, code = _one_turn(tmp_path, f"unprompted=500:{kind}")
@@ -52,6 +60,38 @@ def test_an_agent_that_speaks_between_turns_is_ended_with_the_violation_last(tmp
     ]
     assert recs[-1]["event"] == "policy_violation"  # what it wrote is in the message, not the log
     assert "no prompt started" in recs[-1]["message"]
+
+
+def test_the_updates_codex_acp_sends_unasked_between_turns_are_let_through_and_logged_nowhere(
+    tmp_path,
+):
+    """`idle_updates`: an `available_commands_update` 20 ms after the session opens and a
+    `session_info_update` 500 ms after each reply (`client.IDLE_OK`). Each lands while the driver
+    is idle: the first message waits past the first, the second past the second. Neither ends
+    the agent, and neither is written to a log, so each turn's log still ends with its
+    `turn_end`."""
+    ends = ControlEnds()
+    with client_process(tmp_path, "idle_updates", control=ends, open=True) as proc:
+        frames = ends.read(until="ready")
+        for n in (1, 2):
+            time.sleep(1.0)
+            ends.send(message(n, f"turn {n}", tmp_path / f"turn-{n}.log"))
+            frames += ends.read(until="turn_end")
+        time.sleep(1.0)
+        ends.send({"t": "close"})
+        frames += ends.read(timeout=10)
+        code = proc.wait(30)
+
+    assert code == 143 and frames[-1] == {"t": "gone", "why": "close"}
+    for n in (1, 2):
+        recs = log_records(tmp_path / f"turn-{n}.log")
+        assert recs[-1].get("event") == "turn_end" and not events(recs, "policy_violation")
+        kinds = {
+            r["msg"].get("params", {}).get("update", {}).get("sessionUpdate")
+            for r in recs
+            if r["dir"] == "from_agent"
+        }
+        assert not kinds & client.IDLE_OK
 
 
 def test_an_idle_kill_writes_no_result_of_its_own(tmp_path):

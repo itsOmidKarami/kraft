@@ -9,7 +9,7 @@ of flags (see `tests/acp/test_client.py` and `tests/support/acp.py`):
   refuse_config noresult auth die_after_init hang deaf die_on_int exit_on_int kill noisy late[=S]
   cancel_end_turn slow_init mute badreq die_stderr ask_all only_always end_on_reject mode_option
   refuse_mode slow_continue outlive mute_new exit_on_eof slow_on=N unprompted=MS[:KIND]
-  stray_response[=KIND] cost_grows replay_cost bool_cost
+  stray_response[=KIND] cost_grows replay_cost bool_cost idle_updates
 
 `ask_all`: the agent asks before every scripted tool call (as if `asks_everything` had been
 applied); the same switch is `FAKE_ACP_ASK_ALL=1` in the environment. `only_always`: an ask
@@ -31,9 +31,13 @@ the cancel is answered `end_turn`, as an agent that finished its work first does
 `slow_on=N`: the N-th prompt waits for `session/cancel` as `slow` does. `unprompted=MS[:KIND]`:
 MS after the first reply a timer writes output no prompt started: KIND `chunk` (default, a
 `session/update`), `cost` (a `usage_update` of $1.00), `stderr`, `stray` (a line that is not JSON)
-or `response` (an answer to a request nobody made). `stray_response[=KIND]`: during the first
-prompt the agent answers a request the client never made (`unknown`, default) or one it already
-answered (`reuse`).
+or `response` (an answer to a request nobody made); `info` (a `session_info_update`, a kind an
+open driver lets through between turns), `info_other` (the same for another session) or
+`info_request` (the same sent as a request, with an id). `idle_updates`: what codex-acp was
+measured sending unasked, at its moments: an `available_commands_update` 20 ms after the session
+opens, and a `session_info_update` 500 ms after each prompt's reply.
+`stray_response[=KIND]`: during the first prompt the agent answers a request the client never
+made (`unknown`, default) or one it already answered (`reuse`).
 `cost_grows`: the session's running cost is $0.25 per prompt so far, as a real agent's is
 cumulative (default: $0.0123 whatever the prompt). `replay_cost` (with `replay`): the replayed
 history holds a `usage_update` of $9.00. `bool_cost`: the cost amount is the boolean `true`.
@@ -125,6 +129,17 @@ def unprompted() -> None:
             write_line("not json")
         elif kind == "response":
             send({"jsonrpc": "2.0", "id": 9999, "result": {}})
+        elif kind in ("info", "info_other"):
+            update(SESSION if kind == "info" else "another-session", INFO)
+        elif kind == "info_request":
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": "info-1",
+                    "method": "session/update",
+                    "params": {"sessionId": SESSION, "update": INFO},
+                }
+            )
         else:
             update(
                 SESSION,
@@ -132,6 +147,18 @@ def unprompted() -> None:
             )
 
     timer = threading.Timer(int(ms) / 1000, fire)
+    timer.daemon = True
+    timer.start()
+
+
+#: What `idle_updates` sends, as codex-acp does (`7.acp-measured.md`).
+INFO = {"sessionUpdate": "session_info_update", "title": "fake"}
+COMMANDS = {"sessionUpdate": "available_commands_update", "availableCommands": []}
+
+
+def update_later(seconds: float, sid: str, body: dict) -> None:
+    """`body` as a `session/update` for `sid`, `seconds` from now, from a timer thread."""
+    timer = threading.Timer(seconds, lambda: update(sid, body))
     timer.daemon = True
     timer.start()
 
@@ -554,6 +581,8 @@ def prompt(id_, params: dict) -> None:
         result["usage"] = dict(USAGE)
     reply(id_, result)
     unprompted()
+    if "idle_updates" in FLAGS:
+        update_later(0.5, sid, INFO)
 
 
 def main() -> None:
@@ -617,6 +646,8 @@ def main() -> None:
                 fail(id_, -32000, "Authentication required")
             else:
                 reply(id_, {"sessionId": SESSION, "configOptions": config_options()})
+                if "idle_updates" in FLAGS:
+                    update_later(0.02, SESSION, COMMANDS)
         elif method in ("session/load", "session/resume"):
             sid = params.get("sessionId", SESSION)
             if method == "session/load" and "replay" in FLAGS:
