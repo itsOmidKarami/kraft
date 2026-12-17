@@ -175,20 +175,29 @@ def test_mcp_check_says_when_claude_cannot_start_the_registered_server(
 
 
 @pytest.mark.parametrize(
-    ("args", "ok"),
+    ("args", "server_up", "ok"),
     [
         pytest.param(
             ["admin", "mcp", "--server", "https://k:443"],
+            True,
             False,
             id="server-registration-on-a-worker-machine",
         ),
-        pytest.param(["admin", "mcp"], True, id="local-registration"),
+        pytest.param(
+            ["admin", "mcp", "--server", "https://k:443"], False, True, id="client-only-machine"
+        ),
+        pytest.param(["admin", "mcp"], True, True, id="local-registration"),
     ],
 )
-def test_mcp_check_fails_on_a_server_registration_here(app, args, ok):
-    """Kraft's workers start the registered server, and `--server` refuses a worker."""
+def test_mcp_check_fails_on_a_server_registration_here(request, args, server_up, ok):
+    """Kraft's workers start the registered server, and `--server` refuses a
+    worker; a machine with no Kraft of its own is where that form belongs."""
+    if server_up:
+        request.getfixturevalue("app")
     registered = {"mcpServers": {"kraft": {"command": sys.executable, "args": args}}}
     (Path.home() / ".claude.json").write_text(json.dumps(registered))
     check = next(r for r in asyncio.run(doctor.run_checks()) if r["name"] == "mcp server")
     assert check["ok"] is ok
-    assert ("kraft admin mcp --server https://k:443" in check["detail"]) is not ok
+    assert ("refuses to serve" in check["detail"]) is not ok
+    if "--server" in args:
+        assert "kraft admin mcp --server https://k:443" in check["detail"]

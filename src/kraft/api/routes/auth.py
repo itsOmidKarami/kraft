@@ -30,6 +30,8 @@ class Login(BaseModel):
     password: str
     stay_signed_in: bool = True
     #: Which client signs in; none named is stored `unknown` (a client can't claim it).
+    #: A label the client sends, backed only by the password: what holds is that
+    #: no session but a browser's may change the password (`deps.browser_only`).
     kind: Literal["browser", "console", "mcp"] | None = None
 
 
@@ -110,7 +112,8 @@ async def list_sessions(request: Request):
 
 @api_router.delete("/sessions/{session_id}", status_code=204)
 async def revoke_session(session_id: str, request: Request):
-    """Sign one browser session out."""
+    """Sign one browser session out, from a browser's session."""
+    deps.browser_only(request)
     revoked = await request.app.state.db.write(lambda c: auth_mod.revoke_session(c, session_id))
     if not revoked:
         raise HTTPException(404, "unknown session")

@@ -189,7 +189,7 @@ def remote_args(command: tuple[str, ...], server: str | None) -> tuple[str, ...]
     return (*command, "--server", server) if server else command
 
 
-def _registered_as(program: str, name: str, command: tuple[str, ...], server: str) -> Action:
+def _registered_as(program: str, name: str, command: tuple[str, ...]) -> Action:
     """`name` at user scope already runs something else: replacing it is the
     person's call, since it would keep serving the Kraft it names."""
     return Action(
@@ -206,8 +206,10 @@ def claude_channel(program: str, server: str | None = None) -> Action:
     command = remote_args(CHANNEL_COMMAND, server)
     entry = _dict(_read(Path.home() / ".claude.json").get("mcpServers")).get(CHANNEL)
     if entry is not None:
-        if server and _dict(entry).get("args") != list(command[1:]):
-            return _registered_as(program, CHANNEL, command, server)
+        # One that follows another Kraft (or this one, when `server` names
+        # another) is the person's to replace.
+        if _dict(entry).get("args") != list(command[1:]):
+            return _registered_as(program, CHANNEL, command)
         return Action(f"{CHANNEL} is registered", done=True)
     return Action(
         f"register {CHANNEL}, which pushes Kraft's asks into a session",
@@ -228,7 +230,7 @@ def claude_remote(program: str, server: str) -> Action:
         )
     if _dict(entry).get("args") == list(command[1:]):
         return Action(f"kraft is registered against {server}", done=True)
-    return _registered_as(program, "kraft", command, server)
+    return _registered_as(program, "kraft", command)
 
 
 # Codex ----------------------------------------------------------------------

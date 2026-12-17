@@ -90,12 +90,15 @@ describe("ng AccessPage", () => {
   it("sets a password only on Save and never keeps it", async () => {
     const put = setup();
     await userEvent.click(await screen.findByRole("button", { name: "Change" }));
+    await userEvent.type(screen.getByLabelText("Current password"), "old-pw");
     await userEvent.type(screen.getByLabelText("New password"), "hunter2");
     expect(put).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(put).toHaveBeenCalledWith({ password: "hunter2" }));
+    // the server refuses a change to a set password without the current one
+    await waitFor(() => expect(put).toHaveBeenCalledWith({ password: "hunter2", current_password: "old-pw" }));
     expect(screen.queryByLabelText("New password")).toBeNull();
     expect(screen.queryByDisplayValue("hunter2")).toBeNull();
+    expect(screen.queryByDisplayValue("old-pw")).toBeNull();
   });
 
   it("shows the server's restart item, with Undo to the running values and Restart only when managed", async () => {

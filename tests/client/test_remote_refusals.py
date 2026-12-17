@@ -42,6 +42,9 @@ def sent(monkeypatch):
         (lambda: client.ensure_repo("app"), REMOTE_REPO_PATH),
         (lambda: client.get_work_item(None), REMOTE_NO_ITEM),
         (lambda: client.pause(None), REMOTE_NO_ITEM),
+        (lambda: client.create_work_item("t", repo="app"), REMOTE_REPO_PATH),
+        (lambda: client.request_role("rev", "questions", "why", repo="app"), REMOTE_REPO_PATH),
+        (lambda: client.reindex("app"), REMOTE_REPO_PATH),
     ],
     ids=[
         "create-with-attachment",
@@ -50,6 +53,9 @@ def sent(monkeypatch):
         "ensure-relative",
         "read-no-item",
         "act-no-item",
+        "create-relative-repo",
+        "request-role-relative-repo",
+        "reindex-relative-repo",
     ],
 )
 def test_a_remote_client_refuses_what_only_this_machine_has(remote_server, sent, call, said):

@@ -222,6 +222,8 @@ export const putAccess = (body: {
   bind?: string;
   port?: number;
   password?: string;
+  /** Needed to change a password already set. */
+  current_password?: string;
   session_expiry_days?: number;
   allowed_hosts?: string[];
 }) => req<Access>("/access", json("PUT", body));

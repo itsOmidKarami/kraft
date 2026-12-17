@@ -84,34 +84,27 @@ def _write_plugin(root: Path) -> list[str]:
     return written
 
 
-def _write_repo_mcp_json(cwd: Path, *, channel: bool = False, server: str | None = None) -> str:
-    """Merge into any existing .mcp.json — other servers are not ours to drop.
-    With `server`, both entries serve the Kraft there."""
+def _write_repo_mcp_json(cwd: Path, *, channel: bool = False) -> str:
+    """Merge into any existing .mcp.json — other servers are not ours to drop."""
     path = cwd / ".mcp.json"
     try:
         config = json.loads(path.read_text())
     except (OSError, ValueError):
         config = {}
     servers = config.setdefault("mcpServers", {})
-    program, *args = agent_setup.remote_args(agent_setup.MCP_COMMAND, server)
-    servers["kraft"] = {"command": program, "args": args}
+    servers["kraft"] = {"command": "kraft", "args": ["admin", "mcp"]}
     if channel:
-        program, *args = agent_setup.remote_args(agent_setup.CHANNEL_COMMAND, server)
+        program, *args = agent_setup.CHANNEL_COMMAND
         # A re-run keeps the entry as it is: a person may have given it `env`.
-        entry = servers.setdefault(agent_setup.CHANNEL, {"command": program, "args": args})
-        if server:
-            entry["args"] = args
+        servers.setdefault(agent_setup.CHANNEL, {"command": program, "args": args})
     path.write_text(json.dumps(config, indent=2) + "\n")
     return str(path)
 
 
-def install_repo(cwd: Path, *, channel: bool = False, server: str | None = None) -> list[str]:
+def install_repo(cwd: Path, *, channel: bool = False) -> list[str]:
     """`--repo`: the MCP server and the skills, written into this repo. Returns
     the paths written."""
-    return [
-        _write_repo_mcp_json(cwd, channel=channel, server=server),
-        *_write_plugin(cwd / ".claude"),
-    ]
+    return [_write_repo_mcp_json(cwd, channel=channel), *_write_plugin(cwd / ".claude")]
 
 
 def install(
@@ -133,8 +126,15 @@ def install(
     `server`: the URL of a Kraft on another machine for the MCP server (and
     the channel) to serve."""
     base = remote.normalize_url(server) if server else None
+    if repo_scope and base:
+        # A repo's .mcp.json is usually committed, so it reaches Kraft's own
+        # workers, and `kraft admin mcp --server` refuses a worker.
+        raise SystemExit(
+            "kraft admin init: --server isn't written into a repo's .mcp.json, which Kraft's "
+            "own workers would start and which refuses them; drop --repo to register it for you"
+        )
     if repo_scope:
-        for path in install_repo(Path(cwd or Path.cwd()), channel=channel, server=base):
+        for path in install_repo(Path(cwd or Path.cwd()), channel=channel):
             print(f"kraft: wrote {path}")
         return 0
     if os.environ.get("KRAFT_WORK_ITEM_ID"):

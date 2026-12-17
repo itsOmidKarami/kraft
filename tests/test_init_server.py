@@ -26,17 +26,19 @@ def _registered(servers: dict) -> None:
     (Path.home() / ".claude.json").write_text(json.dumps({"mcpServers": servers}))
 
 
-@pytest.mark.parametrize("repo_scope", [False, True], ids=["user-scope", "repo-scope"])
-def test_init_with_server_registers_the_remote_form(tmp_path, repo_scope):
-    if repo_scope:
-        init.install(True, cwd=tmp_path, server="https://kraft.example")
-        servers = json.loads((tmp_path / ".mcp.json").read_text())["mcpServers"]
-        assert servers["kraft"]["args"] == ["admin", "mcp", "--server", BASE]
-        return
+def test_init_with_server_registers_the_remote_form():
     _registered({})
     run = Recorder()
     assert _user_scope(run, server="https://kraft.example") == 0
     assert REMOTE_ADD in run.calls
+
+
+def test_init_refuses_server_in_a_repos_mcp_json(tmp_path):
+    """A repo's `.mcp.json` is usually committed, so it reaches Kraft's own
+    workers, which `kraft admin mcp --server` refuses."""
+    with pytest.raises(SystemExit, match="--repo"):
+        init.install(True, cwd=tmp_path, server="https://kraft.example")
+    assert not (tmp_path / ".mcp.json").exists()
 
 
 @pytest.mark.parametrize("already", [False, True], ids=["new-registration", "already-registered"])
@@ -56,14 +58,8 @@ def test_init_with_server_keeps_a_registration_that_already_names_it(capsys):
     assert "claude mcp remove" not in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("repo_scope", [False, True], ids=["user-scope", "repo-scope"])
-def test_init_with_server_and_channel_points_both_at_the_server(tmp_path, repo_scope):
+def test_init_with_server_and_channel_points_both_at_the_server():
     channel = ["agent", "channel", "--server", BASE]
-    if repo_scope:
-        init.install(True, cwd=tmp_path, server="https://kraft.example", channel=True)
-        servers = json.loads((tmp_path / ".mcp.json").read_text())["mcpServers"]
-        assert servers["kraft-channel"]["args"] == channel
-        return
     _registered({})
     run = Recorder()
     assert _user_scope(run, server="https://kraft.example", channel=True) == 0
@@ -82,7 +78,16 @@ def test_init_with_server_and_channel_points_both_at_the_server(tmp_path, repo_s
 
 def test_init_with_server_and_no_session_says_how_to_sign_in(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("KRAFT_RUN_DIR", str(tmp_path / "run"))
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(init, "install", lambda *a, **kw: 0)
     with pytest.raises(SystemExit):
-        cli.main(["admin", "init", "--repo", "--server", "https://kraft.example"])
+        cli.main(["admin", "init", "--server", "https://kraft.example"])
     assert f"kraft admin mcp --server {BASE} --sign-in" in capsys.readouterr().out
+
+
+def test_a_local_channel_init_says_to_replace_a_channel_on_a_remote_kraft(capsys):
+    remote_channel = {"command": "kraft", "args": ["agent", "channel", "--server", BASE]}
+    _registered({"kraft-channel": remote_channel})
+    run = Recorder()
+    _user_scope(run, channel=True)
+    assert "claude mcp remove --scope user kraft-channel" in capsys.readouterr().out
+    assert not any("kraft-channel" in call for call in run.calls)

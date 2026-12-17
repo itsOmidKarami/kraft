@@ -88,3 +88,13 @@ origin: src/kraft/mcp.py §_refusals_reach_the_agent
 WHERE a client was given `--server`, the system SHALL refuse a spec or plan attachment and a repo path that isn't absolute, before sending anything.
 enforced-by: tests/client/test_remote_refusals.py::test_a_remote_client_refuses_what_only_this_machine_has[create-with-attachment], tests/client/test_remote_refusals.py::test_a_remote_client_refuses_what_only_this_machine_has[set-attachments-path], tests/client/test_remote_refusals.py::test_a_remote_client_refuses_what_only_this_machine_has[ensure-no-path], tests/client/test_remote_refusals.py::test_a_remote_client_refuses_what_only_this_machine_has[ensure-relative]
 origin: src/kraft/client/context.py §repo_path
+
+## REQ only-a-browser-session-changes-who-may-sign-in
+IF a call on a sign-in session that is not a browser's changes the password, the bind, the allowed hosts or another session, THEN the system SHALL refuse it and change nothing.
+enforced-by: tests/api/test_session_kind.py::test_only_a_browser_session_changes_who_may_sign_in[mcp-password], tests/api/test_session_kind.py::test_only_a_browser_session_changes_who_may_sign_in[mcp-bind-and-hosts], tests/api/test_session_kind.py::test_only_a_browser_session_changes_who_may_sign_in[mcp-revoke-session], tests/api/test_session_kind.py::test_only_a_browser_session_changes_who_may_sign_in[console-password], tests/api/test_session_kind.py::test_only_a_browser_session_changes_who_may_sign_in[console-bind-and-hosts], tests/api/test_session_kind.py::test_only_a_browser_session_changes_who_may_sign_in[console-revoke-session], tests/api/test_session_kind.py::test_only_a_browser_session_changes_who_may_sign_in[unknown-password], tests/api/test_session_kind.py::test_only_a_browser_session_changes_who_may_sign_in[unknown-bind-and-hosts], tests/api/test_session_kind.py::test_only_a_browser_session_changes_who_may_sign_in[unknown-revoke-session]
+origin: src/kraft/api/deps.py §browser_only
+
+## REQ changing-a-set-password-needs-the-current-one
+WHEN a password is already set, the system SHALL change it only when the call also gives the current password.
+enforced-by: tests/api/test_session_kind.py::test_changing_a_set_password_needs_the_current_one[none-given], tests/api/test_session_kind.py::test_changing_a_set_password_needs_the_current_one[wrong]
+origin: src/kraft/api/routes/settings.py §put_access

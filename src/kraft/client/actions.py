@@ -88,7 +88,7 @@ async def create_work_item(
         "/work-items",
         {
             "title": title,
-            "repo": context.absolute_path(repo),
+            "repo": context.repo_path(repo),
             **({"chain_template": chain} if chain else {}),
             "autostart": autostart,
             "auto_gate": auto_gate,
@@ -1075,7 +1075,7 @@ async def request_role(
     session = os.environ.get("CLAUDE_CODE_SESSION_ID") or (held.session if held else None)
     for key, value in (
         ("gates", gates),
-        ("repo", context.absolute_path(repo) if repo else None),
+        ("repo", context.repo_path(repo) if repo else None),
         ("work_item_id", work_item_id),
         ("session", session),
     ):

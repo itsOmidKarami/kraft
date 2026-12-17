@@ -1092,7 +1092,16 @@ async def _mcp_check(health: dict | None) -> dict:
     """
     server_up = health is not None
     if url := registration.remote_server(None):
-        return _serves_elsewhere(url)
+        # Workers start it only where a Kraft runs. shortcut: a `kraft admin
+        # worker` machine runs no server, so it reads as a client here.
+        if server_up:
+            return _serves_elsewhere(url)
+        return _check(
+            "mcp server",
+            True,
+            f"uses `kraft admin mcp --server {url}`: a Kraft on another machine. Don't keep "
+            "this on a machine that runs Kraft's workers",
+        )
     found = registration.permission_tool(None)
     asking = sorted(_direct_askers(harness.load(None)))
     needed = True

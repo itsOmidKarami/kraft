@@ -100,3 +100,64 @@ def test_only_a_browser_session_decides_a_role_request(client, monkeypatch, kind
         said = "only a person" if kind == "mcp" else agents.BROWSER_ONLY
         assert resp.json()["detail"].startswith(said)
         assert client.get(f"/api/agents/role-requests/{rid}").json()["status"] == "pending"
+
+
+def _signed_in_as(client, monkeypatch, kind):
+    set_password(client, monkeypatch)
+    sign_in = {"password": "hunter2"} | ({"kind": kind} if kind else {})
+    assert client.post("/api/login", json=sign_in).status_code == 200
+
+
+def _session_id(client):
+    return client.get("/api/sessions").json()["sessions"][0]["id"]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda c: c.put("/api/access", json={"password": "x", "current_password": "hunter2"}),
+        lambda c: c.put("/api/access", json={"bind": "0.0.0.0", "allowed_hosts": ["k.example"]}),
+        lambda c: c.delete(f"/api/sessions/{_session_id(c)}"),
+    ],
+    ids=["password", "bind-and-hosts", "revoke-session"],
+)
+@pytest.mark.parametrize("kind", ["mcp", "console", None], ids=["mcp", "console", "unknown"])
+def test_only_a_browser_session_changes_who_may_sign_in(client, monkeypatch, kind, call):
+    """A session that isn't a browser's can't change the password, the bind or
+    the sessions: else it could set a password and sign itself in as a browser."""
+    _signed_in_as(client, monkeypatch, kind)
+    resp = call(client)
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == deps.BROWSER_ONLY_ACCESS
+    assert auth_mod.verify_password("hunter2", client.app.state.access["password_hash"])
+    assert len(client.get("/api/sessions").json()["sessions"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("current", "status"),
+    [(None, 403), ("wrong", 403), ("hunter2", 200)],
+    ids=["none-given", "wrong", "right"],
+)
+def test_changing_a_set_password_needs_the_current_one(client, monkeypatch, current, status):
+    _signed_in_as(client, monkeypatch, "browser")
+    body = {"password": "new"} | ({"current_password": current} if current else {})
+    resp = client.put("/api/access", json=body)
+    assert resp.status_code == status
+    kept = "new" if status == 200 else "hunter2"
+    assert auth_mod.verify_password(kept, client.app.state.access["password_hash"])
+
+
+def test_a_browser_session_still_revokes_another_session(client, monkeypatch):
+    _signed_in_as(client, monkeypatch, "browser")
+    assert client.delete(f"/api/sessions/{_session_id(client)}").status_code == 204
+
+
+@pytest.mark.parametrize(("kind", "by"), [("mcp", "assistant"), ("browser", "human")])
+def test_the_event_stream_reads_its_sessions_kind(client, monkeypatch, kind, by):
+    _signed_in_as(client, monkeypatch, kind)
+    seen = []
+    real = deps.caller
+    monkeypatch.setattr(deps, "caller", lambda r: seen.append(real(r)) or seen[-1])
+    with client.websocket_connect("/api/ws/events"):
+        pass
+    assert [c.by for c in seen] == [by]

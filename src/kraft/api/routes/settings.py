@@ -761,6 +761,8 @@ class AccessBody(BaseModel):
     bind: str | None = None
     port: int | None = None
     password: str | None = None
+    #: Needed to change a password already set; the first one needs none.
+    current_password: str | None = None
     session_expiry_days: int | None = None
     allowed_hosts: list[str] | None = None
 
@@ -831,9 +833,17 @@ async def get_access(request: Request):
 
 @api_router.put("/access")
 async def put_access(body: AccessBody, request: Request):
-    """Save the access settings; some apply only after a restart."""
+    """Save the access settings; some apply only after a restart. Only a
+    browser's session may, and changing a set password takes the current one."""
+    deps.browser_only(request)
     st = request.app.state
     access = dict(st.access)
+    if (
+        body.password
+        and access.get("password_hash")
+        and not auth_mod.verify_password(body.current_password or "", access["password_hash"])
+    ):
+        raise HTTPException(403, "the current password is wrong or missing")
     if body.bind is not None:
         access["bind"] = body.bind
     if body.port is not None:

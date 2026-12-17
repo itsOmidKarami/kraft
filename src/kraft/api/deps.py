@@ -403,6 +403,24 @@ def session_kind(request) -> str | None:
     return getattr(getattr(request, "state", None), "session_kind", None)
 
 
+#: Who may sign in, and from where, is changed only on a session the web UI
+#: signed in. Else a session of another kind could set a password and sign
+#: itself in again as a browser.
+BROWSER_ONLY_ACCESS = (
+    "the password, the bind and the sessions are changed in the web UI, signed in from a browser"
+)
+
+
+def browser_only(request, sentence: str = BROWSER_ONLY_ACCESS) -> None:
+    """403 with `sentence` unless the call came on a browser's session. A
+    loopback caller, on which no session is checked, passes: there the kind
+    is a label anyway. A session's kind is what its client said at sign-in,
+    backed only by the password; what holds is that no other kind can change
+    the password."""
+    if session_kind(request) not in (None, "browser"):
+        raise HTTPException(403, sentence)
+
+
 def names_agent(request) -> bool:
     """Whether the call sends `X-Kraft-Agent` at all: `caller` doesn't read
     it for a worker, which may still claim one."""

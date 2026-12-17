@@ -271,3 +271,16 @@ def test_mcp_target_reads_only_the_mcp_store(tmp_path, monkeypatch, stored_in):
         client.ClientError, match="kraft admin mcp --server https://kraft.example:443 --sign-in"
     ):
         remote.mcp_target("https://kraft.example")
+
+
+def test_each_store_writes_through_a_temp_file_named_for_it(tmp_path, monkeypatch):
+    real, prefixes = remote.tempfile.mkstemp, []
+
+    def mkstemp(**kw):
+        prefixes.append(kw["prefix"])
+        return real(**kw)
+
+    monkeypatch.setattr(remote.tempfile, "mkstemp", mkstemp)
+    remote.SessionStore(tmp_path / "mcp-sessions.json").put("https://k:443", "t")
+    remote.SessionStore(tmp_path / "console-sessions.json").put("https://k:443", "t")
+    assert prefixes == [".mcp-sessions-", ".console-sessions-"]

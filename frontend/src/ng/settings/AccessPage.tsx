@@ -43,6 +43,8 @@ export function AccessPage() {
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [editing, setEditing] = useState<"port" | "password" | "lan" | null>(null);
   const [draft, setDraft] = useState("");
+  /** The password in force, which changing a set one asks for. */
+  const [current, setCurrent] = useState("");
   /** Local network's second field: the name the phone will use, saved to Allowed hosts with the bind. */
   const [lanHost, setLanHost] = useState("");
   const [revoking, setRevoking] = useState<AuthSession | null>(null);
@@ -97,6 +99,7 @@ export function AccessPage() {
     if (editing) err(errKey(editing), null);
     setEditing(null);
     setDraft("");
+    setCurrent("");
   };
   const edit = (what: "port" | "password" | "lan", initial = "") => {
     setEditing(what);
@@ -111,7 +114,7 @@ export function AccessPage() {
   };
   const savePassword = async () => {
     if (!draft) return closeEdit();
-    if (await put("password", { password: draft })) closeEdit();
+    if (await put("password", { password: draft, ...(access.password_set && { current_password: current }) })) closeEdit();
   };
   // The server refuses a bind off loopback with no password, and refuses
   // every other device's browser until its Host is on the list. So Local
@@ -267,7 +270,8 @@ export function AccessPage() {
               <SetRow label="password" error={errors.password} hint={NEW_PASSWORD_SIGNS_OUT}>
                 {editing === "password" ? (
                   <span className="set-inline">
-                    <input ref={field} className="set-input" type="password" aria-label="New password" placeholder="new password" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={keys(() => void savePassword())} />
+                    {access.password_set && <input ref={field} className="set-input" type="password" aria-label="Current password" placeholder="current password" value={current} onChange={(e) => setCurrent(e.target.value)} onKeyDown={keys(() => void savePassword())} />}
+                    <input ref={access.password_set ? undefined : field} className="set-input" type="password" aria-label="New password" placeholder="new password" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={keys(() => void savePassword())} />
                     <Button variant="primary" onClick={() => void savePassword()}>Save</Button>
                     <Button onClick={closeEdit}>Cancel</Button>
                   </span>

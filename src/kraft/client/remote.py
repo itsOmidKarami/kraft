@@ -118,7 +118,7 @@ class SessionStore:
     def _write(self, sessions: dict[str, str]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # mkstemp creates the file 0600, from the first byte: it holds credentials.
-        fd, temp = tempfile.mkstemp(dir=self.path.parent, prefix=".console-sessions-")
+        fd, temp = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.stem}-")
         try:
             with os.fdopen(fd, "w") as out:
                 out.write(json.dumps(sessions))

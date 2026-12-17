@@ -69,9 +69,7 @@ BROWSER_ONLY = (
 
 
 def _from_a_browser(request: Request) -> None:
-    # None: no session was checked (a loopback caller), where this is a label anyway
-    if deps.session_kind(request) not in (None, "browser"):
-        raise HTTPException(403, BROWSER_ONLY)
+    deps.browser_only(request, BROWSER_ONLY)
 
 
 def _refused(exc: store.RoleRefused) -> HTTPException:
