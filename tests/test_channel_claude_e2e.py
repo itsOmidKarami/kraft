@@ -198,9 +198,11 @@ def test_a_pushed_pointer_wakes_an_idle_session_that_answers_the_gate(tmp_path):
         except NeedsSetup as stop:
             pytest.fail(str(stop))  # never a skip: an unproved channel would ship
 
-        assert "request" in found, f"the session never asked for a role:\n{out[-3000:]}"
+        assert "request" in found, (
+            f"the session never asked for a role:\n{_plain(out.encode())[-3000:]}"
+        )
         wid = found.get("wid")
-        assert wid, f"the session never said {MARKER}:\n{out[-3000:]}"
+        assert wid, f"the session never said {MARKER}:\n{_plain(out.encode())[-3000:]}"
         started = _events(run_dir, wid, "agent_role_ask_started")
         assert started, "the channel's stream didn't count as listening (spec 3.3)"
         assert len(started) == 1
@@ -211,9 +213,9 @@ def test_a_pushed_pointer_wakes_an_idle_session_that_answers_the_gate(tmp_path):
         if any(p["outcome"] == "not_taken" for p in closed):
             pytest.fail(
                 "the ask reached the channel's session but nothing called get_ask in 5 minutes:"
-                f" the push didn't wake it\n{out[-3000:]}"
+                f" the push didn't wake it\n{_plain(out.encode())[-3000:]}"
             )
-        assert any(p["outcome"] in OWN for p in closed), out[-3000:]
+        assert any(p["outcome"] in OWN for p in closed), _plain(out.encode())[-3000:]
 
     screen = _plain(out.encode()).replace(" ", "")
     after = screen[screen.find(MARKER) :]
