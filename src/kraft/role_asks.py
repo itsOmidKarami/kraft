@@ -1,4 +1,4 @@
-"""Asks: a gate (PR 5: a question) Kraft gives a listening, granted agent.
+"""Asks: a gate or a question Kraft gives a listening, granted agent.
 
 An ask is events on the item it is about: `agent_role_ask_started`, then
 `agent_role_ask_taken` once the agent reads it (`get_ask`), and one
@@ -29,7 +29,8 @@ from datetime import UTC, datetime, timedelta
 from kraft import events, item_paths, store
 from kraft.identity import AgentIdentity
 from kraft.templates.models import GateNode
-from kraft.vocab import AgentEvent, GateEvent
+from kraft.vocab import AgentEvent, GateEvent, WorkItemEvent
+from kraft.vocab.events import RUN_BOUNDARY
 from kraft.worker.worktree_read import read_worktree_file
 
 #: A session is listening this long after any call carrying its identity.
@@ -46,6 +47,12 @@ CLOSE_AFTER_S = 86400
 WAIT_MAX_S = 25
 #: A held page whose ask never opened is sent after this.
 HELD_GRACE_S = 60
+#: Agent answers that apply per node per run; the next question goes to the person.
+QUESTION_ANSWERS_PER_RUN = 3
+#: `questions_within`: fixed in this version, no grant sets it.
+QUESTIONS_WITHIN_S = 3600
+#: An agent's answer is cut to this many bytes, on a character, before it is used.
+ANSWER_MAX_BYTES = 16_384
 _INTERVAL_S = 10
 
 logger = logging.getLogger(__name__)
@@ -439,14 +446,20 @@ async def open_gate_ask(
     return result[0]
 
 
+#: The question asks `holds_page` opened, kept until they finish.
+_opening: set[asyncio.Task] = set()
+
+
 def holds_page(st, ev: dict) -> bool:
-    """Whether a `gate_requested` page waits: an agent listening with a grant
-    for the gate will be asked, and a hand-back is subscribed, so the person
-    still hears if the agent lets it go."""
-    if ev["type"] != GateEvent.REQUESTED:
+    """Whether a `gate_requested` or question-stop page waits: an agent
+    listening with a grant for it will be asked, and a hand-back is
+    subscribed, so the person still hears if the agent lets it go."""
+    if ev["type"] not in (GateEvent.REQUESTED, WorkItemEvent.NEEDS_HUMAN):
         return False
     if AgentEvent.ROLE_ASK_HANDED_TO_PERSON not in (st.notifier.config.get("events") or []):
         return False
+    if ev["type"] == WorkItemEvent.NEEDS_HUMAN:
+        return _holds_question(st, ev)
     listening = getattr(st, "listening", None)
     gate = ev["payload"].get("gate")
     if listening is None or not gate:
@@ -462,6 +475,147 @@ def holds_page(st, ev: dict) -> bool:
         return match(c, row, kind="gate_review", gate=gate, listening=listening) is not None
 
     return st.db.read(matched)
+
+
+def _holds_question(st, ev: dict) -> bool:
+    """A question stop's page waits when `question_grantee` finds an agent
+    and the node is under its cap; the ask is opened here, with the grant
+    found, so the hold and the ask can't disagree if the agent leaves."""
+    if ev["payload"].get("kind") != "question" or getattr(st, "listening", None) is None:
+        return False
+    wid = ev["work_item_id"]
+    asked = st.db.read(lambda c: store.question_stop(c, wid))
+    if asked is None or asked["seq"] != ev["seq"]:
+        return False
+    found = question_grantee(st, wid)
+    if found is None:
+        return False
+    evts = st.db.read(lambda c: events.read_after(c, 0, wid))
+    if question_capped(evts, asked["node"]):
+        return False
+    task = asyncio.get_running_loop().create_task(open_question_ask(st, wid, *found))
+    _opening.add(task)
+    task.add_done_callback(_opening.discard)
+    return True
+
+
+def _asked_by(e: dict, starts: dict[str, str | None]) -> str | None:
+    """The node an agent's resume answered: its ask's, from `starts`."""
+    if e["type"] != WorkItemEvent.RESUMED or e["payload"].get("by") != "agent":
+        return None
+    return starts.get(e["payload"].get("ask_id") or "")
+
+
+def agent_answers_this_run(evts: list[dict], node: str | None) -> int:
+    """Agent answers applied on `node` since the run began: the newest
+    `RUN_BOUNDARY` event that is a person's, as `_auto_dispatch_count`
+    reads it. An agent's own resume is no boundary, or the count would stop
+    at the answer it is counting."""
+    starts = {
+        e["payload"]["ask_id"]: e["payload"].get("node")
+        for e in evts
+        if e["type"] == AgentEvent.ROLE_ASK_STARTED and e["payload"].get("kind") == "questions"
+    }
+    count = 0
+    for e in reversed(evts):
+        if e["type"] == WorkItemEvent.RETRIED and e["payload"].get("escalated"):
+            continue
+        if e["type"] in (GateEvent.APPROVED, GateEvent.REJECTED, WorkItemEvent.RESUMED) and (
+            e["payload"].get("by") == "agent"
+        ):
+            if e["payload"].get("ask_id") in starts and _asked_by(e, starts) == node:
+                count += 1
+            continue
+        if e["type"] in RUN_BOUNDARY:
+            break
+    return count
+
+
+def question_capped(evts: list[dict], node: str | None) -> bool:
+    return agent_answers_this_run(evts, node) >= QUESTION_ANSWERS_PER_RUN
+
+
+def _question_ask(conn, wid: str, seq: int) -> str | None:
+    """The ask opened for the question stop `seq`, open or closed."""
+    r = conn.execute(
+        "SELECT json_extract(payload, '$.ask_id') FROM events WHERE work_item_id = ?"
+        " AND type = ? AND json_extract(payload, '$.question_seq') = ? LIMIT 1",
+        (wid, AgentEvent.ROLE_ASK_STARTED, seq),
+    ).fetchone()
+    return r[0] if r else None
+
+
+def question_grantee(st, wid: str) -> tuple[dict, AgentIdentity] | None:
+    """The grant and listening session the item's current question goes to,
+    or None: the item stopped on a question nobody was asked about yet, with
+    asking on (`auto_gate`). The cap is the caller's to check."""
+
+    def found(c):
+        row = _row(c, wid)
+        if row is None or row["status"] != "needs_human" or not row["auto_gate"]:
+            return None
+        asked = store.question_stop(c, wid)
+        if asked is None or _question_ask(c, wid, asked["seq"]) is not None:
+            return None
+        return match(c, row, kind="questions", gate=None, listening=st.listening)
+
+    return st.db.read(found)
+
+
+async def open_question_ask(st, wid: str, grant: dict, holder: AgentIdentity) -> str | None:
+    """Ask `holder` the item's current question under `grant`: the ask's id,
+    or None when it is already asked, gone, or past the node's cap, which
+    closes the ask `question_cap` in the same write and pages the person.
+    Listening isn't checked again: a held page already promised this ask."""
+
+    def opened(c):
+        asked = store.question_stop(c, wid)
+        if asked is None or _question_ask(c, wid, asked["seq"]) is not None:
+            return None
+        due = datetime.now(UTC) + timedelta(seconds=QUESTIONS_WITHIN_S)
+        ask_id = open_ask(
+            c,
+            wid,
+            kind="questions",
+            grant=grant,
+            holder=holder,
+            answer_by=due.isoformat(),
+            question_seq=asked["seq"],
+            node=asked["node"],
+        )
+        if question_capped(events.read_after(c, 0, wid), asked["node"]):
+            close_ask(c, ask_id, "question_cap", hand_back="question_cap")
+            return None
+        return ask_id
+
+    ask_id = await st.db.write(opened)
+    if ask_id is not None:
+        st.listening.wake(holder)
+    return ask_id
+
+
+#: Where a question ask's answer still has a question to apply to: a queued
+#: or blocked item holds the agent's answer, waiting for its slot.
+_ANSWERABLE = ("needs_human", "queued", "blocked")
+
+
+def _question_ended(conn, ask: dict) -> str | None:
+    """`stopped` once the ask's question is no longer the item's."""
+    row = _row(conn, ask["work_item_id"])
+    if row is None or row["status"] not in _ANSWERABLE:
+        return "stopped"
+    if row["status"] != "needs_human":
+        return None
+    asked = store.question_stop(conn, ask["work_item_id"])
+    return None if asked and asked["seq"] == ask["question_seq"] else "stopped"
+
+
+def _ask_ended(conn, ask: dict) -> str | None:
+    if ask["kind"] == "gate_review":
+        return _gate_ended(conn, ask)
+    if ask["kind"] == "questions":
+        return _question_ended(conn, ask)
+    return None
 
 
 def _epoch(iso: str) -> float:
@@ -513,7 +667,7 @@ _HANDED_ON_CLOSE = frozenset({"revoked", "not_taken", "stopped_listening"})
 def _due(conn, ask: dict, now: float, listening: Listening) -> tuple[str, str] | None:
     """`("close", outcome)` or `("deadline", "")` for what is due now, first
     match wins."""
-    if ask["kind"] == "gate_review" and (ended := _gate_ended(conn, ask)) is not None:
+    if (ended := _ask_ended(conn, ask)) is not None:
         return "close", ended
     grant = store.get_grant(conn, ask["grant_id"])
     if grant is None or grant["revoked_at"]:
@@ -538,6 +692,13 @@ async def tick(st, now: float) -> list[str]:
     """Every ask timer, and every held page, at `now`: the ask ids changed."""
     listening: Listening = st.listening
     changed = []
+    for wid in st.db.read(_question_stops):
+        try:
+            found = question_grantee(st, wid)
+            if found is not None and (ask_id := await open_question_ask(st, wid, *found)):
+                changed.append(ask_id)
+        except Exception:  # noqa: BLE001 -- one item Kraft can't read must not stop the others
+            logger.exception("agent ask tick could not ask %s's question", wid)
     for ask in st.db.read(open_asks):
 
         def act(c, ask_id=ask["ask_id"]) -> bool:
@@ -562,6 +723,28 @@ async def tick(st, now: float) -> list[str]:
     return changed
 
 
+def _question_stops(conn) -> list[str]:
+    rows = conn.execute(
+        "SELECT id FROM work_items WHERE status = 'needs_human' AND stop_kind = 'question'"
+        " AND auto_gate = 1"
+    ).fetchall()
+    return [r["id"] for r in rows]
+
+
+def _held_settled(conn, ev: dict) -> bool:
+    """A held page no longer waits: its gate or question went to an agent,
+    which pages on hand-back, or is no longer the item's."""
+    wid, seq = ev["work_item_id"], ev["seq"]
+    if ev["type"] == WorkItemEvent.NEEDS_HUMAN:
+        asked = store.question_stop(conn, wid)
+        return asked is None or asked["seq"] != seq or _question_ask(conn, wid, seq) is not None
+    gate = ev["payload"].get("gate")
+    asked = store.gate_request(conn, wid, gate)
+    if asked is None or asked[1] != seq:
+        return True
+    return ask_since_request(events.read_after(conn, seq - 1, wid), gate) is not None
+
+
 def _sweep_held(st, now: float) -> None:
     """A held page whose gate went to an agent, or closed, is dropped: the
     hand-back pages instead. One whose ask never opened goes out after
@@ -570,15 +753,7 @@ def _sweep_held(st, now: float) -> None:
     if notifier is None:
         return
     for seq, ev in list(notifier.held.items()):
-        wid, gate = ev["work_item_id"], ev["payload"].get("gate")
-
-        def settled(c, wid=wid, gate=gate, seq=seq) -> bool:
-            asked = store.gate_request(c, wid, gate)
-            if asked is None or asked[1] != seq:
-                return True
-            return ask_since_request(events.read_after(c, seq - 1, wid), gate) is not None
-
-        if st.db.read(settled):
+        if st.db.read(lambda c, ev=ev: _held_settled(c, ev)):
             notifier.held.pop(seq, None)
         elif now - _epoch(ev["created_at"]) >= HELD_GRACE_S:
             notifier.release(seq)
@@ -744,7 +919,7 @@ def decline(conn: sqlite3.Connection, ask_id: str, note: str | None) -> str:
     the gate moved on first (a person decided it), when the ask closes as
     that, with no page. The outcome written."""
     ask = ask_of(conn, ask_id)
-    ended = _gate_ended(conn, ask) if ask and ask["kind"] == "gate_review" else None
+    ended = _ask_ended(conn, ask) if ask else None
     if ended is not None:
         close_ask(conn, ask_id, ended)
         return ended
@@ -827,7 +1002,7 @@ def hear_stream(conn: sqlite3.Connection, listening: Listening, who: AgentIdenti
 
 
 #: Outcomes the agent's own reply causes: `closed`. Any other is `withdrawn`.
-_OWN_OUTCOMES = frozenset({"approved", "rejected", "declined", "recommended"})
+_OWN_OUTCOMES = frozenset({"approved", "rejected", "declined", "recommended", "answered"})
 
 
 def _clock(iso: str) -> str:
