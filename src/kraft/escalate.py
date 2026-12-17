@@ -163,6 +163,47 @@ def _description_line(row) -> str:
     return f"Description: {row['description']}\n" if row["description"] else ""
 
 
+#: The most each part of a delivered turn's prompt that comes from the item may take, as JSON
+#: writes it: its description, why it stopped (with what Kraft suggests) and the judge's read.
+#: Each is cut past it, and says so (`_bounded`). With the message (`MESSAGE_MAX_BYTES`) and
+#: Kraft's own text (under 2 KiB, plus the item's id, branch and node names) an open agent's
+#: `message` frame carries 256 + 3 x 64 KiB and that: about 450 KiB of its 1 MiB. Only a
+#: delivered turn is cut (`turn_prompt(bound=True)`): a launch writes a long instruction whole
+#: to a file instead (`adapters.agent._bounded_instruction`).
+PART_MAX_BYTES = 64 * 1024
+#: The share of the stop's part that the suggested action's reason (the agent's own words) may
+#: take; the stop's reason takes the rest. The action and its command are never cut.
+SUGGESTED_MAX_BYTES = 16 * 1024
+
+
+def _json_size(text: str) -> int:
+    """`text`'s size as JSON writes it, without the quotes: a control character is six bytes
+    there, and a character past the BMP twelve. A control frame is measured the same way."""
+    return len(json.dumps(text)) - 2
+
+
+def _bounded(text: str, what: str, limit: int = PART_MAX_BYTES) -> str:
+    """`text`, or the longest head of it that fits `limit` with a note that it was cut. A
+    `text` that ends a line still does."""
+    size = _json_size(text)
+    if size <= limit:
+        return text
+    end = "\n" if text.endswith("\n") else ""
+    note = (
+        f"\n[Kraft cut {what} here: it is {size} bytes as sent, and a delivered turn's prompt "
+        f"carries at most {limit} of it.]{end}"
+    )
+    room = limit - _json_size(note)
+    lo, hi = 0, min(len(text), room)
+    while lo < hi:  # the longest head that fits `room`
+        mid = (lo + hi + 1) // 2
+        if _json_size(text[:mid]) <= room:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo] + note
+
+
 def _last_stop(db, work_item_id: str, evts: list | None = None) -> dict:
     """The most recent `work_item_needs_human` event's payload, or `{}` -- the
     live answer to "why is this stopped", same reverse-scan idiom
@@ -178,24 +219,33 @@ def _last_stop(db, work_item_id: str, evts: list | None = None) -> dict:
     return {}
 
 
-def _reason_line(stop: dict, status: str) -> str:
+def _reason_line(stop: dict, status: str, *, bound: bool = False) -> str:
     """The `{reason_line}` `_STATE` slot, with the stop's `suggested_action`
     when it has one (Kraft-s7c04.27), so a turn starts from what the chain
     already concluded instead of rediscovering it. `needs_human` only -- a
     `paused` item's most recent `work_item_needs_human` reason (if it has one
     at all) belongs to whatever it stopped for *before* being paused, not to
     why it is paused now, so reporting it here would be stale or actively
-    misleading (Kraft-k5ol code-review finding)."""
+    misleading (Kraft-k5ol code-review finding).
+
+    `bound`: the reason and the suggestion's reason are cut to their shares of
+    `PART_MAX_BYTES`, so the action and its command always survive."""
     if status != "needs_human":
         return ""
     reason = stop.get("reason") or "(no reason recorded)"
     before, marker, _ = reason.partition(OPEN_THREADS_LINE)
     if marker:
         reason = f"{before.rstrip()} {OPEN_THREADS_NOTE}".lstrip()
+    suggested = stop.get("suggested_action")
+    why = suggested["reason"] if suggested else ""
+    if bound:
+        share = PART_MAX_BYTES - SUGGESTED_MAX_BYTES if suggested else PART_MAX_BYTES
+        reason = _bounded(reason, "why it stopped", share)
+        why = _bounded(why, "the suggestion's reason", SUGGESTED_MAX_BYTES)
     line = f"Why it is stopped: {reason}\n"
-    if suggested := stop.get("suggested_action"):
+    if suggested:
         line += (
-            f"What Kraft suggests a person do: {suggested['action']} -- {suggested['reason']} "
+            f"What Kraft suggests a person do: {suggested['action']} -- {why} "
             f"(`kraft item {suggested['action']}`)\n"
         )
     return line
@@ -788,8 +838,9 @@ async def dispatch(
 
 #: The most a person's message may be, as JSON encodes it (`message_too_long`). An open agent is
 #: sent each turn's prompt as one control frame, which `control_frames.LINE_LIMIT` (1 MiB) bounds;
-#: the message takes at most a quarter of it. The rest of the prompt (the item's description, its
-#: last stop, the judge's line) is not bounded here, so a frame can still be too long.
+#: the message takes at most a quarter of it, and the parts that come from the item (its
+#: description, its last stop, the judge's line) 64 KiB each (`PART_MAX_BYTES`). The rest is
+#: Kraft's own text and names, so a message the door takes always fits the frame.
 MESSAGE_MAX_BYTES = 256 * 1024
 
 
@@ -802,17 +853,29 @@ def message_too_long(message: str) -> str | None:
     return f"message is too long: {size} bytes as sent, and the most is {MESSAGE_MAX_BYTES}"
 
 
-def turn_prompt(db, row, *, message: str, auto: bool, sandbox: dict | None, evts=None) -> str:
+def turn_prompt(
+    db, row, *, message: str, auto: bool, sandbox: dict | None, evts=None, bound: bool = False
+) -> str:
     """What an escalation turn is told: the item's state as it stands, then `message`. The
-    first turn's, and every later turn's, an open agent's delivered ones included."""
+    first turn's, and every later turn's, an open agent's delivered ones included.
+
+    `bound`: a delivered turn's, sent as one control frame. The parts that come from the item
+    are cut to `PART_MAX_BYTES` each and the message is left whole, so the frame always fits.
+    A launch's prompt is not cut here: past 24 KiB the launch writes it whole to a file."""
     work_item_id = row["id"]
+
+    def part(line: str, what: str) -> str:
+        return _bounded(line, what) if bound else line
+
     return _STATE.format(
         opening=_AUTO_OPENING if auto else _MANUAL_OPENING,
         status=row["status"],
         node_id=row["current_node_id"],
-        reason_line=_reason_line(_last_stop(db, work_item_id, evts), row["status"]),
-        judge_line=_judge_line(db, work_item_id, row["current_node_id"], evts=evts),
-        description_line=_description_line(row),
+        reason_line=_reason_line(_last_stop(db, work_item_id, evts), row["status"], bound=bound),
+        judge_line=part(
+            _judge_line(db, work_item_id, row["current_node_id"], evts=evts), "the judge's read"
+        ),
+        description_line=part(_description_line(row), "the description"),
         action_line=_action_line(row["status"], sandbox),
         merge_line=_merge_line(row),
         hands_off=_HANDS_OFF.format(work_item_id=work_item_id),
@@ -946,7 +1009,7 @@ async def _launch(
     # with (`policy_hash`); rules that cannot be read open nothing, and the turn runs once.
     open_agent = None
     if stays_open(db, row, harnesses.valid.get(inv.harness), thread=thread, auto=auto):
-        digest = policy_hash(db, row, launch)
+        digest = policy_hash(db, row, launch, new_thread=resume_session_id is None)
         if digest is not None:
             from kraft.supervisor import OpenSpec  # it imports the launch adapters
 
@@ -1276,7 +1339,7 @@ def stays_open(db, row, h, *, thread: int, auto: bool) -> bool:
     return not legacy_thread(db, row["id"], thread)
 
 
-def policy_hash(db, row, launch) -> str | None:
+def policy_hash(db, row, launch, *, new_thread: bool = False) -> str | None:
     """A digest of what the item's open agent was launched under, which a message delivered to
     it is checked against (an agent runs under the rules it started with). It covers the policy
     as resolved for the escalation turn (denied and allowed tools, grants, steering texts), the
@@ -1286,11 +1349,15 @@ def policy_hash(db, row, launch) -> str | None:
     It leaves out what a thread fixes by itself (`_RUNTIME`: command, harness, model, effort,
     permission mode) and every cap (budget, tokens, time): a raised cap changes no rule the
     agent is running under, so "Raise cap" never closes it. None when the policy cannot be
-    resolved, which counts as changed: an agent is only kept under rules that can be read."""
+    resolved, which counts as changed: an agent is only kept under rules that can be read.
+
+    `new_thread`: hash the agent a new thread opens, on the profile's own harness, not on the
+    latest thread's. A launch on a new thread passes it; a delivery reads the thread the agent
+    opened, which is the latest one by then."""
     policy = _node_policy(row) if row["current_node_id"] else None
     if policy is None:
         return None
-    resolved = _turn_runtime(db, row, launch, policy, new_thread=False)
+    resolved = _turn_runtime(db, row, launch, policy, new_thread=new_thread)
     if resolved is None:
         return None
     inv, harnesses = resolved

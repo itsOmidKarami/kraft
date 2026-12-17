@@ -275,7 +275,7 @@ async def test_a_persons_turn_on_an_acp_agent_launches_it_open(
     from kraft import ids
 
     if where == "unreadable-rules":
-        monkeypatch.setattr(escalate, "policy_hash", lambda *a: None)
+        monkeypatch.setattr(escalate, "policy_hash", lambda *a, **kw: None)
     await _item(
         database,
         run_dirs,
