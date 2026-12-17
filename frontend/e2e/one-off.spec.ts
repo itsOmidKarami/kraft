@@ -5,9 +5,9 @@ import { scaledTimeout } from "../e2e-timing";
 // Waits that sit behind a server round trip (a list read, a review read, a
 // debounced dry-run POST) get this budget, not the bare 5 s expect default.
 const AFTER_ROUND_TRIP = scaledTimeout(30_000);
-// The slow variants delay the server's answer by this much. Not scaled: it must
-// be longer than the 5 s default and shorter than AFTER_ROUND_TRIP at any scale >= 1.
-const SLOW_MS = 8_000;
+// The slow variants delay the server's answer by this much. Scaled with the 5 s
+// expect default and AFTER_ROUND_TRIP, so 5 < 8 < 30 holds at every scale.
+const SLOW_MS = scaledTimeout(8_000);
 
 // Delay every request `match` accepts by SLOW_MS and count them. A predicate on
 // pathname, not a glob: the board list carries a query string.
