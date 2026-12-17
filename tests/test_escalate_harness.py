@@ -244,16 +244,30 @@ async def test_only_a_persons_turn_may_put_a_call_to_them(database, run_dirs, la
 
 @pytest.mark.parametrize(
     ("harness_id", "auto", "opens"),
-    [("cx-acp", False, True), ("cx-acp", True, False), ("claude", False, False)],
-    ids=["an-acp-agent-on-a-persons-turn", "an-acp-agent-on-an-automatic-turn", "claude"],
+    [
+        ("cx-acp", False, True),
+        ("cx-acp", True, False),
+        ("claude", False, False),
+        ("unreadable-rules", False, False),
+    ],
+    ids=[
+        "an-acp-agent-on-a-persons-turn",
+        "an-acp-agent-on-an-automatic-turn",
+        "claude",
+        "rules-that-cannot-be-read",
+    ],
 )
 async def test_a_persons_turn_on_an_acp_agent_launches_it_open(
-    database, run_dirs, launched, harness_id, auto, opens
+    database, run_dirs, launched, monkeypatch, harness_id, auto, opens
 ):
     """The launch is handed the open agent's record: its thread, its turn's job, the harness and
-    the policy hash it runs under. Kraft's own turn, and a Claude agent, run once."""
+    the policy hash it runs under. Kraft's own turn, a Claude agent, and an agent whose rules
+    cannot be read (no policy hash to hold it to) run once."""
     from kraft import ids
 
+    if harness_id == "unreadable-rules":
+        harness_id = "cx-acp"
+        monkeypatch.setattr(escalate, "policy_hash", lambda *a: None)
     await _item(database, run_dirs, {"escalation_harness": harness_id})
     await escalate.dispatch(
         database, run_dirs, work_item_id="w1", message="help", launch=LAUNCH, auto=auto

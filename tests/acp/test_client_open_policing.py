@@ -74,10 +74,10 @@ def test_the_updates_codex_acp_sends_unasked_between_turns_are_let_through_and_l
     with client_process(tmp_path, "idle_updates", control=ends, open=True) as proc:
         frames = ends.read(until="ready")
         for n in (1, 2):
-            time.sleep(1.0)
+            time.sleep(1.5)
             ends.send(message(n, f"turn {n}", tmp_path / f"turn-{n}.log"))
             frames += ends.read(until="turn_end")
-        time.sleep(1.0)
+        time.sleep(1.5)
         ends.send({"t": "close"})
         frames += ends.read(timeout=10)
         code = proc.wait(30)
