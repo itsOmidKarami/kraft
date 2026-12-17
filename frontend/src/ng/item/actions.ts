@@ -15,7 +15,9 @@ export const act = {
   pause: (id: string) => post(`${at(id)}/pause`),
   /** Stop the item coming after what it still waits on; Kraft queues a blocked one on its next pass. */
   unblock: (id: string) => post(`${at(id)}/unblock`),
-  resume: (id: string, steer?: string | null, steers?: Record<string, string>) => post(`${at(id)}/resume`, { steer: steer || null, ...(steers ? { steers } : {}) }),
+  /** `advised`: the ask whose advising agent's answer this sends; sent unedited, it stays the agent's words. */
+  resume: (id: string, steer?: string | null, steers?: Record<string, string>, advised?: string) =>
+    post(`${at(id)}/resume`, { steer: steer || null, ...(steers ? { steers } : {}), ...(advised ? { advised } : {}) }),
   retry: (id: string, body: { path?: string; steer?: string | null; task_config?: Record<string, unknown> } = {}) => post<{ attempt?: number }>(`${at(id)}/retry`, body),
   /** `head`: the final review's, as the item showed it; skipping that gate is refused without it. */
   skip: (id: string, path: string, note?: string, head?: string | null) => post(`${at(id)}/skip`, { path, ...(note ? { note } : {}), ...(head ? { head } : {}) }),

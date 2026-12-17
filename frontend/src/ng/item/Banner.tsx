@@ -8,7 +8,8 @@ import { taskName } from "./paths";
 import { RaiseLimit, useLimitAsked } from "./RaiseLimit";
 import { nameOf } from "../board/rowText";
 import { bannerOf, sentence } from "./bannerWords";
-import { takenOverText, TALK, withAgentLine } from "./sharedWords";
+import { SEND_SUGGESTION, takenOverText, TALK, withAgentLine } from "./sharedWords";
+import { agentWho } from "../review/sharedWords";
 import { admits, offersRaise } from "./status";
 import type { ItemDetail } from "./useItem";
 import { sendOnModEnter } from "../keys";
@@ -92,9 +93,10 @@ export function QuestionCard({ item, compact, reload, onOpenThread }: { item: It
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const q = item.needs_context_question;
-  const send = async () => {
+  const suggested = item.agent_answer;
+  const send = async (text = answer.trim(), advised?: string) => {
     setBusy(true);
-    const r = await act.resume(item.id, answer.trim());
+    const r = await act.resume(item.id, text, undefined, advised);
     setBusy(false);
     if (!r.ok) return setError(r.error);
     setAnswer("");
@@ -121,11 +123,19 @@ export function QuestionCard({ item, compact, reload, onOpenThread }: { item: It
         <span className="item-card-where">asked by {item.stop.task ? taskName(item.stop.task) : "the agent"}{where && ` · on ${nameOf(item.chain_definition.nodes, where)}`}</span>
       </h2>
       <blockquote className="item-quote">“{q}”</blockquote>
+      {item.with_agent?.kind === "questions" && <p className="item-banner-note">{withAgentLine(item.with_agent)}</p>}
+      {suggested && (
+        <>
+          <p className="item-card-where">{agentWho(suggested.agent)} suggests:</p>
+          <blockquote className="item-quote">{suggested.text}</blockquote>
+          {resumes && <div className="item-actions"><Button variant="primary" disabled={busy} onClick={() => send(suggested.text, suggested.ask_id)}>{SEND_SUGGESTION}</Button></div>}
+        </>
+      )}
       {/* An answer resumes the item: with no resume the server takes, nothing could send it, so there is no box. */}
-      {resumes && <textarea aria-label="Your answer" className="item-input" rows={2} placeholder="Or write an answer…" value={answer} onChange={(e) => setAnswer(e.target.value)} onKeyDown={sendOnModEnter(send, !busy && !!answer.trim())} />}
+      {resumes && <textarea aria-label="Your answer" className="item-input" rows={2} placeholder="Or write an answer…" value={answer} onChange={(e) => setAnswer(e.target.value)} onKeyDown={sendOnModEnter(() => send(), !busy && !!answer.trim())} />}
       {error && <p className="item-error" role="alert">{error}</p>}
       <div className="item-actions">
-        {resumes && <Button variant="primary" disabled={busy || !answer.trim()} onClick={send}>Send &amp; resume</Button>}
+        {resumes && <Button variant={suggested ? undefined : "primary"} disabled={busy || !answer.trim()} onClick={() => send()}>Send &amp; resume</Button>}
         <Button onClick={onOpenThread}>{TALK}</Button>
       </div>
     </section>

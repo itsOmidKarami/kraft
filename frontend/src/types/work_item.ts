@@ -519,6 +519,9 @@ export interface WorkItem {
   /** The agent's question, set only while a `needs_human` stop is answerable
    *  as a `needs_context` one; only on the detail endpoint. */
   needs_context_question?: string | null;
+  /** An advising agent's answer to the current question, for the person to send unedited or not at all; only on the
+   *  detail endpoint. */
+  agent_answer?: { ask_id: string; text: string; agent: AgentRecord } | null;
   /** Whether `current_node_id` has any agent task a retry's steer note could
    *  reach — false on e.g. `open_mr` (forge-kind, no fix_loop). `retry` 409s
    *  on explicit steer text otherwise, so the detail screen uses this to drop
@@ -729,9 +732,10 @@ export interface RoundThread {
  *  ending the gate was never asked for (an unchanged chain revision, a review-thread bounce). */
 /** The coding agent a call named (`X-Kraft-Agent`), as it says it is. Name and session are null until an agent asks for a
  *  role. */
-/** An agent's ask on the item's gate (`role_asks.with_agent`). */
+/** An agent's ask on the item's gate or question (`role_asks.with_agent`). */
 export interface WithAgent {
   ask_id: string;
+  kind?: "gate_review" | "questions";
   name: string;
   harness: string;
   until: string;

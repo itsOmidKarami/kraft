@@ -282,3 +282,25 @@ def test_a_person_sending_an_advised_answer_keeps_it_the_agents(
     assert steered.get("agent") == (AGENT_PAYLOAD if source else None)
     (run,) = _no_walk
     assert run["steer_source"] == spawned
+
+
+def _person_resumed(client, wid, ask):
+    assert client.post(f"/api/work-items/{wid}/resume", json={"steer": "no"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "then",
+    [None, lambda client, wid, ask: ask_question(wid, "and which version?"), _person_resumed],
+    ids=["advised-current", "advised-then-new-question", "advised-then-person-resumed"],
+)
+def test_the_detail_carries_an_advised_answer_for_the_current_question_only(client, repo, then):
+    wid = question_item(client, repo)
+    ask = seat(client, wid, decides=0)
+    assert answer(client, ask).status_code == 200
+    if then is not None:
+        then(client, wid, ask)
+    shown = client.get(f"/api/work-items/{wid}").json()["agent_answer"]
+    if then is None:
+        assert shown == {"ask_id": ask, "text": "use postgres", "agent": AGENT_PAYLOAD}
+    else:
+        assert shown is None

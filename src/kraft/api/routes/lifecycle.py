@@ -1578,6 +1578,7 @@ async def steer_work_item(wid: str, body: Steer, request: Request):
         raise HTTPException(400, "steer text is required")
     if row["status"] == WorkItemStatus.PAUSED and (why := paused_steer_refusal(st.db, row)):
         raise HTTPException(409, why)
+
     def steered(c):
         store.set_steer(c, wid, text)
         role_asks.close_open_question_asks(c, wid)
@@ -1715,9 +1716,10 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
             )
         )
         if not claimed:
-            if asked is not None and (
-                refused := role_asks.question_refusal(st, body.ask_id, who)
-            ) is not None:
+            if (
+                asked is not None
+                and (refused := role_asks.question_refusal(st, body.ask_id, who)) is not None
+            ):
                 # The question changed while the route waited: never queue a stale answer.
                 await role_asks.refuse(st, body.ask_id, refused)
             if holder := st.db.read(lambda c: store.checkout_holder(c, wid)):
@@ -1820,6 +1822,7 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
                 )
             )
             await st.db.write(lambda c: store.set_base_ref(c, wid, new_base))
+
         def resumed(c):
             if asked is not None:
                 store.resume_work_item(

@@ -1039,6 +1039,25 @@ def advised_answer(conn: sqlite3.Connection, ask_id: str) -> str | None:
     return r[0] if r else None
 
 
+def agent_answer(conn: sqlite3.Connection, wid: str) -> dict | None:
+    """The advising agent's answer to the question the item is stopped on
+    now, for the person to send: `{ask_id, text, agent}`, or None once the
+    question has moved on (answered, or a new one asked)."""
+    asked = store.question_stop(conn, wid)
+    if asked is None:
+        return None
+    r = conn.execute(
+        "SELECT payload FROM events WHERE work_item_id = ? AND type = ?"
+        " AND json_extract(payload, '$.reason') = 'advised' ORDER BY seq DESC LIMIT 1",
+        (wid, AgentEvent.ROLE_ASK_HANDED_TO_PERSON),
+    ).fetchone()
+    handed = json.loads(r["payload"]) if r else None
+    ask = ask_of(conn, handed["ask_id"]) if handed else None
+    if ask is None or ask.get("question_seq") != asked["seq"]:
+        return None
+    return {"ask_id": ask["ask_id"], "text": handed["answer"], "agent": ask["agent"]}
+
+
 def close_open_question_asks(conn: sqlite3.Connection, wid: str) -> list[str]:
     """A person acted first (steer, resume, retry): every open question ask
     on the item closes `person_decided`, with no page."""
@@ -1145,8 +1164,9 @@ def inbox_line(frame: dict) -> str | None:
 
 
 def with_agent(conn: sqlite3.Connection, wids: list[str] | None = None) -> dict[str, dict]:
-    """Per item, the agent that has its gate now: an open ask not handed
-    back whose request still stands. One read of the open asks."""
+    """Per item, the agent that has its gate or question now: an open ask not
+    handed back whose request or question still stands. One read of the
+    open asks."""
     out = {}
     wanted = set(wids) if wids is not None else None
     for a in open_asks(conn):
@@ -1158,8 +1178,13 @@ def with_agent(conn: sqlite3.Connection, wids: list[str] | None = None) -> dict[
             a["requested_seq"],
         ):
             continue
+        if a["kind"] == "questions" and (store.question_stop(conn, wid) or {}).get("seq") != a.get(
+            "question_seq"
+        ):
+            continue
         out[wid] = {
             "ask_id": a["ask_id"],
+            "kind": a["kind"],
             "name": a["agent"]["name"],
             "harness": a["agent"]["harness"],
             "until": a["answer_by"],
