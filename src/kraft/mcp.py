@@ -126,6 +126,7 @@ ROLE_MODE_TOOLS = frozenset(
         "get_gate_artifact",
         "get_attachment",
         "search",
+        "list_repos",
         "list_workers",
         "list_threads",
         "forge_mr",
@@ -311,6 +312,13 @@ def build(*, remote: bool = False) -> MCPServer:
         summaries. Use this before writing a spec, to find whether the decision
         was already made somewhere else."""
         return await client.search(q, limit)
+
+    @server.tool()
+    async def list_repos() -> list[dict]:
+        """The repos connected to Kraft, by their path on Kraft's own machine:
+        what create_work_item's `repo` and ensure_repo's `path` name. From
+        another machine, this is how to name one."""
+        return await client.repos()
 
     @server.tool()
     async def request_role(
