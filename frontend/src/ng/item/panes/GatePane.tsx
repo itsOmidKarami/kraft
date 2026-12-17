@@ -72,7 +72,10 @@ export function GateBody({ item, version, gate, picked, onPick, until }: { item:
           {files.length > 3 && <p className="item-muted">+ {files.length - 3} more</p>}
         </>
       )}
-      {dated ? (
+      {dated && log === null ? (
+        // A person's comment is dated by its review's event: until the log is read none can be, and "Threads · 0" would be a claim.
+        <p role="status" className="item-muted">Loading…</p>
+      ) : dated ? (
         <>
           <h3 className="ip-h">Threads · {seen.length}</h3>
           <ul className="ip-notes">{seen.map((x) => <li key={x.id}>{x.comments[0].body}{x.comments.slice(1).map((c, i) => <p key={i} className="ip-thread-reply">{c.body}</p>)}</li>)}</ul>

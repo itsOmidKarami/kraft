@@ -29,6 +29,11 @@ describe("followNode", () => {
     ["a gate waiting while another node's visit is open: the gate wins", 6, undefined, "plan_approval"],
   ])("%s", (_id, seq, stay, want) => expect(followNode(tl, f(seq), stay)).toBe(want));
 
+  it("reads the visit the moment is inside, not the one that began last", () => {
+    // `plan` runs from event 1 to 10 and `plan_approval` is a short visit inside it: at event 6 the node is `plan`.
+    const nested = timelineOf(frames, { visits: [visit("plan", 0, 60, 1, 10), visit("plan_approval", 5, 6, 3, 4)] });
+    expect(followNode(nested, f(5))).toBe("plan");
+  });
   it("skips a node the moment's chain did not have and has no answer when none is left", () => {
     const old = resolve([frame(1, at(0), { chain: { template_id: "t", nodes: [V1[1]] } })])[0];
     expect(followNode(timelineOf([frame(1, at(0))], { visits: [visit("plan", 0, null, 1, null)] }), old)).toBeUndefined();
@@ -55,7 +60,9 @@ describe("runStart", () => {
     mark("r", "verification.fix_loop.repair", 1, 62, 68, 4, 4),
     mark("b", "verification.checks.lint", 1, 70, 80, 5, 5),
   ];
-  const t2 = timelineOf(fr, { visits: [visit("verification", 0, null, 1, null, marks)] });
+  // An earlier pass has its own round index 1: round 2 of pass 2 is not found there.
+  const early = mark("e", "verification.checks.lint", 1, 20, 30, 2, 2);
+  const t2 = timelineOf(fr, { visits: [visit("verification", 0, null, 1, null, [marks[0], early, ...marks.slice(1)])] });
   const w = resolve(fr);
   it.each([
     ["pass 1 is the node's first visit", { pass: 1 }, 1],
@@ -63,7 +70,8 @@ describe("runStart", () => {
     ["round 2 starts at the first task of round index 1 and not at the repair that led into it", { pass: 2, round: 2 }, 6],
     ["round 1 of the first pass starts with the pass", { pass: 1, round: 1 }, 1],
     ["a gate's second round is the first frame that lists two", { gateRound: 2 }, 6],
-  ] as [string, { pass?: number; round?: number; gateRound?: number }, number][])("%s", (_id, pick, seq) => expect(runStart(w, t2, pick.gateRound ? "plan_approval" : "verification", pick)?.seq).toBe(seq));
+    ["a pass nobody started has no first frame", { pass: 3 }, undefined],
+  ] as [string, { pass?: number; round?: number; gateRound?: number }, number | undefined][])("%s", (_id, pick, seq) => expect(runStart(w, t2, pick.gateRound ? "plan_approval" : "verification", pick)?.seq).toBe(seq));
 });
 
 // Navigation runs in a transition: the address can show a value the bar wrote a beat late, after the bar has written a newer one.
@@ -73,5 +81,7 @@ describe("echoOf", () => {
     ["the newest one the bar wrote: nothing is left in flight", [3], 3, true, []],
     ["an at nobody wrote (Back or a pasted link) while nothing is in flight", [], 1, false, []],
     ["Back to now's own echo: the address with no at", [undefined], undefined, true, []],
+    ["an address that skipped the first: it shows the second, and the first is over too", [2, 3], 3, true, []],
+    ["the same at written twice: the first is the one consumed", [2, 3, 2], 2, true, [3, 2]],
   ])("%s", (_id, wrote, got, echo, rest) => expect(echoOf(wrote as never, got)).toEqual({ echo, rest }));
 });

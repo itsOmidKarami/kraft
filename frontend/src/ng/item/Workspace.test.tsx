@@ -706,6 +706,22 @@ describe("the time bar", () => {
       expect(screen.queryByText(/attempt 1 of 2/)).toBeNull();
     });
 
+    it("keeps an attempt picked by hand at the moment and drops it when the bar moves on", async () => {
+      const run = (id: string, attempt: number) => ({ id, work_item_id: "w1", node_id: "plan", hook_point: "plan.write.plan", status: "done", attempt, thread: 1, round: 0, pass: 1, created_at: at(attempt), started_at: at(attempt), wall_ms: 1000 });
+      const both = [run("a1", 1), run("a2", 2)] as never;
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf([frame(1, at(0), { current_node_id: "plan" }), frame(2, at(10), { current_node_id: "plan", worker_sessions: both }), frame(3, at(20), { current_node_id: "plan", worker_sessions: both }), frame(4, at(30), { current_node_id: "verification" })], { visits: [v("plan", 0, 30, 1, 4)] })] });
+      mount("/work-items/w1/nodes/plan?sel=plan.write.plan&at=2", { current_node_id: "verification", worker_sessions: both });
+      await userEvent.click(await screen.findByRole("button", { name: /^attempt 2 of 2/ }));
+      await userEvent.click(screen.getByRole("menuitemradio", { name: /^Attempt 1/ }));
+      // The pick is the person's, made at this moment: it stands, and the address names it.
+      expect(await screen.findByRole("button", { name: /^attempt 1 of 2/ })).toBeInTheDocument();
+      expect(where()).toContain("attempt=1");
+      // Another moment has its own newest attempt.
+      slider().focus();
+      await userEvent.keyboard("{ArrowRight}");
+      expect(await screen.findByRole("button", { name: /^attempt 2 of 2/ })).toBeInTheDocument();
+    });
+
     describe("the pickers", () => {
       const looped = { template_id: "default", nodes: V1.map((n) => (n.id === "verification" ? { ...n, fix_loop: "verification.fix_loop" } : n)) };
       const pass = (n: number) => Array.from({ length: n }, (_, i) => ({ pass: i + 1, ...(i ? { reason: "reject" as const, gate: "plan_approval" } : {}) }));
@@ -747,6 +763,56 @@ describe("the time bar", () => {
         // Round 1 of pass 2 starts with the pass: frame 2, and the address carries the pass above the first.
         expect(where()).toBe("/work-items/w1/nodes/verification?pass=2&at=2");
       });
+      it("leaves the bar where it is when the newest row of the round picker is clicked", async () => {
+        mount("/work-items/w1/nodes/verification?at=3", today);
+        await looking();
+        await userEvent.click(await screen.findByRole("button", { name: /^round 2/ }));
+        await userEvent.click(screen.getByRole("menuitemradio", { name: /^Round 2/ }));
+        expect(where()).toBe("/work-items/w1/nodes/verification?at=3");
+        expect(slider()).toHaveAttribute("aria-valuenow", "3");
+      });
+      it("leaves the bar where it is when a run the timeline never started is picked", async () => {
+        // The frames list two passes, and the timeline holds no visit of the node: there is no first frame of pass 1 to go to.
+        stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf(pf, { visits: [] })] });
+        // A handler that finds no run must stop there: an error thrown in it reaches the window.
+        const thrown: string[] = [];
+        const onError = (e: ErrorEvent) => { thrown.push(e.message); e.preventDefault(); };
+        window.addEventListener("error", onError);
+        onTestFinished(() => window.removeEventListener("error", onError));
+        mount("/work-items/w1/nodes/verification?at=3", today);
+        await looking();
+        await userEvent.click(await screen.findByRole("button", { name: /^pass 2 of 2/ }));
+        await userEvent.click(screen.getByRole("menuitemradio", { name: /^Pass 1/ }));
+        expect(thrown).toEqual([]);
+        expect(where()).toBe("/work-items/w1/nodes/verification?at=3");
+        expect(slider()).toHaveAttribute("aria-valuenow", "3");
+      });
+      describe("a gate's rounds", () => {
+        const done = (n: number, outcome: string, over = {}) => ({ n, requested_at: at(n * 10), ended_at: outcome === "pending" ? null : at(n * 10 + 5), outcome, by: "human", note: null, sent_to: null, verdict: null, reopened: false, reviewer: null, review: null, threads: { total: 0, open: 0, by_label: { must_fix: 0, question: 0, nit: 0 } }, first_threads: [], ...over });
+        const gf = [
+          frame(1, at(0), { current_node_id: "plan_approval", pending_gate: "plan_approval", gate_rounds: { plan_approval: [done(1, "pending")] } as never }),
+          frame(2, at(15), { current_node_id: "plan_approval", pending_gate: "plan_approval", gate_rounds: { plan_approval: [done(1, "rejected", { sent_to: "plan" }), done(2, "pending")] } as never }),
+          frame(3, at(40), { current_node_id: "merge_request" }),
+        ];
+        const gtoday = { current_node_id: "merge_request", gate_rounds: { plan_approval: [done(1, "rejected", { sent_to: "plan" }), done(2, "approved")] } as never };
+        beforeEach(() => { stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf(gf, { visits: [v("plan_approval", 0, 40, 1, 3)] })], "GET /work-items/w1/threads": [200, []] }); });
+        it("moves the bar to the first frame that lists the round picked", async () => {
+          mount("/work-items/w1/nodes/plan_approval?at=2", gtoday);
+          await looking();
+          await userEvent.click(await screen.findByRole("button", { name: /^round 2/ }));
+          await userEvent.click(screen.getByRole("menuitemradio", { name: /^Round 1/ }));
+          expect(slider()).toHaveAttribute("aria-valuenow", "1");
+          expect(where()).toBe("/work-items/w1/nodes/plan_approval?at=1");
+        });
+        it("leaves the bar where it is when the newest row is clicked", async () => {
+          mount("/work-items/w1/nodes/plan_approval?at=2", gtoday);
+          await looking();
+          await userEvent.click(await screen.findByRole("button", { name: /^round 2/ }));
+          await userEvent.click(screen.getByRole("menuitemradio", { name: /^Round 2/ }));
+          expect(where()).toBe("/work-items/w1/nodes/plan_approval?at=2");
+          expect(slider()).toHaveAttribute("aria-valuenow", "2");
+        });
+      });
       it("leaves the bar where it is when the newest row of a picker is clicked", async () => {
         mount("/work-items/w1/nodes/verification?at=3", today);
         await looking();
@@ -773,6 +839,103 @@ describe("the time bar", () => {
       // A later Back to the link with `at=1` is the person's, not an echo of what the bar wrote: the moment returns to it.
       await act(async () => { await nav("/work-items/w1/nodes/plan?at=1"); });
       await waitFor(() => expect(slider()).toHaveAttribute("aria-valuenow", "1"));
+    });
+
+    it.each(["{End}", "{ArrowRight}"])("leaves a node view the person opened alone when %s is pressed at the present", async (key) => {
+      // On a node the item is not on, with a pass picked by hand: going "back to now" at the present would jump to the active node.
+      mount("/work-items/w1/nodes/plan?pass=2", { current_node_id: "merge_request" });
+      (await screen.findByRole("slider", { name: "Time bar" })).focus();
+      const before = trail.length;
+      await userEvent.keyboard(key);
+      await flush();
+      expect(where()).toBe("/work-items/w1/nodes/plan?pass=2");
+      expect(trail.slice(before)).toEqual([]);
+      expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
+    });
+
+    it("says a node again when the bar follows it a second time after the person went to another by hand", async () => {
+      mount("/work-items/w1/nodes/verification", { current_node_id: "merge_request" });
+      (await screen.findByRole("slider", { name: "Time bar" })).focus();
+      await userEvent.keyboard("{Home}");
+      expect(screen.getByText("Showing plan")).toHaveAttribute("role", "status");
+      // The person opens another node themselves: what was said of the bar's move is over.
+      await userEvent.click(within(screen.getByRole("group", { name: "Chain" })).getByRole("button", { name: /^verification,/ }));
+      expect(screen.queryByText("Showing plan")).toBeNull();
+      slider().focus();
+      await userEvent.keyboard("{Home}");
+      expect(screen.getByText("Showing plan")).toBeInTheDocument();
+    });
+
+    it("keeps the body node of a slice group the person is on while the bar moves inside the group", async () => {
+      const sf = [frame(1, at(0), { chain: { template_id: "default", nodes: SLICED }, current_node_id: "slices.implementation" }), frame(2, at(10), { chain: { template_id: "default", nodes: SLICED }, current_node_id: "slices.implementation" }), frame(3, at(20), { chain: { template_id: "default", nodes: SLICED }, current_node_id: "local_review" })];
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf(sf, { visits: [v("slices.implementation", 0, 20, 1, 3)] })] });
+      mount("/work-items/w1/nodes/slices.implementation?at=1", { chain_definition: { template_id: "default", nodes: SLICED }, current_node_id: "local_review" });
+      await screen.findByRole("button", { name: "Back to now" });
+      slider().focus();
+      await userEvent.keyboard("{ArrowRight}");
+      expect(where()).toBe("/work-items/w1/nodes/slices.implementation?at=2");
+    });
+
+    it("opens the chain and not a node today's chain has lost when Back to now is pressed", async () => {
+      const gone = { template_id: "default", nodes: [...V1, { ...V1[0], id: "retired" }] };
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf([frame(1, at(0), { chain: gone as never, current_node_id: "retired" }), frame(2, at(90), { current_node_id: null })], { visits: [] })] });
+      mount("/work-items/w1/nodes/retired?at=1", { current_node_id: null });
+      await userEvent.click(await screen.findByRole("button", { name: "Back to now" }));
+      expect(where()).toBe("/work-items/w1");
+    });
+
+    it("keeps the moment of the last move when Escape comes before the page has drawn it", async () => {
+      mount("/work-items/w1/nodes/plan?at=1", { current_node_id: "merge_request" });
+      await screen.findByRole("button", { name: "Back to now" });
+      // One batch: the bar's key writes `at=2` and Escape reads where the page is, not the render before the key.
+      await act(async () => {
+        fireEvent.keyDown(slider(), { key: "ArrowRight" });
+        fireEvent.keyDown(window, { key: "Escape" });
+      });
+      expect(where()).toContain("at=2");
+    });
+
+    it("dims the other nodes' blocks on the bar and marks the shown node's", async () => {
+      mount("/work-items/w1/nodes/verification", { current_node_id: "merge_request" });
+      await screen.findByRole("slider", { name: "Time bar" });
+      const blocks = (cls: string) => [...document.querySelectorAll(`.tb-seg.${cls}`)].map((b) => b.getAttribute("data-node"));
+      expect(blocks("is-focus")).toEqual(["verification"]);
+      expect(blocks("is-dim").sort()).toEqual(["merge_request", "plan", "plan_approval"]);
+    });
+
+    describe("the focus", () => {
+      const aim = async () => {
+        widths();
+        mount("/work-items/w1/nodes/verification", { display_status: "done", current_node_id: "merge_request" });
+        const bar = await screen.findByRole("slider", { name: "Time bar" });
+        bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 20, right: 600, bottom: 20, x: 0, y: 0, toJSON() {} });
+        return bar;
+      };
+      it("stays off the canvas when a drag released on the bar moves the node and the focus is not on the bar", async () => {
+        const bar = await aim();
+        fireEvent.pointerDown(bar, { clientX: 10, pointerId: 1 });
+        (document.activeElement as HTMLElement | null)?.blur();
+        fireEvent.pointerUp(bar, { clientX: 10, pointerId: 1 });
+        await waitFor(() => expect(where()).toMatch(/^\/work-items\/w1\/nodes\/plan\?at=\d+$/));
+        await flush();
+        expect(document.activeElement).toBe(document.body);
+      });
+      it("hands the focus to the canvas when the person opens a node themselves and not once the bar has it", async () => {
+        mount("/work-items/w1/nodes/verification", { current_node_id: "merge_request" });
+        await screen.findByRole("slider", { name: "Time bar" });
+        fireEvent.click(within(screen.getByRole("group", { name: "Chain" })).getByRole("button", { name: /^plan,/ }));
+        // The bar takes the focus before the canvas's hand-off fires.
+        slider().focus();
+        await flush();
+        expect(document.activeElement).toBe(slider());
+        cleanup();
+        mount("/work-items/w1/nodes/verification", { current_node_id: "merge_request" });
+        await screen.findByRole("slider", { name: "Time bar" });
+        fireEvent.click(within(screen.getByRole("group", { name: "Chain" })).getByRole("button", { name: /^plan,/ }));
+        await flush();
+        expect(document.activeElement).not.toBe(slider());
+        expect(document.activeElement).not.toBe(document.body);
+      });
     });
   });
 
@@ -823,6 +986,13 @@ describe("the time bar", () => {
       mount("/work-items/w1/nodes/plan?sel=plan.write.plan&tab=log&at=1", live);
       await screen.findByText("read the spec");
       expect(screen.queryByText(WENT_ON)).toBeNull();
+    });
+    it.each(["running", "pending"])("says the attempt carried on when it was %s in the frame and is the same today", async (status) => {
+      // The same status then and now says nothing of what happened between: an attempt open in the frame did more after it.
+      const open = [frame(1, at(0), { current_node_id: "plan", worker_sessions: [run(status)] as never }), frame(2, at(60), { current_node_id: "verification", worker_sessions: [run(status)] as never })];
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf(open, { visits: [] })], "GET /work-items/w1/sessions/s1/log": [200, log] });
+      mount("/work-items/w1/nodes/plan?sel=plan.write.plan&tab=log&at=1", { worker_sessions: [run(status)] as never });
+      expect(await screen.findByText(WENT_ON)).toBeInTheDocument();
     });
     it("says Loading… and reads no log while the bar is being dragged and then loads when it settles", async () => {
       const calls = stubFetch({ "GET /work-items/w1/timeline": [200, tl2], "GET /work-items/w1/sessions/s1/log": [200, log] });
@@ -1004,6 +1174,27 @@ describe("the time bar", () => {
     await userEvent.keyboard("{Home}");
     expect(screen.getByRole("button", { name: "Back to now" })).toBeInTheDocument();
     expect(pieces()).toEqual(before);
+  });
+
+  // A click on a document while the page looks at the past opens nothing (the viewers are today's), and must not open it later.
+  it("does not open a document a click named at a past moment when it returns to now", async () => {
+    const attached = { attachments: [{ kind: "spec", path: "docs/spec.md" }] };
+    const doc = { document_id: "d1", attachment_kind: "spec", title: "Spec", kind: "spec", path: "docs/spec.md", hook_point: "plan", attempt: 1 };
+    stubFetch({ "GET /work-items/w1/timeline": [200, twoFrames({ ...attached } as never)], "GET /work-items/w1/documents": [200, { work_item_id: "w1", documents: [doc] }], "GET /documents/d1": [200, { id: "d1", title: "Spec", path: "docs/spec.md", content: "# The spec" }] });
+    mount("/work-items/w1", attached as never);
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    // At now the link opens the viewer (the control the check below needs).
+    await userEvent.click(await screen.findByRole("button", { name: "Spec: spec.md" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    await userEvent.click(await screen.findByRole("button", { name: "Spec: spec.md" }));
+    expect(where()).not.toContain("doc=");
+    await userEvent.click(screen.getByRole("button", { name: "Back to now" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(where()).not.toContain("doc=");
   });
 
   // A viewer a click opened at one moment is shut while the page looks at another, and does not come back with "now".

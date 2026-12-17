@@ -230,7 +230,7 @@ origin: frontend/src/ng/item/Workspace.tsx
 
 ## REQ time-bar-stays-on-the-record
 WHEN the time bar is dragged past either end, or a key steps it onto the newest event, or a press or drag reaches a running item's right end, the time bar SHALL keep the moment between the item's first and last time, and SHALL go back to now rather than look at the newest event.
-enforced-by: frontend/src/ng/item/barLayout.test.ts::momentAtX › clamps a drag %s to the bar's ends, frontend/src/ng/item/barLayout.test.ts::stepFrame › %s from seq %i is now and not a look at the newest frame, frontend/src/ng/item/Workspace.test.tsx::the time bar › a pointer that %s stays at now: the actions are there and Back to now is not, frontend/src/ng/item/Workspace.test.tsx::the time bar › keeps a finished item's bar as it was on the first move: it still ends at its last event
+enforced-by: frontend/src/ng/item/barLayout.test.ts::momentAtX › clamps a drag %s to the bar's ends, frontend/src/ng/item/barLayout.test.ts::stepFrame › %s from seq %i is now and not a look at the newest frame, frontend/src/ng/item/Workspace.test.tsx::the time bar › a pointer that %s stays at now: the actions are there and Back to now is not, frontend/src/ng/item/Workspace.test.tsx::the time bar › keeps a finished item's bar as it was on the first move: it still ends at its last event, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › leaves a node view the person opened alone when %s is pressed at the present
 origin: frontend/src/ng/item/barLayout.ts
 
 ## REQ time-bar-moment-lives-in-the-address
@@ -250,12 +250,12 @@ origin: frontend/src/ng/item/TimeBar.tsx
 
 ## REQ following-a-node-keeps-focus-on-the-bar
 WHEN the time bar moves the focused node, the item page SHALL keep focus on the bar and SHALL say which node it now shows in a status line.
-enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › keeps focus on the slider across keys that cross a node and says which node it followed
+enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › keeps focus on the slider across keys that cross a node and says which node it followed, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › says a node again when the bar follows it a second time after the person went to another by hand, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › the focus › stays off the canvas when a drag released on the bar moves the node and the focus is not on the bar, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › the focus › hands the focus to the canvas when the person opens a node themselves and not once the bar has it
 origin: frontend/src/ng/item/Workspace.tsx
 
 ## REQ node-view-dims-the-other-nodes-on-the-bar
 WHILE the item page shows a node's own view, the time bar SHALL dim the blocks of the other nodes and mark the blocks of the node shown by a shape as well as by tone.
-enforced-by: frontend/src/ng/item/TimeBar.test.tsx::TimeBar › dims the blocks of the nodes other than the one in focus and underlines its own
+enforced-by: frontend/src/ng/item/TimeBar.test.tsx::TimeBar › dims the blocks of the nodes other than the one in focus and underlines its own, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › dims the other nodes' blocks on the bar and marks the shown node's
 origin: frontend/src/ng/item/TimeBar.tsx
 
 ## REQ pickers-show-the-run-of-the-moment
@@ -270,12 +270,12 @@ origin: frontend/src/ng/graph/RoundPicker.tsx
 
 ## REQ picking-a-run-moves-the-bar
 WHEN a person picks an earlier pass or round at a past moment, the item page SHALL move the time bar to the start of that run and SHALL NOT move it for the newest row.
-enforced-by: frontend/src/ng/item/follow.test.ts::runStart, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › the pickers › moves the bar to the start of the pass a hand picks and rewrites the address in one replace, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › the pickers › leaves the bar where it is when the newest row of a picker is clicked
+enforced-by: frontend/src/ng/item/follow.test.ts::runStart, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › the pickers › moves the bar to the start of the pass a hand picks and rewrites the address in one replace, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › the pickers › leaves the bar where it is when the newest row of a picker is clicked, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › the pickers › leaves the bar where it is when the newest row of the round picker is clicked, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › the pickers › leaves the bar where it is when a run the timeline never started is picked, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › the pickers › a gate's rounds
 origin: frontend/src/ng/item/follow.ts
 
 ## REQ the-moment-wins-over-the-address-picks
 WHEN the address holds a moment together with a pass, round or attempt, the item page SHALL show the run the moment had and the next settle SHALL rewrite them.
-enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › the pickers › shows the pass and round of the moment and ignores the URL's and hides latest ↩, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › drops the pinned attempt when the bar moves and shows the moment's own, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › does not pin an attempt a link names onto the moment: the moment's newest attempt shows
+enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › the pickers › shows the pass and round of the moment and ignores the URL's and hides latest ↩, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › drops the pinned attempt when the bar moves and shows the moment's own, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › does not pin an attempt a link names onto the moment: the moment's newest attempt shows, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › keeps an attempt picked by hand at the moment and drops it when the bar moves on
 origin: frontend/src/ng/item/Workspace.tsx
 
 ## REQ link-to-a-missing-node-opens-the-chain
@@ -290,12 +290,12 @@ origin: frontend/src/ng/item/Workspace.tsx
 
 ## REQ escape-never-leaves-the-past
 WHEN Escape steps the item page back through scope, task, pane or node at a past moment, the page SHALL stay at that moment.
-enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › keeps the moment when a node is clicked and when Escape walks back
+enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › keeps the moment when a node is clicked and when Escape walks back, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › keeps the moment of the last move when Escape comes before the page has drawn it
 origin: frontend/src/ng/item/Workspace.tsx
 
 ## REQ past-pane-loads-the-attempt-when-the-bar-settles
 WHILE the item page shows a past moment, a task's Input, Output and Log SHALL show the attempt that was active then, SHALL load only when the bar settles, and SHALL say when the attempt carried on past the moment.
-enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › the side pane's tabs at a past moment › keeps Input and Output and Log at a past moment on the attempt the frame had with a line that it carried on, frontend/src/ng/item/Workspace.test.tsx::the time bar › the side pane's tabs at a past moment › says Loading… and reads no log while the bar is being dragged and then loads when it settles, frontend/src/ng/item/Workspace.test.tsx::the time bar › the side pane's tabs at a past moment › says the attempt carried on when it was paused then and resumed later and not when it had finished
+enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › the side pane's tabs at a past moment › keeps Input and Output and Log at a past moment on the attempt the frame had with a line that it carried on, frontend/src/ng/item/Workspace.test.tsx::the time bar › the side pane's tabs at a past moment › says Loading… and reads no log while the bar is being dragged and then loads when it settles, frontend/src/ng/item/Workspace.test.tsx::the time bar › the side pane's tabs at a past moment › says the attempt carried on when it was paused then and resumed later and not when it had finished, frontend/src/ng/item/Workspace.test.tsx::the time bar › the side pane's tabs at a past moment › says the attempt carried on when it was %s in the frame and is the same today
 origin: frontend/src/ng/item/panes/paneContent.tsx
 
 ## REQ past-pane-reads-no-sub-agents
@@ -317,6 +317,16 @@ origin: frontend/src/ng/item/panes/GatePane.tsx
 WHILE the item page shows a past moment, a pane SHALL leave out whatever the log cannot date and SHALL say so, and SHALL NOT show it as it is today.
 enforced-by: frontend/src/ng/item/panes/GatePane.test.tsx::GateBody at a past moment › shows the threads and comments sent by the moment and none that came later or belong to another gate, frontend/src/ng/item/panes/GatePane.test.tsx::GateBody at a past moment › marks no thread open or resolved and does not say the gate was decided when the frame had it waiting, frontend/src/ng/item/Workspace.test.tsx::the time bar › Thread and a gate at a past moment
 origin: frontend/src/ng/item/panes/GatePane.tsx
+
+## REQ a-document-click-at-a-past-moment-does-not-open-later
+WHEN a document's link is clicked while the item page shows a past moment, the page SHALL open nothing then and SHALL NOT open it when the page returns to now.
+enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › does not open a document a click named at a past moment when it returns to now
+origin: frontend/src/ng/item/Workspace.tsx
+
+## REQ node-view-keeps-slice-body-and-drops-a-lost-node
+WHEN the time bar moves inside a slice group's body node, the item page SHALL stay on that body node, and WHEN Back to now finds a node today's chain no longer has, it SHALL open the chain view.
+enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › keeps the body node of a slice group the person is on while the bar moves inside the group, frontend/src/ng/item/Workspace.test.tsx::the time bar › in a node view › opens the chain and not a node today's chain has lost when Back to now is pressed
+origin: frontend/src/ng/item/Workspace.tsx
 
 ## REQ phone-ignores-the-moment
 The phone item screens SHALL open the item as it is now whatever `?at=` says, and SHALL NOT write it into any address.

@@ -427,18 +427,31 @@ describe("GateBody at a past moment", () => {
     expect(screen.getByText("decided")).toBeInTheDocument();
     expect(screen.getByText("asked")).toBeInTheDocument();
   });
-  it("draws no changed files, no decides-on row and no tests at a past moment, and reads no diff", async () => {
+  it("says Loading… and not Threads · 0 while the log that dates a person's comments is being read", async () => {
+    const held = holdFetch(/\/work-items\/w1\/events/, { "GET /work-items/w1/threads": [200, rows] });
+    render(<GateBody item={pending} version="1" gate={gate} until={Date.parse(T(60))} />);
+    expect(await screen.findByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /^Threads/ })).toBeNull();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await act(async () => { held[0](events); });
+    expect(await screen.findByRole("heading", { name: "Threads · 1" })).toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+  it("draws no changed files, no decides-on row, no concerns and no tests at a past moment, and reads no diff", async () => {
     // The same page without a moment: its own control, so the checks below can fail.
+    const today = { ...pending, concerns: ["Mind the cache."], test_result: { passed: true, scopes: [scope(1, true)] } as never };
     const control = stubFetch(answers());
-    const { unmount } = render(<GateBody item={{ ...pending, test_result: { passed: true, scopes: [scope(1, true)] } as never }} version="1" gate={gate} />);
+    const { unmount } = render(<GateBody item={today} version="1" gate={gate} />);
     expect(await screen.findByText("a.py")).toBeInTheDocument();
     expect(screen.getByText("decides on")).toBeInTheDocument();
+    expect(screen.getByText("Mind the cache.")).toBeInTheDocument();
     expect(control.some((c) => c.path.includes("/diff"))).toBe(true);
     unmount();
     const calls = stubFetch(answers());
-    render(<GateBody item={{ ...pending, test_result: { passed: true, scopes: [scope(1, true)] } as never }} version="1" gate={gate} until={Date.parse(T(60))} />);
+    render(<GateBody item={today} version="1" gate={gate} until={Date.parse(T(60))} />);
     await screen.findByText("Add the invalidation story.");
     expect(screen.queryByText("a.py")).toBeNull();
+    expect(screen.queryByText("Mind the cache.")).toBeNull();
     expect(screen.queryByText("decides on")).toBeNull();
     expect(screen.queryByText("tests")).toBeNull();
     expect(calls.some((c) => c.path.includes("/diff"))).toBe(false);
