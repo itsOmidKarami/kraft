@@ -3,6 +3,19 @@ name: codeql
 on:
   pull_request:
     branches: [main, release/v1]
+    # A pull request that changes only these paths starts no scan. They hold
+    # Markdown, the docs site's pages (Markdown, plus YAML for its navigation
+    # and redirects) and images and videos: none of it is code for the three
+    # scans below. The top of test.yml says why a workflow-level path filter is
+    # dangerous: a skipped workflow reports no check, and a required check that
+    # never reports blocks the merge. It is safe here only because no CodeQL
+    # check is required on main (docs/ci.md names the required checks). If one
+    # ever is, drop this filter. `push` and `schedule` keep no filter, so main
+    # is still scanned in full.
+    paths-ignore:
+      - "**/*.md"
+      - "docsite/content/**"
+      - ".github/assets/**"
   push:
     branches: [main, release/v1]
   schedule:
