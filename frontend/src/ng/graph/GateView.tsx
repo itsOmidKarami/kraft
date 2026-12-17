@@ -28,6 +28,8 @@ type Props = {
   /** The gate's rounds, when it has two or more, and the one picked (undefined: the newest). */
   rounds?: Rounds;
   onRound?: (n: number | undefined) => void;
+  /** The gate is a past moment's: its round picker drops `latest ↩` and the words latest and now. */
+  past?: boolean;
   youSub?: string;
   /** Px the docked pane takes on the right. */
   right?: number;
@@ -39,7 +41,7 @@ type Props = {
 
 /** A gate's node view (GateView.dc.html): reviewer → line → you, the message,
  *  the document, and the reject branch. */
-export function GateView({ gate, reviewer: r, message, doc, reject, note, said, review, rounds, onRound, youSub, right = 0, onAdd, onReviewer, onGate, onBackground }: Props) {
+export function GateView({ gate, reviewer: r, message, doc, reject, note, said, review, rounds, onRound, past, youSub, right = 0, onAdd, onReviewer, onGate, onBackground }: Props) {
   const ran = r && (r.state === "done" || r.state === "current");
   const gateLabel = r || onAdd ? "you" : gate.id;
   return (
@@ -105,7 +107,7 @@ export function GateView({ gate, reviewer: r, message, doc, reject, note, said, 
         )}
         {note && <p className="gateview-note">{note}</p>}
       </div>
-      {rounds && onRound && <div className="gateview-foot" style={{ right: 12 }}><RoundPicker rounds={rounds} onPick={onRound} gate /></div>}
+      {rounds && onRound && <div className="gateview-foot" style={{ right: 12 }}><RoundPicker rounds={rounds} onPick={onRound} gate past={past} /></div>}
     </div>
   );
 }
