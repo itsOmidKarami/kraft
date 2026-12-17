@@ -96,6 +96,8 @@ class WorkItemDetail(WorkItemRow):
     suggested_action: dict[str, Any] | None = None
     ended_reason: str | None = None
     needs_context_question: str | None = None
+    #: An advising agent's answer to the current question, for the person to send.
+    agent_answer: dict[str, Any] | None = None
     steerable: bool | None = None
     budget_cap: dict[str, Any] | None = None
     running_time: dict[str, Any] | None = None

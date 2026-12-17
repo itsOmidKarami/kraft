@@ -168,16 +168,19 @@ def command(
     effort,
     allowed_tools=None,
     deny_tools=(),
+    open=False,
 ) -> list[str]:
     """Write the launch spec into the session's own folder (Kraft's, never mounted, which
-    also keeps a long prompt out of argv) and return the client's command."""
+    also keeps a long prompt out of argv) and return the client's command. An `open` launch
+    keeps the agent between messages: its prompts, the first included, reach the driver as
+    `message` frames, so the spec carries none; its context stays, sent once per process."""
     from kraft.worker.ca import write_whole
 
     spec = spec_for(
         h,
         agent_argv=agent_argv,
         cwd=cwd,
-        prompt=prompt,
+        prompt="" if open else prompt,
         context=context,
         result_path=files.result,
         resume=resume,
@@ -187,6 +190,7 @@ def command(
         deny_tools=deny_tools,
     )
     spec.started_marker = str(marker_path(files))
+    spec.open = open
     path: Path = files.instruction.with_name("acp-launch.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     write_whole(path, spec.model_dump_json().encode(), 0o600)

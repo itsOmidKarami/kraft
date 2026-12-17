@@ -32,6 +32,12 @@ def _call(tool, args):
             ("decline_ask", ("ask_1", "n")),
             id="decline",
         ),
+        pytest.param(
+            "answer_question",
+            {"ask_id": "ask_1", "answer": "use postgres"},
+            ("answer_question", ("ask_1", "use postgres")),
+            id="answer",
+        ),
     ],
 )
 def test_the_ask_tools_call_the_client(monkeypatch, tool, args, called):
@@ -88,6 +94,11 @@ def _role():
         pytest.param("reject_gate", {"note": "n", "ask_id": "ask_1"}, True, id="reject-with-ask"),
         pytest.param("reject_gate", {"note": "n"}, False, id="reject-without-ask"),
         pytest.param("decline_ask", {"ask_id": "ask_1"}, True, id="decline"),
+        pytest.param(
+            "answer_question", {"ask_id": "ask_1", "answer": "a"}, True, id="answer-with-ask"
+        ),
+        pytest.param("answer_question", {"answer": "a"}, False, id="answer-without-ask"),
+        pytest.param("resume_work_item", {"steer": "a"}, False, id="resume-refused"),
         pytest.param("get_inbox", {}, True, id="get-inbox-reads"),
         pytest.param("get_ask", {"ask_id": "ask_1"}, True, id="get-ask-reads"),
         pytest.param("wait_for_inbox", {"timeout_s": 1}, True, id="wait-reads"),

@@ -51,6 +51,7 @@ def test_with_agent_on_the_board(client, repo, arrange, shown):
     if shown:
         assert row["with_agent"] | {"until": None} == {
             "ask_id": ask_id,
+            "kind": "gate_review",
             "name": "reviewer",
             "harness": "claude-code",
             "until": None,
@@ -66,3 +67,18 @@ def test_the_item_page_marks_an_unsandboxed_granted_item(client, repo):
     seat_agent(client, wid)
     warning = client.get(f"/api/work-items/{wid}").json()["agent_sandbox_warning"]
     assert warning.startswith(f"{repo} runs with no sandbox, and grant gr_seeded (reviewer,")
+
+
+@pytest.mark.parametrize("asked_again", [False, True], ids=["current-question", "a-new-question"])
+def test_with_agent_on_a_question(client, repo, asked_again):
+    from support.role_asks import ask_question, question_item, seat_questions
+
+    wid = question_item(client, repo)
+    ask_id = seat_questions(client, wid)
+    if asked_again:
+        ask_question(wid, "and which version?")
+    shown = client.get(f"/api/work-items/{wid}").json()["with_agent"]
+    if asked_again:
+        assert shown is None
+    else:
+        assert (shown["ask_id"], shown["kind"]) == (ask_id, "questions")

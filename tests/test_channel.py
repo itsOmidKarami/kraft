@@ -121,6 +121,13 @@ async def test_an_inert_channel_still_completes_the_handshake_and_never_follows(
 
 
 _CLOSED = {**ASK, "type": "agent_role_ask_closed"}
+QUESTION = {
+    "ask_id": "ask_1",
+    "agent": ASK["payload"]["agent"],
+    "answer_by": "2026-12-16T14:05:00Z",
+    "question_seq": 7,
+    "node": "implementation",
+}
 
 
 @pytest.mark.parametrize(
@@ -142,6 +149,25 @@ _CLOSED = {**ASK, "type": "agent_role_ask_closed"}
             id="ask-started-with-item-text",
         ),
         pytest.param(ROLE_DECIDED, {"kind": "role_decided"}, id="role-decided"),
+        pytest.param(
+            {**ASK, "payload": {**QUESTION, "kind": "questions"}},
+            {"ask_id": "ask_1", "kind": "questions", "work_item": "wi_1"},
+            id="questions-ask",
+        ),
+        pytest.param(
+            {
+                **ASK,
+                "type": "agent_role_ask_handed_to_person",
+                "payload": {"ask_id": "ask_1", "reason": "advised", "answer": "use the cache"},
+            },
+            None,
+            id="advised-hand-back-is-not-pushed",
+        ),
+        pytest.param(
+            {**_CLOSED, "payload": {"ask_id": "ask_1", "outcome": "answered"}},
+            None,
+            id="answered-close-is-not-pushed",
+        ),
         pytest.param(
             {**_CLOSED, "payload": {"ask_id": "ask_1", "outcome": "person_decided"}},
             {"ask_id": "ask_1", "kind": "withdrawn", "work_item": "wi_1"},

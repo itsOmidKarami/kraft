@@ -2,7 +2,8 @@
 it is given, and grants are listed and revoked.
 
 The same client functions as the MCP tools `request_role`,
-`get_role_request`, `get_inbox`, `get_ask` and `decline_ask`. Approving and
+`get_role_request`, `get_inbox`, `get_ask`, `decline_ask` and
+`answer_question`. Approving and
 rejecting a request is a person's, in the web UI, so no verb here does it."""
 
 from __future__ import annotations
@@ -195,7 +196,26 @@ def _cmd_inbox(ns: argparse.Namespace) -> None:
     common.emit(box, lambda b: "\n".join(_inbox_lines(b)) or "nothing for you", ns.json)
 
 
+def _render_question(a: dict) -> str:
+    return "\n".join(
+        [
+            f"ask: {a['ask_id']}",
+            f"work item: {a['work_item']}",
+            f"question on: {a['node'] or '-'}",
+            f"answer by: {a['answer_by']}",
+            f"decides: {'yes' if a['decides'] else 'no, it advises'}",
+            f"reply: {a['reply']}",
+            "",
+            a["instructions"],
+            "",
+            a["question"]["text"],
+        ]
+    )
+
+
 def _render_ask(a: dict) -> str:
+    if a.get("kind") == "questions":
+        return _render_question(a)
     lines = [
         f"ask: {a['ask_id']}",
         f"work item: {a['work_item']}",
@@ -225,6 +245,15 @@ def _cmd_decline(ns: argparse.Namespace) -> None:
     common.emit(
         asyncio.run(client.decline_ask(ns.id, ns.note)),
         lambda r: f"declined {r['ask_id']}",
+        ns.json,
+    )
+
+
+def _cmd_answer(ns: argparse.Namespace) -> None:
+    _speak_as(ns)
+    common.emit(
+        asyncio.run(client.answer_question(ns.id, ns.answer)),
+        lambda r: f"{r['outcome']} {r['ask_id']}",
         ns.json,
     )
 
@@ -310,6 +339,16 @@ def _add_agent(subs, common_parser: argparse.ArgumentParser) -> None:
     decline.add_argument("--note", help="why")
     _speaker(decline)
     decline.set_defaults(func=_cmd_decline)
+
+    answer = subs.add_parser(
+        "answer",
+        parents=[common_parser],
+        help="answer a question ask: it resumes the item, or goes to the person to send",
+    )
+    answer.add_argument("id", help="the ask id, ask_...")
+    answer.add_argument("--answer", required=True, help="the answer")
+    _speaker(answer)
+    answer.set_defaults(func=_cmd_answer)
 
     # No `common` parent: stdout is the MCP pipe, so there is no `--json`.
     chan = subs.add_parser(

@@ -112,6 +112,7 @@ kraft agent role-request ID                 # the request as a person decided it
 kraft agent grants [--all] / kraft agent revoke ID  # the grants agents hold; --all adds revoked ones
 kraft agent inbox [-f] [--wait S] --as NAME/SESSION [--server URL]  # an agent session's asks and role decisions; -f follows, for a background monitor
 kraft agent ask ID [--as NAME/SESSION] / kraft agent decline ID [--note "..."] [--as NAME/SESSION]  # read an ask (which takes it), or hand it to the person
+kraft agent answer ASK_ID --answer "..." [--as NAME/SESSION]  # answer a question ask: it resumes the item, or goes to the person to send
 kraft agent channel                         # run by Claude Code (kraft admin init --channel), not by hand: pushes this session's asks
 kraft admin start [--host H] [--port P]      # same as bare `kraft`
 kraft admin stop [--now]                     # SIGTERM to run/kraft.pid; local steps of worktree items keep running in the worker, --now stops them

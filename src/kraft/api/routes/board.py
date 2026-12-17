@@ -1768,6 +1768,7 @@ async def get_work_item(wid: str, request: Request):
         "judge_stop_note": _judge_stop_notes(st, wid),
         "concerns": _concerns(st, wid),
         "needs_context_question": _needs_context_question(st, wid),
+        "agent_answer": st.db.read(lambda c: role_asks.agent_answer(c, wid)),
         # The root repo's merge request, once `open_mr` has run -- the detail
         # screen's one link out to the forge.
         "mr_ref": mr_ref,

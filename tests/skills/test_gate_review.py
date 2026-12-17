@@ -665,5 +665,6 @@ def test_a_gate_reviewers_note_still_reaches_a_dispatch(monkeypatch):
     gate-review agent and a judge call and used neither."""
     assert Steer("x", source="gate_review").exempts_judge is True
     assert Steer("x", source="outside_review").exempts_judge is True
+    assert Steer("x", source="outside_answer").exempts_judge is True
     assert Steer("x", source="human").exempts_judge is True
     assert Steer("x", source="seeded").exempts_judge is False
