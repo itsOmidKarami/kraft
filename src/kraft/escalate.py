@@ -787,14 +787,15 @@ async def dispatch(
 
 
 #: The most a person's message may be, as JSON encodes it (`message_too_long`). An open agent is
-#: sent each turn's prompt as one control frame, which `control_frames.LINE_LIMIT` (1 MiB) bounds,
-#: and the prompt is this message inside the item's state: this leaves the state the rest.
+#: sent each turn's prompt as one control frame, which `control_frames.LINE_LIMIT` (1 MiB) bounds;
+#: the message takes at most a quarter of it. The rest of the prompt (the item's description, its
+#: last stop, the judge's line) is not bounded here, so a frame can still be too long.
 MESSAGE_MAX_BYTES = 256 * 1024
 
 
 def message_too_long(message: str) -> str | None:
     """Why `message` is too long to be a chat message, or None. Measured as JSON writes it (a
-    control character is six bytes there), so a message that passes always fits its frame."""
+    control character is six bytes there), so its share of the frame is what is bounded."""
     size = len(json.dumps(message)) - 2  # without the quotes
     if size <= MESSAGE_MAX_BYTES:
         return None

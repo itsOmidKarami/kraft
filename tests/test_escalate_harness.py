@@ -58,9 +58,9 @@ def launched(monkeypatch):
     return seen
 
 
-async def _item(database, run_dirs, defaults=None, item_policy=None, nodes=_NODES):
+async def _item(database, run_dirs, defaults=None, item_policy=None, nodes=_NODES, target=None):
     chain = v1_resolved(nodes).materialize(
-        target=WorkItemTarget.for_repository("target"),
+        target=target or WorkItemTarget.for_repository("target"),
         effective_policy=InstancePolicy.from_input(
             InstancePolicyInput.model_validate({"defaults": defaults or {}})
         ),
@@ -243,32 +243,51 @@ async def test_only_a_persons_turn_may_put_a_call_to_them(database, run_dirs, la
 
 
 @pytest.mark.parametrize(
-    ("harness_id", "auto", "opens"),
+    ("harness_id", "auto", "where", "opens"),
     [
-        ("cx-acp", False, True),
-        ("cx-acp", True, False),
-        ("claude", False, False),
-        ("unreadable-rules", False, False),
+        ("cx-acp", False, None, True),
+        ("cx-acp", True, None, False),
+        ("claude", False, None, False),
+        ("cx-acp", False, "unreadable-rules", False),
+        ("cx-acp", False, "remote", False),
+        ("cx-acp", False, "in-place", False),
+        ("cx-acp", False, "legacy-thread", False),
     ],
     ids=[
         "an-acp-agent-on-a-persons-turn",
         "an-acp-agent-on-an-automatic-turn",
         "claude",
         "rules-that-cannot-be-read",
+        "a-remote-item",
+        "an-in-place-item",
+        "a-legacy-thread",
     ],
 )
 async def test_a_persons_turn_on_an_acp_agent_launches_it_open(
-    database, run_dirs, launched, monkeypatch, harness_id, auto, opens
+    database, run_dirs, launched, monkeypatch, harness_id, auto, where, opens
 ):
     """The launch is handed the open agent's record: its thread, its turn's job, the harness and
-    the policy hash it runs under. Kraft's own turn, a Claude agent, and an agent whose rules
-    cannot be read (no policy hash to hold it to) run once."""
+    the policy hash it runs under. Kraft's own turn, a Claude agent, an agent whose rules cannot
+    be read (no policy hash to hold it to), a remote or in-place item, and a thread from before
+    each thread had a folder run once."""
+    from support.harness import IN_PLACE
+
     from kraft import ids
 
-    if harness_id == "unreadable-rules":
-        harness_id = "cx-acp"
+    if where == "unreadable-rules":
         monkeypatch.setattr(escalate, "policy_hash", lambda *a: None)
-    await _item(database, run_dirs, {"escalation_harness": harness_id})
+    await _item(
+        database,
+        run_dirs,
+        {"escalation_harness": harness_id},
+        target=IN_PLACE if where == "in-place" else None,
+    )
+    if where == "remote":
+        await database.write(
+            lambda c: store.set_agent_overrides(c, "w1", json.dumps({"runner": "gpu"}))
+        )
+    if where == "legacy-thread":  # its first turn's log is not in a session folder
+        await _ran(database, run_dirs, "e0", "escalation")
     await escalate.dispatch(
         database, run_dirs, work_item_id="w1", message="help", launch=LAUNCH, auto=auto
     )

@@ -39,13 +39,27 @@ def _one_turn(tmp_path, flags, wait_for="turn_end", **fields):
 
 @pytest.mark.parametrize(
     "kind",
-    ["chunk", "stray", "response", "info_other", "info_request"],
+    [
+        "chunk",
+        "stray",
+        "response",
+        "info_other",
+        "info_request",
+        "info_method",
+        "params_list",
+        "update_string",
+        "kind_list",
+    ],
     ids=[
         "a-notification",
         "a-stray-line",
         "an-answer",
         "an-allowed-kind-for-another-session",
         "an-allowed-kind-sent-as-a-request",
+        "an-allowed-kind-under-another-method",
+        "params-that-are-a-list",
+        "an-update-that-is-a-string",
+        "a-kind-that-is-a-list",
     ],
 )
 def test_an_agent_that_speaks_between_turns_is_ended_with_the_violation_last(tmp_path, kind):
@@ -67,17 +81,29 @@ def test_the_updates_codex_acp_sends_unasked_between_turns_are_let_through_and_l
 ):
     """`idle_updates`: an `available_commands_update` 20 ms after the session opens and a
     `session_info_update` 500 ms after each reply (`client.IDLE_OK`). Each lands while the driver
-    is idle: the first message waits past the first, the second past the second. Neither ends
+    is idle: each message waits until the agent says it sent the update before it. Neither ends
     the agent, and neither is written to a log, so each turn's log still ends with its
-    `turn_end`."""
+    `turn_end`. One the driver read only once a turn was open would be in that turn's log."""
+    sent = tmp_path / "sent"
+
+    def until_sent(*kinds: str) -> None:
+        deadline = time.monotonic() + 20
+        while (sent.read_text().split() if sent.exists() else []) != list(kinds):
+            assert time.monotonic() < deadline, "the agent never sent its update"
+            time.sleep(0.02)
+        time.sleep(0.1)  # for the driver to read the line the agent wrote
+
     ends = ControlEnds()
-    with client_process(tmp_path, "idle_updates", control=ends, open=True) as proc:
+    env = {"KRAFT_FAKE_ACP_SENT": str(sent)}
+    with client_process(tmp_path, "idle_updates", control=ends, open=True, env=env) as proc:
         frames = ends.read(until="ready")
+        before = ["available_commands_update"]
         for n in (1, 2):
-            time.sleep(1.5)
+            until_sent(*before)
             ends.send(message(n, f"turn {n}", tmp_path / f"turn-{n}.log"))
             frames += ends.read(until="turn_end")
-        time.sleep(1.5)
+            before.append("session_info_update")
+        until_sent(*before)
         ends.send({"t": "close"})
         frames += ends.read(timeout=10)
         code = proc.wait(30)

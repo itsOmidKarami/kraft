@@ -538,11 +538,8 @@ class Client:
         if value.get("method") != "session/update" or not isinstance(params, dict):
             return False
         update = params.get("update")
-        return (
-            params.get("sessionId") == self._sid
-            and isinstance(update, dict)
-            and update.get("sessionUpdate") in IDLE_OK
-        )
+        kind = update.get("sessionUpdate") if isinstance(update, dict) else None
+        return params.get("sessionId") == self._sid and isinstance(kind, str) and kind in IDLE_OK
 
     def unprompted(self, kind: str, value) -> None:
         """The agent wrote something between turns, which nothing it was sent called for: the

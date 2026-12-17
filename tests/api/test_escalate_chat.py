@@ -460,7 +460,13 @@ def _escalate_on_an_open_acp_agent(templates_dir) -> None:
     entry = {
         "id": "fake-acp",
         "kind": "acp",
-        "command": ["env", "KRAFT_FAKE_ACP=idle_updates", sys.executable, str(FAKE)],
+        "command": [
+            "env",
+            "KRAFT_FAKE_ACP=idle_updates",
+            f"KRAFT_FAKE_ACP_SENT={paths.kraft_home() / 'sent'}",
+            sys.executable,
+            str(FAKE),
+        ],
         "reports": ["tokens", "cost"],
         "asks_everything": {"env": {"FAKE_ACP_ASK_ALL": "1"}},
         "tool_names": {"execute": "Bash"},
@@ -506,7 +512,14 @@ def test_two_messages_at_the_door_are_two_turns_of_one_open_acp_agent(client, re
     wait_for(1)
     agent = client.get(f"/api/work-items/{wid}").json()["chat"]["agent"]
     assert agent["stays_open"] is True
-    time.sleep(1.5)  # past the `session_info_update` the agent sends after a turn: it lands idle
+    # The `session_info_update` the agent sends half a second after a turn lands idle.
+    from kraft import paths
+
+    sent, deadline = paths.kraft_home() / "sent", time.monotonic() + 20
+    while "session_info_update" not in (sent.read_text() if sent.exists() else ""):
+        assert time.monotonic() < deadline, "the agent never sent its update"
+        time.sleep(0.02)
+    time.sleep(0.1)  # for the driver to read it
     r = _escalate(client, wid, "two")
     assert r.status_code == 200, r.text
     wait_for(2)

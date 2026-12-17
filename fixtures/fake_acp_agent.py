@@ -10,6 +10,8 @@ of flags (see `tests/acp/test_client.py` and `tests/support/acp.py`):
   cancel_end_turn slow_init mute badreq die_stderr ask_all only_always end_on_reject mode_option
   refuse_mode slow_continue outlive mute_new exit_on_eof slow_on=N unprompted=MS[:KIND]
   stray_response[=KIND] cost_grows replay_cost bool_cost idle_updates
+  (unprompted KINDs: chunk cost stderr stray response info_other info_request info_method
+  params_list update_string kind_list)
 
 `ask_all`: the agent asks before every scripted tool call (as if `asks_everything` had been
 applied); the same switch is `FAKE_ACP_ASK_ALL=1` in the environment. `only_always`: an ask
@@ -31,9 +33,11 @@ the cancel is answered `end_turn`, as an agent that finished its work first does
 `slow_on=N`: the N-th prompt waits for `session/cancel` as `slow` does. `unprompted=MS[:KIND]`:
 MS after the first reply a timer writes output no prompt started: KIND `chunk` (default, a
 `session/update`), `cost` (a `usage_update` of $1.00), `stderr`, `stray` (a line that is not JSON)
-or `response` (an answer to a request nobody made); `info_other` (a `session_info_update`, a
-kind an open driver lets through between turns, for another session) or `info_request` (one sent
-as a request, with an id). `idle_updates`: what codex-acp was
+or `response` (an answer to a request nobody made). The rest are near misses of what an open
+driver lets through between turns (a `session_info_update` for its session): `info_other` (for
+another session), `info_request` (sent as a request, with an id), `info_method` (under another
+method), `params_list` (its params a list), `update_string` (its update a string) and `kind_list`
+(its kind a list). `idle_updates`: what codex-acp was
 measured sending unasked, at its moments: an `available_commands_update` 20 ms after the session
 opens, and a `session_info_update` 500 ms after each prompt's reply.
 `stray_response[=KIND]`: during the first prompt the agent answers a request the client never
@@ -42,6 +46,7 @@ made (`unknown`, default) or one it already answered (`reuse`).
 cumulative (default: $0.0123 whatever the prompt). `replay_cost` (with `replay`): the replayed
 history holds a `usage_update` of $9.00. `bool_cost`: the cost amount is the boolean `true`.
 
+`KRAFT_FAKE_ACP_SENT` is a path each `idle_updates` update's kind is appended to once it is sent.
 `KRAFT_FAKE_ACP_ENVDUMP` is a path the agent writes its environment and open descriptors to.
 `KRAFT_FAKE_ACP_RECORD` is a path: every line read from stdin is appended to it, so a test sees
 exactly what the client sent. `KRAFT_FAKE_ACP_STATUS` is the status written to
@@ -131,6 +136,20 @@ def unprompted() -> None:
             send({"jsonrpc": "2.0", "id": 9999, "result": {}})
         elif kind == "info_other":
             update("another-session", INFO)
+        elif kind == "info_method":  # an allowed kind, under another method
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "x/update",
+                    "params": {"sessionId": SESSION, "update": INFO},
+                }
+            )
+        elif kind == "params_list":
+            send({"jsonrpc": "2.0", "method": "session/update", "params": [SESSION, INFO]})
+        elif kind == "update_string":
+            update(SESSION, "session_info_update")
+        elif kind == "kind_list":  # the kind not a string: no set can hold it
+            update(SESSION, {"sessionUpdate": ["session_info_update"]})
         elif kind == "info_request":
             send(
                 {
@@ -157,8 +176,17 @@ COMMANDS = {"sessionUpdate": "available_commands_update", "availableCommands": [
 
 
 def update_later(seconds: float, sid: str, body: dict) -> None:
-    """`body` as a `session/update` for `sid`, `seconds` from now, from a timer thread."""
-    timer = threading.Timer(seconds, lambda: update(sid, body))
+    """`body` as a `session/update` for `sid`, `seconds` from now, from a timer thread. Once it
+    is written, its kind is appended to `KRAFT_FAKE_ACP_SENT` when that names a file."""
+
+    def fire() -> None:
+        update(sid, body)
+        sent = os.environ.get("KRAFT_FAKE_ACP_SENT")
+        if sent:
+            with open(sent, "a") as out:
+                out.write(body["sessionUpdate"] + "\n")
+
+    timer = threading.Timer(seconds, fire)
     timer.daemon = True
     timer.start()
 

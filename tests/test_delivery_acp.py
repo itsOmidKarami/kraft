@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import time
 
 import pytest
 from support.acp import FAKE
@@ -28,6 +29,20 @@ from kraft.templates.environment import WorkItemTarget
 LAUNCH = executor.LaunchContext(repo_entry=None, skills_dir=None)
 
 
+def _sent():
+    """Where the stand-in agent notes each unasked update once it has sent it."""
+    return paths.kraft_home() / "sent"
+
+
+def until_sent(*kinds: str) -> None:
+    """Until the agent has sent exactly `kinds`, and a moment for the driver to read the last."""
+    deadline = time.monotonic() + 20
+    while (_sent().read_text().split() if _sent().exists() else []) != list(kinds):
+        assert time.monotonic() < deadline, "the agent never sent its update"
+        time.sleep(0.02)
+    time.sleep(0.1)
+
+
 @pytest.fixture(autouse=True)
 def acp_profile(escalation_profile):
     """The escalation profile `acp`, on an ACP entry running the stand-in agent: its flags ride
@@ -35,7 +50,13 @@ def acp_profile(escalation_profile):
     entry = {
         "id": "fake-acp",
         "kind": "acp",
-        "command": ["env", "KRAFT_FAKE_ACP=idle_updates,cost_grows", sys.executable, str(FAKE)],
+        "command": [
+            "env",
+            "KRAFT_FAKE_ACP=idle_updates,cost_grows",
+            f"KRAFT_FAKE_ACP_SENT={_sent()}",
+            sys.executable,
+            str(FAKE),
+        ],
         "reports": ["tokens", "cost"],
     }
     harnesses = paths.default_harnesses_dir()
@@ -88,8 +109,8 @@ async def test_a_persons_two_messages_are_two_turns_of_one_open_acp_agent(
     rec = agent_record(database)
     assert rec.harness == "fake-acp"
     assert rec.policy_hash == escalate.policy_hash(database, row, LAUNCH)
-    # Past the `session_info_update` the agent sends half a second after a turn: it lands idle.
-    await asyncio.sleep(1.5)
+    # The `session_info_update` the agent sends half a second after a turn lands idle.
+    await asyncio.to_thread(until_sent, "available_commands_update", "session_info_update")
     mid = await database.write(lambda c: chat.create(c, "w1", thread=1, text="two", sender="h"))
     second = await asyncio.wait_for(
         delivery.deliver(
@@ -121,7 +142,8 @@ async def test_the_longest_message_the_door_takes_fits_an_open_agents_message_fr
     database, run_dirs
 ):
     """A control character is six bytes in JSON: a message of them at the door's limit, inside
-    the turn's prompt, is still one frame (`control_frames.LINE_LIMIT`), and one more is refused."""
+    a short item's turn prompt, is still one frame (`control_frames.LINE_LIMIT`), and one more is
+    refused. A long item description can still overflow it (Kraft-21k65)."""
     from kraft import control_frames
 
     await _seed_needs_human(database, run_dirs, "w1")
