@@ -152,7 +152,7 @@ origin: src/kraft/executor/prompts.py §outside_review_prompt
 
 ## REQ any-identified-call-counts-as-listening
 WHILE a `/ws/events` stream carrying an agent session's identity is open, and for 2 minutes after any call carrying it, the system SHALL count that session as listening.
-enforced-by: tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[inbox-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[get-ask-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[decline-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[verdict-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[list-work-items-identified], tests/api/test_sessions_ws_agents.py::test_an_open_watcher_is_listening_and_closing_ends_it, tests/test_role_asks.py::test_listening[inbox-call-listens-two-minutes], tests/test_role_asks.py::test_listening[then-stops]
+enforced-by: tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[inbox-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[get-ask-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[decline-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[verdict-identified], tests/api/test_agents_inbox.py::test_any_call_with_an_identity_counts_as_listening[list-work-items-identified], tests/api/test_sessions_ws_agents.py::test_an_open_watcher_is_listening_and_closing_ends_it[watcher], tests/test_role_asks.py::test_listening[inbox-call-listens-two-minutes], tests/test_role_asks.py::test_listening[then-stops]
 origin: src/kraft/role_asks.py §note_caller
 
 ## REQ an-agent-stream-carries-only-its-own-asks
@@ -164,3 +164,8 @@ origin: src/kraft/api/routes/sessions.py §ws_events
 The system SHALL NOT give a chain's final review to an agent as an ask, SHALL NOT hold its page for one, and IF an agent's verdict on an ask names a final review, THEN the system SHALL refuse it and hand the gate back to the person, whatever the agent's grant names.
 enforced-by: tests/test_role_asks.py::test_open_gate_ask[a-final-review-never-goes-to-an-agent], tests/test_role_asks.py::test_holds_page[a-final-review-is-never-held], tests/api/test_gates_ask.py::test_an_ask_verdict_on_a_final_review_is_refused
 origin: src/kraft/role_asks.py §open_gate_ask
+
+## REQ a-channel-stream-listens
+WHILE an agent session's channel event stream is open, the system SHALL count that session as listening, and SHALL hand an ask it gave that session back to the person when nobody calls get_ask within 5 minutes.
+enforced-by: tests/api/test_sessions_ws_agents.py::test_a_channel_only_session_gets_the_ask_and_the_backstop_hands_it_back[session-grant], tests/api/test_sessions_ws_agents.py::test_a_channel_only_session_gets_the_ask_and_the_backstop_hands_it_back[agent-grant], tests/api/test_sessions_ws_agents.py::test_an_open_watcher_is_listening_and_closing_ends_it[channel]
+origin: src/kraft/api/routes/sessions.py §ws_events
