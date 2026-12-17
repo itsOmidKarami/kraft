@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ItemChat } from "../../types";
 import { stubFetch } from "../item/testkit";
 import { Chat } from "./Chat";
-import { actions, chat, ran, record, said, turn } from "./testkit";
+import { actions, ask, chat, ran, record, said, turn } from "./testkit";
 
 afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
 const logUrl = (s: string) => `/work-items/w1/sessions/${s}/log`;
@@ -33,6 +33,7 @@ describe("the chat's states", () => {
   it.each([
     ["taken_over", chat({ state: "taken_over" }), "Omid holds its session.", false, false],
     ["read_only", chat({ state: "read_only", why: "the item was retried" }), "Read-only: the item was retried", false, false],
+    ["asking", chat({ state: "asking", turns: [turn({ status: "running", asks: [ask({ expires_at: new Date(Date.now() + 200_000).toISOString() })] })] }), "The agent asks to use Bash", true, false],
     ["working", chat({ state: "working", since: new Date().toISOString(), turns: [turn({ status: "running" })] }), "working", true, false],
     ["not_started", chat({ state: "not_started", why: "waiting for a free slot", records: [record({ state: "waiting", reason: null })] }), "waiting for a free slot", true, false],
     ["refused", chat({ state: "refused", records: [record()] }), "The item's $10.00 cap is spent.", true, true],

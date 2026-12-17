@@ -150,14 +150,13 @@ def test_anything_else_gets_the_policys_own_answer_and_its_event(client, monkeyp
     assert len(events_of(client, "permission_decision")) == 1  # decided, as ever
 
 
-def test_the_server_ships_dark(client, monkeypatch):
-    """The one switch is the driver's, and it is off: with it untouched, a driver that asks
-    is answered as it was before asks existed."""
-    assert driver_asks.ENABLED is False
+def test_the_shipped_switch_is_on_so_a_driver_that_asks_is_told_it_may(client, monkeypatch):
+    """With the switch untouched, a call missing from the allowlist is askable."""
+    assert driver_asks.ENABLED is True
     seed_session(hook_point="escalation", policy=_ALLOW_READ)
     seed_message()
     _db("UPDATE worker_sessions SET acp = 1 WHERE id = 's1'")
     asks_mod.open_desk(client.app.state.db, _Link(), "w1", "s1")
     body = _asked(client)
-    assert body["behavior"] == "deny" and "askable" not in body
-    assert len(events_of(client, "permission_decision")) == 1
+    assert body["behavior"] == "deny" and body["askable"] is True
+    assert events_of(client, "permission_decision") == []

@@ -1,4 +1,4 @@
-import { test, type Page } from "@playwright/test";
+import { test, type Page, type WebSocketRoute } from "@playwright/test";
 import { buildScenario, type Scenario, type Variant } from "./mocks/fixtures";
 import { installMocks, type MockOptions } from "./mocks/playwright";
 import { NG_NOW } from "./mocks/ngItems";
@@ -40,6 +40,22 @@ export async function app(p: Page, url: string | ((S: Scenario) => string), o: A
   else await p.locator("main h1").first().waitFor({ timeout: 8000 }).catch(() => {});
   await p.waitForTimeout(700);
   return S;
+}
+
+/** The live-events socket the app opens, to push events down it the way the server's stream does: the mock keeps
+ *  the socket silent, so a row that needs the store to hear an event (an ask) sends it itself. Use as `app`'s
+ *  `routes`, then `feed(S, id, after)` once the page's own action has appended its events. */
+export function liveEvents() {
+  let socket: WebSocketRoute | undefined;
+  return {
+    routes: (p: Page) => p.routeWebSocket(/\/api\/ws\/events/, (ws) => { socket = ws; }),
+    /** Sends the item's events from seq `after` on, and returns the last seq. */
+    feed(S: Scenario, id: string, after = 0): number {
+      const evs = S.bundles[id].events.filter((e) => e.seq > after);
+      for (const e of evs) socket?.send(JSON.stringify(e));
+      return evs.at(-1)?.seq ?? after;
+    },
+  };
 }
 
 /** The URL of one of the ng scenarios' work items (`running`, `needs-gate`, `failed`, `capped`…), with a path after it. */

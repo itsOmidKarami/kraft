@@ -28,3 +28,7 @@ interactive:
   session_id: { cli: ["--session-id", "{value}"] }
   system_prompt: { cli: ["--append-system-prompt", "{value}"] }
   session_file: "~/.claude/projects/*/{value}.jsonl"
+# Asking the person is off for this entry: its rawInput has not been measured stable between an ask and
+# the run, and an allow is bound to the input the person saw. A conformance run (`kraft admin acp-probe`)
+# that shows stable input is what turns it on: remove this line then.
+asks: false

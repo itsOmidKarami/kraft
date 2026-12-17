@@ -1,4 +1,4 @@
-import { REREAD_EVENTS as WEB_REREADS } from "../../../frontend/src/rereadEvents";
+import { REREAD_EVENTS as WEB_REREADS, rereads } from "../../../frontend/src/rereadEvents";
 import { EVENT_TYPES } from "../../../frontend/src/types/vocab.generated";
 
 /** The web store's status-moving set: after one of these, display_status and stop are re-read. */
@@ -29,6 +29,6 @@ const KNOWN: ReadonlySet<string> = new Set<string>(EVENT_TYPES);
 
 /** Whether an event can change what the extension shows for its item. When
  *  unsure, re-read: an item it doesn't hold, or an event type newer than this build. */
-export function shouldReread(type: string, known: boolean): boolean {
-  return !known || REREAD_EVENTS.has(type) || EXTRA.has(type) || !KNOWN.has(type);
+export function shouldReread(type: string, known: boolean, payload?: unknown): boolean {
+  return !known || rereads({ type, payload }) || EXTRA.has(type) || !KNOWN.has(type);
 }

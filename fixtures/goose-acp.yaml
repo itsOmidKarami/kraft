@@ -54,3 +54,7 @@ interactive:
   # "additional system instructions", added to goose's prompt and not replacing it. A gate session
   # passes no `--resume`, so the argv is `goose session --system TEXT`.
   system_prompt: { cli: ["--system", "{value}"] }
+# Asking the person is off for this entry: its rawInput has not been measured stable between an ask and
+# the run, and an allow is bound to the input the person saw. A conformance run (`kraft admin acp-probe`)
+# that shows stable input is what turns it on: remove this line then.
+asks: false

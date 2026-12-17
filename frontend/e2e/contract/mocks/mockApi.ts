@@ -697,6 +697,7 @@ export function mockServer(S: Scenario, opts: MockOptions = {}): MockServer & { 
       T.append(m[1], "mr_reopened", { ref: mr?.number ?? null, url: mr?.url ?? null });
     }
     if (method === "POST" && (m = p.match(/^\/work-items\/([^/]+)\/escalate\/stop$/))) return send(T.stopEscalation(m[1]));
+    if (method === "POST" && (m = p.match(/^\/work-items\/([^/]+)\/asks\/([^/]+)\/answer$/))) return send(T.answerAsk(m[1], decodeURIComponent(m[2]), req.json() ?? {}));
     if (method === "DELETE" && (m = p.match(/^\/work-items\/([^/]+)\/chat\/messages\/(\d+)$/))) return send(T.dismissMessage(m[1], Number(m[2])));
     if ((m = p.match(/^\/work-items\/([^/]+)\/(reopen-mr|open-worktree)$/))) {
       return json({ id: m[1], status: "active", node_id: "implement", loop: "verify_fix_loop", steer: null, path: "/tmp", editor: "code" });

@@ -46,3 +46,7 @@ interactive:
   # "What is the secret word?"` answered PINEAPPLE, so the flag works with the `--session-id` this
   # entry binds. A gate takeover is never a resume, so `--fork` isn't combined with it.
   system_prompt: { cli: ["--append-system-prompt", "{value}"] }
+# Asking the person is off for this entry: its rawInput has not been measured stable between an ask and
+# the run, and an allow is bound to the input the person saw. A conformance run (`kraft admin acp-probe`)
+# that shows stable input is what turns it on: remove this line then.
+asks: false

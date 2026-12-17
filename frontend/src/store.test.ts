@@ -334,11 +334,26 @@ describe("applyEvent", () => {
     // A must-fix thread resolved elsewhere moves the approve door in `actions`.
     ["thread_updated", "w1", "thread_updated", { thread_id: "t1", state: "resolved" }],
     ["review_submitted", "w1", "review_submitted", { review_id: "r1", gate: "spec_approval", outcome: "comment" }],
+    // An ask: raised, then decided by a person or the clock (its decided_by says so), moves the chat and Needs you.
+    ["agent_asking", "w1", "agent_asking", { session_id: "s1", ask_id: "a1" }],
+    ["a permission_decision of an ask a person decided", "w1", "permission_decision", { decided_by: "person", allow: true }],
+    ["a permission_decision of an ask the clock decided", "w1", "permission_decision", { decided_by: "timeout", allow: false }],
   ])("%s triggers hydrateItem", async (_, id, type, payload) => {
     const spy = vi.spyOn(useStore.getState(), "hydrateItem").mockResolvedValue(undefined);
     useStore.getState().applyEvent(ev({ work_item_id: id, type, payload }));
     await new Promise((r) => setTimeout(r));
     expect(spy).toHaveBeenCalledWith(id);
+  });
+
+  // The gate writes a permission_decision for every tool call: only an ask's decision moves anything.
+  it.each<[string, Record<string, unknown>]>([
+    ["a gate's own decision, which has no decided_by", { allow: true }],
+    ["a frame the desk refused by policy", { decided_by: "policy", allow: false }],
+  ])("%s does not trigger hydrateItem", async (_, payload) => {
+    const spy = vi.spyOn(useStore.getState(), "hydrateItem").mockResolvedValue(undefined);
+    useStore.getState().applyEvent(ev({ type: "permission_decision", payload }));
+    await new Promise((r) => setTimeout(r));
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it("lastSeq never goes backward", () => {

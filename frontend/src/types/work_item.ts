@@ -224,7 +224,7 @@ export interface EscalationThread {
 }
 
 /** The chat's state, worked out by the server from its records and sessions, in precedence order. */
-export type ChatState = "taken_over" | "read_only" | "working" | "closing" | "not_started" | "refused" | "failed" | "your_turn" | "closed";
+export type ChatState = "taken_over" | "read_only" | "asking" | "working" | "closing" | "not_started" | "refused" | "failed" | "your_turn" | "closed";
 
 /** The agent that answers in the chat: which one, and what it can do. */
 export interface ChatAgent {
@@ -283,6 +283,33 @@ export interface ChatTurn {
   streams: boolean;
   /** A person ended it with Stop; an automatic turn stays `auto`. */
   stopped_by_you?: boolean;
+  /** The asks the agent put in this turn; the key is absent when it asked none. */
+  asks?: ChatAsk[];
+}
+
+/** Who decided an ask: a person, the clock, the end of its turn, a Stop, a restart, the agent's own withdrawal, the
+ *  policy (a frame the desk refused) or a lost answer. */
+export type AskDecidedBy = "person" | "timeout" | "stop" | "restart" | "turn" | "withdrawn" | "policy" | "lost";
+
+/** A tool call the agent put to the person: what it asked, and who decided it once it is decided. */
+export interface ChatAsk {
+  id: string;
+  /** Kraft's resolved tool names for the call, not the agent's title. */
+  tools: string[];
+  title: string;
+  /** The exact arguments as compact JSON (cut to 1 KB once decided). */
+  input: string;
+  /** The digest of the arguments the card shows: an answer carries it. */
+  sha: string;
+  why: string;
+  state: "pending" | "allowed" | "denied" | "expired";
+  decided_by: AskDecidedBy | null;
+  reason: string | null;
+  /** The browser id that answered (`ng/chat/device.ts`). */
+  device: string | null;
+  device_agent: string | null;
+  created_at: string;
+  expires_at: string;
 }
 
 /** A line the server draws between turns and records: a thread's start, or where the chat closed or went read-only. */
@@ -437,6 +464,8 @@ export interface WorkItem {
   escalation_threads?: EscalationThread[];
   /** The chat's state, on the list rows (the detail sends the whole chat: `ItemDetail.chat`). */
   chat_state?: ChatState;
+  /** The whole chat, once the detail has been read into the store: its state is newer than the list's `chat_state`. */
+  chat?: ItemChat;
   worktree_path?: string;
   /** Whether `worktree_path` is on disk: false once it was reclaimed or
    *  deleted (and before the item first ran). On the list rows and the detail. */

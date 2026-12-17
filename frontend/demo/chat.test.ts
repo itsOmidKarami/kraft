@@ -116,3 +116,54 @@ describe("the chat's doors", () => {
     expect(chatOf(b)).toMatchObject({ thread: 2, state: "read_only" });
   });
 });
+
+describe("an ask in the mock", () => {
+  const asked = () => {
+    const { S, T } = fresh();
+    const id = S.ng.failed;
+    const b = S.bundles[id];
+    T.escalate(id, "run the tests KRAFT_ASK");
+    const [ask] = b.asks!;
+    return { S, T, id, b, ask };
+  };
+
+  it("a message holding KRAFT_ASK makes its turn ask: the chat asks, the turn carries the ask, the item needs you", () => {
+    const { b, ask, id } = asked();
+    expect(chatOf(b)).toMatchObject({ state: "asking" });
+    expect(chatOf(b).turns.at(-1)!.asks).toEqual([expect.objectContaining({ id: ask.id, tools: ["Bash"], state: "pending", sha: ask.sha })]);
+    expect(chatOf(b).turns.at(-1)!.asks![0]).not.toHaveProperty("session_id");
+    expect(listRow(b)).toMatchObject({ chat_state: "asking", display_status: "needs_you" });
+    expect(b.events.at(-1)).toMatchObject({ type: "agent_asking", payload: { ask_id: ask.id } });
+    expect(id).toBe(b.item.id);
+  });
+
+  it("the first answer wins, bound to the arguments shown; a later one is a 409 naming the state", () => {
+    const { T, id, b, ask } = asked();
+    expect(T.answerAsk(id, ask.id, { allow: true, device: "dev-1", sha: "not-it" })).toMatchObject({ status: 409 });
+    expect(chatOf(b).state).toBe("asking");
+    expect(T.answerAsk(id, ask.id, { allow: true, device: "dev-1", sha: ask.sha })).toEqual({ status: 200, body: { id: ask.id, state: "allowed" } });
+    expect(chatOf(b)).toMatchObject({ state: "working" });
+    expect(chatOf(b).turns.at(-1)!.asks![0]).toMatchObject({ state: "allowed", decided_by: "person", device: "dev-1" });
+    expect(T.answerAsk(id, ask.id, { allow: false, device: "dev-2", sha: ask.sha })).toEqual({ status: 409, body: { detail: "this ask is allowed" } });
+    expect(T.answerAsk(id, "nope", { allow: true, device: "d", sha: "x" }).status).toBe(404);
+  });
+
+  it("Stop ends a pending ask with its turn, naming the Stop", () => {
+    const { T, id, b } = asked();
+    T.stopEscalation(id);
+    expect(chatOf(b).state).not.toBe("asking");
+    expect(chatOf(b).turns.at(-1)!.asks![0]).toMatchObject({ state: "expired", decided_by: "stop" });
+  });
+
+  it.each([
+    ["a retry", (T: any, id: string) => T.retry(id)],
+    ["a cancel", (T: any, id: string) => T.end(id, "cancel", "done with it")],
+    ["the turn's own exit", (T: any, id: string, b: any) => T.sessionExited(id, b.sessions.at(-1).id)],
+  ])("%s ends a pending ask with its turn, as the server's exit does: the chat stops asking and the item needs no one for it", (_n, end) => {
+    const { T, id, b } = asked();
+    end(T, id, b);
+    expect(chatOf(b).state).not.toBe("asking");
+    expect(chatOf(b).turns.at(-1)!.asks![0]).toMatchObject({ state: "expired", decided_by: "turn" });
+    expect(listRow(b).display_status).not.toBe("needs_you");
+  });
+});

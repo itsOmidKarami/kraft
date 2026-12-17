@@ -12,7 +12,7 @@ def _not_inside_an_acp_client(monkeypatch):
 
 @pytest.fixture
 def asks_on(monkeypatch):
-    """Asking the person on, with deadlines short enough for a test (the switch ships off)."""
+    """Asking the person on (it is in the product; pinned here), with short deadlines."""
     from kraft.acp import asks
 
     monkeypatch.setattr(asks, "ENABLED", True)

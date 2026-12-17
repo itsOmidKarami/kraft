@@ -1,5 +1,6 @@
 import { LIVE_SESSION_STATUSES, type SessionStatus } from "../../../src/types/vocab.generated";
 import type { ChatBreach, ChatDivider, ChatRecord, ChatState, ChatTurn, ItemChat } from "../../../src/types";
+import { NG_NOW } from "./clock";
 import type { ItemBundle } from "./fixtures";
 
 /**
@@ -67,6 +68,10 @@ const escalations = (b: ItemBundle) => b.sessions.filter((s) => s.hook_point ===
 /** A walk of the item's own runs (a gate's reviewer, say), not an escalation turn: `deps.task_is_live`. */
 const walkLive = (b: ItemBundle) => b.sessions.some((s) => s.hook_point !== "escalation" && live(s.status));
 
+/** `store.asks.pending`: an ask still waiting for its person, and in time. Judged at the instant the page's clock
+ *  stands at (`NG_NOW`): this runs in Node on the contract's routes, where the machine's clock is another one. */
+export const askingNow = (b: ItemBundle): boolean => (b.asks ?? []).some((a) => a.state === "pending" && Date.parse(a.expires_at) > Date.parse(NG_NOW));
+
 /** The facts `board.chat_state` and the escalate door read. */
 function facts(b: ItemBundle) {
   const it = b.item;
@@ -84,6 +89,7 @@ function facts(b: ItemBundle) {
 export function chatStateOf(b: ItemBundle): ChatState {
   const f = facts(b);
   if (f.it.takeover) return "taken_over";
+  if (askingNow(b)) return "asking";
   if (f.turnLive) return "working";
   if (b.agent?.closing_at) return "closing";
   if (f.waiting) return "not_started";
@@ -117,6 +123,7 @@ function readOnlyWhy(b: ItemBundle, cap: string | null, walking: boolean): strin
  *  what its log's reader concludes (`b.answers`: the demo's motion writes one as each turn ends), else none. */
 export function turnsOf(b: ItemBundle): ChatTurn[] {
   const sessions = new Map(escalations(b).map((s) => [s.id, s]));
+  const asked = b.asks ?? [];
   const stopped = new Set(b.events.filter((e) => e.type === "worker_session_paused" && e.payload.stopped === "person").map((e) => e.payload.session_id));
   return b.events.filter((e) => e.type === "escalation_message").map((e) => {
     const p = e.payload as Record<string, any>;
@@ -136,6 +143,8 @@ export function turnsOf(b: ItemBundle): ChatTurn[] {
       // Claude Code's log is stream-json, which the chat reads as it is written.
       streams: s?.harness === "claude",
       stopped_by_you: stopped.has(p.session_id),
+      // Only a turn the agent asked in has the key (`chat_view._asks_by_turn`).
+      ...(asked.some((a) => a.session_id === p.session_id) ? { asks: asked.filter((a) => a.session_id === p.session_id).map(({ session_id: _s, ...a }) => a) } : {}),
     };
   });
 }
@@ -187,6 +196,13 @@ export const latestThread = (b: ItemBundle): number | null => {
   return threads.length ? Math.max(...threads) : null;
 };
 
+/** `escalate.chat_agent`: Claude Code, Kraft's default escalation agent; it keeps nothing open yet, and says why only
+ *  where there is a reason beyond that. Only an ACP agent asks the person, so a bundle holding asks has one. */
+const agentOf = (b: ItemBundle, inPlace: boolean | undefined): ItemChat["agent"] =>
+  b.asks?.length
+    ? { harness: "opencode-acp", label: "OpenCode (ACP)", acp: true, streams: false, remembers: true, stays_open: false, why_not_open: null }
+    : { harness: "claude", label: "Claude Code", acp: false, streams: true, remembers: true, stays_open: false, why_not_open: inPlace ? "the item runs in place" : null };
+
 /** `chat_view.payload`: the detail's `chat`. */
 export function chatOf(b: ItemBundle): ItemChat {
   const it = b.item;
@@ -215,9 +231,7 @@ export function chatOf(b: ItemBundle): ItemChat {
     closing_since: b.agent?.closing_at ?? null,
     closing_wait_s: b.agent?.closing_at ? STOPPED_EXIT_S : null,
     thread: latestThread(b) ?? 1,
-    // `escalate.chat_agent`: Claude Code, Kraft's default escalation agent; it keeps nothing open yet, and says why only
-    // where there is a reason beyond that.
-    agent: { harness: "claude", label: "Claude Code", acp: false, streams: true, remembers: true, stays_open: false, why_not_open: it.in_place ? "the item runs in place" : null },
+    agent: agentOf(b, it.in_place),
     spend_warning: null,
     records: records.map((r) => ({ ...r })),
     turns,

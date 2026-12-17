@@ -241,7 +241,7 @@ export class Store {
     }
     this.eventL.forEach((cb) => cb(ev));
     const id = ev.work_item_id;
-    if (typeof id === "string" && shouldReread(ev.type, this.byId.has(id))) void this.queueRefresh(id);
+    if (typeof id === "string" && shouldReread(ev.type, this.byId.has(id), ev.payload)) void this.queueRefresh(id);
   }
 
   /** At most one re-read in flight per item and one queued behind it; a burst shares the queued one. */

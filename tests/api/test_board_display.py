@@ -56,6 +56,25 @@ def test_a_needs_human_badge_follows_gate_then_escalation_then_kind(kind, escala
     assert got == _expected(kind, escalated, gate)
 
 
+@pytest.mark.parametrize("status", [*BADGE, S.NEEDS_HUMAN], ids=lambda s: s.value)
+@pytest.mark.parametrize("escalated", [False, True], ids=["idle", "escalating"])
+def test_an_item_whose_agent_asks_needs_you_whatever_it_is_otherwise_doing(status, escalated):
+    shown = display_status(row(status), None, escalated, None, asking=True)
+    assert shown == DisplayStatus.NEEDS_YOU
+
+
+@pytest.mark.parametrize(
+    ("archived", "taken", "want"),
+    [(True, False, DisplayStatus.ARCHIVED), (False, True, DisplayStatus.TAKEN_OVER)],
+    ids=["archived", "taken-over"],
+)
+def test_an_ask_does_not_outrank_an_archive_or_a_takeover(archived, taken, want):
+    got = display_status(
+        row(S.NEEDS_HUMAN, archived), None, True, None, taken_over=taken, asking=True
+    )
+    assert got == want
+
+
 def test_archived_wins_and_every_badge_is_reachable():
     assert (
         display_status(row(S.COMPLETED, archived=True), None, False, None) == DisplayStatus.ARCHIVED

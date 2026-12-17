@@ -133,6 +133,7 @@ def display_status(
     slices: dict | None = None,
     *,
     taken_over: bool = False,
+    asking: bool = False,
 ) -> DisplayStatus:
     """The design vocabulary's status badge (Kraft Design Decisions §1, §14):
     exactly one of `archived`, `done`, `cancelled`, `paused`, `running`,
@@ -155,12 +156,16 @@ def display_status(
 
     `taken_over` is `takeover.lock_live(row)`: a person holds the item's
     agent session, whatever it stopped on.
+
+    `asking`: an agent put a tool call to the person and waits (`store.asks.pending`). The
+    item needs them, whatever it is otherwise doing, so it reads `needs_you` ahead of the
+    escalation that is running. The Time Machine's replay leaves it off: its frames hold no asks.
     """
     if row["archived_at"] is not None:
         return DisplayStatus.ARCHIVED
     if taken_over:
         return DisplayStatus.TAKEN_OVER
-    if slices and slices["needs_you"]:
+    if asking or (slices and slices["needs_you"]):
         return DisplayStatus.NEEDS_YOU
     shown = TRAITS[WorkItemStatus(row["status"])].display
     if shown is not None:

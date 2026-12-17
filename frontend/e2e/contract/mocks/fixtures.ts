@@ -26,7 +26,7 @@ export const STATES: DisplayState[] = [
 
 import { buildNgBoard } from "./ngBoard";
 import type { EventType } from "../../../src/types/vocab.generated";
-import type { ChatRecord, GateRound } from "../../../src/types";
+import type { ChatAsk, ChatRecord, GateRound } from "../../../src/types";
 import { buildNgItem, NG_NOW, NG_SCENARIOS } from "./ngItems";
 import { ago, agoPy } from "./clock";
 import { agentRun, isAgentSession, runningS, runOutput, scopeRunsOf, type Run } from "./taskKinds";
@@ -192,6 +192,9 @@ export interface ItemBundle {
   content?: Content;
   /** The person's chat messages that are not turns (`chat_messages`): waiting to start, refused or returned, oldest first. */
   chat?: ChatRecord[];
+  /** What an agent asked the person (`agent_asks`): each in the turn (`session_id`) it was put in. A message holding
+   *  KRAFT_ASK makes its turn ask once (`transitions.escalate`), the way KRAFT_FAIL steers the dev fake agent. */
+  asks?: (ChatAsk & { session_id: string })[];
   /** A finished escalation turn's final answer, by session: what its log's reader concludes (`chat_view._answer`). */
   answers?: Record<string, string>;
   /** The item's open agent (`open_agents`): idle while no turn runs, `closing_at` once it is being closed. None in every sample (no agent stays open yet). */

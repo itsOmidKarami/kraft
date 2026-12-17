@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { SCREENS, type Card, type Tap } from "../../src/ng/phone/screens";
-import { app, item } from "./kit";
+import { app, item, liveEvents } from "./kit";
 import { withOneOffPending, withScopes } from "./mocks/fixtures";
 
 /**
@@ -33,6 +33,36 @@ for (const s of SCREENS.filter((s) => s.data)) {
     if (s.heading) await expect(page.getByRole("heading", { level: 1, name: s.heading })).toBeVisible();
   });
 }
+
+test("phone: an agent's ask is a card that opens a full-screen sheet with the arguments and the two answers [5-3]", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const live = liveEvents();
+  const S = await app(page, item("failed", "?chat=1"), { noShell: true, routes: live.routes });
+  const id = S.ng.failed;
+  const chat = page.getByRole("region", { name: "Agent chat" });
+  await chat.getByLabel("Message to the agent").fill("run the tests KRAFT_ASK");
+  await chat.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => S.bundles[id].events.some((e) => e.type === "agent_asking")).toBe(true);
+  const seen = live.feed(S, id);
+  const toast = page.locator(".ph-toast").filter({ hasText: "The agent is asking you" });
+  // On the chat screen the toast steps aside; Back to the item brings it, and it opens the chat again.
+  await expect(toast).toHaveCount(0);
+  await page.locator(".ph-back").click();
+  await expect(toast).toBeVisible();
+  await toast.getByRole("button", { name: "Open the chat" }).click();
+  await expect(toast).toHaveCount(0);
+  await chat.getByRole("button", { name: "Review and answer" }).click();
+  const sheet = page.getByRole("dialog", { name: "Request to use Bash" });
+  await expect(sheet.getByLabel("Arguments")).toContainText("just test tests/search");
+  const box = await sheet.boundingBox();
+  expect(box?.width).toBeGreaterThanOrEqual(389);
+  expect(box?.height).toBeGreaterThanOrEqual(843);
+  await sheet.getByRole("button", { name: "Deny" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(chat.getByRole("article", { name: "Request to use Bash" })).toContainText("Denied by this device");
+  live.feed(S, id, seen);
+  await expect(toast).toHaveCount(0);
+});
 
 test("phone: resizing to a desktop window swaps the app and keeps the node open, and back", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

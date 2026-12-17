@@ -3,6 +3,7 @@ import type { WorkItem } from "../../types";
 import { act } from "../item/actions";
 import { takenOverText } from "../item/sharedWords";
 import type { ChatActions } from "./Chat";
+import { deviceId } from "./device";
 
 /** The chat's actions on one work item: its `escalate` door, Stop or withdraw, dismiss, and the raise-only cap. */
 export const itemChatActions = (id: string, reload: () => void): ChatActions => ({
@@ -10,6 +11,7 @@ export const itemChatActions = (id: string, reload: () => void): ChatActions => 
   stop: () => act.stopEscalation(id),
   dismiss: (record) => act.dismissMessage(id, record),
   raise: (record, usd) => act.raiseForMessage(id, record, usd),
+  answer: (ask, allow) => act.answerAsk(id, ask.id, allow, deviceId(), ask.sha),
   reload,
 });
 

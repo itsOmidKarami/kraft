@@ -20,9 +20,9 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 
-#: Off until the cards that answer an ask ship: the driver never asks the gate for an askable
-#: answer, so no launch asks.
-ENABLED = False
+#: On: the chat's cards answer an ask. A launch still asks only if its entry allows it (`asks` on a
+#: `kind: acp` entry; an entry whose input is not measured stable sets it false).
+ENABLED = True
 ASK_S = 300.0  # how long a person has: the server's clock; the driver's own runs GRACE_S longer
 GRACE_S = 15.0  # the driver's backstop deadline past `ask_s`: it denies, when nobody answers
 RESEND_S = 30.0  # the `ask` frame goes out again this often until answered (a frame can be lost)

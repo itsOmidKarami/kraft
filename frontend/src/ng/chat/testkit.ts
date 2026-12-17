@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { ChatRecord, ChatTurn, ItemChat, LogLine } from "../../types";
+import type { ChatAsk, ChatRecord, ChatTurn, ItemChat, LogLine } from "../../types";
 import type { ChatActions } from "./Chat";
 
 /** Test helpers for ng/chat: the server's `chat` payload, its turns and records, a log's rows, and the actions a
@@ -23,6 +23,13 @@ export const turn = (over: Partial<ChatTurn> = {}): ChatTurn => ({
   node: "verification", status: "done", cost_usd: null, answer: null, streams: false, ...over,
 });
 
+/** An ask the agent put to the person, pending for five minutes from `at` unless a test says otherwise. */
+export const ask = (over: Partial<ChatAsk> = {}): ChatAsk => ({
+  id: `a${++n}`, tools: ["Bash"], title: "Run a command", input: '{"command":"just test tests/search"}', sha: "sha-1", why: "Bash is not in verify's allowed tools",
+  state: "pending", decided_by: null, reason: null, device: null, device_agent: null,
+  created_at: "2026-12-15T09:00:00Z", expires_at: "2026-12-15T09:05:00Z", ...over,
+});
+
 export const record = (over: Partial<ChatRecord> = {}): ChatRecord => ({
   id: 7, thread: 1, text: "Look at the cache.", state: "refused", reason: "The item's $10.00 cap is spent.", new_thread: false, created_at: "2026-12-15T09:00:00Z", breach: null, ...over,
 });
@@ -41,6 +48,7 @@ export const actions = (over: Partial<ChatActions> = {}): ChatActions & { [K in 
     stop: vi.fn(async () => ({ ok: true, body: {} })),
     dismiss: vi.fn(async () => ({ ok: true, body: {} })),
     raise: vi.fn(async () => ({ ok: true, body: {} })),
+    answer: vi.fn(async () => ({ ok: true, body: {} })),
     reload: vi.fn(),
     ...over,
   }) as never;

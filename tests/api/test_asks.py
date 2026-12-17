@@ -170,3 +170,21 @@ def test_an_answer_for_other_arguments_than_the_ask_holds_decides_nothing(client
     got = _answer(client, ask_id, sha="not-the-digest")
     assert got.status_code == 409 and "arguments" in got.json()["detail"]
     assert _row(ask_id)["state"] == "pending" and link.sent == []
+
+
+def _shown(client):
+    [listed] = [i for i in client.get("/api/work-items").json()["items"] if i["id"] == "w1"]
+    detail = client.get("/api/work-items/w1").json()
+    return (listed["display_status"], detail["display_status"], listed["chat_state"])
+
+
+def test_a_pending_ask_counts_under_needs_you_on_the_list_and_the_detail_until_it_is_answered(
+    client, pending
+):
+    make, _ = pending
+    before = _shown(client)
+    assert before[:2] == ("running", "running")  # nothing is asked: the item is just running
+    ask_id = make()
+    assert _shown(client) == ("needs_you", "needs_you", "asking")
+    assert _answer(client, ask_id).status_code == 200
+    assert _shown(client)[:2] == before[:2] and _shown(client)[2] != "asking"

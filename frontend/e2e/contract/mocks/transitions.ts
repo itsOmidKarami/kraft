@@ -8,7 +8,7 @@ import { buildNeverStarted } from "./ngItems";
 import { DOCS_SCOPE, isAgentSession, MODEL, RUNS, runningS, scopeRunsOf, taskRun, type Run } from "./taskKinds";
 import { ownFailure } from "./nodeRecipe";
 import { changedFiles, isLate, itemDocs, mergeDocs, mrOf, planOf } from "./ngContent";
-import { chatStateOf, latestThread, recordsOf, turnRefusal } from "./chat";
+import { askingNow, chatStateOf, latestThread, recordsOf, turnRefusal } from "./chat";
 
 /**
  * The work item's transitions, as the server makes them: what each door changes, the event row it appends
@@ -26,14 +26,19 @@ export type Ev = { seq: number; work_item_id: string; type: EventType; payload: 
 /** What a door answers: the HTTP status and its body (a refusal's is `{ detail }`). */
 export type Result = { status: number; body: any };
 
+/** What the mock agent asks to run: compact JSON with sorted keys, as `acp.asks.canonical` writes it. */
+const ASK_INPUT = '{"command":"just test tests/search","description":"Run the search tests"}';
+
 const ok = (body: unknown, status = 200): Result => ({ status, body });
 const no = (status: number, detail: string): Result => ({ status, body: { detail } });
 
 /** `kraft.api.routes.board.display_status`: archived, else the status's own badge, else (needs_human) the
  *  stop's: a pending gate needs you, a live escalation turn is escalated, a failure kind failed. */
-export function displayStatus(item: any): DisplayStatus {
+export function displayStatus(item: any, asking = false): DisplayStatus {
   if (item.archived_at) return "archived";
   if (item.takeover) return "taken_over";
+  // An agent put a tool call to the person: the item needs them, ahead of the turn that runs.
+  if (asking) return "needs_you";
   const shown = WORK_ITEM_TRAITS[item.status as WorkItemStatus]?.display;
   if (shown) return shown;
   if (item.pending_gate) return "needs_you";
@@ -201,6 +206,7 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
   let seq = Math.max(4242, ...Object.values(S.bundles).flatMap((b) => b.events.map((e) => e.seq)));
   let made = 0;
   let sessions = 0;
+  let asked = 0;
   let forks = 0;
   let mrs = 0;
   /** The last chat message's id (`chat_messages.id`), one sequence across items. */
@@ -237,7 +243,7 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
     item.escalation_threads = escalationThreads(S.bundles[item.id].sessions);
     item.gate_rounds = gateRoundsOf(S.bundles[item.id].events, S.bundles[item.id].threads ?? [], S.bundles[item.id].reviews ?? []);
     item.scope_runs = scopeRunsOf(item.materialized_chain, S.bundles[item.id].sessions, item.scope_runs);
-    item.display_status = displayStatus(item);
+    item.display_status = displayStatus(item, askingNow(S.bundles[item.id]));
     track(S.bundles[item.id]);
     item.updated_at = now();
     // The indexer files what the item's nodes and sessions have written by now.
@@ -261,10 +267,15 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
     for (const s of live) cutOff(b, s);
     return live.map((s) => s.id);
   };
+  /** `store.asks.expire`: a turn's pending asks end with it, whichever road it left by, naming who decided. */
+  const endAsks = (b: ItemBundle, sid: string, by: "stop" | "turn") => {
+    for (const a of b.asks ?? []) if (a.session_id === sid && a.state === "pending") Object.assign(a, { state: "expired", decided_by: by, reason: by === "stop" ? "Stopped by you" : "the turn ended" });
+  };
   /** `s` marked paused, and, an agent's on an item with content, its log as it stood then: its first sub-agent still at
    *  work, the rest done inside the time it ran. */
   const cutOff = (b: ItemBundle, s: any) => {
     Object.assign(s, { status: "paused", exited_at: now() });
+    endAsks(b, s.id, "turn");
     const wall_ms = Math.max(0, Date.parse(s.exited_at) - Date.parse(s.started_at ?? s.created_at));
     if (b.content && isAgentSession(b.item.materialized_chain, s.hook_point, !!s.model)) b.logs[s.id] = logLines(s.id, 12, false, { content: b.content, hook: s.hook_point, status: "running", wall_ms });
   };
@@ -602,8 +613,31 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
       append(id, "escalation_message", { session_id: sid, message: message.trim(), auto: false, thread, turn }, node);
       append(id, "worker_session_created", { session_id: sid, node_id: node, hook_point: "escalation", round: 0, attempt, thread });
       append(id, "worker_session_started", { session_id: sid, node_id: node, hook_point: "escalation", round: 0, attempt, thread, pid: 40_000 + sessions });
+      // A message holding KRAFT_ASK makes the turn put a tool call to the person (`asks.Desk`: the ask, then `agent_asking`
+      // with no arguments), five minutes from now.
+      if (/KRAFT_ASK/.test(message)) {
+        const ask = { id: `ask${++asked}`, session_id: sid, tools: ["Bash"], title: "Run a command", input: ASK_INPUT, sha: `sha-${asked}`, why: `Bash is not in ${node}'s allowed tools`,
+          state: "pending" as const, decided_by: null, reason: null, device: null, device_agent: null, created_at: now(), expires_at: new Date(Date.parse(now()) + 300_000).toISOString() };
+        (b.asks ??= []).push(ask);
+        append(id, "agent_asking", { ask_id: ask.id, session_id: sid, node_id: node }, node);
+      }
       settle(it);
       return ok({ id, status: "escalating", message_id: mid });
+    },
+    /** POST /work-items/{id}/asks/{ask}/answer (`api.routes.asks`): the first answer wins, for the arguments the card
+     *  showed (`sha`); a later one is a 409 naming the state. A person's answer is one `permission_decision`. */
+    answerAsk(id: string, askId: string, body: { allow: boolean; device: string; sha: string }): Result {
+      const x = find(id);
+      if (refused(x)) return x;
+      const { b, it } = x;
+      const ask = (b.asks ?? []).find((a) => a.id === askId);
+      if (!ask) return no(404, `unknown ask '${askId}'`);
+      if (ask.sha !== body.sha) return no(409, "this answer is not for the arguments the ask holds");
+      if (ask.state !== "pending" || !askingNow({ ...b, asks: [ask] })) return no(409, `this ask is ${ask.state === "pending" ? "expired" : ask.state}`);
+      Object.assign(ask, { state: body.allow ? "allowed" : "denied", decided_by: "person", device: body.device, device_agent: "Mozilla/5.0 (contract)", input: ask.input.slice(0, 1024) });
+      append(id, "permission_decision", { session_id: ask.session_id, tool: ask.tools[0], decision: body.allow ? "allow" : "deny", decided_by: "person" });
+      settle(it);
+      return ok({ id: askId, state: ask.state });
     },
     /** POST /work-items/{id}/escalate/stop (`lifecycle.stop_escalation`): the running turn ends, the item stays as it
      *  stopped; with none running, the message waiting to start is withdrawn, its text handed back. */
@@ -623,6 +657,7 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
       // the sessions); the event says a person stopped it, which the chat labels.
       Object.assign(b.sessions.find((y) => y.id === live.session_id), { status: "paused", exited_at: now() });
       append(id, "worker_session_paused", { session_id: live.session_id, stopped: "person" });
+      endAsks(b, live.session_id, "stop");
       settle(it);
       return ok({ id, session_id: live.session_id, status: "paused" });
     },
@@ -802,6 +837,7 @@ export function transitions(S: Scenario, o: TransitionOptions = {}) {
       // COALESCE: no summary leaves the one already recorded.
       if (summary) s.session_summary_ref = summary;
       Object.assign(s, { status, exited_at: at, wall_ms });
+      endAsks(b, sid, "turn");
       // `caps.running_time` reads the item's sessions again: this one's wall now counts, unless it was a forge wait.
       if (it.running_time) it.running_time = { ...it.running_time, running_s: runningS(it.materialized_chain, b.sessions) };
       if (!usage) {

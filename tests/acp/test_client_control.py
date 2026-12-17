@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import time
 
 import pytest
@@ -154,8 +155,10 @@ async def test_a_close_read_while_the_agent_spawns_ends_it_before_its_prompt(tmp
     assert not any(m.get("method") == "session/prompt" for m in recorded(tmp_path))
 
 
-def test_asking_the_person_ships_dark():
-    """No launch asks until the cards that answer an ask ship: the cards' change flips this."""
+def test_asking_the_person_is_on_in_the_source():
+    """The shipped switch is on: read from the source, since the suite's conftest turns it on."""
+    import inspect
+
     from kraft.acp import asks
 
-    assert asks.ENABLED is False
+    assert re.search(r"^ENABLED = True$", inspect.getsource(asks), re.M)
