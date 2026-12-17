@@ -83,3 +83,8 @@ origin: src/kraft/mcp.py §_refusals_reach_the_agent
 WHERE `kraft admin mcp` was given `--server`, the system SHALL read the stored session again for every tool call.
 enforced-by: tests/test_mcp_remote.py::test_each_call_reads_the_stored_session_again
 origin: src/kraft/mcp.py §_refusals_reach_the_agent
+
+## REQ remote-client-refuses-this-machines-paths
+WHERE a client was given `--server`, the system SHALL refuse a spec or plan attachment and a repo path that isn't absolute, before sending anything.
+enforced-by: tests/client/test_remote_refusals.py::test_a_remote_client_refuses_what_only_this_machine_has[create-with-attachment], tests/client/test_remote_refusals.py::test_a_remote_client_refuses_what_only_this_machine_has[set-attachments-path], tests/client/test_remote_refusals.py::test_a_remote_client_refuses_what_only_this_machine_has[ensure-no-path], tests/client/test_remote_refusals.py::test_a_remote_client_refuses_what_only_this_machine_has[ensure-relative]
+origin: src/kraft/client/context.py §repo_path

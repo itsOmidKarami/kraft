@@ -253,7 +253,6 @@ def test_stay_signed_in_true_sets_a_persistent_cookie(client, monkeypatch):
     assert "Max-Age" in resp.headers["set-cookie"]
 
 
-
 @pytest.mark.api_client(peer=("10.0.0.5", 54321))
 def test_the_fifth_failed_login_locks_the_address_out(client, monkeypatch):
     set_password(client, monkeypatch)
