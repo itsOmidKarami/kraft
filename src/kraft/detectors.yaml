@@ -175,6 +175,19 @@ detectors:
     setup:
       - run: "pdm install"
 
+  # Pixi has no test command of its own: `pixi run test` runs the declared
+  # `test` task, and with none it would run whatever `test` is on PATH. A
+  # task declared only under a `[feature.*.tasks]` table is not read.
+  - id: pixi
+    tier: toolchain
+    lockfile: true
+    family: pixi
+    files: [pixi.lock]
+    test:
+      - {when: [{toml: {pixi.toml: {tasks.test: '.'}}}, {toml: {pyproject.toml: {tool.pixi.tasks.test: '.'}}}], run: "pixi run test"}
+    setup:
+      - run: "pixi install"
+
   - id: pipenv
     tier: toolchain
     family: python
@@ -239,7 +252,7 @@ detectors:
     family: python
     files: [pyproject.toml]
     contains: {pyproject.toml: '(?m)^\[(project|tool\.poetry|build-system)\]'}
-    unless: [uv.lock, poetry.lock, pdm.lock, Pipfile]
+    unless: [uv.lock, poetry.lock, pdm.lock, Pipfile, pixi.lock]
     stop: true
     reason: "a pyproject.toml with no lockfile: uv sync and uv run would write a uv.lock into every work item's worktree. Set its test command yourself, or commit a uv.lock (uv lock) and connect again"
 
