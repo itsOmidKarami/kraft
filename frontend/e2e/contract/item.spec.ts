@@ -450,6 +450,21 @@ const ROWS: Row[] = [
       expect((await p.locator(".item-area").boundingBox())!.height).toBeGreaterThanOrEqual(150);
     },
   },
+  {
+    name: "time bar: following a node keeps focus on the slider so the next arrow still moves the bar",
+    run: async (p) => {
+      await app(p, item("running", "/nodes/verification"), { ready: (pg) => pg.getByRole("slider", { name: "Time bar" }).waitFor() });
+      const bar = p.getByRole("slider", { name: "Time bar" });
+      await bar.focus();
+      await p.keyboard.press("Home"); await pause(p, 300);
+      await expect(bar).toBeFocused();
+      const first = p.url();
+      await p.keyboard.press("ArrowRight"); await p.keyboard.press("ArrowRight"); await pause(p, 300);
+      await expect(bar).toBeFocused();
+      expect(p.url()).toMatch(/at=\d+/);
+      expect(p.url()).not.toBe(first);
+    },
+  },
 ];
 
 contract(ROWS);

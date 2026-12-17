@@ -584,6 +584,145 @@ describe("the time bar", () => {
     expect(drawn()).toBe(now);
   });
 
+  describe("in a node view", () => {
+    const frames = [
+      frame(1, at(0), { current_node_id: "plan", active_node_id: "plan" }),
+      frame(2, at(30), { type: "gate_requested", current_node_id: "plan_approval", active_node_id: "plan_approval", display_status: "needs_you", pending_gate: "plan_approval" }),
+      frame(3, at(90), { current_node_id: "verification", active_node_id: "verification" }),
+      frame(4, at(150), { current_node_id: "merge_request", active_node_id: "merge_request" }),
+    ];
+    const v = (node_id: string, a: number, b: number | null, sa: number, sb: number | null) => ({ node_id, number: 1, of: 1, send_back: false, open: b == null, ...span(at(a), b == null ? null : at(b), sa, sb), segments: [{ kind: "working" as const, ...span(at(a), b == null ? null : at(b), sa, sb) }], marks: [], idle: [] });
+    const tl = timelineOf(frames, { visits: [v("plan", 0, 30, 1, 2), v("plan_approval", 30, 90, 2, 3), v("verification", 90, 150, 3, 4), v("merge_request", 150, null, 4, null)], quiet: [] });
+    beforeEach(() => { stubFetch({ "GET /work-items/w1/timeline": [200, tl] }); });
+    const slider = () => screen.getByRole("slider", { name: "Time bar" });
+    // Past one animation frame, so a focus hand-off that fires late has fired.
+    const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    const widths = () => {
+      const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth") ?? Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!;
+      const spy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("timebar-track") ? 600 : (own.get!.call(this) as number); });
+      onTestFinished(() => spy.mockRestore());
+    };
+
+    it.each([
+      ["a node that ran", "{Home}", "/work-items/w1/nodes/plan?at=1"],
+      ["a gate waiting for you: the gate's own view", "{Home}{ArrowRight}", "/work-items/w1/nodes/plan_approval?at=2"],
+      ["the next node", "{Home}{ArrowRight}{ArrowRight}", "/work-items/w1/nodes/verification?at=3"],
+    ])("moving the bar to %s switches the focused node and replaces history", async (_id, keys, want) => {
+      mount("/work-items/w1/nodes/verification", { current_node_id: "merge_request" });
+      (await screen.findByRole("slider", { name: "Time bar" })).focus();
+      await userEvent.keyboard(keys);
+      expect(where()).toBe(want);
+      await act(async () => { await nav(-1); });
+      expect(where()).toBe(want);
+    });
+
+    it("keeps focus on the slider across keys that cross a node and says which node it followed", async () => {
+      mount("/work-items/w1/nodes/verification", { current_node_id: "merge_request" });
+      (await screen.findByRole("slider", { name: "Time bar" })).focus();
+      for (const key of ["{Home}", "{ArrowRight}", "{ArrowRight}"]) {
+        await userEvent.keyboard(key);
+        await flush();
+        // The next arrow must reach the bar, not the canvas the page just swapped.
+        expect(document.activeElement).toBe(slider());
+      }
+      expect(where()).toBe("/work-items/w1/nodes/verification?at=3");
+      expect(screen.getByText("Showing verification")).toHaveAttribute("role", "status");
+    });
+
+    it("does not follow on each pixel of a drag and only when the pointer is released", async () => {
+      widths();
+      // An ended item: its bar ends at its last event, so the 150 minutes of frames span the 600 px. A running one ends at now
+      // (days later) and would squeeze them to a few pixels, where clientX 10-40 lands in merge_request.
+      mount("/work-items/w1/nodes/verification", { display_status: "done", current_node_id: "merge_request" });
+      const bar = await screen.findByRole("slider", { name: "Time bar" });
+      bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 20, right: 600, bottom: 20, x: 0, y: 0, toJSON() {} });
+      fireEvent.pointerDown(bar, { clientX: 10, pointerId: 1 });
+      fireEvent.pointerMove(bar, { clientX: 40, pointerId: 1, buttons: 1 });
+      expect(where()).toBe("/work-items/w1/nodes/verification");
+      fireEvent.pointerUp(bar, { clientX: 40, pointerId: 1 });
+      expect(where()).toMatch(/^\/work-items\/w1\/nodes\/plan\?at=\d+$/);
+    });
+
+    it("stays on the last node through a stretch where nothing ran", async () => {
+      stubFetch({ "GET /work-items/w1/timeline": [200, { ...tl, frames: [...frames.slice(0, 2), frame(3, at(95), { type: "paused", status: "paused", display_status: "paused", current_node_id: "plan_approval" }), frames[3]], visits: [v("plan", 0, 30, 1, 2), v("plan_approval", 30, 90, 2, 3)], quiet: [{ kind: "paused", ...span(at(90), at(150), 3, 4), seconds: 3600 }] }] });
+      mount("/work-items/w1/nodes/plan", { current_node_id: "merge_request" });
+      (await screen.findByRole("slider", { name: "Time bar" })).focus();
+      await userEvent.keyboard("{Home}{ArrowRight}{ArrowRight}");
+      expect(where()).toBe("/work-items/w1/nodes/plan_approval?at=3");
+    });
+
+    it("opens the node a click picked at the same moment and the next move follows the active node again", async () => {
+      mount("/work-items/w1/nodes/plan?at=1", { current_node_id: "merge_request" });
+      await screen.findByRole("button", { name: "Back to now" });
+      // A real click on the strip above the canvas: `dispatch` pushes the node and must keep the moment.
+      await userEvent.click(within(screen.getByRole("group", { name: "Chain" })).getByRole("button", { name: /^verification,/ }));
+      expect(where()).toBe("/work-items/w1/nodes/verification?at=1");
+      slider().focus();
+      await userEvent.keyboard("{ArrowRight}");
+      expect(where()).toBe("/work-items/w1/nodes/plan_approval?at=2");
+    });
+
+    it("lands Back to now on the node active now", async () => {
+      mount("/work-items/w1/nodes/plan?at=1", { current_node_id: "merge_request" });
+      await userEvent.click(await screen.findByRole("button", { name: "Back to now" }));
+      expect(where()).toBe("/work-items/w1/nodes/merge_request");
+    });
+
+    it("lands Back to now on the node the item is on and not the one its held timeline ended on", async () => {
+      // The bar keeps the timeline it had when the person first moved it: here it ends on verification (frame 3), while the
+      // item itself has moved on to merge_request.
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf(frames.slice(0, 3), { visits: [v("plan", 0, 30, 1, 2), v("plan_approval", 30, 90, 2, 3), v("verification", 90, null, 3, null)], quiet: [] })] });
+      mount("/work-items/w1/nodes/plan?at=1", { current_node_id: "merge_request" });
+      await userEvent.click(await screen.findByRole("button", { name: "Back to now" }));
+      expect(where()).toBe("/work-items/w1/nodes/merge_request");
+    });
+
+    it("opens the chain view with a note when ?at= names a node the chain did not have then", async () => {
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf([frame(1, at(0), { current_node_id: "plan", chain: { template_id: "default", nodes: V1.slice(0, 2) } }), frame(2, at(90))], { visits: [v("plan", 0, null, 1, null)] })] });
+      mount("/work-items/w1/nodes/verification?at=1");
+      expect(await screen.findByText("verification did not exist at this moment, so this is the chain.")).toBeInTheDocument();
+      expect(screen.queryByRole("group", { name: "Chain" })).toBeNull();
+    });
+
+    it("drops the pinned attempt when the bar moves and shows the moment's own", async () => {
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf([frame(1, at(0), { current_node_id: "plan" }), frame(2, at(10), { current_node_id: "plan" }), frame(3, at(20), { current_node_id: "plan" })], { visits: [v("plan", 0, null, 1, null)] })] });
+      mount("/work-items/w1/nodes/plan?at=1&attempt=1", { current_node_id: "plan" });
+      await screen.findByRole("button", { name: "Back to now" });
+      slider().focus();
+      await userEvent.keyboard("{ArrowRight}");
+      expect(where()).toBe("/work-items/w1/nodes/plan?at=2");
+    });
+
+    it("does not pin an attempt a link names onto the moment: the moment's newest attempt shows", async () => {
+      const run = (id: string, attempt: number) => ({ id, work_item_id: "w1", node_id: "plan", hook_point: "plan.write.plan", status: "done", attempt, thread: 1, round: 0, pass: 1, created_at: at(attempt), started_at: at(attempt), wall_ms: 1000 });
+      const both = [run("a1", 1), run("a2", 2)] as never;
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf([frame(1, at(0), { current_node_id: "plan" }), frame(2, at(10), { current_node_id: "plan", worker_sessions: both }), frame(3, at(20), { current_node_id: "verification" })], { visits: [v("plan", 0, 20, 1, 3)] })] });
+      mount("/work-items/w1/nodes/plan?sel=plan.write.plan&at=2&attempt=1", { current_node_id: "verification", worker_sessions: both });
+      await screen.findByRole("button", { name: "Back to now" });
+      // The link pinned attempt 1; at a past moment the frame has two and the pane is on the newest, as the pickers are.
+      expect(await screen.findByText(/attempt 2 of 2/)).toBeInTheDocument();
+      expect(screen.queryByText(/attempt 1 of 2/)).toBeNull();
+    });
+
+    it("does not leave a moment the address once showed to be mistaken for an echo when only the node changed", async () => {
+      widths();
+      mount("/work-items/w1/nodes/plan?at=1", { display_status: "done", current_node_id: "merge_request" });
+      const bar = await screen.findByRole("slider", { name: "Time bar" });
+      await screen.findByRole("button", { name: "Back to now" });
+      bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 20, right: 600, bottom: 20, x: 0, y: 0, toJSON() {} });
+      // Another node, opened at the same moment; releasing the bar on the same frame swaps the node back and leaves `at` as it is.
+      await userEvent.click(within(screen.getByRole("group", { name: "Chain" })).getByRole("button", { name: /^verification,/ }));
+      fireEvent.pointerDown(bar, { clientX: 2, pointerId: 1 });
+      fireEvent.pointerUp(bar, { clientX: 2, pointerId: 1 });
+      await waitFor(() => expect(where()).toBe("/work-items/w1/nodes/plan?at=1"));
+      await act(async () => { await nav("/work-items/w1/nodes/plan?at=2"); });
+      await waitFor(() => expect(slider()).toHaveAttribute("aria-valuenow", "2"));
+      // A later Back to the link with `at=1` is the person's, not an echo of what the bar wrote: the moment returns to it.
+      await act(async () => { await nav("/work-items/w1/nodes/plan?at=1"); });
+      await waitFor(() => expect(slider()).toHaveAttribute("aria-valuenow", "1"));
+    });
+  });
+
   it("takes the chat out at a past moment: no column, no composer, no Agent button", async () => {
     const restore = canvasWidth(1400);
     mount("/work-items/w1?chat=1", { chat: chat({ turns: [turn()] }) });

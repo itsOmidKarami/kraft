@@ -21,7 +21,7 @@ import { chainGraph, drawnOf } from "./graph";
 import { childOf, groupSteps } from "./groupView";
 import { DocViewer, docBy } from "./DocViewer";
 import { gateView, reviewerSel } from "./gateView";
-import { asOfPass, nodeGraph, passList, roundShown } from "./nodeGraph";
+import { asOfPass, nodeGraph, passList, passShown, roundShown } from "./nodeGraph";
 import { isScopeTask, scopesView } from "./scopeView";
 import { paneContent } from "./panes/paneContent";
 import { pushes, placeUrl, readAt, readPlace, selPath, type Place } from "./url";
@@ -38,7 +38,7 @@ import { itemChatProps } from "../chat/forItem";
 import { CHAT_RESERVE, columns } from "../chat/model";
 import { PANE } from "../graph/useResizable";
 import { momentOf, snapEnd } from "./barLayout";
-import { echoOf } from "./follow";
+import { echoOf, followNode, topOf } from "./follow";
 import { LookingContext } from "./looking";
 import { useMoment } from "./moment";
 import { TimeBar } from "./TimeBar";
@@ -175,9 +175,17 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const backToNow = () => {
     closeViewers();
     toNow();
-    // The address drops the moment (a node view lands on the node active now: below).
     const p = live.current.place;
-    if (p.at != null) write({ ...p, at: undefined });
+    if (!p.node) return void (p.at != null && write({ ...p, at: undefined })); // the chain view just drops `at`
+    // A node view lands on the node active now: read from the live item and the fresh timeline, never `bar`, which is the
+    // held (older) timeline while someone looks.
+    const here = (id: string | null | undefined) => (id && findNode(raw.chain_definition.nodes ?? [], topOf(id)) ? topOf(id) : undefined);
+    const newest = loaded.state === "ready" ? loaded.frames.at(-1) : undefined;
+    const node = here(raw.pending_gate ?? raw.current_node_id) ?? (newest && loaded.state === "ready" ? followNode(loaded.timeline, newest, p.node) : undefined) ?? p.node;
+    const same = node === p.node;
+    followed.current = !same;
+    if (!same) setSaid(`Showing ${node}`);
+    write({ ...p, node, sel: same ? p.sel : { kind: "node", node }, tab: same ? p.tab : undefined, pass: undefined, round: undefined, attempt: undefined, at: undefined });
   };
   // The moment in the address, once the timeline is ready and whenever `?at=` changes (Back, Forward, a pasted link).
   useLayoutEffect(() => {
@@ -220,12 +228,35 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     const from = live.current.place.at;
     if (go(to, true) && to.at !== from) wrote.current.push(to.at);
   };
+  // The node the page itself switched to (settle, Back to now): the focus hand-off below must not fire for it.
+  const followed = useRef(false);
+  const [said, setSaid] = useState("");
+  // The moment an attempt was picked by hand at (a pin the person made there); a link's or an earlier moment's is not.
+  const [pinnedAt, setPinnedAt] = useState<number | null>(null);
   const settle = (m: Moment) => {
     setDragging(false);
     // No moment held: a drag that ended on the right end already went back to now in `move`, and the pointer-up that follows
     // carries the newest moment. Writing it would navigate a second time (and `?at=` the present, which the effect above takes out).
-    if (!momentRef.current) return;
-    write({ ...live.current.place, at: m.seq });
+    if (!momentRef.current || !bar) return;
+    const f = frameAt(bar.frames, m.seq);
+    const p = live.current.place;
+    if (!f || !p.node) return void write({ ...p, at: m.seq }); // the chain view stays the chain view
+    const node = followNode(bar.timeline, f, p.node) ?? p.node;
+    const same = node === p.node;
+    followed.current = !same;
+    if (!same) setSaid(`Showing ${node}`);
+    const target = asOf(raw, f);
+    const view = findNode(target.chain_definition.nodes ?? [], node);
+    const pass = view?.kind === "gate" ? undefined : passShown(target, node);
+    const round = view && view.kind !== "gate" ? roundShown(target, view) : undefined;
+    // One navigation writes the moment, the node and the pass and round of that node as they stood, so they never disagree
+    // (the address carries a pass or round only above the first: the first is what no `?pass=` means). The attempt is
+    // dropped: the next moment has its own active attempt, and a pin from the last one must not outlive it.
+    write({
+      node, sel: same ? p.sel : { kind: "node", node }, tab: same ? p.tab : undefined, attempt: undefined,
+      scope: same ? p.scope : undefined, agent: same ? p.agent : undefined, chat: p.chat, doc: p.doc, q: p.q,
+      pass: pass && pass > 1 ? pass : undefined, round: round && round > 1 ? round : undefined, at: m.seq,
+    });
   };
   const dispatch = (a: PaneAction, extra: Partial<Place> = {}) => {
     const next = paneReducer(state, a);
@@ -268,7 +299,13 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     if (lastNode.current === place.node) return;
     lastNode.current = place.node;
     setShut(null);
-    const f = requestAnimationFrame(() => areaRef.current?.querySelector<HTMLElement>('[role="group"] [tabindex="0"]')?.focus());
+    // The bar moved the node itself, or the person is on the bar: the canvas must not take the focus (the next arrow key
+    // still has to reach the bar).
+    const inBar = () => !!document.activeElement?.closest(".timebar");
+    const fromBar = followed.current || inBar();
+    followed.current = false;
+    if (fromBar) return;
+    const f = requestAnimationFrame(() => { if (!inBar()) areaRef.current?.querySelector<HTMLElement>('[role="group"] [tabindex="0"]')?.focus(); });
     return () => cancelAnimationFrame(f);
   }, [place.node]);
 
@@ -321,9 +358,14 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const viewing = findNode(nodes, place.node);
   // The pass of the node and the fix-loop round the canvas shows are in the URL (`?pass=`, `?round=`; neither: the
   // newest), as on the phone, so a link opens on them. An earlier pass is read off the item as that pass left it.
-  const passes = viewing && passList(item, viewing.id, place.pass);
+  // At a past moment the pass, round and attempt are those of the moment's frame, never the URL's ("at wins"): the next
+  // settle rewrites them, and picking one by hand moves the bar.
+  const pickedPass = looking ? undefined : place.pass;
+  const pickedRound = looking ? undefined : place.round;
+  const pickedAttempt = looking && pinnedAt !== moment?.seq ? undefined : place.attempt;
+  const passes = viewing && passList(item, viewing.id, pickedPass);
   const shown = viewing ? asOfPass(item, viewing.id, passes?.selected) : item;
-  const round = viewing ? roundShown(shown, viewing, place.round) : undefined;
+  const round = viewing ? roundShown(shown, viewing, pickedRound) : undefined;
   // A changed-test-scope task opens as a frame of its repositories and scopes while it, or one of its scopes, is the selection.
   const scopeAt = (p: Place) => {
     const task = p.sel.kind === "task" ? p.sel : null;
@@ -350,11 +392,11 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const pane = paneContent({
     item: shown, version, events, now: clock, policy, graph: graph.nodes, sel, level: state.level, tab: pastTab, reload, pick, editBudget, setEditBudget, docs, round, scope: place.scope,
     focus: (node) => dispatch({ type: "focus", node }),
-    pass: place.pass,
+    pass: pickedPass,
     // A History row of a gate opens the gate's view on that round: from the chain overview too, which has no `?pass=` of its own.
     setPass: (n) => go({ ...place, node: selNode, sel: selNode ? { kind: "node", node: selNode } : place.sel, pass: n }),
-    attempt: place.attempt,
-    setAttempt: (attempt) => go({ ...place, attempt }),
+    attempt: pickedAttempt,
+    setAttempt: (attempt) => { setPinnedAt(moment?.seq ?? null); go({ ...place, attempt }); },
     agent: place.agent,
     setAgent: (agent) => go({ ...place, agent }),
     subagents,
@@ -369,7 +411,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   });
   const tabs = looking ? pane.tabs?.filter((t) => PAST_TABS.includes(t.value)) : pane.tabs;
   const footer = looking ? <p role="status" className="item-muted item-looking">You&apos;re looking at the past, so there are no actions here.</p> : pane.footer;
-  const plain = viewing && nodeGraph(shown, viewing, clock, events, place.round, subagents);
+  const plain = viewing && nodeGraph(shown, viewing, clock, events, pickedRound, subagents);
   const inside = plain && draft ? { ...plain, steps: markSteps(plain.steps, viewing.id, marks) } : plain;
   // The sub-agent picked, when its task's box draws it among its marks: a stale id, or "main", marks none.
   const agentOn = (step: string, task: string) => (place.agent && inside?.steps.find((st) => st.id === step)?.tasks.find((t) => t.id === task)?.agents?.some((x) => x.id === place.agent) ? place.agent : undefined);
@@ -397,10 +439,12 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     <LookingContext.Provider value={looking}>
     <DraftScope hidden={looking}>
     <div className={`item-canvas${chatOn ? " is-chatting" : ""}`} ref={frame}>
+      {/* Said to a screen reader, not drawn: always rendered, so the live region exists before it changes. */}
+      <p role="status" className="item-visually-hidden">{said}</p>
       {viewing && <ChainStrip nodes={graph.nodes} viewing={viewing.id} names onOpen={(node) => dispatch({ type: "focus", node })} onBack={() => dispatch({ type: "back" })} />}
       <div className="item-area" ref={areaRef}>
         {viewing?.kind === "gate" ? (
-          <GateView {...gateView(item, viewing, now, sel, { doc: () => setArtifact(true), reject: (to) => dispatch({ type: "focus", node: to }), read: (note, button) => { noteButton.current = button; setRoundNote(note); }, readReview: (doc, button) => { noteButton.current = button; setRoundNote(doc); } }, place.pass)} right={reserve}
+          <GateView {...gateView(item, viewing, now, sel, { doc: () => setArtifact(true), reject: (to) => dispatch({ type: "focus", node: to }), read: (note, button) => { noteButton.current = button; setRoundNote(note); }, readReview: (doc, button) => { noteButton.current = button; setRoundNote(doc); } }, pickedPass)} right={reserve}
             onRound={(n) => go({ ...place, pass: n })}
             onGate={() => pick({ kind: "node", node: viewing.id })}
             onReviewer={() => pick(reviewerSel(item, viewing))}
@@ -512,6 +556,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
           onSettle={settle}
           onNow={backToNow}
           focus={place.node}
+          note={looking && !!nodeParam && !place.node ? `${nodeParam} did not exist at this moment, so this is the chain.` : undefined}
         />
       )}
       {adding && draft && <AddNodeMenu at={adding.at} seam={adding.seam} onClose={() => setAdding(null)} />}
