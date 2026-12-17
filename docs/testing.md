@@ -41,8 +41,8 @@ Haiku 4.5, and sets `KRAFT_E2E_REQUIRE` so a missing agent fails it. It needs
 the repository secret `ACP_E2E_ANTHROPIC_API_KEY`, and fails naming it when
 the secret is empty. Run it by hand with `gh workflow run acp-nightly.yml`.
 
-`tests/test_channel_claude_e2e.py` has a nightly job of its own,
-`.github/workflows/channel-nightly.yml`: an interactive Claude Code session
+`tests/test_channel_claude_e2e.py` has a job of its own,
+`.github/workflows/channel-nightly.yml`, run by hand only for now: an interactive Claude Code session
 on a pty, since Claude Code ignores `--dangerously-load-development-channels`
 under `-p`, woken by a `kraft agent channel` push to answer a gate ask. It
 installs the Claude Code version the test's first-run screens were measured
