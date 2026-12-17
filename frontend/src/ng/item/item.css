@@ -240,6 +240,10 @@ button.ip-recent-line:focus-visible { outline: 2px solid var(--focus); outline-o
 .ip-files { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-label); }
 .ip-files li { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; color: var(--text-sub); }
 .ip-files .is-mono { overflow-wrap: anywhere; }
+.ip-thread { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.ip-thread-who { margin: 0; font-size: var(--fs-label); color: var(--text-muted); }
+.ip-thread-answer { margin: 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--text-sub); }
+.ip-thread-reply { margin: 2px 0 0 10px; color: var(--text-sub); }
 .ip-notes { margin: 0; padding-left: 16px; font-size: var(--fs-meta); color: var(--text); }
 .ip-review-note { margin: 0; font-size: var(--fs-meta); color: var(--text); white-space: pre-line; overflow-wrap: anywhere; }
 /* A gate's History: a button per round, newest first, the round shown marked. A row shows no note: the canvas previews it and the drawer holds the whole. */

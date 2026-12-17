@@ -23,7 +23,7 @@ import { Log } from "./Log";
 import { pastBody, type Past } from "./past";
 import { PathFooter } from "./PathFooter";
 import { AttemptMenu, TaskConfig, TaskInput, TaskOutput, TaskOverview } from "./TaskPane";
-import { ChatPointer } from "./Thread";
+import { ChatPointer, PastThread } from "./Thread";
 import { subagentPane } from "./SubagentPane";
 import { chainName } from "../chainName";
 import { loopStepPaths, materialized, notStarted, planTaskPath, taskAt, taskKindAt } from "../chainValues";
@@ -133,7 +133,7 @@ export function paneContent(a: PaneArgs): PaneContent {
       gate: true,
       title: node.id,
       sub: `gate node · ${pending ? "waiting for you" : newestOutcome(item, node.id) ?? stateWord(a.graph.find((g) => g.id === node.id)?.state)}`,
-      body: <GateBody item={item} version={a.version} gate={node} picked={a.pass} onPick={a.setPass} />,
+      body: <GateBody item={item} version={a.version} gate={node} picked={a.pass} onPick={a.setPass} until={a.looking ? a.now : undefined} />,
       footer: pending && !isPastRound(item, node.id, a.pass) ? <GateFooter item={item} gate={node} reload={a.reload} onRead={a.onArtifact} /> : undefined,
     };
   }
@@ -363,7 +363,9 @@ function taskPane(a: PaneArgs, node: import("../../../types").ChainNode, stepId:
   const produces = (!esc && !rev && !loop && at === sessions.at(-1) && at.status === "done" && frozen && taskAt(frozen, path)?.produces) || undefined;
   const bodies: Record<string, ReactNode> = {
     // The thread is the chat, in its own column.
-    thread: <ChatPointer onOpen={a.openChat} />,
+    thread: a.looking
+      ? <PastThread turns={item.chat.turns.filter((t) => t.thread === at.thread)} until={a.now} ended={(id) => { const s = item.worker_sessions.find((x) => x.id === id); return !!s && s.status !== "pending" && s.status !== "running"; }} />
+      : <ChatPointer onOpen={a.openChat} />,
     overview: (
       <>
         {/* The changed-test-scope task says how its round went, and what its canvas frame means, above the usual facts. */}

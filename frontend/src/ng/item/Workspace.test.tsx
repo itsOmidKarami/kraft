@@ -9,6 +9,7 @@ import { canvasWidth, chatting, detail, FROZEN, fresh, frame, holdFetch, SLICED,
 import { chat, record, turn } from "../chat/testkit";
 import { resetHarnessOptions } from "../templates/panes/useHarnessOptions";
 import { WENT_ON } from "./panes/past";
+import { THREAD_LEFT_OUT } from "./panes/Thread";
 import { askChat, openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
 
 beforeEach(() => {
@@ -860,6 +861,57 @@ describe("the time bar", () => {
       expect(screen.queryByText("Find the loader")).toBeNull();
       expect(screen.queryByText(/^sub-agent/)).toBeNull();
       expect(calls.filter((c) => /subagents/.test(c.path) && c.path.endsWith("/a1"))).toEqual([]);
+    });
+  });
+
+  describe("Thread and a gate at a past moment", () => {
+    const esc = (status: string) => ({ id: "e1", work_item_id: "w1", node_id: "verification", hook_point: "verification.escalation", status, attempt: 1, thread: 1, round: 0, pass: 1, created_at: at(10), started_at: at(10), wall_ms: status === "done" ? 60_000 : null });
+    const ef = [
+      frame(1, at(20), { current_node_id: "verification", worker_sessions: [esc("running")] as never }),
+      frame(2, at(60), { current_node_id: "verification", worker_sessions: [esc("done")] as never }),
+      frame(3, at(120), { current_node_id: "verification" }),
+    ];
+    const etl = timelineOf(ef, { visits: [] });
+    const chatOf = chat({ turns: [turn({ session_id: "e1", thread: 1, turn: 1, message: "Why did lint fail?", at: at(10), answer: "A stale import." }), turn({ session_id: "e2", thread: 1, turn: 2, message: "And the second?", at: at(100), answer: "The same." }), turn({ session_id: "e3", thread: 1, turn: 3, message: "A turn with no date.", at: "", answer: "Nothing." })] });
+    const URL = "/work-items/w1/nodes/verification?sel=verification.escalation.escalation&tab=thread";
+
+    it.each([
+      ["while its session still ran: the question and no answer", 1, false],
+      ["once its session had ended: the question and its answer", 2, true],
+    ])("shows the escalation's turns up to the moment %s", async (_id, seq, answered) => {
+      stubFetch({ "GET /work-items/w1/timeline": [200, etl] });
+      mount(`${URL}&at=${seq}`, { chat: chatOf, worker_sessions: [esc("done")] as never });
+      expect(await screen.findByText("Why did lint fail?")).toBeInTheDocument();
+      // The second turn is today's and came after the moment, the third has no date: without the date filter they would show.
+      expect(screen.queryByText("And the second?")).toBeNull();
+      expect(screen.queryByText("The same.")).toBeNull();
+      expect(screen.queryByText("A turn with no date.")).toBeNull();
+      expect(screen.queryByText("Nothing.")).toBeNull();
+      expect(!!screen.queryByText("A stale import.")).toBe(answered);
+      expect(screen.getByText(THREAD_LEFT_OUT)).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Thread" })).toHaveAttribute("aria-selected", "true");
+      // The live conversation is not at a past moment: no composer and no column.
+      expect(screen.queryByRole("textbox")).toBeNull();
+    });
+    it("does not open the chat column when the Thread tab is picked at a past moment", async () => {
+      stubFetch({ "GET /work-items/w1/timeline": [200, etl] });
+      mount("/work-items/w1/nodes/verification?sel=verification.escalation.escalation&tab=log&at=2", { chat: chatOf, worker_sessions: [esc("done")] as never });
+      await userEvent.click(await screen.findByRole("tab", { name: "Thread" }));
+      expect(where()).not.toContain("chat=1");
+      expect(screen.queryByRole("textbox")).toBeNull();
+    });
+    it("shows the gate's round as the frame had it: decided then, and not the rounds it has today", async () => {
+      const done = (n: number, outcome: string, over = {}) => ({ n, requested_at: at(n * 100), ended_at: at(n * 100 + 20), outcome, by: "human", note: null, sent_to: null, verdict: null, reopened: false, reviewer: null, review: null, threads: { total: 0, open: 0, by_label: { must_fix: 0, question: 0, nit: 0 } }, first_threads: [], ...over });
+      const gf = [frame(1, at(0), { current_node_id: "plan" }), frame(2, at(130), { current_node_id: "plan", gate_rounds: { plan_approval: [done(1, "rejected", { sent_to: "plan" })] } as never }), frame(3, at(300), { current_node_id: "verification" })];
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf(gf, { visits: [] })], "GET /work-items/w1/threads": [200, []] });
+      mount("/work-items/w1/nodes/plan_approval?sel=plan_approval&at=2", { current_node_id: "verification", gate_rounds: { plan_approval: [done(1, "rejected", { sent_to: "plan" }), done(2, "approved")] } as never });
+      await screen.findByRole("button", { name: "Back to now" });
+      const pane = screen.getByRole("complementary", { name: /pane$/ });
+      // The `decided` row is drawn for a gate seen at a past moment: before this part it was only for an earlier round picked by hand.
+      await waitFor(() => expect(pane).toHaveTextContent("decided"));
+      expect(pane).toHaveTextContent("changes requested");
+      expect(pane).not.toHaveTextContent(/approved/i);
+      expect(pane).not.toHaveTextContent("Round 2");
     });
   });
 

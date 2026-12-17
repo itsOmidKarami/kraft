@@ -323,7 +323,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   }, [item, clock, draft, marks, reviewMarks]);
   const selectedNode = place.sel.kind === "chain" ? undefined : place.sel.node;
   // The chat is the item's conversation with its escalation agent: shown when the URL opens it.
-  // part 5: the chat as it was. Its composer and its turns are today's, so a past moment has no column.
+  // The chat column is the live conversation, composer and all: not at a past moment. The Thread tab shows the turns as they were instead.
   const chatOn = !!place.chat && !looking;
   const cols = columns({ canvas: canvasW, overlay: size.overlay, chat: chatOn ? chatSize.width : null, pane: size.width, paneOpen: pane_.open });
   const { reserve, cover } = cols;
@@ -399,8 +399,6 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     else dispatch({ type: "escape" });
   };
   escape.current = back;
-  // The Thread tab is the one tab still out at a past moment (it is the live chat's).
-  const pastTab = looking && tab === "thread" ? "overview" : tab;
   // The sessions that carried on after the frame: one that ran, or was paused then and resumed later, is compared with
   // today's, not read off its status in the frame alone.
   const wentOn = useMemo(() => {
@@ -410,7 +408,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     return new Set(item.worker_sessions.filter((s) => today.has(s.id) && (today.get(s.id) !== s.status || s.status === "running" || s.status === "pending")).map((s) => s.id));
   }, [looking, item, raw]);
   const pane = paneContent({
-    item: shown, version, events, now: clock, policy, graph: graph.nodes, sel, level: state.level, tab: pastTab, reload, pick, editBudget, setEditBudget, docs, round, scope: place.scope,
+    item: shown, version, events, now: clock, policy, graph: graph.nodes, sel, level: state.level, tab, reload, pick, editBudget, setEditBudget, docs, round, scope: place.scope,
     focus: (node) => dispatch({ type: "focus", node }),
     pass: pickedPass,
     // A History row of a gate opens the gate's view on that round: from the chain overview too, which has no `?pass=` of its own.
@@ -431,7 +429,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     applied,
     openChat,
   });
-  const tabs = looking ? pane.tabs?.filter((t) => t.value !== "thread") : pane.tabs;
+  const tabs = pane.tabs;
   const footer = looking ? <p role="status" className="item-muted item-looking">You&apos;re looking at the past, so there are no actions here.</p> : pane.footer;
   const plain = viewing && nodeGraph(shown, viewing, clock, events, pickedRound, subagentsShown);
   const inside = plain && draft ? { ...plain, steps: markSteps(plain.steps, viewing.id, marks) } : plain;
@@ -545,9 +543,9 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
           sub={pane.sub}
           tabs={tabs}
           // The pane's first tab when the URL names none (Thread, on an escalation).
-          tab={tabs?.some((t) => t.value === pastTab) ? pastTab : tabs?.[0]?.value}
-          // The Thread tab is the chat's: picking it opens the column too.
-          onTab={(t) => { if (t === "thread") setOpened((n) => n + 1); go({ ...place, tab: t === tabs?.[0]?.value ? undefined : t, ...(t === "thread" ? { chat: true } : {}) }); }}
+          tab={tabs?.some((t) => t.value === tab) ? tab : tabs?.[0]?.value}
+          // The Thread tab is the chat's: picking it opens the column too, except at a past moment, which has no column.
+          onTab={(t) => { if (t === "thread" && !looking) setOpened((n) => n + 1); go({ ...place, tab: t === tabs?.[0]?.value ? undefined : t, ...(t === "thread" && !looking ? { chat: true } : {}) }); }}
           onCollapse={() => dispatch({ type: "collapse" })}
           onExpand={() => dispatch({ type: "expand" })}
           onFocus={state.level === "chain" && sel.kind === "node" ? () => dispatch({ type: "focus", node: sel.node }) : undefined}
@@ -562,8 +560,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
             <Chat key={raw.id} chat={raw.chat} {...itemChatProps(raw, reload)} onClose={closeChat} />
           </div>
         )}
-        {/* The way back to a conversation the item has had, while its column is shut: turns, or only messages refused. */}
-        {/* part 5: the chat as it was. */}
+        {/* The way back to a conversation the item has had, while its column is shut: turns, or only messages refused. Not at a past moment. */}
         {!looking && !chatOn && !!(raw.chat.turns.length || raw.chat.records.length) && (
           <button type="button" className="chat-open" style={{ right: reserve + cover + 12 }} onClick={openChat}><MessageSquare size={13} aria-hidden /> Agent</button>
         )}
