@@ -183,6 +183,19 @@ test("time-bar: the item page at a past moment, with no actions and the folded s
   await shoot(page, "time-bar");
 });
 
+test("time-bar-node: a node's own view at a past moment, with the bar under it and the other nodes dimmed", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 760 });
+  const id = await gateItem(page);
+  await page.goto(`./work-items/${id}/nodes/final_review`);
+  await page.getByRole("slider", { name: "Time bar" }).focus();
+  await page.keyboard.press("Home");
+  await expect(page.getByText("You're looking at the past, so there are no actions here.")).toBeVisible();
+  // The bar moved the node itself, in one replace: the address holds the moment.
+  await expect(page).toHaveURL(/\/nodes\/[a-z_]+\?.*at=\d+/);
+  await expect(page.locator(".tb-seg.is-dim").first()).toBeVisible();
+  await shoot(page, "time-bar-node");
+});
+
 test("review: a must-fix comment being written on a changed line", async ({ page }) => {
   const id = await gateItem(page);
   await page.goto(`./work-items/${id}/review`);
@@ -255,6 +268,15 @@ test.describe("phone", () => {
     await page.goto(`./work-items/${id}`);
     await page.waitForTimeout(1500);
     await shoot(page, "mobile-item");
+  });
+
+  // The phone has its own item screen and ignores `?at=`: the same page as `mobile-item`, from a link that carries a moment.
+  test("mobile-item-at: an item's page in the phone layout from a link with ?at=", async ({ page }) => {
+    const id = await gateItem(page);
+    await page.goto(`./work-items/${id}?at=1`);
+    await page.waitForTimeout(1500);
+    await expect(page.getByRole("button", { name: "Back to now" })).toHaveCount(0);
+    await shoot(page, "mobile-item-at");
   });
 });
 
