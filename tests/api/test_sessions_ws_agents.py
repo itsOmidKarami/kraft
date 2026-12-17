@@ -125,8 +125,10 @@ def test_a_role_decision_reaches_only_that_sessions_connections(client):
             },
             "created_at": None,
         }
-        client.app.state.broadcaster.send_to(S2, {"frame": "live", "type": "marker"})
-        assert theirs.receive_json()["type"] == "marker"
+        client.app.state.broadcaster.send_to(
+            S2, {"frame": "live", "type": "role_decided", "payload": {"request_id": "rr_s2"}}
+        )
+        assert theirs.receive_json()["payload"] == {"request_id": "rr_s2"}
 
 
 @pytest.mark.parametrize(
@@ -209,3 +211,24 @@ def test_a_channel_only_session_gets_the_ask_and_the_backstop_hands_it_back(
         if e["type"] == "agent_role_ask_handed_to_person"
     ]
     assert handed == [{"ask_id": ask_id, "reason": "not_taken", "gate": "plan_approval"}]
+
+
+@pytest.mark.parametrize(
+    ("headers", "first"),
+    [
+        pytest.param({}, "intake_checked", id="board-gets-the-boards-frames"),
+        pytest.param(AGENT, "role_decided", id="agent-gets-only-its-decisions"),
+    ],
+)
+def test_live_frames_by_caller(client, headers, first):
+    """`?live=true` gives the board `intake_checked` and the like, which carry
+    other items' details; an agent's stream gets only its role decisions."""
+    bc = client.app.state.broadcaster
+
+    async def frames():
+        bc.publish("intake_checked", {"bead": "kraft-1"})
+        bc.send_to(HOLDER, {"frame": "live", "type": "role_decided", "payload": {}})
+
+    with client.websocket_connect("/api/ws/events?live=true", headers=headers) as ws:
+        client.portal.call(frames)
+        assert ws.receive_json()["type"] == first
