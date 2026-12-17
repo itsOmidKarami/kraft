@@ -186,3 +186,48 @@ def test_follow(monkeypatch, capsys, script, code):
         assert asyncio.run(agent_cli.follow(clock=clock, sleep=clock.sleep)) == code
         assert "lost the Kraft server" in capsys.readouterr().err
         assert clock.at >= agent_cli.RECONNECT_GIVE_UP_S
+
+
+@pytest.mark.parametrize(
+    ("argv", "sent", "printed"),
+    [
+        (
+            ["agent", "answer", "ask_x", "--answer", "hi", "--as", "reviewer/s1"],
+            ("act", "/agents/asks/ask_x/answer", {"answer": "hi"}),
+            "advised ask_x",
+        ),
+        (
+            ["agent", "ask", "ask_x", "--as", "reviewer/s1"],
+            ("get", "/agents/asks/ask_x"),
+            "<f>which db?</f>",
+        ),
+    ],
+    ids=["answer-posts-the-answer", "ask-reads-a-question"],
+)
+def test_a_question_ask_from_the_cli(monkeypatch, capsys, agent_env, argv, sent, printed):
+    calls = []
+
+    async def get(path, **params):
+        calls.append(("get", path))
+        return {
+            "ask_id": "ask_x",
+            "kind": "questions",
+            "work_item": "wi_42",
+            "node": "implementation",
+            "answer_by": UNTIL,
+            "decides": False,
+            "instructions": "...",
+            "reply": "answer_question with ask_id, or decline_ask",
+            "fence": "f",
+            "question": {"text": "<f>which db?</f>"},
+        }
+
+    async def act(path, body=None, **kw):
+        calls.append(("act", path, body))
+        return {"ask_id": "ask_x", "outcome": "advised"}
+
+    monkeypatch.setattr(transport, "_get", get)
+    monkeypatch.setattr(transport, "_act", act)
+    cli.main(argv)
+    assert calls == [sent]
+    assert printed in capsys.readouterr().out

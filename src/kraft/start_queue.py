@@ -37,7 +37,7 @@ import logging
 from fastapi import HTTPException
 from starlette.requests import Request
 
-from kraft import events, storage, store, takeover, when_free
+from kraft import events, role_asks, storage, store, takeover, when_free
 from kraft.store import chat
 from kraft.store._common import joined
 from kraft.vocab import WorkItemEvent, WorkItemStatus
@@ -284,6 +284,10 @@ async def _dequeued(st, wid: str, why: str, detail: str, saved: dict) -> None:
         chat.return_held(c, wid, saved, unsent)
         to = c.execute("SELECT status FROM work_items WHERE id = ?", (wid,)).fetchone()["status"]
         events.append(c, wid, WorkItemEvent.DEQUEUED, {"why": why, "detail": detail, "to": to})
+        # An agent's queued answer the door refused goes to the person; an ask
+        # its guard already closed is left as that closed it.
+        if ask_id := (saved.get("body") or {}).get("ask_id"):
+            role_asks.close_ask(c, ask_id, "stale", hand_back="replay_refused")
 
     await st.db.write(write)
 

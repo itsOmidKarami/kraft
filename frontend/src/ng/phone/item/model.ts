@@ -110,7 +110,7 @@ export function cardOf(item: ItemDetail, events: KraftEvent[] = [], fileCount: n
         case "cap": return { tone: "bad", title: (stop.reason ?? LIMIT_REACHED).replace(/\.$/, ""), where: stop.node ? `at ${nameOf(item.chain_definition.nodes, stop.node)}` : undefined, text: stopLimitOf(item) ? "Raise the cap to carry on, or Steer first if it should finish sooner." : "Retry runs the node again. Steer first if it should finish sooner.", facts: [...runClock(item), ...spent(item)] };
         case "question": {
           const q = item.needs_context_question;
-          return { tone: "warn", icon: "message-square", title: "Needs you", where: `asked by ${stop.task ? taskName(stop.task) : "the agent"}${conversation(item)}${stop.node ? ` · on ${nameOf(item.chain_definition.nodes, stop.node)}` : ""}`, text: q ? `“${q}”` : (stop.reason ?? undefined), facts: [] };
+          return { tone: "warn", icon: "message-square", title: "Needs you", where: `asked by ${stop.task ? taskName(stop.task) : "the agent"}${conversation(item)}${stop.node ? ` · on ${nameOf(item.chain_definition.nodes, stop.node)}` : ""}`, text: q ? `“${q}”` : (stop.reason ?? undefined), facts: item.agent_answer ? [["suggested", `${item.agent_answer.agent.name ?? "an agent"}: “${item.agent_answer.text}”`]] : [] };
         }
         case "conflict": {
           const unresolved = list(facts.unresolved);

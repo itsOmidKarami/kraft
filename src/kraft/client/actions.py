@@ -1103,8 +1103,14 @@ async def get_ask(ask_id: str) -> dict:
     return await transport._get(f"/agents/asks/{quote(ask_id, safe='')}")
 
 
+async def answer_question(ask_id: str, answer: str) -> dict:
+    """Answer a question ask: a deciding grant resumes the item, an advising
+    one shows the answer to the person."""
+    return await transport._act(f"/agents/asks/{quote(ask_id, safe='')}/answer", {"answer": answer})
+
+
 async def decline_ask(ask_id: str, note: str | None = None) -> dict:
-    """Abstain from an ask: the gate goes to the person."""
+    """Abstain from an ask: the gate or question goes to the person."""
     return await transport._act(
         f"/agents/asks/{quote(ask_id, safe='')}/decline", {"note": note} if note else {}
     )

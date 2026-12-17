@@ -100,7 +100,8 @@ const SPEC: Record<ComposeKind, Spec> = {
 export function Composer({ item, kind, reload }: { item: ItemDetail; kind: ComposeKind; reload: () => void }) {
   const back = useBack();
   const spec = SPEC[kind];
-  const [text, setText] = useState("");
+  // An advising agent's answer opens the answer composer; the server keeps it the agent's only if it goes unedited.
+  const [text, setText] = useState(kind === "answer" ? (item.agent_answer?.text ?? "") : "");
   const [flag, setFlag] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,7 +132,7 @@ export function Composer({ item, kind, reload }: { item: ItemDetail; kind: Compo
     switch (kind) {
       case "steer": r = await steer(item, t); ok = running(item) ? `Steered. ${nodeName(item) ?? "The item"} is running again.` : stopped(item) ? "Retrying with your steer." : "Steer sent. The item is running again."; break;
       case "reject": r = await act.reject(item.id, gateOf(item), t); ok = "Changes requested."; break;
-      case "answer": r = await act.resume(item.id, t); ok = "Sent. The item is running again."; break;
+      case "answer": r = await act.resume(item.id, t, undefined, item.agent_answer?.ask_id); ok = "Sent. The item is running again."; break;
       case "cancel": r = await act.cancel(item.id, t, flag); ok = "Item cancelled."; break;
       default: r = await act.complete(item.id, t, flag); ok = "Marked complete.";
     }

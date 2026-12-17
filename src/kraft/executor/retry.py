@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from kraft import events, store
+from kraft import events, role_asks, store
 from kraft import policy as _policy
 from kraft.builtins import RebaseConflict
 from kraft.executor import walk
@@ -74,6 +74,9 @@ async def retry(
             seeded=seeded,
         )
         fork = store.fork_run(c, work_item_id, target, override, by_person=by_person)
+        if not escalated:
+            # Someone chose how to go on: the question an agent holds is theirs now.
+            role_asks.close_open_question_asks(c, work_item_id)
         if by_person:
             left = store.cap_counts(c, work_item_id)
             reset = {k: n for k, n in before.items() if k not in left}

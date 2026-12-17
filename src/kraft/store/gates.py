@@ -440,13 +440,32 @@ _REJECTION_SPENT = (
 )
 
 
+def steer_stamp(conn: sqlite3.Connection, work_item_id: str, steer: str | None) -> dict | None:
+    """`{source, agent}` stamped on the newest `steer_context_set`, when that
+    one set `steer` and carries a source (`set_steer(source=)`), else None. A
+    person's later steer is newer and unstamped, so it reads as theirs."""
+    if not steer:
+        return None
+    row = conn.execute(
+        "SELECT payload FROM events WHERE work_item_id = ? AND type = ? ORDER BY seq DESC LIMIT 1",
+        (work_item_id, WorkItemEvent.STEER_CONTEXT_SET),
+    ).fetchone()
+    p = json.loads(row["payload"]) if row else {}
+    if p.get("steer") != steer or not p.get("source"):
+        return None
+    return {"source": p["source"], "agent": p.get("agent")}
+
+
 def steer_source(conn: sqlite3.Connection, work_item_id: str, steer: str | None) -> str:
     """Who wrote `steer`, the item's pending steer (`walk.run`'s
-    `steer_source`): `gate_review` when it is the note of an agent's rejection
+    `steer_source`): the source stamped on it (`steer_stamp`) when there is
+    one; `gate_review` when it is the note of an agent's rejection
     the item still sits on (a re-run `reject_gate` held for the checkout),
     `outside_review` when that rejection names an outside `agent`, `human`
     otherwise. Read off the rejection itself, so a person who pauses the held
     item and resumes it does not make the agent's note theirs."""
+    if (stamp := steer_stamp(conn, work_item_id, steer)) is not None:
+        return stamp["source"]
     rejected = last_rejection(conn, work_item_id)
     if not steer or rejected is None or rejected.get("by") != "agent":
         return "human"

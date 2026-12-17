@@ -152,6 +152,8 @@ describe("cardOf: the words of the desktop's cards, from `stop` only", () => {
     expect(cardOf(mk("needs_you", stop("budget", { scope: "daily" }), OWN_CAP))?.text).toMatch(/^The item can't raise this cap: the policy or the chain sets it\. Retry/);
     expect(cardOf(mk("needs_you", stop("cap", { reason: "Running time hit its 8h cap" })))?.text).toMatch(/Retry runs the node again/);
     expect(cardOf(mk("needs_you", stop("question", { task: "verification.review.code_review" }), { needs_context_question: "Allow it?" }))).toMatchObject({ title: "Needs you", text: "“Allow it?”", where: "asked by code_review · on verification" });
+    const suggested = { ask_id: "ask_1", text: "Yes", agent: { harness: "claude-code", name: "reviewer", session: null } };
+    expect(cardOf(mk("needs_you", stop("question"), { needs_context_question: "Allow it?", agent_answer: suggested }))?.facts).toEqual([["suggested", "reviewer: “Yes”"]]);
     expect(cardOf(mk("failed", stop("failed", { reason: "exit 1", task: "verification.review.code_review", attempt: 2 })))).toMatchObject({ tone: "bad", title: "Failed", text: "exit 1", where: "verification › review › code_review · attempt 2" });
     expect(cardOf(mk("waiting", stop("rate_limit", { facts: { harness: "claude", fallback_allowed: ["codex"] } })))?.text).toMatch(/claude hit its rate limit/);
     expect(cardOf(mk("waiting", stop("wait")))).toMatchObject({ title: "Waiting on CI", text: undefined });

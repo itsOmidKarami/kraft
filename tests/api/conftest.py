@@ -37,3 +37,17 @@ def retried(client, monkeypatch):
 
     monkeypatch.setattr(executor, "retry", fake)
     return seen
+
+
+@pytest.fixture
+def no_walk(monkeypatch):
+    """The walk a door starts (an applied verdict, an answer's resume):
+    recorded by its keyword arguments, never run."""
+    runs = []
+
+    async def run(*args, **kw):
+        runs.append(kw)
+        return "completed"
+
+    monkeypatch.setattr("kraft.executor.run", run)
+    return runs

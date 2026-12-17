@@ -432,6 +432,14 @@ describe("the other composers (C.7)", () => {
     await waitFor(() => expect(lastPost(calls)).toEqual({ method: "POST", path: "/work-items/w1/resume", body: { steer: "Allow it" } }));
   });
 
+  it("Answer opens with an advising agent's suggestion and sends it as advised", async () => {
+    const suggested = { ask_id: "ask_1", text: "use postgres", agent: { harness: "claude-code", name: "reviewer", session: "s1" } };
+    const calls = mount(item("needs_you", stop("question"), { needs_context_question: "Which db?", agent_answer: suggested }), "/work-items/w1?compose=answer");
+    expect(await screen.findByRole("textbox")).toHaveValue("use postgres");
+    await userEvent.click(screen.getByRole("button", { name: "Send and resume" }));
+    await waitFor(() => expect(lastPost(calls)).toEqual({ method: "POST", path: "/work-items/w1/resume", body: { steer: "use postgres", advised: "ask_1" } }));
+  });
+
   // R12b-13: each opened with the focus on <body>.
   it.each(["steer", "reject", "answer", "cancel", "complete"])("%s opens with the focus in its box", async (kind) => {
     mount(kind === "reject" ? gateItem() : item("running"), `/work-items/w1?compose=${kind}`, { "GET /work-items/w1/cancel-preview": [404, { detail: "not here" }] });

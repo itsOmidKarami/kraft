@@ -41,6 +41,7 @@ def test_the_tools_are_registered():
         "get_ask",
         "wait_for_inbox",
         "decline_ask",
+        "answer_question",
         "create_work_item",
         "ensure_repo",
         "add_worker",

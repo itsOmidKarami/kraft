@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta
 
 from kraft import events
+from kraft.item_rules import STOP_BOUNDARY
 from kraft.store import _now as _now  # test seam for wall-clock checks
 from kraft.store import asks as _asks
 from kraft.store import chat
@@ -1172,12 +1173,47 @@ def pause_for_broken_base(
     return True
 
 
-def set_steer(conn: sqlite3.Connection, work_item_id: str, text: str) -> None:
+def set_steer(
+    conn: sqlite3.Connection,
+    work_item_id: str,
+    text: str,
+    *,
+    source: str | None = None,
+    agent: dict | None = None,
+) -> None:
+    """The item's pending steer. `source` and `agent` stamp who wrote it when
+    `steer_source` could not tell from the events (an outside agent's answer)."""
     conn.execute(
         "UPDATE work_items SET pending_steer_context = ?, updated_at = ? WHERE id = ?",
         (text, _now(), work_item_id),
     )
-    events.append(conn, work_item_id, WorkItemEvent.STEER_CONTEXT_SET, {"steer": text})
+    stamp = {"source": source} if source else {}
+    if agent is not None:
+        stamp["agent"] = agent
+    events.append(conn, work_item_id, WorkItemEvent.STEER_CONTEXT_SET, {"steer": text, **stamp})
+
+
+def question_stop(conn: sqlite3.Connection, work_item_id: str) -> dict | None:
+    """The question the item is stopped on: `{seq, node, question}` when its
+    newest `STOP_BOUNDARY` event is a question stop (`needs_context: ...`),
+    else None."""
+    for e in reversed(events.read_after(conn, 0, work_item_id)):
+        if e["type"] not in STOP_BOUNDARY:
+            continue
+        p = e["payload"]
+        reason = p.get("reason") or ""
+        if (
+            e["type"] != WorkItemEvent.NEEDS_HUMAN
+            or p.get("kind") != StopKind.QUESTION
+            or not reason.startswith("needs_context:")
+        ):
+            return None
+        return {
+            "seq": e["seq"],
+            "node": p.get("node_id"),
+            "question": reason.removeprefix("needs_context:").strip(),
+        }
+    return None
 
 
 def set_description(conn: sqlite3.Connection, work_item_id: str, description: str) -> None:
@@ -1483,6 +1519,7 @@ def claim_for_run(
     from_statuses: list[str],
     to_status: str = WorkItemStatus.ACTIVE,
     limit: int | None = None,
+    expect_question_seq: int | None = None,
 ) -> bool:
     """Conditionally flip `work_item_id` to `to_status`. True when this caller
     won the claim.
@@ -1519,9 +1556,17 @@ def claim_for_run(
     Never claims an item whose one-off chain has custom content nobody has
     approved (`one_off_pending`): whatever started it, a start nobody pressed
     included, it stays as it was.
+
+    `expect_question_seq`: False unless the item is still stopped on that
+    question (`question_stop`), for an answer to a question that changed.
     """
     from_statuses = [WorkItemStatus(s) for s in from_statuses]
     to_status = WorkItemStatus(to_status)
+    if expect_question_seq is not None:
+        # On the writer connection, so no new stop lands between this and the UPDATE.
+        asked = question_stop(conn, work_item_id)
+        if asked is None or asked["seq"] != expect_question_seq:
+            return False
     # Atomic with the UPDATE below: the caller runs this whole on Kraft's one writer connection.
     if to_status == WorkItemStatus.ACTIVE and checkout_holder(conn, work_item_id) is not None:
         return False

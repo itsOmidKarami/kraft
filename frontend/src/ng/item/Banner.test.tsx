@@ -333,6 +333,23 @@ describe("QuestionCard", () => {
     expect(calls.filter((c) => c.method === "POST")).toEqual([{ method: "POST", path: "/work-items/w1/resume", body: { steer: "Accept the finding." } }]);
   });
 
+  const suggested = { ask_id: "ask_1", text: "use postgres", agent: { harness: "claude-code", name: "reviewer", session: "s1" } };
+
+  it.each([[true, 1], [false, 0]])("a suggested answer shows a send button: %s", (has, buttons) => {
+    render(<QuestionCard item={{ ...asked, agent_answer: has ? suggested : null }} compact={false} reload={() => {}} onOpenThread={() => {}} />);
+    expect(screen.queryAllByRole("button", { name: "Send this answer" })).toHaveLength(buttons);
+    if (has) expect(screen.getByText("reviewer (says it is Claude Code) suggests:")).toBeInTheDocument();
+  });
+
+  it("Send this answer resumes with the agent's text, as advised", async () => {
+    const calls = stubFetch(WRITES);
+    const reload = vi.fn();
+    render(<QuestionCard item={{ ...asked, agent_answer: suggested }} compact={false} reload={reload} onOpenThread={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "Send this answer" }));
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    expect(calls.filter((c) => c.method === "POST")).toEqual([{ method: "POST", path: "/work-items/w1/resume", body: { steer: "use postgres", advised: "ask_1" } }]);
+  });
+
   it("offers no answer box and no Send & resume when the server's actions refuse resume (F4), and keeps Talk to the agent", () => {
     render(<QuestionCard item={{ ...asked, actions: ["steer", "cancel"] }} compact={false} reload={() => {}} onOpenThread={() => {}} />);
     expect(screen.queryByRole("button", { name: "Send & resume" })).toBeNull();

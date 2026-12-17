@@ -49,4 +49,9 @@ export const TALK = "Talk to the agent";
 /** The item page's line while an outside agent has the gate (`with_agent`): it says what the agent says it is,
  *  since Kraft can't check a harness or a name. */
 export const withAgentLine = (w: WithAgent, now = new Date()) =>
-  `${w.name} (says it is ${harnessName(w.harness)}) is reviewing this gate until ${sinceTime(w.until, now)}; you can still decide it.`;
+  w.kind === "questions"
+    ? `${w.name} (says it is ${harnessName(w.harness)}) is answering this question until ${sinceTime(w.until, now)}; you can still answer it.`
+    : `${w.name} (says it is ${harnessName(w.harness)}) is reviewing this gate until ${sinceTime(w.until, now)}; you can still decide it.`;
+
+/** The words over an advising agent's answer, on the computer and the phone. */
+export const SEND_SUGGESTION = "Send this answer";
