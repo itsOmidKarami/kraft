@@ -108,6 +108,8 @@ async def test_a_persons_two_messages_are_two_turns_of_one_open_acp_agent(
     row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
     rec = agent_record(database)
     assert rec.harness == "fake-acp"
+    # What gives turn 1 its handshake's time (`supervisor.Turn.handshake_s`).
+    assert sup.launch.agent.protocol == "acp"
     assert rec.policy_hash == escalate.policy_hash(database, row, LAUNCH)
     # The `session_info_update` the agent sends half a second after a turn lands idle.
     await asyncio.to_thread(until_sent, "available_commands_update", "session_info_update")

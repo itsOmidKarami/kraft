@@ -21,6 +21,7 @@ from support.remote import until
 from support.sessions import tokens_in
 
 from kraft import caps, events, open_agents, proc_identity, store, supervisor, usage
+from kraft.acp.spec import LaunchSpec
 from kraft.adapters import subprocess as sp
 from kraft.adapters.launched import Launched
 from kraft.remote import local_link
@@ -401,17 +402,52 @@ async def test_a_turn_that_logs_its_end_but_writes_no_result_does_not_settle_on_
     assert await asyncio.wait_for(turn.done, 5) == "failed"
 
 
+@pytest.mark.parametrize(
+    ("protocol", "later", "waited"),
+    [
+        (None, False, "0.3"),
+        ("acp", False, "1.2"),
+        ("acp", True, "0.3"),
+        ("claude-stream-json", False, "0.3"),
+    ],
+    ids=["a-first-turn", "an-acp-first-turn", "an-acp-later-turn", "a-claude-driver-first-turn"],
+)
 async def test_a_turn_with_no_session_line_fails_and_the_agent_closes(
-    open_agent, database, monkeypatch
+    open_agent, database, monkeypatch, protocol, later, waited
 ):
+    """Turn 1 of an ACP launch writes its session line after the handshake, so it is given one
+    handshake request's timeout on top of `START_WAIT_S`; no other turn is. The stand-in driver
+    runs under no spec: the launch's is set as the supervisor starts, before turn 1 begins."""
     monkeypatch.setattr(supervisor, "POLL_S", 0.05)
-    monkeypatch.setattr(supervisor, "START_WAIT_S", 0.6)
-    sup = await open_agent([{"no_session": True, "hang": True}])
+    monkeypatch.setattr(supervisor, "START_WAIT_S", 0.3)
+    if protocol is not None:
+        start = supervisor.Supervisor.start
 
-    assert await asyncio.wait_for(sup.first, 5) == "failed"
+        def with_spec(self):
+            self.launch.agent = LaunchSpec(
+                protocol=protocol,
+                agent_argv=[],
+                cwd="/",
+                prompt="",
+                context="",
+                result_path="/r",
+                handshake_timeout_s=0.9,
+            )
+            start(self)
+
+        monkeypatch.setattr(supervisor.Supervisor, "start", with_spec)
+    lost = {"no_session": True, "hang": True}
+    sup = await open_agent([{}, lost] if later else [lost])
+    if later:
+        assert await asyncio.wait_for(sup.first, 5) == "done"
+        turn = await open_agent.turn(sup, "t2")
+        assert await asyncio.wait_for(turn.done, 5) == "failed"
+    else:
+        turn = sup.turn
+        assert await asyncio.wait_for(sup.first, 5) == "failed"
     await asyncio.wait_for(sup.closed.wait(), 5)
     assert sup.close_reason == "start"
-    assert "wrote no session line" in sup.launch.log_path.read_text()
+    assert f"wrote no session line in {waited} s" in turn.log.read_text()
     await until(lambda: agent_record(database) is None)
 
 

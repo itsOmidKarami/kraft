@@ -47,6 +47,7 @@ IDLE_CLOSE_S = 900.0
 #: How often the loop looks at the log, the process and the clocks when no frame woke it.
 POLL_S = 0.5
 #: A turn whose log shows no session line within this long failed to start (a lost message).
+#: Turn 1 of an ACP launch is given its handshake's timeout on top (`Turn.handshake_s`).
 START_WAIT_S = 60.0
 #: How often a running turn's log is folded into the live usage on its row.
 PROGRESS_S = 5.0
@@ -108,6 +109,12 @@ class Turn:
     scanned: int = 0
     #: Whether the log shows the agent's session line yet.
     started: bool = False
+    #: How much longer than `START_WAIT_S` the session line may take. Turn 1 of an ACP launch
+    #: is given one handshake request's timeout (`LaunchSpec.handshake_timeout_s`): its line is
+    #: written once the agent has answered `initialize` and opened its session, which a first
+    #: start (an `npx` download) can take minutes over. Every later turn's line is written when
+    #: its message arrives, so `START_WAIT_S` alone is a lost message's bound.
+    handshake_s: float = 0.0
     seen: dict = field(default_factory=dict)
     usage_offset: int = 0
     next_progress: float = 0.0
@@ -216,8 +223,18 @@ class Supervisor:
             offset = 0
         if cursor is None:
             cursor = self.db.read(lambda c: events.last_seq(c, self.wid))
+        spec = self.launch.agent
+        first_acp = self.turns == 0 and getattr(spec, "protocol", None) == "acp"
         turn = Turn(
-            sid, log, offset, time_cap, idle_s, cursor=cursor, usage_offset=offset, scanned=offset
+            sid,
+            log,
+            offset,
+            time_cap,
+            idle_s,
+            cursor=cursor,
+            usage_offset=offset,
+            scanned=offset,
+            handshake_s=spec.handshake_timeout_s if first_acp else 0.0,
         )
         # The agent is idle, so nothing is writing it: the result file is this turn's alone.
         # Left as it is, a turn that logs its end but writes none would settle on the last turn's.
@@ -376,8 +393,9 @@ class Supervisor:
                 return await self._end_turn(turn)
             if not turn.started:
                 turn.started = (await asyncio.to_thread(reader.session_id, turn.log)) is not None
-        if time.monotonic() - turn.began >= START_WAIT_S and not turn.started:
-            why = f"the agent wrote no session line in {START_WAIT_S:g} s: the turn never began"
+        wait = START_WAIT_S + turn.handshake_s
+        if time.monotonic() - turn.began >= wait and not turn.started:
+            why = f"the agent wrote no session line in {wait:g} s: the turn never began"
             self._fail(turn, why, "start")
             return "start"
         if turn.time_cap is not None and caps.monotonic() >= turn.time_cap.at:
