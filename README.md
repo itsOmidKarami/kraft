@@ -14,7 +14,7 @@
 | src/kraft/acp/control.py                         |       54 |       40 |     26% |25-27, 30-35, 39-47, 51-55, 62-80 |
 | src/kraft/acp/entry.py                           |       59 |        0 |    100% |           |
 | src/kraft/acp/launch.py                          |       70 |        0 |    100% |           |
-| src/kraft/acp/log.py                             |       72 |        0 |    100% |           |
+| src/kraft/acp/log.py                             |       75 |        0 |    100% |           |
 | src/kraft/acp/probe.py                           |       83 |       10 |     88% |54, 56, 59-63, 65, 74, 118, 121-122 |
 | src/kraft/acp/spec.py                            |       40 |        0 |    100% |           |
 | src/kraft/acp/tools.py                           |       45 |        0 |    100% |           |
@@ -28,7 +28,7 @@
 | src/kraft/adapters/forge/ci.py                   |       53 |        0 |    100% |           |
 | src/kraft/adapters/forge/credentials.py          |      316 |       19 |     94% |98-99, 144-145, 157-158, 175-176, 178, 237, 259, 284, 293, 412, 437-439, 458-459 |
 | src/kraft/adapters/forge/gh.py                   |      605 |       28 |     95% |780, 826, 839, 924, 939-940, 949, 981-982, 1050-1052, 1161, 1184, 1203, 1235-1236, 1249-1250, 1301, 1374-1375, 1408, 1457, 1477-1478, 1497-1498 |
-| src/kraft/adapters/forge/git.py                  |      293 |       14 |     95% |275-276, 293-294, 317-318, 351-352, 416-418, 613-620, 1019 |
+| src/kraft/adapters/forge/git.py                  |      293 |       13 |     96% |275-276, 293-294, 317-318, 351-352, 416-418, 619-620, 1019 |
 | src/kraft/adapters/forge/git\_auth.py            |      183 |        1 |     99% |       276 |
 | src/kraft/adapters/forge/github\_api.py          |       27 |        0 |    100% |           |
 | src/kraft/adapters/forge/github\_queries.py      |      108 |        6 |     94% |100, 115, 127, 144-145, 151 |
@@ -270,7 +270,7 @@
 | src/kraft/remote/protocol.py                     |      120 |        4 |     97% |211, 270-271, 279 |
 | src/kraft/remote/registry.py                     |      155 |        0 |    100% |           |
 | src/kraft/remote/respawn.py                      |       16 |        0 |    100% |           |
-| src/kraft/remote/runs.py                         |      393 |       15 |     96% |103-104, 288-289, 327, 470-471, 512, 527-528, 564-565, 567, 592-593 |
+| src/kraft/remote/runs.py                         |      393 |       16 |     96% |103-104, 288-289, 327, 376, 470-471, 512, 527-528, 564-565, 567, 592-593 |
 | src/kraft/remote/sandboxed.py                    |      146 |       19 |     87% |94, 99, 115-116, 235, 252-254, 271, 284-289, 296, 338-343 |
 | src/kraft/remote/sockets.py                      |       27 |        2 |     93% |    31, 33 |
 | src/kraft/remote/standin.py                      |       72 |       55 |     24% |44-45, 57-125 |
@@ -307,7 +307,7 @@
 | src/kraft/store/slices.py                        |      132 |        7 |     95% |126-127, 143-144, 242, 301, 319 |
 | src/kraft/store/work\_items.py                   |      452 |        6 |     99% |160, 448, 494, 623, 823, 830 |
 | src/kraft/subagents.py                           |      132 |        3 |     98% | 30, 34-35 |
-| src/kraft/supervisor.py                          |      346 |       17 |     95% |221, 267, 272-273, 284-285, 340-341, 404-405, 412-413, 435-436, 461, 473, 572 |
+| src/kraft/supervisor.py                          |      346 |       18 |     95% |221, 267, 272-273, 284-285, 340-341, 404-405, 412-413, 432-436, 461, 473, 572 |
 | src/kraft/takeover.py                            |      324 |       17 |     95% |115, 193, 205, 256-259, 269, 300, 332, 364-365, 431, 487, 512, 517, 539 |
 | src/kraft/takeover\_gate.py                      |      110 |        1 |     99% |        90 |
 | src/kraft/takeover\_lookup.py                    |       72 |        5 |     93% |48, 64, 72, 75-76 |
@@ -355,7 +355,7 @@
 | src/kraft/worker/\_\_init\_\_.py                 |        0 |        0 |    100% |           |
 | src/kraft/worker/backends/\_\_init\_\_.py        |       48 |        0 |    100% |           |
 | src/kraft/worker/backends/bwrap.py               |      332 |       25 |     92% |173, 216, 261-264, 279-280, 296, 318, 331, 383, 386, 390, 407, 421, 447, 532-533, 537, 621, 648, 651-653 |
-| src/kraft/worker/backends/docker.py              |      770 |       53 |     93% |340-343, 355-362, 439, 554, 602, 611-612, 630, 660, 685-686, 713, 716-719, 821, 1037-1038, 1151-1152, 1179, 1239, 1338, 1431-1432, 1457-1458, 1501, 1565-1566, 1610, 1639, 1721-1722, 1730-1731, 1771-1772, 1871-1872, 1896-1897 |
+| src/kraft/worker/backends/docker.py              |      770 |       54 |     93% |340-343, 355-362, 439, 554, 602, 611-612, 630, 660, 685-686, 713, 716-719, 821, 1037-1038, 1151-1152, 1179, 1239, 1335-1338, 1431-1432, 1457-1458, 1501, 1565-1566, 1610, 1639, 1721-1722, 1730-1731, 1771-1772, 1871-1872, 1896-1897 |
 | src/kraft/worker/backends/docker\_forward.py     |      136 |        7 |     95% |92-93, 95, 214-216, 224 |
 | src/kraft/worker/backends/seatbelt.py            |      150 |        3 |     98% |   367-369 |
 | src/kraft/worker/ca.py                           |      108 |        1 |     99% |       306 |
@@ -379,7 +379,7 @@
 | src/kraft/worker/worktree\_read.py               |       90 |        8 |     91% |52, 165-167, 170-174, 182-183 |
 | src/kraft/ws.py                                  |       86 |        4 |     95% |97, 100-102 |
 | src/kraft/yamlload.py                            |       11 |        0 |    100% |           |
-| **TOTAL**                                        | **76670** | **3890** | **95%** |           |
+| **TOTAL**                                        | **76673** | **3892** | **95%** |           |
 
 
 ## Setup coverage badge
