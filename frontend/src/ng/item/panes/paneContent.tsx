@@ -72,6 +72,8 @@ export type PaneArgs = {
   onProduced: (kind: string, path: string) => void;
   /** Whether the item draft may override this node (W11): true only after the node the run stands on. */
   canEdit?: (node: string) => boolean;
+  /** A past moment: Config shows its settings with no way to change them. */
+  looking?: boolean;
   /** What applied drafts set, by path (W11): shown in Config as "changed for this item". */
   applied?: Record<string, Applied>;
   /** Opens the chat column: the escalation's thread. */
@@ -160,7 +162,7 @@ export function paneContent(a: PaneArgs): PaneContent {
       <>
         <DraftNotes node={node.id} />
         {a.tab === "config"
-          ? <><NodeConfig item={item} node={node} controls={fresh} onReset={async () => { const r = await act.patch(item.id, { node_overrides: { [node.id]: {} } }); if (r.ok) a.reload(); }} />{fresh && <NodeOverrideRows item={item} node={node} policy={a.policy} reload={a.reload} />}<AppliedRows applied={a.applied} path={node.id} /><DraftConfig path={node.id} /></>
+          ? <><NodeConfig item={item} node={node} controls={fresh && !a.looking} onReset={a.looking ? undefined : async () => { const r = await act.patch(item.id, { node_overrides: { [node.id]: {} } }); if (r.ok) a.reload(); }} />{fresh && !a.looking && <NodeOverrideRows item={item} node={node} policy={a.policy} reload={a.reload} />}<AppliedRows applied={a.applied} path={node.id} /><DraftConfig path={node.id} /></>
           : node.kind === "group"
             ? <GroupOverview item={item} node={node} onNode={(n) => a.pick({ kind: "node", node: n })} />
             : <NodeOverview item={item} node={node} onStep={(step) => a.pick({ kind: "step", node: node.id, step })} onNode={(n) => a.pick({ kind: "node", node: n })} />}

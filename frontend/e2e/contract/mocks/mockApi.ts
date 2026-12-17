@@ -2,6 +2,7 @@ import { NG_CHAINS, NG_EXTENDING_CHAIN, NG_REPOS, NG_WORKSPACES, ngDryRun } from
 import { inTreeOrder, tree } from "../../../src/ng/review/model";
 import { artifactFor, compareFor, diffFor, fixTargetFor, documentDetail, gateRoundsOf, roundWindows, searchFor, subagentList, within, WORKERS_FIXTURE, type Scenario } from "./fixtures";
 import { makeAreas } from "./areasMock";
+import { richTimeline } from "../../../src/ng/item/fixture.api";
 import { ngThreads } from "./ngItems";
 import { chainKinds, docBody, pendingDoc, producedBy, written } from "./ngContent";
 import { harnessesServer, PROVIDER_STATUS } from "./ngHarnesses";
@@ -440,6 +441,11 @@ export function mockServer(S: Scenario, opts: MockOptions = {}): MockServer & { 
       const after = Number(q.get("after_seq") ?? 0);
       const page = all.filter((e) => e.seq > after);
       return json(limit !== undefined ? page.slice(0, limit) : page);
+    }
+    if ((m = p.match(/^\/work-items\/([^/]+)\/timeline$/))) {
+      const b = S.bundles[m[1]];
+      // Ends at the clock the page runs on, over the item's own chain, so an open visit is as long as the item has run.
+      return b ? json(richTimeline(Date.parse(opts.now?.() ?? NG_NOW), b.item.chain_definition as never)) : json({ detail: "unknown work item" }, 404);
     }
     if ((m = p.match(/^\/work-items\/([^/]+)\/documents$/))) {
       // What a pending gate is about is listed too, before approval indexes it, in place of an earlier approval's copy.

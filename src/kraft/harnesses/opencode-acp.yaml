@@ -1,4 +1,5 @@
-# OpenCode over ACP (`opencode acp`, 2.2.5). Copy to $KRAFT_HOME/config/harnesses/opencode-acp.yaml.
+# OpenCode over ACP (`opencode acp`, 2.2.5). Bundled with Kraft; a file of the same ID in
+# $KRAFT_HOME/config/harnesses/ replaces it.
 id: opencode-acp
 kind: acp
 command: [opencode, acp]

@@ -14,11 +14,12 @@ from kraft.acp import conformance
 
 REAL_HOME = str(Path.home())
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
+BUNDLED = FIXTURES.parent / "src" / "kraft" / "harnesses"
 
 
 @pytest.mark.e2e("opencode")
 def test_opencode_conforms_to_its_entry():
-    h = conformance.load_entry(None, str(FIXTURES / "opencode-acp.yaml"))
+    h = conformance.load_entry(None, str(BUNDLED / "opencode-acp.yaml"))
     # OPENCODE_CONFIG: the model the nightly job sets (acp-nightly.yml); unset, OpenCode's default
     got = asyncio.run(conformance.run(h, timeout_s=300, env_passthrough=["OPENCODE_CONFIG"]))
     assert got.ok, json.dumps({"problems": got.problems, "mismatches": got.mismatches})

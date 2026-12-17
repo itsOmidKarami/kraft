@@ -12,7 +12,7 @@ import { NodeGraph, type NodeSel } from "../graph/NodeGraph";
 import { paneReducer, type PaneAction, type PaneState, type Sel } from "../graph/usePaneSelection";
 import { useResizable, useWidth } from "../graph/useResizable";
 import { AddNodeMenu } from "./draft/AddNodeMenu";
-import { useDraft } from "./draft/context";
+import { DraftScope, useDraft } from "./draft/context";
 import { useApplied } from "./draft/useApplied";
 import { markNodes, markSteps } from "./draft/draftGraph";
 import { useOneOffMarks } from "./oneOffMarks";
@@ -30,13 +30,19 @@ import { useEvents } from "./useEvents";
 import { runVersion, type ItemDetail } from "./useItem";
 import { useSubagentLists } from "./useSubagents";
 import { chainName } from "./chainName";
-import { materialized, producerOf } from "./chainValues";
+import { ENDED, materialized, producerOf } from "./chainValues";
 import { isTextField } from "../keys";
 import { MessageSquare } from "../icons";
 import { Chat } from "../chat/Chat";
 import { itemChatProps } from "../chat/forItem";
 import { CHAT_RESERVE, columns } from "../chat/model";
 import { PANE } from "../graph/useResizable";
+import { snapEnd } from "./barLayout";
+import { LookingContext } from "./looking";
+import { useMoment } from "./moment";
+import { TimeBar } from "./TimeBar";
+import { asOf, frameAt, type Moment } from "./timeline";
+import { useTimeline } from "./useTimeline";
 
 const PAGE = "item";
 
@@ -69,8 +75,19 @@ export const openPane = () => usePaneMemory.getState().setPane({ open: true, use
  *  view, selection, tab, attempt: spec §6.2); this keeps only whether the pane
  *  is open, which survives moving between items within a session. */
 export function Workspace({ item: raw, version, reload }: { item: ItemDetail; version: string; reload: () => void }) {
-  const draft = useDraft();
-  const item = draft?.shown ?? raw;
+  const draftCtx = useDraft();
+  const loaded = useTimeline(raw.id, version);
+  const [moment, setMoment] = useState<Moment | null>(null);
+  // The bar keeps its layout while someone looks at the past, so blocks do not shift under the pointer: the timeline
+  // it had when they first moved it, and when that was. The newest one only counts what came since.
+  const [held, setHeld] = useState<{ timeline: Extract<typeof loaded, { state: "ready" }>; end: number } | null>(null);
+  const bar = held?.timeline ?? (loaded.state === "ready" ? loaded : null);
+  const pastFrame = moment && bar ? frameAt(bar.frames, moment.seq) : undefined;
+  const past = useMemo(() => (pastFrame ? asOf(raw, pastFrame) : null), [raw, pastFrame]);
+  const looking = !!past;
+  // A past moment is looked at, never drafted: the draft's chain and seams are the present's.
+  const draft = looking ? null : draftCtx;
+  const item = past ?? draft?.shown ?? raw;
   const navigate = useNavigate();
   const { node: nodeParam } = useParams();
   const [search] = useSearchParams();
@@ -78,13 +95,14 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const place = readPlace(nodeParam, search, nodes);
   const applied = useApplied(item.id, version, place.tab === "config");
   // The sub-agents of the node view's sessions and the selection's: running ones polled, finished ones read once.
-  const subagents = useSubagentLists(item, [place.node, place.sel.kind === "chain" ? undefined : place.sel.node]);
+  const subagents = useSubagentLists(raw, [place.node, place.sel.kind === "chain" ? undefined : place.sel.node]);
   const { pane: pane_, setPane } = usePaneMemory();
   const [frame, canvasW] = useWidth();
   const size = useResizable(PAGE, canvasW);
   // The chat column, resizable on its own; the graph keeps GRAPH_MIN beside it and the pane's rail.
   const chatSize = useResizable("chat", canvasW, PANE.DEFAULT, CHAT_RESERVE, "Resize the chat");
-  const events = useEvents(item.id, version);
+  const allEvents = useEvents(raw.id, version);
+  const events = useMemo(() => (moment ? allEvents.filter((e) => e.seq <= moment.seq) : allEvents), [allEvents, moment]);
   const docs = useDocuments(item.id, runVersion(raw));
   const [artifact, setArtifact] = useState(false);
   const [produced, setProduced] = useState<{ kind: string; path: string } | null>(null);
@@ -115,12 +133,39 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const [now, setNow] = useState(() => Date.now());
   // Every second while an agent or a check runs, so "running 12s" counts; every
   // 30 s otherwise. It read "running 0s" for up to 30 s (R10a-06).
-  const ticking = item.worker_sessions.some((s) => s.status === "running" || s.status === "pending");
+  const ticking = raw.worker_sessions.some((s) => s.status === "running" || s.status === "pending");
   useEffect(() => {
     setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), ticking ? 1_000 : 30_000);
     return () => clearInterval(t);
   }, [ticking]);
+  // At a past moment every clock on the page reads that moment, not today.
+  const clock = past && moment ? moment.ms : now;
+  // The bar's right edge when nothing is held: an ended item ends at its last event, a running one at now (snapped).
+  const endOf = (frames: { atMs: number }[], at: number) => (ENDED.has(raw.display_status ?? "") ? (frames.at(-1)?.atMs ?? at) : snapEnd(at));
+  // What a click opened at one moment is not shown at another (the viewers hide while looking): drop it, so it does not
+  // pop up when the person comes back to now.
+  const closeViewers = () => { setArtifact(false); setProduced(null); setRoundNote(null); };
+  const move = (m: Moment) => {
+    // The newest frame is the present, and a running item's present is its bar's right end: a press or drag there (the
+    // natural "go to now") returns to now, as a key that lands on it does (`stepFrame`), instead of looking at a page that
+    // reads as the present. The key and the pointer meet here.
+    const newest = bar?.frames.at(-1);
+    if (bar && newest && m.seq === newest.seq && m.ms >= (held?.end ?? endOf(bar.frames, now))) return backToNow();
+    if (!held && loaded.state === "ready") setHeld({ timeline: loaded, end: endOf(loaded.frames, Date.now()) });
+    setMoment(m);
+  };
+  const toNow = () => { setMoment(null); setHeld(null); };
+  const backToNow = () => { closeViewers(); toNow(); };
+  // part 5: the node view follows the moment; until then entering one returns the page to now.
+  useEffect(() => { if (place.node) { if (moment) closeViewers(); toNow(); } // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [place.node]);
+  // The page outside the workspace reads the past item from the store.
+  useEffect(() => {
+    if (past && moment) useMoment.getState().set(raw.id, past, moment.ms);
+    else useMoment.getState().clear();
+  }, [past, moment, raw.id]);
+  useEffect(() => () => useMoment.getState().clear(), []);
 
   const state: PaneState = { level: place.node ? "node" : "chain", node: place.node, sel: place.sel, open: pane_.open, userCollapsed: pane_.userCollapsed };
   const go = (to: Place) => {
@@ -177,14 +222,15 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const reviewMarks = useOneOffMarks((m) => m.marks);
   const marks = useMemo(() => ({ view: draft?.draft.view ?? null, pending: draft?.draft.pending ?? null, own: new Set(raw.chain_definition.nodes.map((n) => n.id)) }), [draft?.draft.view, draft?.draft.pending, raw]);
   const graph = useMemo(() => {
-    const g = chainGraph(item, now);
+    const g = chainGraph(item, clock);
     const marked = draft ? { ...g, nodes: markNodes(g.nodes, marks) } : g;
     // While the one-off review is open: the nodes it is about.
     return Object.keys(reviewMarks).length ? { ...marked, nodes: marked.nodes.map((n) => (reviewMarks[n.id] ? { ...n, mark: reviewMarks[n.id] } : n)) } : marked;
-  }, [item, now, draft, marks, reviewMarks]);
+  }, [item, clock, draft, marks, reviewMarks]);
   const selectedNode = place.sel.kind === "chain" ? undefined : place.sel.node;
   // The chat is the item's conversation with its escalation agent: shown when the URL opens it.
-  const chatOn = !!place.chat;
+  // part 5: the chat as it was. Its composer and its turns are today's, so a past moment has no column.
+  const chatOn = !!place.chat && !looking;
   const cols = columns({ canvas: canvasW, overlay: size.overlay, chat: chatOn ? chatSize.width : null, pane: size.width, paneOpen: pane_.open });
   const { reserve, cover } = cols;
   // Opening the chat where it and the node pane don't both fit gives it the room: the pane folds to its rail. An
@@ -234,7 +280,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const herePath = selPath(place.sel);
   const scopeTask = scopeAt(place)?.task ?? null;
   const open = !!scopeTask && shut !== herePath;
-  const expand = open && herePath ? { step: scopeTask.step, task: scopeTask.task, view: scopesView(shown, herePath, round ?? 1, now), scope: place.scope } : undefined;
+  const expand = open && herePath ? { step: scopeTask.step, task: scopeTask.task, view: scopesView(shown, herePath, round ?? 1, clock), scope: place.scope } : undefined;
   // Esc steps back one: from a scope to its task, from the open task to its box, then the page's own (the pane, the node view).
   const back = () => {
     const { place: p, shut: s } = live.current;
@@ -245,8 +291,11 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     else dispatch({ type: "escape" });
   };
   escape.current = back;
+  // part 5: Input, Output, Log, Thread and a gate's reads go back in time there; until then a past moment has only the tabs that read `item`.
+  const PAST_TABS = ["overview", "config"];
+  const pastTab = looking && !PAST_TABS.includes(tab) ? "overview" : tab;
   const pane = paneContent({
-    item: shown, version, events, now, policy, graph: graph.nodes, sel, level: state.level, tab, reload, pick, editBudget, setEditBudget, docs, round, scope: place.scope,
+    item: shown, version, events, now: clock, policy, graph: graph.nodes, sel, level: state.level, tab: pastTab, reload, pick, editBudget, setEditBudget, docs, round, scope: place.scope,
     focus: (node) => dispatch({ type: "focus", node }),
     pass: place.pass,
     // A History row of a gate opens the gate's view on that round: from the chain overview too, which has no `?pass=` of its own.
@@ -261,10 +310,13 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     onArtifact: () => setArtifact(true),
     onProduced: (kind, path) => setProduced({ kind, path }),
     canEdit: draft?.editable,
+    looking,
     applied,
     openChat,
   });
-  const plain = viewing && nodeGraph(shown, viewing, now, events, place.round, subagents);
+  const tabs = looking ? pane.tabs?.filter((t) => PAST_TABS.includes(t.value)) : pane.tabs;
+  const footer = looking ? <p role="status" className="item-muted item-looking">You&apos;re looking at the past, so there are no actions here.</p> : pane.footer;
+  const plain = viewing && nodeGraph(shown, viewing, clock, events, place.round, subagents);
   const inside = plain && draft ? { ...plain, steps: markSteps(plain.steps, viewing.id, marks) } : plain;
   // The sub-agent picked, when its task's box draws it among its marks: a stale id, or "main", marks none.
   const agentOn = (step: string, task: string) => (place.agent && inside?.steps.find((st) => st.id === step)?.tasks.find((t) => t.id === task)?.agents?.some((x) => x.id === place.agent) ? place.agent : undefined);
@@ -283,6 +335,10 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
 
   return (
     // While the chat is open the canvas keeps room for a conversation: the page scrolls instead (item.css).
+    // One provider each, whatever the moment: swapping the root's type on the first move would remount the canvas and
+    // the bar (a drag would lose its pointer capture, the bar its focus).
+    <LookingContext.Provider value={looking}>
+    <DraftScope hidden={looking}>
     <div className={`item-canvas${chatOn ? " is-chatting" : ""}`} ref={frame}>
       {viewing && <ChainStrip nodes={graph.nodes} viewing={viewing.id} names onOpen={(node) => dispatch({ type: "focus", node })} onBack={() => dispatch({ type: "back" })} />}
       <div className="item-area" ref={areaRef}>
@@ -362,15 +418,15 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
           gate={pane.gate}
           title={pane.title}
           sub={pane.sub}
-          tabs={pane.tabs}
+          tabs={tabs}
           // The pane's first tab when the URL names none (Thread, on an escalation).
-          tab={pane.tabs?.some((t) => t.value === tab) ? tab : pane.tabs?.[0]?.value}
+          tab={tabs?.some((t) => t.value === pastTab) ? pastTab : tabs?.[0]?.value}
           // The Thread tab is the chat's: picking it opens the column too.
-          onTab={(t) => { if (t === "thread") setOpened((n) => n + 1); go({ ...place, tab: t === pane.tabs?.[0]?.value ? undefined : t, ...(t === "thread" ? { chat: true } : {}) }); }}
+          onTab={(t) => { if (t === "thread") setOpened((n) => n + 1); go({ ...place, tab: t === tabs?.[0]?.value ? undefined : t, ...(t === "thread" ? { chat: true } : {}) }); }}
           onCollapse={() => dispatch({ type: "collapse" })}
           onExpand={() => dispatch({ type: "expand" })}
           onFocus={state.level === "chain" && sel.kind === "node" ? () => dispatch({ type: "focus", node: sel.node }) : undefined}
-          footer={pane.footer}
+          footer={footer}
           right={cols.paneRight}
         >
           {pane.body}
@@ -382,15 +438,31 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
           </div>
         )}
         {/* The way back to a conversation the item has had, while its column is shut: turns, or only messages refused. */}
-        {!chatOn && !!(raw.chat.turns.length || raw.chat.records.length) && (
+        {/* part 5: the chat as it was. */}
+        {!looking && !chatOn && !!(raw.chat.turns.length || raw.chat.records.length) && (
           <button type="button" className="chat-open" style={{ right: reserve + cover + 12 }} onClick={openChat}><MessageSquare size={13} aria-hidden /> Agent</button>
         )}
       </div>
+      {/* part 5: the bar in the node view. */}
+      {!viewing && bar && (
+        <TimeBar
+          timeline={bar.timeline}
+          frames={bar.frames}
+          moment={moment}
+          // A running item's now is snapped to 30 s: its blocks rescale twice a minute, not every second, so they do not shift.
+          end={held?.end ?? endOf(bar.frames, now)}
+          newEvents={held && loaded.state === "ready" ? loaded.timeline.events_total + loaded.timeline.children_events_total - (held.timeline.timeline.events_total + held.timeline.timeline.children_events_total) : 0}
+          onMove={move}
+          onNow={backToNow}
+        />
+      )}
       {adding && draft && <AddNodeMenu at={adding.at} seam={adding.seam} onClose={() => setAdding(null)} />}
-      {place.doc && <DocViewer source={{ kind: "document", id: place.doc, by: docBy(docs.find((d) => d.document_id === place.doc), item.chain_definition.nodes) }} query={place.q} onClose={() => go({ ...place, doc: undefined, q: undefined })} />}
-      {produced && <DocViewer source={{ kind: "produced", workItemId: item.id, produces: produced.kind, by: produced.path }} onClose={() => setProduced(null)} />}
-      {roundNote && <DocViewer source={{ kind: "text", ...roundNote }} returnTo={() => noteButton.current} onClose={() => setRoundNote(null)} />}
-      {artifact && <DocViewer source={{ kind: "artifact", workItemId: item.id, by: producerOf(materialized(item), item.pending_gate ?? "") ?? undefined }} onClose={() => setArtifact(false)} />}
+      {!looking && place.doc && <DocViewer source={{ kind: "document", id: place.doc, by: docBy(docs.find((d) => d.document_id === place.doc), item.chain_definition.nodes) }} query={place.q} onClose={() => go({ ...place, doc: undefined, q: undefined })} />}
+      {!looking && produced && <DocViewer source={{ kind: "produced", workItemId: item.id, produces: produced.kind, by: produced.path }} onClose={() => setProduced(null)} />}
+      {!looking && roundNote && <DocViewer source={{ kind: "text", ...roundNote }} returnTo={() => noteButton.current} onClose={() => setRoundNote(null)} />}
+      {!looking && artifact && <DocViewer source={{ kind: "artifact", workItemId: item.id, by: producerOf(materialized(item), item.pending_gate ?? "") ?? undefined }} onClose={() => setArtifact(false)} />}
     </div>
+    </DraftScope>
+    </LookingContext.Provider>
   );
 }

@@ -207,3 +207,28 @@ origin: dev/replay_timeline.py
 IF the replay is started under pytest, THEN it SHALL refuse before it reads anything.
 enforced-by: tests/test_dev_replay_timeline.py::test_main_refuses_to_run_from_a_test
 origin: dev/replay_timeline.py
+
+## REQ time-bar-shows-the-item-as-it-was
+WHEN the time bar is moved to a moment, the item page SHALL draw the chain, statuses and sessions of the frame closed at or before that moment.
+enforced-by: frontend/src/ng/item/timeline.test.ts::asOf, frontend/src/ng/item/Workspace.test.tsx::the time bar › moving the bar draws the item as it stood: the node it was on and its status; Back to now returns
+origin: frontend/src/ng/item/timeline.ts
+
+## REQ time-bar-folds-long-quiet-stretches
+WHEN a stretch with no node running lasts over 30 minutes, the time bar SHALL draw it as one fixed-width folded piece named with its length.
+enforced-by: frontend/src/ng/item/barLayout.test.ts::layoutOf › folds a quiet stretch over 30 minutes to a fixed piece and scales the rest to the width, frontend/src/ng/item/barLayout.test.ts::layoutOf › a quiet stretch of %i minutes folds: %s, frontend/src/ng/item/TimeBar.test.tsx::TimeBar
+origin: frontend/src/ng/item/barLayout.ts
+
+## REQ time-bar-moves-by-keyboard
+WHILE the time bar has focus, the time bar SHALL step to the previous or next event on the arrow keys, a whole visit on Page Up and Page Down, and to the start or to now on Home and End.
+enforced-by: frontend/src/ng/item/barLayout.test.ts::stepFrame, frontend/src/ng/item/TimeBar.test.tsx::TimeBar
+origin: frontend/src/ng/item/TimeBar.tsx
+
+## REQ past-moment-offers-no-action
+WHILE the item page shows a past moment, the page SHALL NOT render any control that acts on the item, and SHALL show Config read-only.
+enforced-by: frontend/src/ng/item/Workspace.test.tsx::the time bar › shows no action button at a past moment: a running node's footer, frontend/src/ng/item/Workspace.test.tsx::the time bar › shows no action button at a past moment: a gate waiting for you, frontend/src/ng/item/Workspace.test.tsx::the time bar › shows no action button at a past moment: the chain's Config, frontend/src/ng/item/Workspace.test.tsx::the time bar › shows no action button at a past moment: a node's Config, frontend/src/ng/item/panes/ChainPane.test.tsx::ChainConfig at a past moment, frontend/src/ng/item/ItemPage.test.tsx::ItemPage live › shows no header action or card or edit control at a past moment and keeps the copies
+origin: frontend/src/ng/item/Workspace.tsx
+
+## REQ time-bar-stays-on-the-record
+WHEN the time bar is dragged past either end, or a key steps it onto the newest event, or a press or drag reaches a running item's right end, the time bar SHALL keep the moment between the item's first and last time, and SHALL go back to now rather than look at the newest event.
+enforced-by: frontend/src/ng/item/barLayout.test.ts::momentAtX › clamps a drag %s to the bar's ends, frontend/src/ng/item/barLayout.test.ts::stepFrame › %s from seq %i is now and not a look at the newest frame, frontend/src/ng/item/Workspace.test.tsx::the time bar › a pointer that %s stays at now: the actions are there and Back to now is not, frontend/src/ng/item/Workspace.test.tsx::the time bar › keeps a finished item's bar as it was on the first move: it still ends at its last event
+origin: frontend/src/ng/item/barLayout.ts

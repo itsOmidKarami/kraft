@@ -1,3 +1,4 @@
+import type { Frame, Timeline } from "./timeline";
 import type { ItemDetail } from "./useItem";
 
 /** Test data, not a test file: the fields of a real `GET /work-items/{id}`
@@ -62,3 +63,55 @@ export const SERVER_CAPS: Record<string, Record<string, number | null>> = {
   }
 };
 export const SERVER_ATTEMPTS = { verification: 5 };
+
+/** A timeline as the server answers it (`GET /work-items/{id}/timeline`), for the Playwright contract suite and the demo,
+ *  which have no server. Typed against `./timeline`, so `tsc` holds it to the shape; no vitest import, so they can load it.
+ *  Ten frames over 10½ hours ending at `now` (the first with every key, the rest only the keys that changed, as the server
+ *  sends them): a long visit with an inner mark and a quiet piece, a pause that folds, a gate that waited for you, a
+ *  send-back, a retry and a visit still open. It ends at `now` and not at a fixed date, so an open visit is not stretched
+ *  across the weeks between a date written here and the clock the page runs on. `nodes` are the item's own exec nodes. */
+export function richTimeline(now: number, chain: { template_id: string; nodes: { id: string; kind?: string }[] }, nodes: string[] = chain.nodes.filter((n) => n.kind !== "gate").map((n) => n.id)): Timeline {
+  const t0 = Math.floor(now / 60_000) * 60_000 - 630 * 60_000;
+  const at = (min: number) => new Date(t0 + min * 60_000).toISOString();
+  const spanOf = (a: number, b: number | null, sa: number, sb: number | null) => ({ start: at(a), end: b == null ? null : at(b), start_seq: sa, end_seq: sb, start_index: sa, end_index: sb });
+  const [plan, work, check] = [nodes[0] ?? "plan", nodes[1] ?? nodes[0] ?? "plan", nodes[2] ?? nodes[1] ?? nodes[0] ?? "plan"];
+  const sess = (status: string) => ({ id: "s1", node_id: work, hook_point: `${work}.work.code`, round: 1, attempt: 1, status, pass: 1, skipped: false });
+  const frameOf = (seq: number, min: number, type: string, over: Partial<Frame> = {}): Frame => ({
+    seq, index: seq, at: at(min), type, status: "active", stop_kind: null, current_node_id: work, active_node_id: work, retry_at: null, archived_at: null,
+    takeover: null, paused_by_parent: false, queued: null, display_status: "running", stop: null, pending_gate: null,
+    summary: { nodes_done: 0, nodes_total: nodes.length, gates_passed: 0, step: null }, ...over,
+  });
+  const frames: Frame[] = [
+    frameOf(1, 0, "node_started", { current_node_id: plan, active_node_id: plan, gate_rounds: {}, node_passes: {}, skipped_paths: [], worker_sessions: [], chain, node_overrides: {}, policy_override: null, agent_overrides: null }),
+    frameOf(2, 20, "node_started"),
+    frameOf(3, 30, "worker_session_started", { worker_sessions: [sess("running")] }),
+    frameOf(4, 120, "paused", { status: "paused", display_status: "paused", worker_sessions: [sess("done")] }),
+    frameOf(5, 510, "resumed", { current_node_id: check, active_node_id: check }),
+    frameOf(6, 540, "gate_opened", { status: "needs_human", display_status: "needs_you", pending_gate: `${check}_gate` }),
+    frameOf(7, 550, "node_started"),
+    frameOf(8, 560, "retried"),
+    frameOf(9, 600, "node_started", { current_node_id: check, active_node_id: check }),
+    frameOf(10, 625, "worker_session_started", { worker_sessions: [{ ...sess("running"), id: "s2", node_id: check, hook_point: `${check}.checks.lint` }] }),
+  ];
+  const seg = (kind: "working" | "you", a: number, b: number | null, sa: number, sb: number | null) => ({ kind, ...spanOf(a, b, sa, sb) });
+  return {
+    last_seq: 10, events_total: 10, children_events_total: 0,
+    visits: [
+      { node_id: plan, number: 1, of: 1, send_back: false, open: false, ...spanOf(0, 20, 1, 2), segments: [seg("working", 0, 20, 1, 2)], marks: [], idle: [] },
+      { node_id: work, number: 1, of: 2, send_back: false, open: false, ...spanOf(20, 120, 2, 4), segments: [seg("working", 20, 120, 2, 4)],
+        marks: [{ session_id: "s1", node_id: work, hook_point: `${work}.work.code`, round: 1, attempt: 1, status: "done", ...spanOf(30, 60, 3, 3) }],
+        idle: [{ ...spanOf(70, 110, 3, 4), seconds: 2400 }] },
+      { node_id: check, number: 1, of: 2, send_back: false, open: false, ...spanOf(510, 550, 5, 7), segments: [seg("working", 510, 540, 5, 6), seg("you", 540, 550, 6, 7)], marks: [], idle: [] },
+      { node_id: work, number: 2, of: 2, send_back: true, open: false, ...spanOf(550, 600, 7, 9), segments: [seg("working", 550, 600, 7, 9)], marks: [], idle: [] },
+      { node_id: check, number: 2, of: 2, send_back: false, open: true, ...spanOf(600, null, 9, null), segments: [seg("working", 600, null, 9, null)], marks: [], idle: [] },
+    ],
+    quiet: [{ kind: "paused", ...spanOf(120, 510, 4, 5), seconds: 23_400 }],
+    ticks: [
+      { seq: 3, index: 3, at: at(40), node_id: work, task: 1, total: 2, title: "write the change" },
+      { seq: 3, index: 3, at: at(90), node_id: work, task: 2, total: 2, title: "write its tests" },
+    ],
+    frames,
+    gaps: [{ kind: "chain_not_recorded", note: "The chain before this was not recorded.", ...spanOf(0, 20, 1, 2) }],
+    changes: [{ kind: "fork", seq: 8, index: 8, at: at(560) }],
+  };
+}

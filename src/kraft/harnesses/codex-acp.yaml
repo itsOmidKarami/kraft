@@ -1,0 +1,40 @@
+# Codex over ACP, through the adapter `@agentclientprotocol/codex-acp` (2.16.0), which starts the
+# Codex App Server of `@openai/codex` and talks to it. Measured against codex-cli 0.174.0 on 16
+# December 2026 (docs: reference/harnesses/acp-measured#codex-acp). A file of the same ID in
+# $KRAFT_HOME/config/harnesses/ replaces this one. Kraft never installs the adapter or Codex: the
+# adapter must be on the PATH Kraft's workers get. It needs Codex's own login (`~/.codex`, or
+# CODEX_HOME), or CODEX_API_KEY or OPENAI_API_KEY in its environment: only the login was measured.
+#
+# NOT SAFE FOR AN OPEN AGENT. Measured: after `session/new` and after a session's first turn the
+# adapter writes `session/update`s no prompt started (`available_commands_update`,
+# `session_info_update` with a title). Kraft's open client was measured ending the agent for the
+# first; it ends an open agent for any such output, so the second would end it too. Open agents
+# aren't on yet; this entry is for one-shot turns until they let such updates through.
+id: codex-acp
+kind: acp
+command: [codex-acp]
+# Measured: the prompt's result has `usage` (per turn, summed over the turn's model requests) and
+# no cost anywhere: `usage_update` carries only `used` and `size`. A dollar cap refuses on this entry.
+reports: [tokens]
+# Measured: `session/new` offers the config options `model` (`gpt-5.6-terra` by default, `gpt-6-luna`,
+# `gpt-5.6-luna`) and, only once a model is chosen, `reasoning_effort` (`low` to `max`). So a task
+# that sets an effort should set a model too: an effort with no model chosen wasn't tried. A model id
+# with the effort in brackets (`gpt-6-luna[low]`) is refused by `session/set_config_option`.
+options:
+  model: { config: model }
+  effort: { config: reasoning_effort }
+# No `asks_everything`. Measured: Codex asks (`session/request_permission`, `allow_once`,
+# `allow_always`, `reject_once`) only when the model itself requests approval for a command outside
+# its sandbox. In `read-only`, `workspace-write` and the default `agent` mode it ran a read, a
+# write inside the workspace, `echo` and a search unasked, and in `read-only` a write it could not
+# make was refused with no ask. Codex 0.174.0 has only the approval policies `on-request` and
+# `never`: `approval_policy = "untrusted"` in CODEX_CONFIG is refused at startup. So a task with a
+# tool policy refuses to launch on this entry.
+# Measured: a tool call has no `name`, only a `kind` and a `title`: a read is `read` (title
+# "Read file '<path>'", and "List files"), a search is `search`, and a command is `execute`
+# with the command line as its title. Every call is Codex's one shell tool, and a write
+# came as `execute` (`printf ... > file`): no `edit` call was seen, so none is mapped.
+tool_names:
+  read: [Read]
+  search: [Grep, Glob]
+  execute: [Bash]

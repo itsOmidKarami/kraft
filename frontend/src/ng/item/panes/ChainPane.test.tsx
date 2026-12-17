@@ -6,8 +6,9 @@ import type { KraftEvent, WorkItemDocument } from "../../../types";
 import type { EventType } from "../../../types/vocab.generated";
 import { resetHarnessOptions } from "../../templates/panes/useHarnessOptions";
 import { ItemDraftProvider } from "../draft/context";
+import { LookingContext } from "../looking";
 import { answer, ov } from "../draft/testkit";
-import { acceptWrites, detail, fresh, sliced, stubFetch } from "../testkit";
+import { acceptWrites, detail, FROZEN, fresh, sliced, stubFetch } from "../testkit";
 import * as toast from "../../ui/Toast";
 import { ChainConfig, ChainOverview, STILL_STOPPED } from "./ChainPane";
 
@@ -292,5 +293,46 @@ describe("ChainConfig", () => {
     await userEvent.click(screen.getByRole("button", { name: "reset" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("already started");
     expect(posts(calls)).toEqual([{ method: "PATCH", path: "/work-items/w1", body: { node_overrides: { verification: {} } } }]);
+  });
+});
+
+/** Config of a not-started item at a past moment: every control that writes is out, each by the line that hides it. A frame's
+ *  own item carries no frozen chain, so these are asserted here, with one, not only through the page. */
+describe("ChainConfig at a past moment", () => {
+  const HARNESS = { "GET /harnesses/profiles": [200, { profiles: [{ id: "claude", provider: "claude" }], agent_profiles: [] }], "GET /harnesses": [200, []] } as Record<string, [number, unknown]>;
+  const ACTION = /^(Override|Reset) |^reset$|^✎$|^Edit /;
+  const config = (looking: boolean) =>
+    render(
+      <LookingContext.Provider value={looking}>
+        <ChainConfig
+          item={fresh({ materialized_chain: FROZEN, budget_cap: { cap_usd: 5, source: "item", spent_usd: 1 }, agent_overrides: { model: "claude-sonnet-4-5" }, node_overrides: { verification: { model: "opus" } } })}
+          policy={null} reload={() => {}} editBudget onEditBudget={() => {}}
+        />
+      </LookingContext.Provider>,
+    );
+  // One row per place a control lives: each goes red when the line that hides it is taken out.
+  it.each([
+    ["the budget's ✎", () => screen.queryAllByRole("button", { name: /^(✎|Edit budget)$/ })],
+    ["the budget editor", () => screen.queryAllByRole("textbox", { name: "Budget in dollars" })],
+    ["the item-wide agent rows (Override / Reset model)", () => screen.queryAllByRole("button", { name: /^(Override|Reset) (model|effort)$/ })],
+    ["the two reset links", () => screen.queryAllByRole("button", { name: "reset" })],
+  ])("offers no control: %s", async (_name, find) => {
+    resetHarnessOptions();
+    stubFetch({ ...WRITES, ...HARNESS });
+    const { unmount } = config(false);
+    // The same Config at now has the control, so the row can fail.
+    await waitFor(() => expect(find().length).toBeGreaterThan(0));
+    unmount();
+    resetHarnessOptions();
+    config(true);
+    // Settled: the rows that load (harnesses) have had their turn.
+    await screen.findByText("Every agent task").catch(() => null);
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: ACTION }).map((b) => b.textContent)).toEqual([]));
+    expect(find()).toEqual([]);
+  });
+  it("still lists what was changed", () => {
+    stubFetch({ ...WRITES, ...HARNESS });
+    config(true);
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent?.trim())).toEqual(["every agent task model claude-sonnet-4-5 · item-wide", "verification model opus · node"]);
   });
 });

@@ -6,6 +6,7 @@ import type { ChainNode, ScopeRun, WorkItem, WorkerSession } from "../../types";
 import { Shell } from "../shell/Shell";
 import type { ItemDetail } from "./useItem";
 import { chat } from "../chat/testkit";
+import type { Frame, Timeline } from "./timeline";
 
 /** Test helpers for ng/item: a V1 chain, an item on it, a fetch that records
  *  every call and answers by route, and rendering inside the Shell (the
@@ -182,5 +183,18 @@ export const inShell = (ui: ReactElement, path: string | { pathname: string; sea
       </Routes>
     </MemoryRouter>,
   );
+
+/** A timeline frame: the item running `plan`, every key the server always sends; `over` replaces any. */
+export const frame = (seq: number, at: string, over: Partial<Frame> = {}): Frame => ({
+  seq, index: seq, at, type: "node_started", status: "active", stop_kind: null, current_node_id: "plan", active_node_id: "plan",
+  retry_at: null, archived_at: null, takeover: null, paused_by_parent: false, queued: null, display_status: "running", stop: null, pending_gate: null,
+  summary: { nodes_done: 0, nodes_total: 4, gates_passed: 0, step: null }, gate_rounds: {}, node_passes: {}, skipped_paths: [], worker_sessions: [],
+  chain: { template_id: "default", nodes: V1 }, node_overrides: {}, policy_override: null, agent_overrides: null, ...over,
+});
+/** The six span keys of a timeline span; `index` equals `seq` in a fixture. */
+export const span = (start: string, end: string | null, start_seq: number, end_seq: number | null) => ({ start, end, start_seq, end_seq, start_index: start_seq, end_index: end_seq });
+export const timelineOf = (frames: Frame[], over: Partial<Timeline> = {}): Timeline => ({
+  last_seq: frames.at(-1)!.seq, events_total: frames.at(-1)!.index, children_events_total: 0, visits: [], quiet: [], ticks: [], frames, gaps: [], changes: [], ...over,
+});
 
 export type { WorkItem };

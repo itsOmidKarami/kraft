@@ -8,6 +8,10 @@ name: acp nightly
 #
 # Needs the repository secret ACP_E2E_ANTHROPIC_API_KEY. Run it by hand with
 # `gh workflow run acp-nightly.yml`.
+#
+# `codex-acp` (src/kraft/harnesses/codex-acp.yaml) is not here: it needs an OpenAI key
+# as a repository secret, and none has been added. Add the secret and install
+# `@agentclientprotocol/codex-acp` here before it can be.
 on:
   schedule:
     - cron: "37 3 * * *"
@@ -23,7 +27,7 @@ concurrency:
 env:
   BD_VERSION: "1.2.2"
   UV_PYTHON: "3.14"
-  # The versions fixtures/opencode-acp.yaml and fixtures/claude-acp.yaml were
+  # The versions src/kraft/harnesses/opencode-acp.yaml and fixtures/claude-acp.yaml were
   # measured against. Bump them here, and the entries' comments with them.
   OPENCODE_VERSION: "2.2.5"
   CLAUDE_AGENT_ACP_VERSION: "0.101.0"

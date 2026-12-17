@@ -317,3 +317,53 @@ summary.ip-subagent-head:focus-visible { outline: 2px solid var(--focus); outlin
 .ip-prompt { margin: 4px 0 0; padding: 8px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); color: var(--text); font-size: var(--fs-meta); }
 /* A sub-agent's own view: its answer in full (the first 500 characters the server keeps). */
 .ip-subagent-answer { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-meta); line-height: 1.55; color: var(--text); }
+
+/* time bar (Time Machine 4/5): 84px at rest, 44px in a short window at now (see the plan's height budget) */
+.timebar { flex: none; box-sizing: border-box; padding: 4px 12px; border-top: 1px solid var(--line); background: var(--bg); display: grid; gap: 4px; }
+.timebar-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 18px; font-size: var(--fs-meta); color: var(--text-sub); }
+.timebar-words { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; white-space: nowrap; }
+.timebar-clock { font-family: ui-monospace, Menlo, monospace; font-weight: 600; color: var(--text); }
+.timebar-ev, .timebar-summary { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.timebar-summary { color: var(--text-muted); }
+/* margin-left: auto keeps it at the right when the words are gone (a short window). The button fits the 18px row, not spills over its border. */
+.timebar-back { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+.timebar-back .btn { height: 18px; min-height: 0; padding-block: 0; line-height: 16px; font-size: var(--fs-label); }
+.timebar-gap { margin: 0; height: 14px; line-height: 14px; font-size: var(--fs-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.timebar-track { position: relative; height: 22px; margin: 7px 0 6px; cursor: ew-resize; touch-action: none; }
+.timebar-track:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; border-radius: 4px; }
+.tb-clip { position: absolute; inset: 0; overflow: hidden; border-radius: 4px; background: var(--surface-2); }
+.tb-seg, .tb-quiet, .tb-fold { position: absolute; top: 0; bottom: 0; box-sizing: border-box; border-right: 1px solid var(--bg); overflow: hidden; font-size: var(--fs-label); line-height: 22px; text-align: center; color: var(--text); }
+.tb-name { position: relative; display: block; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.tb-working { background: color-mix(in srgb, var(--run) 50%, var(--bg)); }
+.tb-working.tb-alt { background: color-mix(in srgb, var(--run) 34%, var(--bg)); }
+/* Names are --text on the tint: at 50% the dark themes reach only 4.3:1, so they take a lighter tint (5.3:1 and 7.2:1; light stays 7.1:1 and 9.2:1 or better). */
+:root[data-mode="dark"] .tb-working { background: color-mix(in srgb, var(--run) 40%, var(--bg)); }
+:root[data-mode="dark"] .tb-working.tb-alt { background: color-mix(in srgb, var(--run) 26%, var(--bg)); }
+.tb-waiting { background: var(--surface-2); }
+.tb-waiting::before { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, var(--stroke) 0 3px, transparent 3px 6px); opacity: .6; }
+.tb-waiting .tb-name { text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); }
+.tb-you { background: var(--warn); color: var(--bg); }
+.tb-failed { background: var(--bad); color: var(--bg); }
+.tb-paused, .tb-queued, .tb-blocked, .tb-between { background: repeating-linear-gradient(135deg, var(--text-faint) 0 3px, transparent 3px 8px); }
+.tb-fold { color: var(--text-sub); background: var(--surface); }
+.tb-idle { position: absolute; top: 6px; bottom: 6px; background: repeating-linear-gradient(135deg, var(--bg) 0 3px, transparent 3px 6px); opacity: .85; }
+.tb-mark { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--bg); }
+.tb-mark.is-end { opacity: .6; }
+.tb-tick { position: absolute; top: 100%; width: 1px; height: 5px; background: var(--text-sub); }
+.tb-fork { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dotted var(--accent); }
+.tb-back { position: absolute; top: -7px; bottom: 0; width: 2px; margin-left: -1px; background: var(--bad); font-style: normal; }
+.tb-back b { position: absolute; top: -3px; left: 50%; transform: translateX(-50%); font-weight: 400; font-size: var(--fs-label); line-height: 8px; height: 8px; color: var(--bad); }
+.tb-handle { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
+/* The knob stays inside the 7px above the track, clear of the gap note. */
+.tb-handle::before { content: ""; position: absolute; top: -3px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--text); }
+.timebar-legend { display: flex; flex-wrap: nowrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; height: 14px; overflow: hidden; white-space: nowrap; font-size: var(--fs-label); line-height: 14px; color: var(--text-muted); }
+.timebar-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.tb-key { position: relative; display: inline-block; width: 12px; height: 8px; border-radius: 2px; font-style: normal; font-size: var(--fs-label); line-height: 8px; text-align: center; overflow: visible; }
+/* The waiting swatch carries the block's stripes on a ::before that fills it: it clips them, and a glyph key does not clip its glyph. */
+.tb-key.tb-waiting { overflow: hidden; }
+.tb-key.tb-working { background: color-mix(in srgb, var(--run) 50%, var(--bg)); }
+:root[data-mode="dark"] .tb-key.tb-working { background: color-mix(in srgb, var(--run) 40%, var(--bg)); }
+.tb-key-back, .tb-key-fold { background: none; color: var(--bad); }
+.tb-key-fold { color: var(--text-sub); }
+.tb-key-fork { width: 0; border-left: 2px dotted var(--accent); border-radius: 0; }
+@media (prefers-reduced-motion: reduce) { .timebar *, .timebar-track { transition: none; animation: none; } }

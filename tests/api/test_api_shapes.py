@@ -108,6 +108,7 @@ PROBES: dict[str, dict[str, str]] = {
     "GET /api/work-items/{wid}/documents": {"wid": "$ITEM"},
     "GET /api/work-items/{wid}/draft": {"wid": "$ITEM"},
     "GET /api/work-items/{wid}/events": {"wid": "$ITEM"},
+    "GET /api/work-items/{wid}/timeline": {"wid": "$ITEM"},
     "GET /api/work-items/{wid}/fix-target": {"wid": "$ITEM"},
     "GET /api/work-items/{wid}/sessions/{sid}/log": {
         "wid": "$ITEM",
@@ -154,7 +155,6 @@ SKIPS: dict[str, str] = {
     "GET /api/templates/library/{ref}": "the SPA never calls it: it reads the whole library",
     "GET /api/templates/lint": "the SPA never calls it (`kraft admin templates lint`)",
     "GET /api/work-items/{wid}/sandbox-from-config": "the SPA never calls it (`kraft item retry`)",
-    "GET /api/work-items/{wid}/timeline": "the SPA never calls it yet: the Time Machine page does",
     "GET /api/work-items/{wid}/forge/labels": _FORGE_READ,
     "GET /api/work-items/{wid}/forge/merged": _FORGE_READ,
     "GET /api/work-items/{wid}/forge/mr": _FORGE_READ,

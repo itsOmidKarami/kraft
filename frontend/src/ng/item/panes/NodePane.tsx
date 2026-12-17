@@ -90,8 +90,8 @@ export function GroupOverview({ item, node, onNode }: { item: ItemDetail; node: 
   );
 }
 
-/** A node's values as the item froze them, read-only (✎ is the item draft's, W11). */
-export function NodeConfig({ item, node, onReset, controls }: { item: ItemDetail; node: ChainNode; onReset: () => void; controls?: boolean }) {
+/** A node's values as the item froze them, read-only (✎ is the item draft's, W11). Without `onReset` its overrides are listed with no way to undo them (a past moment). */
+export function NodeConfig({ item, node, onReset, controls }: { item: ItemDetail; node: ChainNode; onReset?: () => void; controls?: boolean }) {
   // With `controls` the node's overrides have rows of their own, each with its reset.
   const o = controls ? undefined : item.node_overrides?.[node.id];
   const rows: [string, string | null | undefined][] = [
@@ -111,7 +111,7 @@ export function NodeConfig({ item, node, onReset, controls }: { item: ItemDetail
       {o && Object.keys(o).length > 0 && (
         <>
           <h3 className="ip-h">Changed for this item</h3>
-          <p className="ip-override"><span className="is-mono">{Object.entries(o).map(([k, v]) => `${k} ${v}`).join(", ")}</span> <LinkButton onClick={onReset}>reset</LinkButton></p>
+          <p className="ip-override"><span className="is-mono">{Object.entries(o).map(([k, v]) => `${k} ${v}`).join(", ")}</span> {onReset && <LinkButton onClick={onReset}>reset</LinkButton>}</p>
         </>
       )}
     </>
