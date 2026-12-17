@@ -9,7 +9,7 @@ export const chat = (over: Partial<ItemChat> = {}): ItemChat => ({
   why: null,
   since: null,
   thread: 1,
-  agent: { harness: "claude", label: "Claude Code", acp: false, streams: true, remembers: true, stays_open: false, why_not_open: "Kraft keeps no agent open yet." },
+  agent: { harness: "claude", label: "Claude Code", acp: false, streams: true, remembers: true, stays_open: false, why_not_open: null },
   spend_warning: null,
   records: [],
   turns: [],

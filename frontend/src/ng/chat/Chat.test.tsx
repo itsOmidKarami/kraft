@@ -14,7 +14,8 @@ const conversation = () => screen.getByRole("log", { name: "Conversation" });
 
 describe("before the first message", () => {
   it.each([
-    ["which agent, that each message starts it again and why, and that it reads the whole item", chat(), ["Claude Code answers here.", "Each message starts the agent again: Kraft keeps no agent open yet.", "It reads the whole item"], []],
+    ["which agent, that each message starts it again, and that it reads the whole item", chat(), ["Claude Code answers here.", "Each message starts the agent again.", "It reads the whole item"], ["Each message starts the agent again:"]],
+    ["why an agent that could stay open does not", chat({ agent: { ...chat().agent, harness: "codex-acp", label: "Codex", acp: true, why_not_open: "the item runs in place" } }), ["Each message starts the agent again: the item runs in place."], []],
     ["an agent kept open", chat({ agent: { ...chat().agent, stays_open: true, why_not_open: null } }), ["It stays open between messages."], ["Each message starts"]],
     ["the spend warning, up front", chat({ spend_warning: "Pi reports no spend: the $10 item cap refuses every message." }), ["Pi reports no spend"], []],
   ])("says %s", (_n, c, has, hasNot) => {
