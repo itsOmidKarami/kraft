@@ -12,6 +12,7 @@ Nothing here touches `CLAUDE.md`, `AGENTS.md`, or any other ambient repo file
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -21,7 +22,7 @@ from collections.abc import Callable
 from importlib import metadata
 from pathlib import Path
 
-from kraft import agent_setup, plugin_home
+from kraft import agent_setup, client, plugin_home
 from kraft.client import remote
 
 
@@ -123,8 +124,13 @@ def install(
 ) -> int:
     """Set Kraft up in the agents installed here, or in this repo with
     `repo_scope`. Shows what it will do and asks first. Returns the exit code.
-    `server`: the URL of a Kraft on another machine for the MCP server (and
-    the channel) to serve."""
+    `server`: the URL of a Kraft on another machine, which becomes this
+    machine's default for `kraft admin mcp` and `kraft agent channel`;
+    `none` clears that default."""
+    if server == "none":
+        remote.set_default_server(None)
+        print("kraft: agents here use this machine's Kraft again")
+        return 0
     base = remote.normalize_url(server) if server else None
     if repo_scope and base:
         # A repo's .mcp.json is usually committed, so it reaches Kraft's own
@@ -139,6 +145,13 @@ def install(
         return 0
     if os.environ.get("KRAFT_WORK_ITEM_ID"):
         raise SystemExit("kraft admin init: a worker does not set up agents on its machine")
+    if base and (local := _local_kraft()):
+        # Its agents would follow the other Kraft and lose this one.
+        raise SystemExit(
+            f"kraft admin init: a Kraft answers here at {local}, so its agents keep using it; "
+            "run --server on a machine with no Kraft of its own, or stop this one first. "
+            "`kraft admin init --server none` clears a default set before"
+        )
     chosen, claude_found = _choose(agents, which)
     if not claude_found:
         print(
@@ -150,20 +163,10 @@ def install(
         raise SystemExit("kraft admin init --channel: a channel is Claude Code's")
     for agent, acts in plan:
         if agent.id == "claude":
-            if base:
-                acts.append(agent_setup.claude_remote(agent.program, base))
             if channel:
-                acts.append(agent_setup.claude_channel(agent.program, base))
-        elif base:
-            # shortcut: only Claude Code is registered against a remote Kraft;
-            # the others are told how. Upgrade if one gets a measured `mcp add`.
-            acts.append(
-                agent_setup.Action(
-                    f"{agent.id}: point its kraft MCP server at "
-                    f"`{' '.join(agent_setup.remote_args(agent_setup.MCP_COMMAND, base))}`",
-                    printed=True,
-                )
-            )
+                acts.append(agent_setup.claude_channel(agent.program))
+    if base:
+        print(f"kraft admin init makes {base} this machine's Kraft, for every agent here")
     print(f"kraft admin init sets up {' and '.join(plugins)} in:")
     for agent, acts in plan:
         print(f"  {agent.id}  {agent.found}")
@@ -174,6 +177,8 @@ def install(
             raise SystemExit("kraft admin init: no terminal to ask on; pass -y to set them up")
         if _answer(ask, "Go on? [Y/n] ") not in ("", "y", "yes"):
             return 1
+    if base:
+        remote.set_default_server(base)
     try:
         plugin_home.refresh()
     except (plugin_home.PluginHomeError, OSError) as exc:
@@ -203,6 +208,15 @@ def install(
         for a in by_hand:
             print(f"  {a.describe}")
     return 1 if failed else 0
+
+
+def _local_kraft() -> str | None:
+    """This machine's Kraft, if one answers: what `kraft admin doctor` calls the server."""
+    try:
+        asyncio.run(client.health())
+    except ValueError:
+        return None
+    return client.base_url()
 
 
 def _choose(agents: tuple[str, ...], which) -> tuple[list[agent_setup.Agent], bool]:
