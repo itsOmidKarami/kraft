@@ -18,6 +18,7 @@ from kraft.vocab import (
     LIVE,
     RESTARTS_RUN,
     ChainEvent,
+    EscalationEvent,
     GateEvent,
     LimitEvent,
     SessionEvent,
@@ -951,6 +952,38 @@ def session_exited(
     # always called the same moment worker_session_exited, so the usage rides
     # that rather than a second event meaning the same thing.
     events.append(conn, row["work_item_id"], SessionEvent.WORKER_SESSION_EXITED, payload)
+    if reason is None:
+        _record_reply(conn, work_item_id, session_id, status)
+
+
+def _record_reply(
+    conn: sqlite3.Connection, work_item_id: str, session_id: str, status: SessionStatus
+) -> None:
+    """`agent_replied`, for a turn a person started (an `escalation_message` of this session with
+    `auto` false; no other kind of session has one). Not
+    for an automatic turn, and not for one a Stop or a restart ended: those never reach here
+    with no `reason`, or return before the exit is written."""
+    message = conn.execute(
+        "SELECT payload FROM events WHERE work_item_id = ? AND type = ? "
+        "AND json_extract(payload, '$.session_id') = ? ORDER BY seq DESC LIMIT 1",
+        (work_item_id, EscalationEvent.ESCALATION_MESSAGE, session_id),
+    ).fetchone()
+    if message is None:
+        return
+    sent = json.loads(message["payload"])
+    if sent.get("auto"):
+        return
+    events.append(
+        conn,
+        work_item_id,
+        EscalationEvent.AGENT_REPLIED,
+        {
+            "session_id": session_id,
+            "status": status,
+            "thread": sent.get("thread"),
+            "turn": sent.get("turn"),
+        },
+    )
 
 
 def stop_escalation_session(

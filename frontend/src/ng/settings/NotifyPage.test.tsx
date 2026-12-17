@@ -285,10 +285,27 @@ describe("ng NotifyPage", () => {
     const put = setup();
     await open("This browser");
     await userEvent.click(screen.getByRole("switch", { name: "A decision is waiting (this browser)" }));
-    expect(browserNotify.enabledEvents()).toEqual(["work_item_needs_human", "work_item_storage_held"]);
+    expect(browserNotify.enabledEvents()).toEqual(["work_item_needs_human", "work_item_storage_held", "agent_asking", "agent_replied"]);
     expect(within(card("This browser")).queryByText("Decision waiting")).toBeNull();
     expect(within(card("Webhook")).getByText("Decision waiting")).toBeInTheDocument();
     expect(put).not.toHaveBeenCalled();
+  });
+
+  it("offers the chat's two events to both channels: off for the webhook until chosen, on in a browser", async () => {
+    stubNotification("granted");
+    const put = setup();
+    await open("Webhook");
+    const asking = screen.getByRole("switch", { name: "The agent is asking you (webhook)" });
+    expect(asking).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "The agent replied (webhook)" })).not.toBeChecked();
+    await userEvent.click(asking);
+    expect(put).toHaveBeenLastCalledWith({ events: ["gate_requested", "work_item_needs_human", "agent_asking"] });
+    await open("This browser");
+    expect(screen.getByRole("switch", { name: "The agent is asking you (this browser)" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "The agent replied (this browser)" })).toBeChecked();
+    const pane = within(card("This browser"));
+    expect(pane.getByText("Agent asking")).toBeInTheDocument();
+    expect(pane.getByText("Agent replied")).toBeInTheDocument();
   });
 
   it("offers an agent's role request to the webhook only", async () => {

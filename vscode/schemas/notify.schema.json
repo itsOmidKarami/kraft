@@ -30,6 +30,7 @@
         "enum": [
           "agent_asking",
           "agent_overrides_changed",
+          "agent_replied",
           "agent_role_ask_closed",
           "agent_role_ask_handed_to_person",
           "agent_role_ask_started",

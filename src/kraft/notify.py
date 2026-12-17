@@ -34,7 +34,7 @@ import httpx
 
 from kraft import config as config_mod
 from kraft import events
-from kraft.vocab import SettingsEvent
+from kraft.vocab import EscalationEvent, SettingsEvent
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +42,11 @@ logger = logging.getLogger(__name__)
 #: writes `reject_gate` and then `mark_needs_human` in the same second when the
 #: reject loop is exhausted; that is one thing happening, not two.
 COALESCE_SECONDS = 10.0
+
+#: The events that open the chat, not the item: a person asked or answered there. Their link ends
+#: in `?chat=1`, and they coalesce apart from the stops, so an ask five seconds after a stop
+#: alert is not dropped as the same news.
+CHAT_EVENTS = frozenset({EscalationEvent.AGENT_ASKING, EscalationEvent.AGENT_REPLIED})
 
 #: Item-less notices that page a person at most once a minute.
 COALESCED_NOTICES = frozenset({"agent_role_requested"})
@@ -67,7 +72,7 @@ class Notifier:
         self._coalesce_seconds = coalesce_seconds
         self._config = self._load_config()
         self._cursor: int = 0
-        self._last_sent: dict[str, float] = {}
+        self._last_sent: dict[tuple[str, str], float] = {}
         self._notice_coalesce_seconds = notice_coalesce_seconds
         self._last_notice: dict[str, float] = {}
         self._clock: Callable[[], float] = time.monotonic
@@ -214,7 +219,9 @@ class Notifier:
         self._last_sent = {k: v for k, v in self._last_sent.items() if v > cutoff}
         # A slice child shares its parent's window, so one family event (the
         # family cost cap stopping every child) pages once, not once per child.
-        key = self._parent_id(ev["work_item_id"]) or ev["work_item_id"]
+        # A window is per kind too: `stop` or `chat`.
+        family = self._parent_id(ev["work_item_id"]) or ev["work_item_id"]
+        key = (family, "chat" if ev["type"] in CHAT_EVENTS else "stop")
         if key in self._last_sent:
             return False
         self._last_sent[key] = now
@@ -275,7 +282,8 @@ class Notifier:
             "title": row["title"] if row is not None else None,
             "type": ev["type"],
             "gate": ev["payload"].get("gate"),
-            "url": f"{self._base_url()}/work-items/{ev['work_item_id']}",
+            "url": f"{self._base_url()}/work-items/{ev['work_item_id']}"
+            + ("?chat=1" if ev["type"] in CHAT_EVENTS else ""),
         }
         # A slice child's message stands for its whole family (siblings in the
         # same window were folded into it), so it names where to look.

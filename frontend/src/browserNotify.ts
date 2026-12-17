@@ -9,9 +9,14 @@ export const NOTIFY_EVENTS: { id: EventType; label: string; webhookOnly?: true }
   { id: "gate_requested", label: "a decision is waiting" },
   { id: "work_item_needs_human", label: "stopped — gate wait or cap breach" },
   { id: "work_item_storage_held", label: "held: worktrees over the storage limit" },
+  // The chat's two: a link to them opens the chat, not the item (`CHAT_EVENTS`).
+  { id: "agent_asking", label: "the agent is asking you" },
+  { id: "agent_replied", label: "the agent replied" },
   // A page with no work item behind it: the webhook sends it, a browser alert has no item title to show.
   { id: "agent_role_requested", label: "an agent asks for a role", webhookOnly: true },
 ];
+/** The events whose alert and webhook link open the item's chat. */
+export const CHAT_EVENTS: readonly string[] = ["agent_asking", "agent_replied"];
 /** The events a browser alerts for: every one but the webhook's own. */
 export const BROWSER_EVENTS = NOTIFY_EVENTS.filter((e) => !e.webhookOnly);
 
@@ -67,7 +72,7 @@ export function notificationText(event: { label: string }, title: string): { tit
   return { title, body: event.label };
 }
 
-/** `family` is a slice's parent: alerts tagged with it replace one another, so one family event is one alert. */
+/** `family` is a slice's parent: alerts tagged with it replace one another, so one family event is one alert. A chat alert has a tag of its own, so it never replaces a stop's. */
 export function maybeNotify(ev: KraftEvent, title: string, family?: string | null): void {
   if (!isEnabled()) return;
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
@@ -78,14 +83,14 @@ export function maybeNotify(ev: KraftEvent, title: string, family?: string | nul
   const text = notificationText(event, title);
   let n: Notification;
   try {
-    n = new Notification(text.title, { body: text.body, tag: family ?? ev.work_item_id, icon: withBase("/icon.svg") });
+    n = new Notification(text.title, { body: text.body, tag: `${family ?? ev.work_item_id}${CHAT_EVENTS.includes(ev.type) ? ":chat" : ""}`, icon: withBase("/icon.svg") });
   } catch {
     // Some browsers expose Notification but refuse its constructor.
     return;
   }
   n.onclick = () => {
     window.focus();
-    location.href = withBase(`/work-items/${ev.work_item_id}`);
+    location.href = withBase(`/work-items/${ev.work_item_id}${CHAT_EVENTS.includes(ev.type) ? "?chat=1" : ""}`);
   };
 }
 
