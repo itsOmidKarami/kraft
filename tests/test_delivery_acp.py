@@ -147,6 +147,13 @@ async def test_a_persons_two_messages_are_two_turns_of_one_open_acp_agent(
         assert [r["event"] for r in ends] == ["turn_end"]
     # The running cost is $0.25 a prompt: each turn counts its own.
     assert [t["cost_usd"] for t in turns] == [pytest.approx(0.25), pytest.approx(0.25)]
+    # Each turn ends through `finish_turn`, which tells the person the agent replied.
+    replied = [
+        (e["payload"]["session_id"], e["payload"]["status"])
+        for e in database.read(lambda c: events.read_after(c, 0, "w1"))
+        if e["type"] == "agent_replied"
+    ]
+    assert replied == [(t["id"], "done") for t in turns]
 
 
 @pytest.mark.parametrize(
