@@ -1,0 +1,284 @@
+"""`answer_question` through `POST /api/agents/asks/{id}/answer`: an agent's
+answer resumes the item as the agent under a deciding grant, waits for the
+person under an advising one, and is refused unless every guard holds."""
+
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+from support.api import _orchestrator_db, _paused, _status_of
+from support.role_asks import (
+    AGENT,
+    HOLDER,
+    OTHER,
+    WORKER,
+    ask_question,
+    question_item,
+    read_db,
+)
+from support.role_asks import seat_questions as seat
+
+from kraft import events, role_asks, store
+from kraft.executor import gates
+from kraft.vocab import AgentEvent
+
+AGENT_PAYLOAD = {"harness": "claude-code", "name": "reviewer", "session": "s1"}
+
+
+def _write(fn):
+    with _orchestrator_db() as c, c:
+        c.row_factory = sqlite3.Row
+        return fn(c)
+
+
+@pytest.fixture(autouse=True)
+def _no_walk(monkeypatch):
+    """The walk a resume starts: recorded, never run."""
+    runs = []
+
+    async def run(*args, **kw):
+        runs.append(kw)
+        return "completed"
+
+    monkeypatch.setattr("kraft.executor.run", run)
+    return runs
+
+
+def answer(client, ask_id, text="use postgres", headers=AGENT):
+    return client.post(f"/api/agents/asks/{ask_id}/answer", json={"answer": text}, headers=headers)
+
+
+def of_type(client, wid, type_):
+    return [
+        e["payload"]
+        for e in read_db(client, lambda c: events.read_after(c, 0, wid))
+        if e["type"] == type_
+    ]
+
+
+def outcome_of(client, ask_id):
+    return read_db(client, lambda c: role_asks.ask_of(c, ask_id))["outcome"]
+
+
+def test_a_deciding_answer_resumes_the_item_as_the_agent(client, repo, _no_walk):
+    wid = question_item(client, repo)
+    ask = seat(client, wid)
+    r = answer(client, ask)
+    assert r.status_code == 200, r.text
+    assert r.json()["outcome"] == "answered"
+    (resumed,) = of_type(client, wid, "work_item_resumed")
+    assert resumed == {
+        "steer": "use postgres",
+        "by": "agent",
+        "agent": AGENT_PAYLOAD,
+        "ask_id": ask,
+    }
+    (steered,) = of_type(client, wid, "steer_context_set")
+    assert steered == {"steer": "use postgres", "source": "outside_answer", "agent": AGENT_PAYLOAD}
+    assert of_type(client, wid, AgentEvent.ROLE_ASK_CLOSED) == [
+        {"ask_id": ask, "outcome": "answered"}
+    ]
+    (run,) = _no_walk
+    assert (run["steer_source"], run["steer_agent"]) == ("outside_answer", "reviewer")
+    # The agent's resume is no run boundary: an auto escalation before it still counts.
+    evts = read_db(client, lambda c: events.read_after(c, 0, wid))
+    auto = {"type": "escalation_message", "payload": {"auto": True}}
+    assert gates._auto_dispatch_count([*evts[:-3], auto, *evts[-3:]]) == 1
+
+
+def _blank(client, wid, ask):
+    return answer(client, ask, "   ")
+
+
+def _worker(client, wid, ask):
+    return answer(client, ask, headers=WORKER)
+
+
+def _unknown(client, wid, ask):
+    return answer(client, "ask_000000000000")
+
+
+def _closed(client, wid, ask):
+    _write(lambda c: role_asks.close_ask(c, ask, "declined"))
+    return answer(client, ask)
+
+
+def _gate_ask(client, wid, ask):
+    def gate_ask(c):
+        grant = store.get_grant(c, "gr_seeded")
+        return role_asks.open_ask(
+            c,
+            wid,
+            kind="gate_review",
+            grant=grant,
+            holder=HOLDER,
+            answer_by="x",
+            gate="g",
+            round=1,
+            requested_seq=1,
+        )
+
+    return answer(client, _write(gate_ask))
+
+
+def _another_agent(client, wid, ask):
+    return answer(
+        client, ask, headers={"X-Kraft-Agent": "harness=claude-code; name=other; session=s1"}
+    )
+
+
+def _revoked(client, wid, ask):
+    _write(lambda c: store.revoke_grant(c, "gr_seeded"))
+    return answer(client, ask)
+
+
+def _other_session(client, wid, ask):
+    return answer(client, ask, headers=OTHER)
+
+
+def _paused_item(client, wid, ask):
+    _write(lambda c: c.execute("UPDATE work_items SET status = 'paused' WHERE id = ?", (wid,)))
+    return answer(client, ask)
+
+
+def _new_question(client, wid, ask):
+    ask_question(wid, "and which version?")
+    return answer(client, ask)
+
+
+def _once(client, wid, ask):
+    return answer(client, ask)
+
+
+@pytest.mark.parametrize(
+    ("make", "grant_cols", "status", "outcome", "handed"),
+    [
+        (_blank, {}, 400, None, False),
+        (_worker, {}, 403, None, False),
+        (_unknown, {}, 404, None, False),
+        (_closed, {}, 409, "declined", False),
+        (_gate_ask, {}, 409, None, False),
+        (_another_agent, {}, 403, None, False),
+        (_revoked, {}, 409, "revoked", True),
+        (_other_session, {"session": "s1"}, 409, "revoked", True),
+        (_paused_item, {}, 409, "stale", False),
+        (_new_question, {}, 409, "stale", False),
+        (_once, {"scope": "once"}, 200, "answered", False),
+    ],
+    ids=[
+        "blank-answer",
+        "worker-header",
+        "unknown-ask",
+        "ask-closed",
+        "gate-ask",
+        "another-agent",
+        "grant-revoked",
+        "session-grant-other-session",
+        "item-paused",
+        "stopped-on-a-new-question",
+        "once-grant-answers-its-own-ask",
+    ],
+)
+def test_an_answer_is_refused_unless_every_guard_holds(
+    client, repo, make, grant_cols, status, outcome, handed
+):
+    wid = question_item(client, repo)
+    ask = seat(client, wid, **grant_cols)
+    r = make(client, wid, ask)
+    assert r.status_code == status, r.text
+    assert outcome_of(client, ask) == outcome
+    reasons = [h["reason"] for h in of_type(client, wid, AgentEvent.ROLE_ASK_HANDED_TO_PERSON)]
+    assert reasons == ([outcome] if handed else [])
+    if status != 200:
+        assert of_type(client, wid, "work_item_resumed") == []
+        assert _status_of(client, wid) in ("needs_human", "paused")
+
+
+def test_an_advising_answer_waits_for_the_person(client, repo):
+    wid = question_item(client, repo)
+    ask = seat(client, wid, decides=0)
+    r = answer(client, ask)
+    assert (r.status_code, r.json()) == (200, {"ask_id": ask, "outcome": "advised"})
+    assert _status_of(client, wid) == "needs_human"
+    assert of_type(client, wid, "work_item_resumed") == []
+    assert of_type(client, wid, AgentEvent.ROLE_ASK_HANDED_TO_PERSON) == [
+        {"ask_id": ask, "reason": "advised", "answer": "use postgres"}
+    ]
+    assert outcome_of(client, ask) == "answered"
+
+
+def test_an_answer_over_16kb_is_cut_on_a_character(client, repo):
+    wid = question_item(client, repo)
+    ask = seat(client, wid, decides=0)
+    assert answer(client, ask, "é" * 10_000).status_code == 200
+    (handed,) = of_type(client, wid, AgentEvent.ROLE_ASK_HANDED_TO_PERSON)
+    assert handed["answer"] == "é" * 8192
+
+
+def test_an_answer_whose_question_changed_during_the_wait_is_refused_not_queued(
+    client, repo, monkeypatch
+):
+    """The route awaits between its guards and its claim; a new question
+    meanwhile makes the claim fail, and with every slot busy that failure
+    must not queue the stale answer."""
+    import dataclasses
+
+    from kraft.api.routes import lifecycle
+
+    st = client.app.state
+    monkeypatch.setattr(st, "policy", dataclasses.replace(st.policy, max_concurrent=1))
+    busy = _paused(client, repo, chain_template="quick-task")
+    _write(lambda c: c.execute("UPDATE work_items SET status = 'active' WHERE id = ?", (busy,)))
+    wid = question_item(client, repo)
+    ask = seat(client, wid)
+    real = lifecycle._close_agent_unless_queued
+
+    async def ask_again_first(*args, **kw):
+        ask_question(wid, "and which version?")
+        return await real(*args, **kw)
+
+    monkeypatch.setattr(lifecycle, "_close_agent_unless_queued", ask_again_first)
+    r = answer(client, ask)
+    assert r.status_code == 409, r.text
+    assert _status_of(client, wid) == "needs_human"
+    assert of_type(client, wid, "work_item_queued") == []
+    assert outcome_of(client, ask) == "stale"
+
+
+@pytest.mark.parametrize("act", ["steer", "resume", "retry"])
+def test_a_person_acting_first_closes_the_question_ask(client, repo, act):
+    wid = question_item(client, repo)
+    ask = seat(client, wid)
+    path, body = {
+        "steer": ("steer", {"text": "use sqlite"}),
+        "resume": ("resume", {"steer": "use sqlite"}),
+        "retry": ("retry", {}),
+    }[act]
+    r = client.post(f"/api/work-items/{wid}/{path}", json=body)
+    assert r.status_code == 200, r.text
+    assert outcome_of(client, ask) == "person_decided"
+    assert of_type(client, wid, AgentEvent.ROLE_ASK_HANDED_TO_PERSON) == []
+    assert answer(client, ask).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("steer", "source", "spawned"),
+    [("use postgres", "outside_answer", "outside_answer"), ("use postgres, v16", None, "human")],
+    ids=["sent-as-advised", "edited-before-sending"],
+)
+def test_a_person_sending_an_advised_answer_keeps_it_the_agents(
+    client, repo, _no_walk, steer, source, spawned
+):
+    wid = question_item(client, repo)
+    ask = seat(client, wid, decides=0)
+    assert answer(client, ask).status_code == 200
+    r = client.post(f"/api/work-items/{wid}/resume", json={"steer": steer, "advised": ask})
+    assert r.status_code == 200, r.text
+    (resumed,) = of_type(client, wid, "work_item_resumed")
+    assert resumed["by"] == "human" and "ask_id" not in resumed
+    (steered,) = of_type(client, wid, "steer_context_set")
+    assert steered.get("source") == source
+    assert steered.get("agent") == (AGENT_PAYLOAD if source else None)
+    (run,) = _no_walk
+    assert run["steer_source"] == spawned

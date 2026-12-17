@@ -369,3 +369,38 @@ async def decline_ask(ask_id: str, body: Decline, request: Request):
     _its_open_ask(st, ask_id, who)
     outcome = await st.db.write(lambda c: role_asks.decline(c, ask_id, body.note))
     return {"ask_id": ask_id, "outcome": outcome}
+
+
+class Answer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str
+
+
+@api_router.post("/agents/asks/{ask_id}/answer")
+async def answer_question(ask_id: str, body: Answer, request: Request):
+    """The agent answers the question its ask is about. Under a deciding
+    grant the answer resumes the item as the agent; under an advising one
+    it is shown to the person, who chooses whether to send it."""
+    from kraft.api.routes import lifecycle
+
+    text = role_asks.cut_answer(body.answer.strip())
+    if not text:
+        raise HTTPException(400, "an answer is required")
+    st = request.app.state
+    if (refused := role_asks.question_refusal(st, ask_id, deps.caller(request))) is not None:
+        await role_asks.refuse(st, ask_id, refused)
+    ask = st.db.read(lambda c: role_asks.ask_of(c, ask_id))
+    grant = st.db.read(lambda c: store.get_grant(c, ask["grant_id"]))
+    if not grant["decides"]:
+        await st.db.write(
+            lambda c: role_asks.close_ask(
+                c, ask_id, "answered", hand_back="advised", extra={"answer": text}
+            )
+        )
+        return {"ask_id": ask_id, "outcome": "advised"}
+    answer = await lifecycle.resume_work_item(
+        ask["work_item_id"], lifecycle.Resume(steer=text, ask_id=ask_id), request
+    )
+    queued = answer.get("status") in ("queued", "blocked")
+    return answer | {"ask_id": ask_id, "outcome": "queued" if queued else "answered"}

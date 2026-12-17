@@ -28,6 +28,7 @@ from kraft import (
     open_agents,
     outputs,
     reviewed_head,
+    role_asks,
     start_queue,
     storage,
     store,
@@ -157,6 +158,12 @@ class Resume(BaseModel):
     #: Individual steers for paused agent tasks, by canonical task path; each
     #: wins over `steer` for the task it names.
     steers: dict[str, str] = {}
+    #: The question ask this resume answers, as its agent (`answer_question`):
+    #: refused unless the ask still holds (`role_asks.question_refusal`).
+    ask_id: str | None = None
+    #: The ask whose advised answer a person sends: sent unedited, it stays
+    #: the agent's words (`outside_answer`), recorded as the person's resume.
+    advised: str | None = None
 
 
 class EndWorkItem(BaseModel):
@@ -1571,7 +1578,11 @@ async def steer_work_item(wid: str, body: Steer, request: Request):
         raise HTTPException(400, "steer text is required")
     if row["status"] == WorkItemStatus.PAUSED and (why := paused_steer_refusal(st.db, row)):
         raise HTTPException(409, why)
-    await st.db.write(lambda c: store.set_steer(c, wid, text))
+    def steered(c):
+        store.set_steer(c, wid, text)
+        role_asks.close_open_question_asks(c, wid)
+
+    await st.db.write(steered)
     return {"id": wid, "steer": text}
 
 
@@ -1584,6 +1595,13 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
     await deps.refuse_if_taken_over(st, wid)
     await deps.refuse_while_a_stopped_session_exits(st, wid)
     row = deps._live_work_item_row(st, wid)
+    who = deps.caller(request)
+    asked = None
+    if body.ask_id is not None:
+        # Before any door that queues: a queued answer is one the guards passed.
+        if (refused := role_asks.question_refusal(st, body.ask_id, who)) is not None:
+            await role_asks.refuse(st, body.ask_id, refused)
+        asked = st.db.read(lambda c: role_asks.ask_of(c, body.ask_id))
     if row["current_node_id"] is None:
         # #1198: an agent does not start a person's item on a disabled repo.
         from kraft.api.routes.work_items import refuse_agent_on_disabled_repo  # imports this
@@ -1688,9 +1706,20 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
         handed_off=lambda: deps.task_is_live(request.app, wid),
     ):
         claimed = await st.db.write(
-            lambda c: store.claim_for_run(c, wid, from_statuses=from_statuses, limit=limit)
+            lambda c: store.claim_for_run(
+                c,
+                wid,
+                from_statuses=from_statuses,
+                limit=limit,
+                expect_question_seq=asked["question_seq"] if asked else None,
+            )
         )
         if not claimed:
+            if asked is not None and (
+                refused := role_asks.question_refusal(st, body.ask_id, who)
+            ) is not None:
+                # The question changed while the route waited: never queue a stale answer.
+                await role_asks.refuse(st, body.ask_id, refused)
             if holder := st.db.read(lambda c: store.checkout_holder(c, wid)):
                 return await queued_answer(
                     request, wid, "resume", body, from_statuses, held_by=holder
@@ -1706,7 +1735,8 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
         # the up-to-60s network call now happens on an item already marked
         # `active`, and no second caller can pass the claim while it runs.
         if steer_text is not None:
-            await st.db.write(lambda c: store.set_steer(c, wid, steer_text))
+            stamp = _answer_stamp(st, asked, who, body, steer_text)
+            await st.db.write(lambda c: store.set_steer(c, wid, steer_text, **stamp))
         steer = await st.db.write(lambda c: store.take_steer(c, wid))
         # A person's review note joined onto it makes the steer theirs.
         steer_source = (
@@ -1714,11 +1744,12 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
             if rewind is not None and rewind["note"]
             else st.db.read(lambda c: store.steer_source(c, wid, steer))
         )
-        steer_agent = (
-            st.db.read(lambda c: store.steer_agent(c, wid))
-            if steer_source == "outside_review"
-            else None
-        )
+        steer_agent = None
+        if steer_source == "outside_review":
+            steer_agent = st.db.read(lambda c: store.steer_agent(c, wid))
+        elif steer_source == "outside_answer":
+            stamped = st.db.read(lambda c: store.steer_stamp(c, wid, steer)) or {}
+            steer_agent = (stamped.get("agent") or {}).get("name")
         start_index = None
         if rewind is not None:
             steer = "\n\n".join(filter(None, [rewind["note"], steer]))
@@ -1789,10 +1820,17 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
                 )
             )
             await st.db.write(lambda c: store.set_base_ref(c, wid, new_base))
-        who = deps.caller(request)
-        await st.db.write(
-            lambda c: store.resume_work_item(c, wid, steer, by=who.by, agent=who.agent_payload())
-        )
+        def resumed(c):
+            if asked is not None:
+                store.resume_work_item(
+                    c, wid, steer, by="agent", agent=who.agent_payload(), ask_id=body.ask_id
+                )
+                role_asks.close_ask(c, body.ask_id, "answered")
+                return
+            store.resume_work_item(c, wid, steer, by=who.by, agent=who.agent_payload())
+            role_asks.close_open_question_asks(c, wid)
+
+        await st.db.write(resumed)
         # Every paused agent task gets the steer, or its own; a steer left
         # through `/steer` stands in for the one this request did not type.
         targets = {p: t or steer for p, t in (steer_to or {}).items()}
@@ -1837,6 +1875,27 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
             "steer": steer,
             "steered": sorted(targets or {}),
         }
+
+
+def _answer_stamp(st, asked: dict | None, who, body: Resume, text: str) -> dict:
+    """`set_steer`'s `source` and `agent` for an outside agent's answer: the
+    agent's own resume through its ask, or a person sending its advised
+    answer unedited while that question is still the item's. `{}` otherwise."""
+    if asked is not None:
+        return {"source": "outside_answer", "agent": who.agent_payload()}
+    if body.advised is None:
+        return {}
+
+    def advised(c) -> dict:
+        ask = role_asks.ask_of(c, body.advised)
+        current = store.question_stop(c, ask["work_item_id"]) if ask else None
+        if not current or current["seq"] != ask.get("question_seq"):
+            return {}
+        if role_asks.advised_answer(c, body.advised) != text:
+            return {}
+        return {"source": "outside_answer", "agent": ask["agent"]}
+
+    return st.db.read(advised)
 
 
 _STOPPED_DURING_REFRESH = (

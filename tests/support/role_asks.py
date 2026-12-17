@@ -150,3 +150,69 @@ def decides_gate(wid, gate="plan_approval") -> None:
 def read_db(client, fn):
     """`fn` over the running client's database, on its own loop."""
     return client.portal.call(lambda: client.app.state.db.read(fn))
+
+
+def ask_question(wid, question="which db?") -> int:
+    """`wid` stopped on `question` at `implementation`: the stop's seq."""
+    import sqlite3
+
+    from kraft import store
+    from kraft.vocab import StopKind
+    from support.api import _orchestrator_db
+
+    def stop(c):
+        c.execute("UPDATE work_items SET current_node_id = 'implementation' WHERE id = ?", (wid,))
+        store.mark_needs_human(
+            c, wid, "implementation", f"needs_context: {question}", kind=StopKind.QUESTION
+        )
+        return c.execute("SELECT MAX(seq) FROM events").fetchone()[0]
+
+    with _orchestrator_db() as c, c:
+        c.row_factory = sqlite3.Row
+        return stop(c)
+
+
+def question_item(client, repo) -> str:
+    """A quick-task item stopped on a question."""
+    from support.api import _paused
+
+    wid = _paused(client, repo, chain_template="quick-task")
+    ask_question(wid)
+    return wid
+
+
+def seat_questions(client, wid, **grant_cols) -> str:
+    """A questions grant for `HOLDER`'s agent, deciding unless `grant_cols`
+    say otherwise, heard, and the ask opened: its id."""
+    import json
+
+    from kraft import role_asks
+    from support.api import _orchestrator_db
+    from support.roles import NOW
+
+    row = {
+        "id": "gr_seeded",
+        "name": "reviewer",
+        "harness": "claude-code",
+        "session": None,
+        "kind": "questions",
+        "gates": None,
+        "scope": "all",
+        "decides": 1,
+        "granted_at": NOW.isoformat(),
+        "uses": 0,
+    } | grant_cols
+    if isinstance(row["gates"], list):
+        row["gates"] = json.dumps(row["gates"])
+    with _orchestrator_db() as c, c:
+        c.execute(
+            f"INSERT INTO agent_grants ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+            tuple(row.values()),
+        )
+    st = client.app.state
+    st.listening.heard(HOLDER)
+    found = client.portal.call(lambda: role_asks.question_grantee(st, wid))
+    assert found is not None
+    ask_id = client.portal.call(lambda: role_asks.open_question_ask(st, wid, *found))
+    assert ask_id is not None
+    return ask_id

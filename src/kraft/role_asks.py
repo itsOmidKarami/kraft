@@ -25,6 +25,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple, NoReturn
 
 from kraft import events, item_paths, store
 from kraft.identity import AgentIdentity
@@ -963,6 +964,88 @@ def revoke_asks(conn: sqlite3.Connection, gid: str) -> list[str]:
         a["ask_id"]
         for a in open_asks(conn)
         if a["grant_id"] == gid and close_ask(conn, a["ask_id"], "revoked", hand_back="revoked")
+    ]
+
+
+class Refusal(NamedTuple):
+    """Why an answer to a question ask is refused: the HTTP status and
+    detail, and the outcome the ask closes with (`hand_back`: paging the
+    person), or None when it stays as it is."""
+
+    status: int
+    detail: str
+    close: str | None = None
+    hand_back: bool = False
+
+
+def cut_answer(text: str) -> str:
+    """`text` cut to `ANSWER_MAX_BYTES` on a character boundary, so the
+    event, the item page and a person's send carry no more than the prompt."""
+    return text.encode()[:ANSWER_MAX_BYTES].decode(errors="ignore")
+
+
+def question_refusal(st, ask_id: str, caller) -> Refusal | None:
+    """Why `caller` may not answer `ask_id` now, or None. Checked by the
+    answer route, again by the resume it calls, and by a queued answer's
+    replay. The grant isn't matched again: a `once` grant has counted its use."""
+    if caller.worker_session is not None:
+        return Refusal(403, "a Kraft worker can't answer an ask")
+
+    def read(c) -> Refusal | None:
+        ask = ask_of(c, ask_id)
+        if ask is None:
+            return Refusal(404, f"no ask {ask_id}")
+        if ask["outcome"] is not None:
+            return Refusal(409, f"{ask_id} is closed: {ask['outcome']}")
+        if ask["kind"] != "questions":
+            return Refusal(409, f"{ask_id} is not a question: answer it with its own tool")
+        who, owner = caller.agent, ask["agent"]
+        if who is None or (who.name, who.harness) != (owner["name"], owner["harness"]):
+            return Refusal(403, f"{ask_id} was given to another agent")
+        if grant_refusal(c, ask, who.session) is not None:
+            return Refusal(409, f"the grant {ask_id} came under is revoked", "revoked", True)
+        row = _row(c, ask["work_item_id"])
+        if row is not None and row["status"] in ("queued", "blocked"):
+            return Refusal(409, f"an answer to {ask_id} is already waiting for its slot")
+        asked = store.question_stop(c, ask["work_item_id"])
+        if row is None or row["status"] != "needs_human" or asked is None:
+            return Refusal(409, f"{ask_id}'s question is no longer asked", "stale")
+        if asked["seq"] != ask["question_seq"]:
+            return Refusal(409, f"the item stopped on a new question since {ask_id}", "stale")
+        return None
+
+    return st.db.read(read)
+
+
+async def refuse(st, ask_id: str, r: Refusal) -> NoReturn:
+    """Close the ask as `r` says, then answer the caller with `r`."""
+    from fastapi import HTTPException
+
+    if r.close is not None:
+        await st.db.write(
+            lambda c: close_ask(c, ask_id, r.close, hand_back=r.close if r.hand_back else None)
+        )
+    raise HTTPException(r.status, r.detail)
+
+
+def advised_answer(conn: sqlite3.Connection, ask_id: str) -> str | None:
+    """The answer an advising agent left the person for `ask_id`."""
+    r = conn.execute(
+        "SELECT json_extract(payload, '$.answer') FROM events WHERE type = ?"
+        " AND json_extract(payload, '$.ask_id') = ?"
+        " AND json_extract(payload, '$.reason') = 'advised' LIMIT 1",
+        (AgentEvent.ROLE_ASK_HANDED_TO_PERSON, ask_id),
+    ).fetchone()
+    return r[0] if r else None
+
+
+def close_open_question_asks(conn: sqlite3.Connection, wid: str) -> list[str]:
+    """A person acted first (steer, resume, retry): every open question ask
+    on the item closes `person_decided`, with no page."""
+    return [
+        a["ask_id"]
+        for a in open_asks(conn, wid)
+        if a["kind"] == "questions" and close_ask(conn, a["ask_id"], "person_decided")
     ]
 
 
