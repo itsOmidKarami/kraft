@@ -23,7 +23,7 @@ from importlib import metadata
 from pathlib import Path
 
 from kraft import agent_setup, client, plugin_home
-from kraft.client import remote
+from kraft.client import remote, transport
 
 
 def skills_dir() -> Path:
@@ -127,17 +127,12 @@ def install(
     `server`: the URL of a Kraft on another machine, which becomes this
     machine's default for `kraft admin mcp` and `kraft agent channel`;
     `none` clears that default."""
-    if server == "none":
-        remote.set_default_server(None)
-        print("kraft: agents here use this machine's Kraft again")
-        return 0
-    base = remote.normalize_url(server) if server else None
-    if repo_scope and base:
+    if repo_scope and server:
         # A repo's .mcp.json is usually committed, so it reaches Kraft's own
         # workers, and `kraft admin mcp --server` refuses a worker.
         raise SystemExit(
-            "kraft admin init: --server isn't written into a repo's .mcp.json, which Kraft's "
-            "own workers would start and which refuses them; drop --repo to register it for you"
+            "kraft admin init: --server sets this machine's default Kraft, not a repo's "
+            ".mcp.json, which Kraft's own workers would start; drop --repo"
         )
     if repo_scope:
         for path in install_repo(Path(cwd or Path.cwd()), channel=channel):
@@ -145,6 +140,11 @@ def install(
         return 0
     if os.environ.get("KRAFT_WORK_ITEM_ID"):
         raise SystemExit("kraft admin init: a worker does not set up agents on its machine")
+    if server == "none":
+        remote.set_default_server(None)
+        print("kraft: agents here use this machine's Kraft again")
+        return 0
+    base = remote.normalize_url(server) if server else None
     if base and (local := _local_kraft()):
         # Its agents would follow the other Kraft and lose this one.
         raise SystemExit(
@@ -211,11 +211,14 @@ def install(
 
 
 def _local_kraft() -> str | None:
-    """This machine's Kraft, if one answers: what `kraft admin doctor` calls the server."""
+    """This machine's Kraft, if one answers: any answer counts, even a refusal
+    or another `KRAFT_HOME`'s server, since its agents would lose it too."""
     try:
         asyncio.run(client.health())
-    except ValueError:
-        return None
+    except transport.ClientError as exc:
+        if exc.kind == transport.Failure.UNREACHABLE:
+            return None
+        return f"{client.base_url()} ({exc})"
     return client.base_url()
 
 

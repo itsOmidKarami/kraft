@@ -1989,7 +1989,7 @@ def _cmd_init(ns: argparse.Namespace) -> None:
         channel=ns.channel,
         server=ns.server,
     )
-    if ns.server and ns.server != "none":
+    if code == 0 and ns.server and ns.server != "none":
         from kraft.client import remote
 
         base = remote.normalize_url(ns.server)
