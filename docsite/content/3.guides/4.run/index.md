@@ -23,3 +23,4 @@ _Added in 2.1_
 - [Run items in your own checkout](/guides/run/run-items-in-place): let a repo's work items run in its own checkout instead of a worktree each, and clear a `checkout` stop.
 - [Run a step on another machine](/guides/run/run-a-step-on-another-machine): register a machine, place a node on it, override the placement for one item, and see what comes back.
 - [Use the console from another machine](/guides/run/use-the-console-from-another-machine): open the terminal UI against a Kraft on another machine and sign in once.
+- [Use Kraft from an agent on another machine](/guides/run/use-kraft-from-an-agent-on-another-machine): give a coding agent on another machine Kraft's MCP tools, through a session it signs in to once.
