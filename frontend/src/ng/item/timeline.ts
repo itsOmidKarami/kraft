@@ -97,7 +97,7 @@ export function asOf(live: ItemDetail, f: Whole): ItemDetail {
     worker_sessions, actions: [],
     progress: null, group: null, mr_ref: null, usage: undefined, running_time: null, budget_cap: undefined, worktree_exists: undefined,
     // Fields the frame does not carry, each today's value if left: hidden here (the HTTP docs name them as not in a frame).
-    stop_reason: null, ended_reason: null, needs_context_question: null, test_result: null, scope_runs: undefined,
+    stop_reason: null, ended_reason: null, pending_steer_context: undefined, judge_stop_note: undefined, needs_context_question: null, test_result: null, scope_runs: undefined,
     deferred_findings: undefined, concerns: undefined, rate_limit: null, dependencies: undefined, step: null,
   };
 }

@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChainNode } from "../../types";
+import { scopePane } from "./panes/ScopePane";
+import { RUN_WENT_ON } from "./panes/past";
 import { detail, SCOPE_PATH, scopeChain, scopeRun, scoped, stubFetch, V1, WORKSPACE } from "./testkit";
 import { usePaneMemory, Workspace } from "./Workspace";
 
@@ -281,5 +283,38 @@ describe("an open changed-test-scope task", () => {
   it("does not open for a task that is not the changed-test-scope builtin", async () => {
     mount(`${AT}?sel=verification.checks.lint`, detail({ ...item(), materialized_chain: scopeChain() }));
     expect(frame()).toBeNull();
+  });
+});
+
+describe("a scope pane's Log at a past moment", () => {
+  const log = { lines: [{ n: 1, t: "0:03", src: "agent", text: "scope output", summary: "scope output" }] };
+  const open = () => {
+    const [run, session] = scopeRun("ws", "just test-a", 0, "running", { order: 0 });
+    const it = scoped([[run, session]], { chain_definition: { template_id: "default", nodes }, materialized_chain: WS });
+    return { it, id: session.id };
+  };
+  const body = (it: ReturnType<typeof item>, past: Parameters<typeof scopePane>[0]["past"]) =>
+    scopePane({ item: it, node: nodes[2], step: "tests", task: "test_changed_scopes", scope: "ws:just test-a", round: 1, now: Date.now(), crumbs: [], tab: "log", toTask: () => {}, setAttempt: () => {}, past }).body;
+  const reads = (calls: { path: string }[]) => calls.filter((c) => c.path.endsWith("/log")).length;
+
+  it("says Loading… and reads no log until the bar settles, then says the run carried on and does not poll it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const calls = stubFetch({ "GET /work-items/w1/events": [200, []] });
+    const { it, id } = open();
+    stubFetch({ [`GET /work-items/w1/sessions/${id}/log`]: [200, log] });
+    const { rerender } = render(<>{body(it, { looking: true, settled: false })}</>);
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByText(RUN_WENT_ON)).toBeNull();
+    expect(reads(calls)).toBe(0);
+    const seen = stubFetch({ [`GET /work-items/w1/sessions/${id}/log`]: [200, log] });
+    rerender(<>{body(it, { looking: true, settled: true, wentOn: new Set([id]) })}</>);
+    expect(await screen.findByText("scope output")).toBeInTheDocument();
+    expect(screen.getByText(RUN_WENT_ON)).toBeInTheDocument();
+    const n = reads(seen);
+    expect(n).toBeGreaterThan(0);
+    // The run is "running" in the frame (and today): at a past moment it is not read again every few seconds.
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+    expect(reads(seen)).toBe(n);
+    vi.useRealTimers();
   });
 });

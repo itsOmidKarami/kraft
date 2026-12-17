@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { create } from "zustand";
 import * as api from "../../api";
-import type { Policy, WorkItemDocument } from "../../types";
+import type { Policy, Subagent, WorkItemDocument } from "../../types";
 import { ITEM_FIT } from "../graph/camera";
 import { Inspector } from "../graph/Inspector";
 import { StageGraph } from "../graph/StageGraph";
@@ -46,6 +46,7 @@ import { asOf, frameAt, type Moment } from "./timeline";
 import { useTimeline } from "./useTimeline";
 
 const PAGE = "item";
+const NO_AGENTS: Record<string, Subagent[]> = {};
 
 /** Whether the pane is open, kept across items for the session (spec §6.2:
  *  a collapse survives moving between items); the page remounts per item. */
@@ -106,6 +107,9 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const applied = useApplied(item.id, version, place.tab === "config");
   // The sub-agents of the node view's sessions and the selection's: running ones polled, finished ones read once.
   const subagents = useSubagentLists(raw, [place.node, place.sel.kind === "chain" ? undefined : place.sel.node]);
+  // The sub-agents are today's (the running ones read from the live item, the finished ones once): none at a past moment, so
+  // `?agent=` finds none and the task's own pane stands.
+  const subagentsShown = looking ? NO_AGENTS : subagents;
   const { pane: pane_, setPane } = usePaneMemory();
   const [frame, canvasW] = useWidth();
   const size = useResizable(PAGE, canvasW);
@@ -395,9 +399,16 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     else dispatch({ type: "escape" });
   };
   escape.current = back;
-  // part 5: Input, Output, Log, Thread and a gate's reads go back in time there; until then a past moment has only the tabs that read `item`.
-  const PAST_TABS = ["overview", "config"];
-  const pastTab = looking && !PAST_TABS.includes(tab) ? "overview" : tab;
+  // The Thread tab is the one tab still out at a past moment (it is the live chat's).
+  const pastTab = looking && tab === "thread" ? "overview" : tab;
+  // The sessions that carried on after the frame: one that ran, or was paused then and resumed later, is compared with
+  // today's, not read off its status in the frame alone.
+  const wentOn = useMemo(() => {
+    if (!looking) return new Set<string>();
+    const today = new Map(raw.worker_sessions.map((s) => [s.id, s.status]));
+    // Still open in the frame, or in another state today than it was: it did more after this moment.
+    return new Set(item.worker_sessions.filter((s) => today.has(s.id) && (today.get(s.id) !== s.status || s.status === "running" || s.status === "pending")).map((s) => s.id));
+  }, [looking, item, raw]);
   const pane = paneContent({
     item: shown, version, events, now: clock, policy, graph: graph.nodes, sel, level: state.level, tab: pastTab, reload, pick, editBudget, setEditBudget, docs, round, scope: place.scope,
     focus: (node) => dispatch({ type: "focus", node }),
@@ -408,19 +419,21 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     setAttempt: (attempt) => { setPinnedAt(moment?.seq ?? null); go({ ...place, attempt }); },
     agent: place.agent,
     setAgent: (agent) => go({ ...place, agent }),
-    subagents,
+    subagents: subagentsShown,
     openAgent: (agent) => go({ ...place, tab: undefined, agent }),
     onDoc: (d: WorkItemDocument) => go({ ...place, doc: d.document_id, q: undefined }),
     onArtifact: () => setArtifact(true),
     onProduced: (kind, path) => setProduced({ kind, path }),
     canEdit: draft?.editable,
     looking,
+    settled: !dragging,
+    wentOn,
     applied,
     openChat,
   });
-  const tabs = looking ? pane.tabs?.filter((t) => PAST_TABS.includes(t.value)) : pane.tabs;
+  const tabs = looking ? pane.tabs?.filter((t) => t.value !== "thread") : pane.tabs;
   const footer = looking ? <p role="status" className="item-muted item-looking">You&apos;re looking at the past, so there are no actions here.</p> : pane.footer;
-  const plain = viewing && nodeGraph(shown, viewing, clock, events, pickedRound, subagents);
+  const plain = viewing && nodeGraph(shown, viewing, clock, events, pickedRound, subagentsShown);
   const inside = plain && draft ? { ...plain, steps: markSteps(plain.steps, viewing.id, marks) } : plain;
   // The sub-agent picked, when its task's box draws it among its marks: a stale id, or "main", marks none.
   const agentOn = (step: string, task: string) => (place.agent && inside?.steps.find((st) => st.id === step)?.tasks.find((t) => t.id === task)?.agents?.some((x) => x.id === place.agent) ? place.agent : undefined);

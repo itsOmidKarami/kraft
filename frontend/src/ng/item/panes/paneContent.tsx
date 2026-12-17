@@ -20,6 +20,7 @@ import { ChainConfig, ChainOverview } from "./ChainPane";
 import { GroupOverview, NodeConfig, NodeOverview } from "./NodePane";
 import { GateBody, GateFooter } from "./GatePane";
 import { Log } from "./Log";
+import { pastBody, type Past } from "./past";
 import { PathFooter } from "./PathFooter";
 import { AttemptMenu, TaskConfig, TaskInput, TaskOutput, TaskOverview } from "./TaskPane";
 import { ChatPointer } from "./Thread";
@@ -74,6 +75,10 @@ export type PaneArgs = {
   canEdit?: (node: string) => boolean;
   /** A past moment: Config shows its settings with no way to change them. */
   looking?: boolean;
+  /** At a past moment: the bar is not being dragged (an attempt's files and log load only then). */
+  settled?: boolean;
+  /** At a past moment: the sessions of the frame that carried on after it (they got a line saying so). */
+  wentOn?: ReadonlySet<string>;
   /** What applied drafts set, by path (W11): shown in Config as "changed for this item". */
   applied?: Record<string, Applied>;
   /** Opens the chat column: the escalation's thread. */
@@ -94,6 +99,9 @@ export type PaneContent = {
 
 const footerOf = (item: ItemDetail, path: string, what: "node" | "step" | "task", state: ReturnType<typeof footerState>, reload: () => void) =>
   state ? <PathFooter item={item} path={path} what={what} state={state} reload={reload} /> : undefined;
+
+/** A past moment's sub-agents: none are shown (today's are not that moment's), and none are read for the Overview either. */
+const NONE: Subagent[] = [];
 
 const OVERVIEW_CONFIG = [{ value: "overview", label: "Overview" }, { value: "config", label: "Config" }];
 
@@ -289,7 +297,7 @@ function taskPane(a: PaneArgs, node: import("../../../types").ChainNode, stepId:
   const path = esc ? ESCALATION : rev ? `${node.id}.${AUTO_REVIEW}` : `${node.id}.${stepId}.${task}`;
   // One of an open changed-test-scope task's scopes has its own pane.
   if (a.scope && !esc && !rev && stepId !== FIX_LOOP) {
-    return scopePane({ item, node, step: stepId, task, scope: a.scope, round: a.round ?? 1, now: a.now, crumbs, tab: a.tab, toTask: () => a.pick({ kind: "task", node: node.id, step: stepId, task }), attempt: a.attempt, setAttempt: a.setAttempt });
+    return scopePane({ item, node, step: stepId, task, scope: a.scope, round: a.round ?? 1, now: a.now, crumbs, tab: a.tab, toTask: () => a.pick({ kind: "task", node: node.id, step: stepId, task }), attempt: a.attempt, setAttempt: a.setAttempt, past: { looking: a.looking, settled: a.settled, wentOn: a.wentOn } });
   }
   // In a fix-loop node a task's pane is one round's: the step tasks and the judge as the round measured
   // (the judge after it), the repair as it went on to the next.
@@ -360,14 +368,20 @@ function taskPane(a: PaneArgs, node: import("../../../types").ChainNode, stepId:
       <>
         {/* The changed-test-scope task says how its round went, and what its canvas frame means, above the usual facts. */}
         {view && <ScopeOverview view={view} />}
-        <TaskOverview path={path} s={at} docs={a.docs} onDoc={a.onDoc} progress={progress} running={sessionLook(sessions.at(-1), a.now).running} onAgent={a.openAgent} known={a.subagents[at.id]} />
+        <TaskOverview path={path} s={at} docs={a.docs} onDoc={a.onDoc} progress={progress} running={sessionLook(sessions.at(-1), a.now).running} onAgent={a.openAgent} known={a.looking ? NONE : a.subagents[at.id]} />
       </>
     ),
     input: <TaskInput item={item} s={at} current={current} />,
     output: <TaskOutput item={item} s={at} docs={a.docs} onDoc={a.onDoc} produces={produces} onProduced={() => produces && a.onProduced(produces, path)} />,
-    log: <Log key={at.id} workItemId={item.id} sessionId={at.id} running={look.running === true} title={task} crumb={crumbs.map((c) => c.label).join(" › ")} agent={a.agent} onAgent={a.setAgent} />,
+    log: <Log key={at.id} workItemId={item.id} sessionId={at.id} running={look.running === true && !a.looking} title={task} crumb={crumbs.map((c) => c.label).join(" › ")} agent={a.agent} onAgent={a.setAgent} />,
     config: <><TaskConfig path={path} s={at} /><AppliedRows applied={a.applied} path={path} /></>,
   };
+  // At a past moment these three read the attempt the frame had and load when the bar settles; the attempt's own files and
+  // log are today's, in full, so a line says when it carried on.
+  const past: Past = { looking: a.looking, settled: a.settled, wentOn: a.wentOn };
+  bodies.input = pastBody(past, at.id, bodies.input);
+  bodies.output = pastBody(past, at.id, bodies.output);
+  bodies.log = pastBody(past, at.id, bodies.log);
   const live = sessions.some((s) => ["running", "pending"].includes(s.status));
   return {
     ...head,

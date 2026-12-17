@@ -8,6 +8,7 @@ import { layout } from "../graph/layout";
 import { canvasWidth, chatting, detail, FROZEN, fresh, frame, holdFetch, SLICED, span, stubFetch, timelineOf, V1 } from "./testkit";
 import { chat, record, turn } from "../chat/testkit";
 import { resetHarnessOptions } from "../templates/panes/useHarnessOptions";
+import { WENT_ON } from "./panes/past";
 import { askChat, openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
 
 beforeEach(() => {
@@ -786,21 +787,80 @@ describe("the time bar", () => {
     restore();
   });
 
-  it("leaves the tabs that read today's sessions out at a past moment, keeping Overview and Config", async () => {
-    mount("/work-items/w1?sel=plan.write.plan&tab=log", { worker_sessions: [] });
-    const bar = await screen.findByRole("slider", { name: "Time bar" });
-    expect(await screen.findByRole("tab", { name: "Log" })).toBeInTheDocument();
-    const pane = screen.getByRole("complementary", { name: /pane$/ });
-    expect(pane).toHaveTextContent("No log yet");
-    bar.focus();
-    await userEvent.keyboard("{Home}");
-    // A link to `?tab=log` is not today's Log at a past moment: Overview is selected and its body is drawn.
-    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-    expect(pane).toHaveTextContent("Not run yet");
-    expect(pane).not.toHaveTextContent("No log yet");
-    expect(screen.queryByRole("tab", { name: /^(Input|Output|Log)$/ })).toBeNull();
-    expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Config" })).toBeInTheDocument();
+  describe("the side pane's tabs at a past moment", () => {
+    const run = (status: string, over = {}) => ({ id: "s1", work_item_id: "w1", node_id: "plan", hook_point: "plan.write.plan", status, attempt: 1, thread: 1, round: 0, pass: 1, created_at: at(1), started_at: at(1), wall_ms: status === "done" ? 60_000 : null, head_sha: "abcdef0123456789", ...over });
+    const frames2 = [
+      frame(1, at(0), { current_node_id: "plan", worker_sessions: [run("running")] as never }),
+      frame(2, at(60), { current_node_id: "verification", worker_sessions: [run("done")] as never }),
+    ];
+    const tl2 = timelineOf(frames2, { visits: [{ node_id: "plan", number: 1, of: 1, send_back: false, open: false, ...span(at(0), at(60), 1, 2), segments: [{ kind: "working", ...span(at(0), at(60), 1, 2) }], marks: [], idle: [] }] });
+    const log = { lines: [{ n: 1, t: "0:03", src: "agent", text: "read the spec", summary: "read the spec" }] };
+    const live = { worker_sessions: [run("done")] as never };
+
+    it("keeps Input and Output and Log at a past moment on the attempt the frame had with a line that it carried on", async () => {
+      stubFetch({ "GET /work-items/w1/timeline": [200, tl2], "GET /work-items/w1/sessions/s1/log": [200, log] });
+      mount("/work-items/w1/nodes/plan?sel=plan.write.plan&tab=log", live);
+      await screen.findByText("read the spec");
+      (await screen.findByRole("slider", { name: "Time bar" })).focus();
+      await userEvent.keyboard("{Home}");
+      expect(screen.getByRole("tab", { name: "Log" })).toHaveAttribute("aria-selected", "true");
+      expect(await screen.findByText("read the spec")).toBeInTheDocument();
+      expect(screen.getByText(WENT_ON)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("tab", { name: "Output" }));
+      expect(screen.getByText(/Still running/)).toBeInTheDocument();
+      expect(screen.getByText(WENT_ON)).toBeInTheDocument();
+    });
+    it("says the attempt carried on when it was paused then and resumed later and not when it had finished", async () => {
+      // Paused in the frame, done today: neither running nor pending in the frame, yet it did more after this moment.
+      const paused = [frame(1, at(0), { current_node_id: "plan", worker_sessions: [run("paused")] as never }), frame(2, at(60), { current_node_id: "verification", worker_sessions: [run("done")] as never })];
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf(paused, { visits: [] })], "GET /work-items/w1/sessions/s1/log": [200, log] });
+      mount("/work-items/w1/nodes/plan?sel=plan.write.plan&tab=log&at=1", live);
+      expect(await screen.findByText(WENT_ON)).toBeInTheDocument();
+      cleanup();
+      // Done in the frame and done today: nothing came after.
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf([frame(1, at(0), { current_node_id: "verification", worker_sessions: [run("done")] as never }), frame(2, at(60))], { visits: [] })], "GET /work-items/w1/sessions/s1/log": [200, log] });
+      mount("/work-items/w1/nodes/plan?sel=plan.write.plan&tab=log&at=1", live);
+      await screen.findByText("read the spec");
+      expect(screen.queryByText(WENT_ON)).toBeNull();
+    });
+    it("says Loading… and reads no log while the bar is being dragged and then loads when it settles", async () => {
+      const calls = stubFetch({ "GET /work-items/w1/timeline": [200, tl2], "GET /work-items/w1/sessions/s1/log": [200, log] });
+      const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth") ?? Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!;
+      const spy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("timebar-track") ? 600 : (own.get!.call(this) as number); });
+      onTestFinished(() => spy.mockRestore());
+      mount("/work-items/w1/nodes/plan?sel=plan.write.plan&tab=log", live);
+      await screen.findByText("read the spec");
+      const bar = await screen.findByRole("slider", { name: "Time bar" });
+      bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 20, right: 600, bottom: 20, x: 0, y: 0, toJSON() {} });
+      const reads = () => calls.filter((c) => c.path.endsWith("/log")).length;
+      const before = reads();
+      fireEvent.pointerDown(bar, { clientX: 5, pointerId: 1 });
+      expect(screen.getByText("Loading…")).toBeInTheDocument();
+      expect(screen.queryByText("read the spec")).toBeNull();
+      expect(reads()).toBe(before);
+      fireEvent.pointerUp(bar, { clientX: 5, pointerId: 1 });
+      expect(await screen.findByText("read the spec")).toBeInTheDocument();
+    });
+    it("does not poll the log of an attempt that was running at that moment", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      onTestFinished(() => { vi.useRealTimers(); });
+      const calls = stubFetch({ "GET /work-items/w1/timeline": [200, tl2], "GET /work-items/w1/sessions/s1/log": [200, log] });
+      mount("/work-items/w1/nodes/plan?sel=plan.write.plan&tab=log&at=1", live);
+      await screen.findByText("read the spec");
+      const n = calls.filter((c) => c.path.endsWith("/log")).length;
+      await act(async () => { vi.advanceTimersByTime(10_000); });
+      expect(calls.filter((c) => c.path.endsWith("/log")).length).toBe(n);
+    });
+    it("shows the task's own pane and none of today's sub-agents at a past moment", async () => {
+      // A sub-agent of the session today (the stub the sub-agent rows in TaskPane.test.tsx use): at a past moment `?agent=` finds
+      // none, so the task's pane stands and no sub-agent log is read.
+      const calls = stubFetch({ "GET /work-items/w1/timeline": [200, tl2], "GET /work-items/w1/sessions/s1/log": [200, log], "GET /work-items/w1/sessions/s1/subagents": [200, { session_id: "s1", status: "done", subagents: [{ id: "a1", description: "Find the loader", type: "Explore", status: "done" }] }] });
+      mount("/work-items/w1/nodes/plan?sel=plan.write.plan&agent=a1&at=1", { worker_sessions: [run("done", { harness: "claude-code" })] as never });
+      await screen.findByRole("button", { name: "Back to now" });
+      expect(screen.queryByText("Find the loader")).toBeNull();
+      expect(screen.queryByText(/^sub-agent/)).toBeNull();
+      expect(calls.filter((c) => /subagents/.test(c.path) && c.path.endsWith("/a1"))).toEqual([]);
+    });
   });
 
   // Every control that acts on the item: a footer's, a gate's, Config's (its ✎, Override… and Reset… buttons and reset links).

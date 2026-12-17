@@ -4,18 +4,19 @@ import { loopRounds } from "../nodeGraph";
 import { chipOfRun, otherRounds, roundWords, scopeAt, scopeRuns, scopesView, stateWords, statusWords, type ScopesView } from "../scopeView";
 import type { ItemDetail } from "../useItem";
 import { Log } from "./Log";
+import { pastBody, RUN_WENT_ON, type Past } from "./past";
 import type { PaneContent } from "./paneContent";
 import { AttemptMenu } from "./TaskPane";
 import { LinkButton } from "../../ui/LinkButton";
 
 const fact = (k: string, v: ReactNode) => (v == null || v === "" ? null : <div key={k}><dt>{k}</dt><dd>{v}</dd></div>);
 
-type Args = { item: ItemDetail; node: ChainNode; step: string; task: string; scope: string; round: number; now: number; crumbs: PaneContent["crumbs"]; tab: string; toTask: () => void; attempt?: number; setAttempt: (attempt: number | undefined) => void };
+type Args = { item: ItemDetail; node: ChainNode; step: string; task: string; scope: string; round: number; now: number; crumbs: PaneContent["crumbs"]; tab: string; toTask: () => void; attempt?: number; setAttempt: (attempt: number | undefined) => void; past?: Past };
 
 /** The pane for one scope of an open changed-test-scope task (the chips in its frame): the command it ran, the
  *  repository it ran in when the item has several, how the round before and after treated it. Its log once there is
  *  a session to read, and its runs to pick between when the round ran it more than once. */
-export function scopePane({ item, node, step, task, scope, round, now, crumbs, tab, toTask, attempt, setAttempt }: Args): PaneContent {
+export function scopePane({ item, node, step, task, scope, round, now, crumbs, tab, toTask, attempt, setAttempt, past = {} }: Args): PaneContent {
   const path = `${node.id}.${step}.${task}`;
   const view = scopesView(item, path, round, now);
   const hit = scopeAt(item, path, scope, view);
@@ -40,7 +41,7 @@ export function scopePane({ item, node, step, task, scope, round, now, crumbs, t
     sub: runs.length > 1 && s ? <>{lead} · <AttemptMenu sessions={runs} at={s} onAt={(n) => setAttempt(n === runs.at(-1)!.attempt ? undefined : n)} now={now} inRound /> · {stateWords(chip)}</> : `${lead} · ${stateWords(chip)}`,
     tabs,
     body: on === "log" && s
-      ? <Log key={s.id} workItemId={item.id} sessionId={s.id} running={s.status === "running"} title={chip.command} crumb={[...crumbs.map((c) => c.label), task, ...repo].join(" › ")} />
+      ? pastBody(past, s.id, <Log key={s.id} workItemId={item.id} sessionId={s.id} running={s.status === "running" && !past.looking} title={chip.command} crumb={[...crumbs.map((c) => c.label), task, ...repo].join(" › ")} />, RUN_WENT_ON)
       : (
         <dl className="item-facts ip-facts">
           {fact("status", statusWords(chip))}

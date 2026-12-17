@@ -44,7 +44,7 @@ describe("asOf", () => {
     // Today's values the frame does not carry: every one must be gone from the past item.
     materialized_chain: FROZEN, effective_chain: { template_id: "today", nodes: [{ id: "today_only" }] } as never,
     stop_reason: "today", ended_reason: "today", needs_context_question: "today?", test_result: { passed: true } as never, scope_runs: [{}] as never,
-    deferred_findings: [{}] as never, concerns: ["today"], rate_limit: { count: 1, cap: 3 }, dependencies: [{ id: "d", title: "d", status: "completed", met: true }], step: { index: 1, count: 2 },
+    deferred_findings: [{}] as never, concerns: ["today"], rate_limit: { count: 1, cap: 3 }, dependencies: [{ id: "d", title: "d", status: "completed", met: true }], step: { index: 1, count: 2 }, pending_steer_context: "today", judge_stop_note: [{ node_id: "plan", reasoning: "r", findings: [] }],
     worker_sessions: [
       { id: "a", node_id: "plan", hook_point: "plan.write.plan", status: "done", attempt: 1, round: 0, pass: 1, created_at: "t0", started_at: "t1", exited_at: "t2", wall_ms: 5000, cost_usd: 1, tokens_in: 3, tokens_out: 4, thread: 1, work_item_id: "w1" },
       { id: "later", node_id: "verification", hook_point: "verification.checks.lint", status: "done", attempt: 1, round: 0, created_at: "t5", started_at: "t6", exited_at: "t7", wall_ms: 10, cost_usd: 1, tokens_in: 1, tokens_out: 1, thread: 1, work_item_id: "w1" },
@@ -77,6 +77,8 @@ describe("asOf", () => {
     ["rate_limit", (p: ItemDetail) => expect(p.rate_limit ?? null).toBeNull()],
     ["dependencies", (p: ItemDetail) => expect(p.dependencies ?? []).toEqual([])],
     ["step", (p: ItemDetail) => expect(p.step ?? null).toBeNull()],
+    ["pending_steer_context", (p: ItemDetail) => expect(p.pending_steer_context ?? null).toBeNull()],
+    ["judge_stop_note", (p: ItemDetail) => expect(p.judge_stop_note ?? []).toEqual([])],
   ])("leaves no live value in %s", (_field, check) => check(past));
   // The frame's own value, where today's is different: each fails if `asOf` keeps the live one.
   it("takes the frame's status, pending gate and chain, not today's", () => {
