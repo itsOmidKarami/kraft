@@ -11,7 +11,11 @@ import sys
 
 import pytest
 from support.acp import FAKE
-from support.escalate import _NODE, fixture_escalation_profile  # noqa: F401 -- autouse
+from support.escalate import (  # noqa: F401 -- autouse
+    _NODE,
+    _seed_needs_human,
+    fixture_escalation_profile,
+)
 from support.harness import v1_resolved, write_harness_profiles
 from support.open_agent import agent_record, fixture_open_agent  # noqa: F401 -- the fixture
 
@@ -111,3 +115,20 @@ async def test_a_persons_two_messages_are_two_turns_of_one_open_acp_agent(
         assert [r["event"] for r in ends] == ["turn_end"]
     # The running cost is $0.25 a prompt: each turn counts its own.
     assert [t["cost_usd"] for t in turns] == [pytest.approx(0.25), pytest.approx(0.25)]
+
+
+async def test_the_longest_message_the_door_takes_fits_an_open_agents_message_frame(
+    database, run_dirs
+):
+    """A control character is six bytes in JSON: a message of them at the door's limit, inside
+    the turn's prompt, is still one frame (`control_frames.LINE_LIMIT`), and one more is refused."""
+    from kraft import control_frames
+
+    await _seed_needs_human(database, run_dirs, "w1")
+    row = database.read(lambda c: c.execute("SELECT * FROM work_items WHERE id = 'w1'").fetchone())
+    longest = "\x01" * (escalate.MESSAGE_MAX_BYTES // 6)
+
+    assert escalate.message_too_long(longest) is None
+    assert escalate.message_too_long(longest + "\x01") is not None
+    prompt = escalate.turn_prompt(database, row, message=longest, auto=False, sandbox=None)
+    control_frames.encode({"t": "message", "turn": 2, "log": "/x" * 100, "prompt": prompt})

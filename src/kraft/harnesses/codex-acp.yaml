@@ -5,11 +5,11 @@
 # adapter must be on the PATH Kraft's workers get. It needs Codex's own login (`~/.codex`, or
 # CODEX_HOME), or CODEX_API_KEY or OPENAI_API_KEY in its environment: only the login was measured.
 #
-# NOT SAFE FOR AN OPEN AGENT. Measured: after `session/new` and after a session's first turn the
-# adapter writes `session/update`s no prompt started (`available_commands_update`,
-# `session_info_update` with a title). Kraft's open client was measured ending the agent for the
-# first; it ends an open agent for any such output, so the second would end it too. Open agents
-# aren't on yet; this entry is for one-shot turns until they let such updates through.
+# Measured: after `session/new` and after a session's first turn the adapter writes
+# `session/update`s no prompt started (`available_commands_update`, `session_info_update` with a
+# title). Kraft's open client lets exactly those two kinds through between turns
+# (`kraft.acp.client.IDLE_OK`), so the entry can be kept open; an open agent on it wasn't
+# measured again since.
 id: codex-acp
 kind: acp
 command: [codex-acp]

@@ -31,9 +31,9 @@ the cancel is answered `end_turn`, as an agent that finished its work first does
 `slow_on=N`: the N-th prompt waits for `session/cancel` as `slow` does. `unprompted=MS[:KIND]`:
 MS after the first reply a timer writes output no prompt started: KIND `chunk` (default, a
 `session/update`), `cost` (a `usage_update` of $1.00), `stderr`, `stray` (a line that is not JSON)
-or `response` (an answer to a request nobody made); `info` (a `session_info_update`, a kind an
-open driver lets through between turns), `info_other` (the same for another session) or
-`info_request` (the same sent as a request, with an id). `idle_updates`: what codex-acp was
+or `response` (an answer to a request nobody made); `info_other` (a `session_info_update`, a
+kind an open driver lets through between turns, for another session) or `info_request` (one sent
+as a request, with an id). `idle_updates`: what codex-acp was
 measured sending unasked, at its moments: an `available_commands_update` 20 ms after the session
 opens, and a `session_info_update` 500 ms after each prompt's reply.
 `stray_response[=KIND]`: during the first prompt the agent answers a request the client never
@@ -129,8 +129,8 @@ def unprompted() -> None:
             write_line("not json")
         elif kind == "response":
             send({"jsonrpc": "2.0", "id": 9999, "result": {}})
-        elif kind in ("info", "info_other"):
-            update(SESSION if kind == "info" else "another-session", INFO)
+        elif kind == "info_other":
+            update("another-session", INFO)
         elif kind == "info_request":
             send(
                 {
