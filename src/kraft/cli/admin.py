@@ -1943,7 +1943,9 @@ def _cmd_permission_hook(ns: argparse.Namespace) -> None:
 def _cmd_init(ns: argparse.Namespace) -> None:
     from kraft.init import install
 
-    raise SystemExit(install(ns.repo, agents=ns.agent, plugins=ns.plugins, assume_yes=ns.yes))
+    raise SystemExit(
+        install(ns.repo, agents=ns.agent, plugins=ns.plugins, assume_yes=ns.yes, channel=ns.channel)
+    )
 
 
 def _names(allowed) -> Callable[[str], tuple[str, ...]]:
@@ -2453,6 +2455,11 @@ def _add_admin(subs, common: argparse.ArgumentParser) -> None:
     )
     init.add_argument(
         "-y", "--yes", action="store_true", help="set them up without asking; skips re-pointing"
+    )
+    init.add_argument(
+        "--channel",
+        action="store_true",
+        help="also register kraft-channel, which pushes Kraft's asks into a Claude Code session",
     )
     init.set_defaults(func=_cmd_init)
 

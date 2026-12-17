@@ -18,12 +18,16 @@ def _plugin_root(base):
     return base / "skills" / "kraft"
 
 
-def test_repo_scope_writes_mcp_json_and_the_plugin(tmp_path):
-    written = init.install_repo(tmp_path)
+@pytest.mark.parametrize("channel", [False, True], ids=["without-channel", "with-channel"])
+def test_repo_scope_writes_mcp_json_and_the_plugin(tmp_path, channel):
+    written = init.install_repo(tmp_path, channel=channel)
 
     config = json.loads((tmp_path / ".mcp.json").read_text())
     assert config["mcpServers"]["kraft"]["command"] == "kraft"
     assert config["mcpServers"]["kraft"]["args"] == ["admin", "mcp"]
+    assert config["mcpServers"].get("kraft-channel") == (
+        {"command": "kraft", "args": ["agent", "channel"]} if channel else None
+    )
     assert _plugin_root(tmp_path / ".claude").is_dir()
     assert str(tmp_path / ".mcp.json") in written
 
@@ -84,14 +88,22 @@ def test_repo_scope_does_not_touch_claude_md(tmp_path):
     assert (tmp_path / "CLAUDE.md").read_text() == "# mine\n"
 
 
-def test_repo_scope_preserves_other_servers_in_an_existing_mcp_json(tmp_path):
-    (tmp_path / ".mcp.json").write_text(
-        json.dumps({"mcpServers": {"other": {"command": "other-server"}}})
-    )
-    init.install_repo(tmp_path)
+CHANNEL_ENTRY = {"command": "kraft", "args": ["agent", "channel"], "env": {"KRAFT_PORT": "9"}}
+
+
+@pytest.mark.parametrize(
+    ("existing", "channel"),
+    [
+        pytest.param({"other": {"command": "other-server"}}, False, id="other-server"),
+        pytest.param({"kraft-channel": CHANNEL_ENTRY}, True, id="a-channel-entry-a-person-edited"),
+    ],
+)
+def test_repo_scope_preserves_other_servers_in_an_existing_mcp_json(tmp_path, existing, channel):
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": existing}))
+    init.install_repo(tmp_path, channel=channel)
 
     servers = json.loads((tmp_path / ".mcp.json").read_text())["mcpServers"]
-    assert set(servers) == {"other", "kraft"}
+    assert servers == {**existing, "kraft": {"command": "kraft", "args": ["admin", "mcp"]}}
 
 
 def test_the_status_skill_carries_the_phase_line_and_a_bounded_follow(tmp_path):
@@ -296,3 +308,47 @@ def test_a_change_that_cannot_apply_fails_its_agent(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "no longer plain JSON" in out
     assert "put it back" in out, "how to restore the old setup"
+
+
+CHANNEL_ADD = ["claude", "mcp", "add", "--scope", "user", "kraft-channel", "--"]
+CHANNEL_ADD += ["kraft", "agent", "channel"]
+
+
+@pytest.mark.parametrize(
+    ("registered", "fails", "code"),
+    [
+        pytest.param(False, False, 0, id="registers"),
+        pytest.param(True, False, 0, id="already-registered"),
+        pytest.param(False, True, 1, id="refused"),
+    ],
+)
+def test_channel_registers_kraft_channel_with_claude_code(capsys, registered, fails, code):
+    if registered:
+        servers = {"kraft-channel": {"command": "kraft", "args": ["agent", "channel"]}}
+        (Path.home() / ".claude.json").write_text(json.dumps({"mcpServers": servers}))
+    run = Recorder({tuple(CHANNEL_ADD): (1, "", "boom")} if fails else {})
+
+    assert _init(run, channel=True) == code
+
+    assert (CHANNEL_ADD in run.calls) is not registered
+    out = capsys.readouterr().out
+    assert ("kraft-channel is registered" in out) is registered
+    if fails:
+        assert f"kraft: failed: {' '.join(CHANNEL_ADD)}" in out
+
+
+def test_channel_without_claude_code_is_refused():
+    run = Recorder()
+
+    with pytest.raises(SystemExit, match="a channel is Claude Code's"):
+        _init(run, which={"codex": "/usr/bin/codex"}.get, channel=True)
+
+    assert run.calls == []
+
+
+def test_no_channel_leaves_it_unregistered():
+    run = Recorder()
+
+    assert _init(run) == 0
+
+    assert not any("kraft-channel" in call for call in run.calls)

@@ -72,6 +72,8 @@ class Listening:
         self._clock = clock
         self.started_at = clock()
         self._heard: dict[_Key, float] = {}
+        #: The last call each session made, streams aside: what ranks sessions.
+        self._called: dict[_Key, float] = {}
         self._streams: dict[_Key, int] = {}
         self._names: dict[tuple[str, str], set[str]] = {}
         self._waiters: dict[_Key, set[asyncio.Event]] = {}
@@ -88,6 +90,8 @@ class Listening:
         self._heard[key] = self._clock()
         if stream:
             self._streams[key] = self._streams.get(key, 0) + 1
+        else:
+            self._called[key] = self._heard[key]
         if identity.name:
             self.goes_by(identity)
 
@@ -136,8 +140,15 @@ class Listening:
         return max(found) if found else None
 
     def freshest(self, identity: AgentIdentity) -> AgentIdentity | None:
-        """The listening session heard most recently, named `identity.name`."""
-        found = [(t, k) for k in self._sessions(identity) if (t := self._fresh(k)) is not None]
+        """The listening session named `identity.name` that called most
+        recently. An open stream reads as heard now, so it only breaks a tie
+        or stands alone: a forgotten channel never outranks a session that
+        is calling."""
+        found = [
+            ((self._called.get(k, float("-inf")), t), k)
+            for k in self._sessions(identity)
+            if (t := self._fresh(k)) is not None
+        ]
         if not found:
             return None
         _, (harness, session) = max(found)

@@ -56,7 +56,7 @@ Every MCP tool but `permission_request` is also a subcommand, so a hook or a
 non-MCP agent gets the same surface; `item abandon`, `item archive`,
 `item restore` and `item takeover` are the `item` verbs with no tool, and `agent grants` and
 `agent revoke` the `agent` ones. `--json` prints the raw API
-payload on every verb except `console`, `view watch`, `repo path`, `item takeover` (interactive; `--release` accepts it), and the `admin` ones
+payload on every verb except `console`, `view watch`, `repo path`, `item takeover` (interactive; `--release` accepts it), `agent channel`, and the `admin` ones
 that manage the server process (`start`, `stop`, `restart`, the service verbs,
 `update`, `mcp`, `permission-hook`, `acp-client`), `admin addon enable` and `disable`, and
 `admin init` (it accepts `--json` and
@@ -113,6 +113,7 @@ kraft agent grants [--all] / kraft agent revoke ID  # the grants agents hold; --
 kraft agent inbox [-f] [--wait S] --as NAME/SESSION [--server URL]  # an agent session's asks and role decisions; -f follows, for a background monitor
 kraft agent ask ID [--as NAME/SESSION] / kraft agent decline ID [--note "..."] [--as NAME/SESSION]  # read an ask (which takes it), or hand it to the person
 kraft agent answer ASK_ID --answer "..." [--as NAME/SESSION]  # answer a question ask: it resumes the item, or goes to the person to send
+kraft agent channel                         # run by Claude Code (kraft admin init --channel), not by hand: pushes this session's asks
 kraft admin start [--host H] [--port P]      # same as bare `kraft`
 kraft admin stop [--now]                     # SIGTERM to run/kraft.pid; local steps of worktree items keep running in the worker, --now stops them
 kraft admin restart [-y] [--when-free]          # stop, then start again the same way it was running; -y skips the question; --when-free waits for nothing to be running
@@ -143,7 +144,7 @@ kraft admin forge add NAME --forge github|gitlab --web-url URL [--api-url URL] [
 kraft admin forge edit NAME [--api-url URL] [--ca-file P] [--client cli|api] [--token-from S | --token-stdin] [--kind K]  # only the flags given change
 kraft admin forge list / kraft admin forge remove NAME   # remove is refused (409) while a repo's forge_account names it
 kraft admin forge test NAME                  # cli account: the server runs `gh|glab auth status`; api account: probes the token; exit 1 on failure
-kraft admin init [--repo] [--agent A,B] [--plugins kraft,kraft-lite] [-y] / kraft admin mcp  # set up Kraft in the agents installed here
+kraft admin init [--repo] [--agent A,B] [--plugins kraft,kraft-lite] [-y] [--channel] / kraft admin mcp  # set up Kraft in the agents installed here; --channel adds kraft-channel
 kraft admin permission-hook codex|cursor     # run by a harness's pre-tool hook, not by hand
 kraft admin acp-probe [HARNESS | --file PATH] [--model M] [--effort E] [--executable P] [--timeout S] [--env-passthrough NAME]  # one scripted session against an ACP harness; checks its entry; answers every ask allow_once; exit 1 on a mismatch or a problem
 kraft admin acp-client --spec P               # run by an ACP launch as the agent's session command, not by hand

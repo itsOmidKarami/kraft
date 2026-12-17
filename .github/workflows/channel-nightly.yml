@@ -1,0 +1,66 @@
+name: channel nightly
+
+# tests/test_channel_claude_e2e.py against a real Claude Code: an interactive
+# session on a pty, since Claude Code ignores
+# --dangerously-load-development-channels under -p, is woken by a
+# `kraft agent channel` push and answers a gate ask. It spends tokens, so it
+# runs once a day and by hand, never on a pull request: a red run means Claude
+# Code at the pinned version no longer loads the channel or acts on a push. No
+# `pull_request` trigger, so a fork never reaches the secret.
+#
+# Needs the repository secret ACP_E2E_ANTHROPIC_API_KEY, as acp-nightly.yml.
+# Run it by hand with `gh workflow run channel-nightly.yml`.
+on:
+  schedule:
+    - cron: "11 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: channel-nightly
+  cancel-in-progress: false
+
+env:
+  UV_PYTHON: "3.14"
+  # The version the test's first-run screens were measured on. Bump it here,
+  # and the test's docstring with it.
+  CLAUDE_CODE_VERSION: "2.1.351"
+
+jobs:
+  channel-e2e:
+    name: e2e (Claude Code channel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ACP_E2E_ANTHROPIC_API_KEY }}
+    steps:
+      - name: the secret is set
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::the repository secret ACP_E2E_ANTHROPIC_API_KEY is empty or missing: add it under Settings > Secrets and variables > Actions"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: install Claude Code
+        run: |
+          npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          claude --version
+      - run: uv sync --frozen
+      - run: uv run pytest -m e2e tests/test_channel_claude_e2e.py -rs --junitxml=channel-junit.xml
+        env:
+          KRAFT_E2E: "1"
+          KRAFT_E2E_REQUIRE: claude
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: channel-e2e-reports
+          path: channel-junit.xml

@@ -34,6 +34,8 @@ AGENTS: dict[str, str] = {
 }
 
 MCP_COMMAND = ("kraft", "admin", "mcp")
+CHANNEL = "kraft-channel"
+CHANNEL_COMMAND = ("kraft", "agent", "channel")
 
 
 @dataclass(frozen=True)
@@ -180,6 +182,16 @@ def _claude(program: str, plugins: tuple[str, ...], run) -> list[Action]:
             )
         )
     return out
+
+
+def claude_channel(program: str) -> Action:
+    """`--channel`: register `kraft agent channel` with Claude Code, once."""
+    if CHANNEL in _dict(_read(Path.home() / ".claude.json").get("mcpServers")):
+        return Action(f"{CHANNEL} is registered", done=True)
+    return Action(
+        f"register {CHANNEL}, which pushes Kraft's asks into a session",
+        argv=((program, "mcp", "add", "--scope", "user", CHANNEL, "--", *CHANNEL_COMMAND),),
+    )
 
 
 # Codex ----------------------------------------------------------------------

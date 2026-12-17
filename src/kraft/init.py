@@ -83,22 +83,27 @@ def _write_plugin(root: Path) -> list[str]:
     return written
 
 
-def _write_repo_mcp_json(cwd: Path) -> str:
+def _write_repo_mcp_json(cwd: Path, *, channel: bool = False) -> str:
     """Merge into any existing .mcp.json — other servers are not ours to drop."""
     path = cwd / ".mcp.json"
     try:
         config = json.loads(path.read_text())
     except (OSError, ValueError):
         config = {}
-    config.setdefault("mcpServers", {})["kraft"] = {"command": "kraft", "args": ["admin", "mcp"]}
+    servers = config.setdefault("mcpServers", {})
+    servers["kraft"] = {"command": "kraft", "args": ["admin", "mcp"]}
+    if channel:
+        program, *args = agent_setup.CHANNEL_COMMAND
+        # A re-run keeps the entry as it is: a person may have given it `env`.
+        servers.setdefault(agent_setup.CHANNEL, {"command": program, "args": args})
     path.write_text(json.dumps(config, indent=2) + "\n")
     return str(path)
 
 
-def install_repo(cwd: Path) -> list[str]:
+def install_repo(cwd: Path, *, channel: bool = False) -> list[str]:
     """`--repo`: the MCP server and the skills, written into this repo. Returns
     the paths written."""
-    return [_write_repo_mcp_json(cwd), *_write_plugin(cwd / ".claude")]
+    return [_write_repo_mcp_json(cwd, channel=channel), *_write_plugin(cwd / ".claude")]
 
 
 def install(
@@ -112,11 +117,12 @@ def install(
     which: Callable[[str], str | None] = shutil.which,
     ask: Callable[[str], str] = input,
     tty: bool | None = None,
+    channel: bool = False,
 ) -> int:
     """Set Kraft up in the agents installed here, or in this repo with
     `repo_scope`. Shows what it will do and asks first. Returns the exit code."""
     if repo_scope:
-        for path in install_repo(Path(cwd or Path.cwd())):
+        for path in install_repo(Path(cwd or Path.cwd()), channel=channel):
             print(f"kraft: wrote {path}")
         return 0
     if os.environ.get("KRAFT_WORK_ITEM_ID"):
@@ -128,6 +134,12 @@ def install(
             "until Claude Code knows the `kraft` server."
         )
     plan = [(agent, agent_setup.actions(agent, plugins, run)) for agent in chosen]
+    if channel:
+        if not any(agent.id == "claude" for agent in chosen):
+            raise SystemExit("kraft admin init --channel: a channel is Claude Code's")
+        for agent, acts in plan:
+            if agent.id == "claude":
+                acts.append(agent_setup.claude_channel(agent.program))
     print(f"kraft admin init sets up {' and '.join(plugins)} in:")
     for agent, acts in plan:
         print(f"  {agent.id}  {agent.found}")

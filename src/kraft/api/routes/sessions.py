@@ -565,8 +565,11 @@ async def ws_events(websocket: WebSocket, after_seq: int = 0, live: bool = False
     seen: dict = {}
 
     def shown(ev: dict) -> bool:
-        if who is None or ev.get("frame") == "live":
+        if who is None:
             return True
+        if ev.get("frame") == "live":
+            # The board's live frames carry other items' details; an agent gets its decisions only.
+            return ev.get("type") == "role_decided"
         return st.db.read(lambda c: role_asks.visible(c, ev, who, seen))
 
     bc = st.broadcaster

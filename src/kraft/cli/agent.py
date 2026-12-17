@@ -258,6 +258,12 @@ def _cmd_answer(ns: argparse.Namespace) -> None:
     )
 
 
+def _cmd_channel(_ns: argparse.Namespace) -> None:
+    from kraft import channel
+
+    channel.serve_stdio()
+
+
 def _speaker(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--as",
@@ -343,3 +349,10 @@ def _add_agent(subs, common_parser: argparse.ArgumentParser) -> None:
     answer.add_argument("--answer", required=True, help="the answer")
     _speaker(answer)
     answer.set_defaults(func=_cmd_answer)
+
+    # No `common` parent: stdout is the MCP pipe, so there is no `--json`.
+    chan = subs.add_parser(
+        "channel",
+        help="push this Claude Code session's Kraft asks into it (run by Claude Code, not by hand)",
+    )
+    chan.set_defaults(func=_cmd_channel)

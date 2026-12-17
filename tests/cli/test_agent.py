@@ -100,3 +100,12 @@ def test_every_agent_verb_prints_json(app, capsys, monkeypatch, asker):
         assert json.loads(capsys.readouterr().out) == asyncio.run(call)
     _revoke_as_a_person(monkeypatch, [gid, "--json"])
     assert json.loads(capsys.readouterr().out)["id"] == gid
+
+
+def test_channel_is_run_by_claude_code_and_takes_no_json(capsys):
+    from kraft.cli import agent
+
+    assert cli.build_parser().parse_args(["agent", "channel"]).func is agent._cmd_channel
+    with pytest.raises(SystemExit) as refused:
+        cli.build_parser().parse_args(["agent", "channel", "--json"])
+    assert refused.value.code == 2
