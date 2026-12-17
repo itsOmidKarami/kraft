@@ -214,25 +214,6 @@ def permission_tool(repo: Path | None) -> tuple[str, str, list[tuple[str, dict]]
     return None
 
 
-def remote_server(repo: Path | None) -> str | None:
-    """The URL after `--server` in the direct `kraft` registration Claude
-    starts for `repo` (user, local, repo or managed scope), else None: a
-    `kraft admin init --server` registration, which serves another machine's
-    Kraft and refuses a worker."""
-    found = permission_tool(repo)
-    if found is None or found[0] != DIRECT:
-        return None
-    # Any scope that applies: which one Claude prefers is checked nowhere here,
-    # and a `--server` form in any of them is wrong on a worker machine.
-    for _where, entry in found[2]:
-        args = entry.get("args")
-        if isinstance(args, list) and "--server" in args[:-1]:
-            url = args[args.index("--server") + 1]
-            if isinstance(url, str):
-                return url
-    return None
-
-
 def on_disk(*folders: Path) -> list[tuple[str, dict]]:
     """`(where, entry)` for each `.mcp.json` naming `kraft` in `folders` or any
     folder above them: Claude loads the one where it runs whether committed or

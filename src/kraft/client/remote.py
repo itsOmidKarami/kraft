@@ -116,16 +116,21 @@ class SessionStore:
         return True
 
     def _write(self, sessions: dict[str, str]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        # mkstemp creates the file 0600, from the first byte: it holds credentials.
-        fd, temp = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.stem}-")
-        try:
-            with os.fdopen(fd, "w") as out:
-                out.write(json.dumps(sessions))
-            os.replace(temp, self.path)
-        except BaseException:
-            Path(temp).unlink(missing_ok=True)
-            raise
+        _replace(self.path, json.dumps(sessions))
+
+
+def _replace(path: Path, text: str) -> None:
+    """Write `path` whole and atomically, so a reader never sees half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # mkstemp creates the file 0600, from the first byte: it may hold credentials.
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-")
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
 
 
 def console_label() -> str:
@@ -141,6 +146,44 @@ def mcp_sessions_path() -> Path:
     """`kraft admin mcp --server`'s stored sessions, apart from the console's so
     neither sign-in overwrites the other."""
     return sessions_path().parent / MCP_SESSIONS_FILE
+
+
+DEFAULT_SERVER_FILE = "mcp-server"
+
+
+def default_server_path() -> Path:
+    """The Kraft that `kraft admin init --server URL` made this machine's
+    default, beside the sessions `mcp_sessions_path` keeps."""
+    return mcp_sessions_path().parent / DEFAULT_SERVER_FILE
+
+
+def default_server() -> str | None:
+    """The stored default Kraft's base URL, or None."""
+    try:
+        return default_server_path().read_text().strip() or None
+    except OSError:
+        return None
+
+
+def set_default_server(base: str | None) -> None:
+    """Make `base` this machine's default Kraft; None clears it."""
+    if base is None:
+        default_server_path().unlink(missing_ok=True)
+    else:
+        _replace(default_server_path(), base + "\n")
+
+
+def in_worker() -> bool:
+    return bool(os.environ.get("KRAFT_SESSION_ID") or os.environ.get("KRAFT_WORK_ITEM_ID"))
+
+
+def mcp_server(explicit: str | None) -> str | None:
+    """The Kraft a bare `kraft admin mcp` or `kraft agent` verb serves:
+    `explicit` (its `--server`), else the stored default. A worker ignores the
+    default: it talks to the Kraft that started it."""
+    if explicit:
+        return explicit
+    return None if in_worker() else default_server()
 
 
 def mcp_label() -> str:

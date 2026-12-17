@@ -1890,12 +1890,14 @@ def _cmd_mcp(ns: argparse.Namespace) -> None:
 
     if ns.sign_in and not ns.server:
         raise ValueError(NEEDS_SERVER)
-    if ns.server and (os.environ.get("KRAFT_SESSION_ID") or os.environ.get("KRAFT_WORK_ITEM_ID")):
+    from kraft.client import remote
+
+    if ns.server and remote.in_worker():
         raise ValueError(WORKER_REFUSAL)
     if ns.sign_in:
         _mcp_sign_in(ns.server)
         return
-    serve_stdio(server=ns.server)
+    serve_stdio(server=remote.mcp_server(ns.server))
 
 
 def _mcp_sign_in(url: str) -> None:
@@ -1987,7 +1989,7 @@ def _cmd_init(ns: argparse.Namespace) -> None:
         channel=ns.channel,
         server=ns.server,
     )
-    if ns.server:
+    if code == 0 and ns.server and ns.server != "none":
         from kraft.client import remote
 
         base = remote.normalize_url(ns.server)
@@ -2511,10 +2513,10 @@ def _add_admin(subs, common: argparse.ArgumentParser) -> None:
     )
     init.add_argument(
         "--server",
-        metavar="URL",
+        metavar="URL|none",
         help=(
-            "register the MCP server against the Kraft at URL; sign in once with "
-            "`kraft admin mcp --server URL --sign-in`"
+            "make the Kraft at URL this machine's default for its agents (none clears it); "
+            "sign in once with `kraft admin mcp --server URL --sign-in`"
         ),
     )
     init.set_defaults(func=_cmd_init)
@@ -2525,7 +2527,8 @@ def _add_admin(subs, common: argparse.ArgumentParser) -> None:
         metavar="URL",
         help=(
             "serve the MCP tools of the Kraft at URL (http:// or https://), "
-            "with the session `--sign-in` stored"
+            "with the session `--sign-in` stored; the default is the one "
+            "`kraft admin init --server` set, if any"
         ),
     )
     mcp.add_argument(

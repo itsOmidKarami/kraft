@@ -128,8 +128,30 @@ def test_with_no_stored_mcp_session_a_verb_names_the_sign_in_command(
     assert f"`kraft admin mcp --server {BASE} --sign-in`" in capsys.readouterr().err
 
 
-def test_the_channel_takes_server(monkeypatch):
+@pytest.mark.parametrize(
+    ("default", "worker", "args", "serves"),
+    [
+        pytest.param(
+            None,
+            False,
+            ["--server", "https://kraft.example"],
+            "https://kraft.example",
+            id="takes-server",
+        ),
+        pytest.param(None, False, [], None, id="no-default-follows-the-local-kraft"),
+        pytest.param(BASE, False, [], BASE, id="follows-the-default-init-stored"),
+        pytest.param(BASE, True, [], None, id="a-worker-ignores-the-default"),
+    ],
+)
+def test_the_channel_follows_server_or_the_default(
+    tmp_path, monkeypatch, default, worker, args, serves
+):
+    monkeypatch.setenv("KRAFT_RUN_DIR", str(tmp_path))
+    monkeypatch.delenv("KRAFT_SESSION_ID", raising=False)
+    if worker:
+        monkeypatch.setenv("KRAFT_WORK_ITEM_ID", "w1")
+    remote.set_default_server(default)
     served = []
     monkeypatch.setattr(channel, "serve_stdio", lambda server=None: served.append(server))
-    cli.main(["agent", "channel", "--server", "https://kraft.example"])
-    assert served == ["https://kraft.example"]
+    cli.main(["agent", "channel", *args])
+    assert served == [serves]

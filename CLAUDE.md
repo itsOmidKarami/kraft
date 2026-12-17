@@ -144,7 +144,7 @@ kraft admin forge add NAME --forge github|gitlab --web-url URL [--api-url URL] [
 kraft admin forge edit NAME [--api-url URL] [--ca-file P] [--client cli|api] [--token-from S | --token-stdin] [--kind K]  # only the flags given change
 kraft admin forge list / kraft admin forge remove NAME   # remove is refused (409) while a repo's forge_account names it
 kraft admin forge test NAME                  # cli account: the server runs `gh|glab auth status`; api account: probes the token; exit 1 on failure
-kraft admin init [--repo] [--agent A,B] [--plugins kraft,kraft-lite] [-y] [--channel] [--server URL] / kraft admin mcp [--server URL [--sign-in]]  # set up Kraft in the agents installed here; --channel adds kraft-channel; --server: a Kraft on another machine, signed in once with --sign-in
+kraft admin init [--repo] [--agent A,B] [--plugins kraft,kraft-lite] [-y] [--channel] [--server URL|none] / kraft admin mcp [--server URL [--sign-in]]  # set up Kraft in the agents installed here; --channel adds kraft-channel; --server: make a Kraft on another machine this one's default (bare `admin mcp` and `agent channel` follow it, workers don't; none clears it), signed in once with --sign-in
 kraft admin permission-hook codex|cursor     # run by a harness's pre-tool hook, not by hand
 kraft admin acp-probe [HARNESS | --file PATH] [--model M] [--effort E] [--executable P] [--timeout S] [--env-passthrough NAME]  # one scripted session against an ACP harness; checks its entry; answers every ask allow_once; exit 1 on a mismatch or a problem
 kraft admin acp-client --spec P               # run by an ACP launch as the agent's session command, not by hand

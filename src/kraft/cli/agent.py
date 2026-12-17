@@ -122,6 +122,7 @@ def _speak_as(ns: argparse.Namespace) -> None:
         os.environ["KRAFT_AGENT"] = identity.format(identity.AgentIdentity(harness, name, session))
     elif not os.environ.get("KRAFT_AGENT"):
         raise _refused("--as NAME/SESSION: the name and session request_role returned")
+    ns.server = remote.mcp_server(ns.server)
     if ns.server:
         # The MCP server's own sign-in (`kraft admin mcp --server URL --sign-in`).
         transport.set_remote(remote.mcp_target(ns.server))
@@ -271,7 +272,7 @@ def _cmd_answer(ns: argparse.Namespace) -> None:
 def _cmd_channel(ns: argparse.Namespace) -> None:
     from kraft import channel
 
-    channel.serve_stdio(server=ns.server)
+    channel.serve_stdio(server=remote.mcp_server(ns.server))
 
 
 def _speaker(parser: argparse.ArgumentParser) -> None:

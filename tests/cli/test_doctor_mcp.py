@@ -175,29 +175,30 @@ def test_mcp_check_says_when_claude_cannot_start_the_registered_server(
 
 
 @pytest.mark.parametrize(
-    ("args", "server_up", "ok"),
+    ("default", "server_up", "ok", "said"),
     [
         pytest.param(
-            ["admin", "mcp", "--server", "https://k:443"],
-            True,
-            False,
-            id="server-registration-on-a-worker-machine",
+            "https://k:443", True, False, "a Kraft answers here", id="default-beside-a-kraft"
         ),
-        pytest.param(
-            ["admin", "mcp", "--server", "https://k:443"], False, True, id="client-only-machine"
-        ),
-        pytest.param(["admin", "mcp"], True, True, id="local-registration"),
+        pytest.param("https://k:443", False, True, "uses https://k:443", id="client-only-machine"),
+        pytest.param(None, True, True, None, id="no-default"),
     ],
 )
-def test_mcp_check_fails_on_a_server_registration_here(request, args, server_up, ok):
-    """Kraft's workers start the registered server, and `--server` refuses a
-    worker; a machine with no Kraft of its own is where that form belongs."""
+def test_mcp_check_fails_on_a_default_server_beside_a_local_kraft(
+    request, default, server_up, ok, said
+):
+    """`kraft admin init --server` made another Kraft the default for this
+    machine's agents: right where no Kraft runs, wrong beside one."""
     if server_up:
         request.getfixturevalue("app")
-    registered = {"mcpServers": {"kraft": {"command": sys.executable, "args": args}}}
+    from kraft.client import remote
+
+    remote.set_default_server(default)
+    registered = {"mcpServers": {"kraft": {"command": sys.executable, "args": ["admin", "mcp"]}}}
     (Path.home() / ".claude.json").write_text(json.dumps(registered))
     check = next(r for r in asyncio.run(doctor.run_checks()) if r["name"] == "mcp server")
     assert check["ok"] is ok
-    assert ("refuses to serve" in check["detail"]) is not ok
-    if "--server" in args:
-        assert "kraft admin mcp --server https://k:443" in check["detail"]
+    if said:
+        assert said in check["detail"]
+    if not ok:
+        assert "https://k:443" in check["detail"] and client.base_url() in check["detail"]

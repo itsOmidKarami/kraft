@@ -72,9 +72,33 @@ def test_it_serves_the_stored_session_whatever_the_urls_spelling(served, url):
     assert served == [(True, remote.Target(BASE, "tok-1"))]
 
 
-def test_without_server_it_serves_the_local_kraft(served):
-    cli.main(["admin", "mcp"])
-    assert served == [(False, None)]
+OTHER = "https://other.example:443"
+
+
+@pytest.mark.parametrize(
+    ("default", "worker", "args", "serves"),
+    [
+        pytest.param(None, None, [], None, id="no-default-serves-the-local-kraft"),
+        pytest.param(BASE, None, [], BASE, id="the-default-init-stored"),
+        pytest.param(BASE, None, ["--server", OTHER], OTHER, id="an-explicit-server-wins"),
+        pytest.param(BASE, "KRAFT_SESSION_ID", [], None, id="a-worker-session-ignores-it"),
+        pytest.param(BASE, "KRAFT_WORK_ITEM_ID", [], None, id="a-worker-item-ignores-it"),
+    ],
+)
+def test_bare_mcp_serves_the_default_kraft_except_in_a_worker(
+    served, monkeypatch, default, worker, args, serves
+):
+    """A worker's permission tool is bare `kraft admin mcp`: it must stay on
+    the Kraft that started it, whatever `kraft admin init --server` stored."""
+    store = remote.SessionStore(remote.mcp_sessions_path())
+    store.put(BASE, "tok-1")
+    store.put(OTHER, "tok-2")
+    remote.set_default_server(default)
+    if worker:
+        monkeypatch.setenv(worker, "w1")
+    cli.main(["admin", "mcp", *args])
+    tokens = {BASE: "tok-1", OTHER: "tok-2"}
+    assert served == [(True, remote.Target(serves, tokens[serves])) if serves else (False, None)]
 
 
 def _connect_records(monkeypatch):
