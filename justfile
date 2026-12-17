@@ -617,6 +617,7 @@ ci-checks:
     uv run python dev/check_docs_redirects.py
     uv run python dev/check_docs_landings.py
     uv run python dev/check_docs_shell.py
+    uv run python dev/check_docs_source_map.py
     uv run python dev/check_docs_ledes.py
     uv run python dev/check_docs_added_in.py
     uv run vale {{vale_paths}}

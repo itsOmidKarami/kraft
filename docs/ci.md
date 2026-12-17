@@ -21,7 +21,7 @@ verification runs it.
 
 | CI job | What it runs | Run it locally with |
 |---|---|---|
-| `lint` | ruff check and format, `dev/check_docs_coverage.py`, `dev/check_docs_walls.py`, `dev/check_docs_redirects.py`, `dev/check_docs_landings.py`, `dev/check_docs_shell.py`, `dev/check_docs_ledes.py`, `dev/check_docs_added_in.py`, `vale` (the docs' [voice and spelling](writing-docs.md#voice-and-spelling)), `dev/check_addon_versions.py`, `dev/check_caller_headers.py`, `dev/check_tests.py` | `just ci-test`, or `just lint`, `just vale` and `just check-tests` |
+| `lint` | ruff check and format, `dev/check_docs_coverage.py`, `dev/check_docs_walls.py`, `dev/check_docs_redirects.py`, `dev/check_docs_landings.py`, `dev/check_docs_shell.py`, `dev/check_docs_source_map.py`, `dev/check_docs_ledes.py`, `dev/check_docs_added_in.py`, `vale` (the docs' [voice and spelling](writing-docs.md#voice-and-spelling)), `dev/check_addon_versions.py`, `dev/check_caller_headers.py`, `dev/check_tests.py` | `just ci-test`, or `just lint`, `just vale` and `just check-tests` |
 | `changes` | decides whether the pull request is docs-only, or changes no Python, and so which Pythons the unit tier runs | nothing to run |
 | `test (python 3.12 / 3.13 / 3.14 / 3.15, 1/4 … 4/4)` *(code)* | the unit tier (`-m "not e2e"`) in four shards, with `python -m kraft.intent` in the first; on 3.12, 3.13, 3.14 and 3.15 for a push to `main`; 3.12 and 3.14 for a pull request; 3.14 alone with no Python change | `just ci-test`, or `just test` and `just intent`; `just test-py 3.12` for another version |
 | `test report` *(code)* | the shards' junit annotations and the coverage comment; reports only, so it isn't part of `test` | nothing to run |
