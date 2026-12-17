@@ -51,4 +51,6 @@ export interface RoleRequest {
   gate_matches?: GateMatch[];
   /** Per scope, the repos it reaches that run unsandboxed; the detail route's only. */
   unsandboxed?: Partial<Record<Scope, string[]>>;
+  /** The asking session has made Kraft calls that aren't a role's own; the detail route's only. */
+  other_work?: boolean;
 }

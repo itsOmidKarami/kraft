@@ -8,7 +8,7 @@ import { taskName } from "./paths";
 import { RaiseLimit, useLimitAsked } from "./RaiseLimit";
 import { nameOf } from "../board/rowText";
 import { bannerOf, sentence } from "./bannerWords";
-import { takenOverText, TALK } from "./sharedWords";
+import { takenOverText, TALK, withAgentLine } from "./sharedWords";
 import { admits, offersRaise } from "./status";
 import type { ItemDetail } from "./useItem";
 import { sendOnModEnter } from "../keys";
@@ -39,7 +39,10 @@ export function Banner({ item, onRaise, reload, note, onTalk }: { item: ItemDeta
     return (
       <div className="item-banner" role="status">
         <span aria-hidden className="item-banner-glyph">✦</span>
-        <span className="item-banner-text">Waiting for you to {words.name}.{note && <span className="item-banner-note">{note}</span>}</span>
+        <span className="item-banner-text">
+          Waiting for you to {words.name}.{item.with_agent && <span className="item-banner-note">{withAgentLine(item.with_agent)}</span>}
+          {note && <span className="item-banner-note">{note}</span>}
+        </span>
         <Button variant="primary" onClick={() => navigate(gateReviewUrl(item.id, gate))}>Review</Button>
       </div>
     );

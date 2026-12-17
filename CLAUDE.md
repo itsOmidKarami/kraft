@@ -110,6 +110,8 @@ kraft repo path [ID] (alias cd) / kraft repo open [ID]
 kraft agent request-role NAME --kind gate_review|questions|coordinator --reason "..." [--gate PATTERN ...] [--repo P] [--work-item ID] [--decides]  # an agent asks for a role; a person decides in the web UI
 kraft agent role-request ID                 # the request as a person decided it
 kraft agent grants [--all] / kraft agent revoke ID  # the grants agents hold; --all adds revoked ones
+kraft agent inbox [-f] [--wait S] --as NAME/SESSION [--server URL]  # an agent session's asks and role decisions; -f follows, for a background monitor
+kraft agent ask ID [--as NAME/SESSION] / kraft agent decline ID [--note "..."] [--as NAME/SESSION]  # read an ask (which takes it), or hand it to the person
 kraft admin start [--host H] [--port P]      # same as bare `kraft`
 kraft admin stop [--now]                     # SIGTERM to run/kraft.pid; local steps of worktree items keep running in the worker, --now stops them
 kraft admin restart [-y] [--when-free]          # stop, then start again the same way it was running; -y skips the question; --when-free waits for nothing to be running

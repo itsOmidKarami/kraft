@@ -23,12 +23,17 @@
       "default": [
         "gate_requested",
         "work_item_needs_human",
-        "agent_role_requested"
+        "agent_role_requested",
+        "agent_role_ask_handed_to_person"
       ],
       "items": {
         "enum": [
           "agent_asking",
           "agent_overrides_changed",
+          "agent_role_ask_closed",
+          "agent_role_ask_handed_to_person",
+          "agent_role_ask_started",
+          "agent_role_ask_taken",
           "agent_role_requested",
           "agent_session_resumed",
           "artifact_refused",

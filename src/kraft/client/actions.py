@@ -311,18 +311,32 @@ async def _pending_gate_of(work_item_id: str) -> str:
     return gate
 
 
+async def _of_ask(
+    ask_id: str | None, gate: str | None, work_item_id: str | None
+) -> tuple[str | None, str | None]:
+    """An ask's gate and item where the caller named neither: never the cwd's,
+    and never through the inbox, whose read marks role decisions shown."""
+    if not ask_id or (gate and work_item_id):
+        return gate, work_item_id
+    ask = await get_ask(ask_id)
+    return gate or ask["gate"], work_item_id or ask["work_item"]
+
+
 async def approve_gate(
     gate: str | None = None,
     work_item_id: str | None = None,
     digest: str | None = None,
     head: str | None = None,
+    ask_id: str | None = None,
 ) -> dict:
     """Approve the gate a work item is waiting on. A chain revision's approval
     needs the `digest` its artifact carried (Kraft-ec66w), and the final
-    review's the `head` the item showed (`review_head`)."""
+    review's the `head` the item showed (`review_head`). With `ask_id`, the
+    answer to an ask Kraft gave this agent, its item and gate taken from it."""
+    gate, work_item_id = await _of_ask(ask_id, gate, work_item_id)
     target = await context._forbid_self_action(work_item_id)
     gate = gate or await _pending_gate_of(target)
-    body = {k: v for k, v in {"digest": digest, "head": head}.items() if v}
+    body = {k: v for k, v in {"digest": digest, "head": head, "ask_id": ask_id}.items() if v}
     return await transport._act(
         f"/work-items/{transport.segment(target)}/gates/{transport.segment(gate)}/approve",
         body or None,
@@ -334,6 +348,7 @@ async def reject_gate(
     gate: str | None = None,
     work_item_id: str | None = None,
     node: str | None = None,
+    ask_id: str | None = None,
 ) -> dict:
     """Reject the gate a work item is waiting on. The note is required — a
     rejection with no reason strands whoever picks the work up next.
@@ -345,11 +360,14 @@ async def reject_gate(
         raise transport.ClientError(
             "a reject note is required: say what is wrong", kind=transport.Failure.REFUSED
         )
+    gate, work_item_id = await _of_ask(ask_id, gate, work_item_id)
     target = await context._forbid_self_action(work_item_id)
     gate = gate or await _pending_gate_of(target)
     payload: dict = {"note": note.strip()}
     if node:
         payload["node"] = node
+    if ask_id:
+        payload["ask_id"] = ask_id
     return await transport._act(
         f"/work-items/{transport.segment(target)}/gates/{transport.segment(gate)}/reject", payload
     )
@@ -1072,3 +1090,21 @@ async def list_grants(include_revoked: bool = False) -> dict:
 async def revoke_grant(gid: str) -> dict:
     """Revoke a grant: nothing goes to it from now on."""
     return await transport._act(f"/agents/grants/{quote(gid, safe='')}/revoke")
+
+
+async def inbox(wait_s: int = 0) -> dict:
+    """This agent session's open asks and role decisions it hasn't seen.
+    With `wait_s`, waits up to that long (at most 25) for something to come."""
+    return await transport._get("/agents/inbox", wait_s=wait_s or None)
+
+
+async def get_ask(ask_id: str) -> dict:
+    """An ask Kraft gave this agent; reading it takes it."""
+    return await transport._get(f"/agents/asks/{quote(ask_id, safe='')}")
+
+
+async def decline_ask(ask_id: str, note: str | None = None) -> dict:
+    """Abstain from an ask: the gate goes to the person."""
+    return await transport._act(
+        f"/agents/asks/{quote(ask_id, safe='')}/decline", {"note": note} if note else {}
+    )

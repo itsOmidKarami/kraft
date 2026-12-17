@@ -2,7 +2,7 @@
 
 import json
 
-from kraft import db, store
+from kraft import db, events, store
 
 CHAIN = json.dumps(
     {
@@ -36,3 +36,8 @@ def mk_item(database, wid="w1"):
 def pause_w1(c):
     """A person's pause of `w1`, as a write."""
     store.pause_work_item(c, "w1", [])
+
+
+def events_of(database, wid="w1"):
+    """Every event of `wid`, oldest first."""
+    return database.read(lambda c: events.read_after(c, 0, wid))

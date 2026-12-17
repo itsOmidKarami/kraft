@@ -17,6 +17,7 @@ from kraft import (
     inplace,
     item_rules,
     reviewed_head,
+    role_asks,
     storage,
     store,
     takeover,
@@ -526,6 +527,8 @@ async def list_work_items(request: Request):
         ).fetchall()
         doors["children"] = [dict(k) for k in kids]
         doors["child_views"] = _child_views(c, doors["children"])
+        # Who has each item's gate now (an agent's ask), in one read.
+        doors["with_agent"] = role_asks.with_agent(c)
         return (
             rows,
             cursor,
@@ -600,7 +603,12 @@ async def list_work_items(request: Request):
         if taken:
             taken_kids.add(kid["id"])
         views_by_parent.setdefault(kid["parent_id"], []).append(
-            {**view, "display_status": _list_shown(kid, taken), "takeover": _takeover(kid, taken)}
+            {
+                **view,
+                "display_status": _list_shown(kid, taken),
+                "takeover": _takeover(kid, taken),
+                "with_agent": doors["with_agent"].get(kid["id"]),
+            }
         )
 
     def _list_actions(r, mr_ref: dict | None, chain, taken: bool, held: bool) -> list[str]:
@@ -711,12 +719,31 @@ async def list_work_items(request: Request):
             "in_place": in_place,
             "branch": store.branch_for(r),
             "queued": _queued(r, latest.get((r["id"], WorkItemEvent.QUEUED))),
+            # The agent reviewing its gate, and until when; `display_status` stays needs_you.
+            "with_agent": doors["with_agent"].get(r["id"]),
         }
 
     # Each row's chain parsed once, for the stage bar and `actions` both.
     parsed = {r["id"]: store.materialized_chain_of(r) for r in rows}
     chains = {r["id"]: store.chain_view(r, parsed[r["id"]]) for r in rows}
     return {"items": [_item(r) for r in rows], "cursor": cursor}
+
+
+def _agent_sandbox_warning(st, row) -> str | None:
+    """The first grant covering the item whose repo lets a worker reach
+    Kraft's API, as doctor says it (`role_asks.sandbox_warning`)."""
+    grants = st.db.read(store.list_grants)
+    if not grants:
+        return None
+    try:
+        entry = deps._entry_or_none(st, row["repo"])
+    except HTTPException:
+        return None  # a repos.yaml that doesn't load: the Settings page says so
+    gap = entry and role_asks.sandbox_gap(entry, role_asks.own_hosts(st.bound_host))
+    covering = role_asks.grants_covering(
+        grants, repo=row["repo"], work_item_id=row["id"], parent_id=row["parent_id"]
+    )
+    return role_asks.sandbox_warning(entry, covering[0], gap) if gap and covering else None
 
 
 def _child_views(c, children: list[dict]) -> list[dict]:
@@ -1475,6 +1502,8 @@ async def get_work_item(wid: str, request: Request):
     skipped = st.db.read(lambda c: store.skipped_paths(c, wid))
     skipped_nodes = st.db.read(lambda c: store.skipped_nodes(c, wid))
     pending = _pending_gate(st, wid)
+    # Who has the gate now, for the item and its children (`role_asks.with_agent`).
+    agents_now = st.db.read(role_asks.with_agent)
     stop_payload, escalated = _stop_episode(st, wid)
     # Over both chain shapes, so a V1 item's stage bar is *correct* rather than
     # merely not crashing. `steerable` below reads the frozen snapshot directly.
@@ -1561,6 +1590,7 @@ async def get_work_item(wid: str, request: Request):
                 **view,
                 "display_status": _child_display_status(st, kid, kid["id"] in taken_kids),
                 "takeover": _takeover(kid, kid["id"] in taken_kids),
+                "with_agent": agents_now.get(kid["id"]),
             }
             for kid, view in zip(
                 children, st.db.read(lambda c: _child_views(c, children)), strict=True
@@ -1713,6 +1743,10 @@ async def get_work_item(wid: str, request: Request):
         ),
         # While a person has its session open (`kraft item takeover`): since when.
         "takeover": _takeover(row, taken),
+        # The agent reviewing its gate, and until when (the list row's).
+        "with_agent": agents_now.get(wid),
+        # Set when a grant covers this item and its repo's workers can reach Kraft unsandboxed.
+        "agent_sandbox_warning": _agent_sandbox_warning(st, row),
         "stop": _stop(st, row, sessions, pending, stop_payload),
         "test_result": _test_result(st, row),
         "scope_runs": _scope_runs(st, row, passes),

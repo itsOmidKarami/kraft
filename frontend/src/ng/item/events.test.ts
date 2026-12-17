@@ -13,6 +13,8 @@ describe("eventLine", () => {
     [ev("gate_approved", { gate: "plan_approval", by: "human" }, "plan_approval"), "approve plan · approved by you"],
     [ev("gate_approved", { gate: "chain_revision_approval", by: "agent" }), "approve chain revision · passed on its own"],
     [ev("gate_auto_review_skipped", { gate: "plan_approval", reason: "passed" }, "plan_approval"), "approve plan · reviewer: ready for you"],
+    // outside-agent-recommends: an outside agent's recommendation under its grant, named.
+    [ev("gate_auto_review_skipped", { gate: "plan_approval", reason: "passed", agent: { harness: "claude-code", name: "payments-reviewer", session: "s1" } }, "plan_approval"), "approve plan · payments-reviewer: ready for you"],
     [ev("gate_auto_review_skipped", { gate: "plan_approval", reason: "undecided" }, "plan_approval"), "approve plan · reviewer could not decide"],
     [ev("gate_auto_review_skipped", { gate: "plan_approval", reason: "budget" }, "plan_approval"), "gate auto review skipped"],
     [ev("gate_superseded", { gate: "plan_approval", by: "takeover" }, "plan_approval"), "approve plan · closed by a takeover"],

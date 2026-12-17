@@ -1467,7 +1467,12 @@ class Notify(_Model):
         True, description="Send one message when Kraft's own chains need attention"
     )
     events: list[str] = Field(
-        ["gate_requested", "work_item_needs_human", "agent_role_requested"],
+        [
+            "gate_requested",
+            "work_item_needs_human",
+            "agent_role_requested",
+            "agent_role_ask_handed_to_person",
+        ],
         json_schema_extra={"items": {"type": "string", "enum": sorted(BY_VALUE)}},
     )
 

@@ -276,11 +276,14 @@ class Steer:
       the re-run it triggered. Not a human's, and not Kraft's own recap either:
       an agent's judgement about this artifact, which may have committed in the
       worktree itself.
+    * `"outside_review"` -- an outside agent's rejection under its grant. Its
+      opinion, fenced and capped in the prompt (`prompts.outside_review_prompt`),
+      and `agent` names it.
     """
 
     #: Sources whose note reaches a dispatch without the fix-loop judge getting
     #: a say. See `exempts_judge`.
-    _JUDGE_EXEMPT = ("human", "gate_review")
+    _JUDGE_EXEMPT = ("human", "gate_review", "outside_review")
 
     def __init__(
         self,
@@ -289,9 +292,12 @@ class Steer:
         source: str = "human",
         to: dict[str, str] | None = None,
         node: str | None = None,
+        agent: str | None = None,
     ) -> None:
         self._text = text or None
         self.source = source
+        #: The name of the outside agent that wrote an `outside_review` note.
+        self.agent = agent
         #: The node a rejection's note is for, the one the rejection re-enters
         #: (`gate-decision-is-recorded-with-its-note`): unspent once that node
         #: completes, it is reported undelivered rather than handed to whichever

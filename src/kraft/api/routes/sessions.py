@@ -15,7 +15,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from kraft import asks as asks_mod
 from kraft import auth as auth_mod
-from kraft import escalate, events, inplace, permission_hooks, store
+from kraft import escalate, events, inplace, permission_hooks, role_asks, store
 from kraft import harness as harness_mod
 from kraft import logs as logs_mod
 from kraft import policy as policy_mod
@@ -551,10 +551,36 @@ async def ws_events(websocket: WebSocket, after_seq: int = 0, live: bool = False
             await websocket.close(code=1008)
             return
     st = websocket.app.state
+    try:
+        caller = deps.caller(websocket)
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
+    if caller.worker_session is not None and deps.names_agent(websocket):
+        # A worker never listens as an agent, whatever it says it is.
+        await websocket.close(code=1008)
+        return
+    # An agent session sees only its own asks, and listens while connected.
+    who = caller.agent if caller.agent is not None and caller.agent.session else None
+    seen: dict = {}
+
+    def shown(ev: dict) -> bool:
+        if who is None or ev.get("frame") == "live":
+            return True
+        return st.db.read(lambda c: role_asks.visible(c, ev, who, seen))
+
     bc = st.broadcaster
-    client = bc.register(live=live)
-    live_start = bc.cursor
     await websocket.accept()
+    # Registered only once accepted: a handshake that fails leaves no client
+    # behind, and no agent session counted as listening.
+    client = bc.register(live=live, who=who)
+    live_start = bc.cursor
+    if who is not None:
+        try:
+            st.db.read(lambda c: role_asks.hear_stream(c, st.listening, who))
+        except BaseException:
+            bc.unregister(client)
+            raise
     # Uvicorn's graceful shutdown asks every open connection to close and then
     # waits for its handler to return; Starlette delivers that ask as a
     # `websocket.disconnect` message to `receive()`. A handler that only ever
@@ -566,7 +592,7 @@ async def ws_events(websocket: WebSocket, after_seq: int = 0, live: bool = False
     closing = asyncio.ensure_future(websocket.receive())
     try:
         for ev in st.db.read(lambda c: events.read_after(c, after_seq)):
-            if ev["seq"] <= live_start:
+            if ev["seq"] <= live_start and shown(ev):
                 await websocket.send_json(ev)
         while True:
             if closing.done() or client.dropped:
@@ -579,9 +605,13 @@ async def ws_events(websocket: WebSocket, after_seq: int = 0, live: bool = False
                 continue
             if ev.get("frame") != "live" and ev["seq"] <= live_start:
                 continue
+            if not shown(ev):
+                continue
             await websocket.send_json(ev)
     except WebSocketDisconnect:
         pass
     finally:
         closing.cancel()
         bc.unregister(client)
+        if who is not None:
+            st.listening.closed(who)

@@ -80,6 +80,11 @@ class Notifier:
         #: what `AsyncClient` means by "use the default transport".
         self._transport: httpx.AsyncBaseTransport | None = None
         self._last_test: dict | None = None
+        #: Whether an event's page waits while an agent has its gate
+        #: (`role_asks.holds_page`); a held event is kept here by seq until
+        #: `release` sends it or the poller drops it.
+        self.hold: Callable[[dict], bool] | None = None
+        self.held: dict[int, dict] = {}
 
     @property
     def cursor(self) -> int:
@@ -197,6 +202,11 @@ class Notifier:
             return False
         if ev["type"] not in (self._config.get("events") or []):
             return False
+        # Before the coalescing window: a held event is no message, so a
+        # hand-back seconds later still pages.
+        if self._holds(ev):
+            self.held[ev["seq"]] = ev
+            return False
         now = time.monotonic()
         # prune first: `_last_sent` would otherwise grow one entry per work
         # item for the life of the process
@@ -209,6 +219,22 @@ class Notifier:
             return False
         self._last_sent[key] = now
         return True
+
+    def _holds(self, ev: dict) -> bool:
+        if self.hold is None:
+            return False
+        try:
+            return self.hold(ev)
+        except Exception:
+            # A page that is never held is late at worst; one held by mistake is lost.
+            logger.exception("could not tell whether to hold %s; sending it", ev["type"])
+            return False
+
+    def release(self, seq: int) -> None:
+        """Send a held event now, outside the coalescing window."""
+        ev = self.held.pop(seq, None)
+        if ev is not None:
+            self._dispatch(ev)
 
     def _parent_id(self, work_item_id: str) -> str | None:
         # A failed read must not abort the drain pass: the cursor is already past

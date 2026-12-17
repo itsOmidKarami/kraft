@@ -234,6 +234,7 @@ async def _prelude_then_fork(
             Steer(
                 "\n\n".join(filter(None, [carried, prelude_note(split)])),
                 source=steer.source if steer is not None and carried else "seeded",
+                agent=steer.agent if steer is not None and carried else None,
             ),
             launch,
             step,

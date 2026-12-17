@@ -3,7 +3,7 @@ from __future__ import annotations
 import itertools
 import json
 import sqlite3
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 
 from kraft import events
 from kraft.store import _now as _now  # test seam for wall-clock checks
@@ -94,16 +94,20 @@ def verdict_refusal(
     return None
 
 
-def _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq) -> None:
+def _refuse_unless_current(
+    conn, work_item_id, gate, expect_round, expect_requested_seq, guard=None
+) -> None:
     """Raise `GateNotPending` when the caller named the request it decided and
-    that request no longer stands. A caller naming none (a person's door) is
-    not checked here."""
-    if expect_round is None and expect_requested_seq is None:
-        return
-    reason = verdict_refusal(
-        conn, work_item_id, gate, round=expect_round, requested_seq=expect_requested_seq
-    )
-    if reason is not None:
+    that request no longer stands, or when its `guard` (an outside agent's
+    ask, `role_asks.verdict_guard`) gives a reason. A caller naming none (a
+    person's door) is not checked here."""
+    if expect_round is not None or expect_requested_seq is not None:
+        reason = verdict_refusal(
+            conn, work_item_id, gate, round=expect_round, requested_seq=expect_requested_seq
+        )
+        if reason is not None:
+            raise GateNotPending(gate, reason)
+    if guard is not None and (reason := guard(conn)) is not None:
         raise GateNotPending(gate, reason)
 
 
@@ -126,6 +130,7 @@ def approve_gate(
     expect_requested_seq: int | None = None,
     agent: dict | None = None,
     ask_id: str | None = None,
+    guard: Callable[[sqlite3.Connection], str | None] | None = None,
 ) -> bool | str:
     """Clear the gate and set the item running again. True when it is running.
 
@@ -156,7 +161,7 @@ def approve_gate(
     about (`gate_request`): with them, a request that no longer stands raises
     `GateNotPending` before anything is written (`verdict_refusal`).
     """
-    _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq)
+    _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq, guard)
     holder = checkout_holder(conn, work_item_id)
     if not write_status(
         conn,
@@ -330,6 +335,7 @@ def reject_gate(
     expect_requested_seq: int | None = None,
     agent: dict | None = None,
     ask_id: str | None = None,
+    guard: Callable[[sqlite3.Connection], str | None] | None = None,
 ) -> str | None:
     """Record the rejection. `reopen` flips the item back to active for the
     backward-motion re-run (02 §7.2); a rejection that breached the gate's
@@ -364,7 +370,7 @@ def reject_gate(
 
     `expect_round` and `expect_requested_seq`: as `approve_gate`'s.
     """
-    _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq)
+    _refuse_unless_current(conn, work_item_id, gate, expect_round, expect_requested_seq, guard)
     holder = checkout_holder(conn, work_item_id) if reopen else None
     status = "status" if not reopen else "'active'" if holder is None else "'paused'"
     # What the row holds after the write, and where the cursor goes: a replay
@@ -412,7 +418,12 @@ def reject_gate(
             set_steer(conn, work_item_id, note)
         # Kraft's reviewer's note is not a person's steer (`walk.run`'s
         # `steer_source`). `by: agent` with an `agent` is an outside agent's.
-        source = {"steer_source": "gate_review"} if by == "agent" and agent is None else {}
+        if by == "agent" and agent is None:
+            source = {"steer_source": "gate_review"}
+        elif by == "agent":
+            source = {"steer_source": "outside_review", "steer_agent": agent.get("name")}
+        else:
+            source = {}
         hold_for_checkout(conn, work_item_id, holder, {"node": node, **source})
     return holder
 
@@ -433,12 +444,23 @@ def steer_source(conn: sqlite3.Connection, work_item_id: str, steer: str | None)
     """Who wrote `steer`, the item's pending steer (`walk.run`'s
     `steer_source`): `gate_review` when it is the note of an agent's rejection
     the item still sits on (a re-run `reject_gate` held for the checkout),
-    `human` otherwise. Read off the rejection itself, so a person who pauses
-    the held item and resumes it does not make the agent's note theirs. A
-    rejection that names an outside `agent` is not Kraft's reviewer's."""
+    `outside_review` when that rejection names an outside `agent`, `human`
+    otherwise. Read off the rejection itself, so a person who pauses the held
+    item and resumes it does not make the agent's note theirs."""
     rejected = last_rejection(conn, work_item_id)
-    by_agent = rejected is not None and rejected.get("by") == "agent" and not rejected.get("agent")
-    return "gate_review" if steer and by_agent and rejected.get("note") == steer else "human"
+    if not steer or rejected is None or rejected.get("by") != "agent":
+        return "human"
+    if rejected.get("note") != steer:
+        return "human"
+    return "outside_review" if rejected.get("agent") else "gate_review"
+
+
+def steer_agent(conn: sqlite3.Connection, work_item_id: str) -> str | None:
+    """The outside agent's name on the rejection the item sits on, for its
+    `outside_review` steer."""
+    rejected = last_rejection(conn, work_item_id)
+    agent = (rejected or {}).get("agent")
+    return agent.get("name") if rejected and rejected.get("by") == "agent" and agent else None
 
 
 def last_rejection(conn: sqlite3.Connection, work_item_id: str) -> dict | None:
