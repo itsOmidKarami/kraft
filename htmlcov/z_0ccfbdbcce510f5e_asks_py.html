@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_0ccfbdbcce510f5e_claude_driver_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-17 00:14 +0000
+            created at 2026-12-17 00:28 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -102,9 +102,9 @@
     <p class="run"><span class="n"><a id="t20" href="#t20">20</a></span><span class="t"><span class="key">import</span> <span class="nam">json</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t21" href="#t21">21</a></span><span class="t"><span class="key">from</span> <span class="nam">dataclasses</span> <span class="key">import</span> <span class="nam">dataclass</span><span class="op">,</span> <span class="nam">field</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t22" href="#t22">22</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t23" href="#t23">23</a></span><span class="t"><span class="com">#: Off until the cards that answer an ask ship: the driver never asks the gate for an askable</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t24" href="#t24">24</a></span><span class="t"><span class="com">#: answer, so no launch asks.</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t25" href="#t25">25</a></span><span class="t"><span class="nam">ENABLED</span> <span class="op">=</span> <span class="key">False</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t23" href="#t23">23</a></span><span class="t"><span class="com">#: On: the chat&#x27;s cards answer an ask. A launch still asks only if its entry allows it (`asks` on a</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t24" href="#t24">24</a></span><span class="t"><span class="com">#: `kind: acp` entry; an entry whose input is not measured stable sets it false).</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t25" href="#t25">25</a></span><span class="t"><span class="nam">ENABLED</span> <span class="op">=</span> <span class="key">True</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t26" href="#t26">26</a></span><span class="t"><span class="nam">ASK_S</span> <span class="op">=</span> <span class="num">300.0</span>  <span class="com"># how long a person has: the server&#x27;s clock; the driver&#x27;s own runs GRACE_S longer</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t27" href="#t27">27</a></span><span class="t"><span class="nam">GRACE_S</span> <span class="op">=</span> <span class="num">15.0</span>  <span class="com"># the driver&#x27;s backstop deadline past `ask_s`: it denies, when nobody answers</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t28" href="#t28">28</a></span><span class="t"><span class="nam">RESEND_S</span> <span class="op">=</span> <span class="num">30.0</span>  <span class="com"># the `ask` frame goes out again this often until answered (a frame can be lost)</span>&nbsp;</span><span class="r"></span></p>
@@ -304,7 +304,7 @@
             <a class="nav" href="z_0ccfbdbcce510f5e_claude_driver_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-17 00:14 +0000
+            created at 2026-12-17 00:28 +0000
         </p>
     </div>
 </footer>

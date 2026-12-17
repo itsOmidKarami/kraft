@@ -55,8 +55,8 @@
         </aside>
         <h2>
             <span class="text">254 statements &nbsp;</span>
-            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">240<span class="text"> run</span></button>
-            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">14<span class="text"> missing</span></button>
+            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">238<span class="text"> run</span></button>
+            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">16<span class="text"> missing</span></button>
             <button type="button" class="exc show_exc button_toggle_exc" value="exc" data-shortcut="x" title="Toggle lines excluded">0<span class="text"> excluded</span></button>
         </h2>
         <p class="text">
@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_e76ffebab55e5b0a_settings_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-17 00:14 +0000
+            created at 2026-12-17 00:28 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -652,9 +652,9 @@
     <p class="run"><span class="n"><a id="t570" href="#t570">570</a></span><span class="t">                <span class="key">await</span> <span class="nam">websocket</span><span class="op">.</span><span class="nam">send_json</span><span class="op">(</span><span class="nam">ev</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t571" href="#t571">571</a></span><span class="t">        <span class="key">while</span> <span class="key">True</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t572" href="#t572">572</a></span><span class="t">            <span class="key">if</span> <span class="nam">closing</span><span class="op">.</span><span class="nam">done</span><span class="op">(</span><span class="op">)</span> <span class="key">or</span> <span class="nam">client</span><span class="op">.</span><span class="nam">dropped</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t573" href="#t573">573</a></span><span class="t">                <span class="key">if</span> <span class="nam">client</span><span class="op">.</span><span class="nam">dropped</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t573" href="#t573">573</a></span><span class="t">                <span class="key">if</span> <span class="nam">client</span><span class="op">.</span><span class="nam">dropped</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t574" href="#t574">574</a></span><span class="t">                    <span class="key">await</span> <span class="nam">websocket</span><span class="op">.</span><span class="nam">close</span><span class="op">(</span><span class="nam">code</span><span class="op">=</span><span class="num">1011</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t575" href="#t575">575</a></span><span class="t">                <span class="key">return</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t575" href="#t575">575</a></span><span class="t">                <span class="key">return</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t576" href="#t576">576</a></span><span class="t">            <span class="key">try</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t577" href="#t577">577</a></span><span class="t">                <span class="nam">ev</span> <span class="op">=</span> <span class="key">await</span> <span class="nam">asyncio</span><span class="op">.</span><span class="nam">wait_for</span><span class="op">(</span><span class="nam">client</span><span class="op">.</span><span class="nam">queue</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="op">)</span><span class="op">,</span> <span class="nam">timeout</span><span class="op">=</span><span class="num">1.0</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t578" href="#t578">578</a></span><span class="t">            <span class="key">except</span> <span class="nam">TimeoutError</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
@@ -676,7 +676,7 @@
             <a class="nav" href="z_e76ffebab55e5b0a_settings_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-17 00:14 +0000
+            created at 2026-12-17 00:28 +0000
         </p>
     </div>
 </footer>
