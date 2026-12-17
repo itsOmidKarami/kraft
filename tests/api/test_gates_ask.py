@@ -18,17 +18,7 @@ def _write(fn):
         fn(c)
 
 
-@pytest.fixture(autouse=True)
-def _no_walk(monkeypatch):
-    """The walk an applied verdict starts: recorded, never run."""
-    runs = []
-
-    async def run(*args, **kw):
-        runs.append(kw)
-        return "completed"
-
-    monkeypatch.setattr("kraft.executor.run", run)
-    return runs
+pytestmark = pytest.mark.usefixtures("no_walk")
 
 
 def deciding_grant_decides_gate(client, wid):
@@ -234,7 +224,7 @@ def approve_other_gate(client, wid, ask_id):
         ),
     ],
 )
-def test_an_ask_verdict(client, repo, _no_walk, arrange, call, status, outcome, handed):
+def test_an_ask_verdict(client, repo, no_walk, arrange, call, status, outcome, handed):
     wid = at_gate(client, repo)
     ask_id = arrange(client, wid)
     handed_before = _handed(client, wid)
@@ -255,7 +245,7 @@ def test_an_ask_verdict(client, repo, _no_walk, arrange, call, status, outcome, 
     else:
         assert by_agent == []
     if outcome == "approved":
-        assert _no_walk and _no_walk[-1]["start_index"] is not None
+        assert no_walk and no_walk[-1]["start_index"] is not None
     if outcome == "recommended":
         skipped = [
             e["payload"]
@@ -305,13 +295,13 @@ def test_without_ask_id_the_gate_routes_act_as_today(client, repo):
     assert "ask_id" not in p
 
 
-def test_an_outside_agents_rejection_steers_as_outside_review(client, repo, _no_walk):
+def test_an_outside_agents_rejection_steers_as_outside_review(client, repo, no_walk):
     """The direct door: the re-run carries the note as the agent's opinion
     (the held door and a person's resume are `tests/store/test_gates.py`'s)."""
     wid = at_gate(client, repo)
     ask_id = advising_grant(client, wid)
     assert reject_with_note(client, wid, ask_id).status_code == 200
-    (run,) = _no_walk
+    (run,) = no_walk
     assert (run["steer"], run["steer_source"], run["steer_agent"]) == (
         "the migration is missing",
         "outside_review",

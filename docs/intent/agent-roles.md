@@ -164,3 +164,43 @@ origin: src/kraft/api/routes/sessions.py §ws_events
 The system SHALL NOT give a chain's final review to an agent as an ask, SHALL NOT hold its page for one, and IF an agent's verdict on an ask names a final review, THEN the system SHALL refuse it and hand the gate back to the person, whatever the agent's grant names.
 enforced-by: tests/test_role_asks.py::test_open_gate_ask[a-final-review-never-goes-to-an-agent], tests/test_role_asks.py::test_holds_page[a-final-review-is-never-held], tests/api/test_gates_ask.py::test_an_ask_verdict_on_a_final_review_is_refused
 origin: src/kraft/role_asks.py §open_gate_ask
+
+## REQ question-stop-goes-to-a-listening-questions-grantee
+WHEN a work item stops on a question with asking on, and an agent holding a `questions` grant that covers it is listening, the system SHALL open one ask for that question and hold its `work_item_needs_human` page, opening the ask with the grant the hold found; a cap, failure or any other stop SHALL NOT go to an agent.
+enforced-by: tests/test_role_asks_questions.py::test_a_question_stop_opens_an_ask_only_for_a_listening_questions_grantee[listening-questions-grant], tests/test_role_asks_questions.py::test_a_question_stop_opens_an_ask_only_for_a_listening_questions_grantee[grant-not-listening], tests/test_role_asks_questions.py::test_a_question_stop_opens_an_ask_only_for_a_listening_questions_grantee[gate-review-grant-only], tests/test_role_asks_questions.py::test_a_question_stop_opens_an_ask_only_for_a_listening_questions_grantee[cap-stop-not-question], tests/test_role_asks_questions.py::test_a_question_stop_opens_an_ask_only_for_a_listening_questions_grantee[no-auto-gate], tests/test_role_asks_questions.py::test_a_question_stop_opens_an_ask_only_for_a_listening_questions_grantee[ask-already-open], tests/test_role_asks_questions.py::test_a_held_page_opens_its_ask_even_if_the_grantee_left
+origin: src/kraft/role_asks.py §question_grantee
+
+## REQ agent-answer-applies-only-to-the-question-still-asked
+WHEN an agent answers a question ask, the system SHALL apply it only while the ask is open and the agent's, its grant still holds, and the item is still stopped on that question, checking again at the claim and on a queued answer's replay; a refused answer SHALL NOT be queued, and a replay the door refuses SHALL hand the question to the person.
+enforced-by: tests/api/test_agents_answer.py::test_an_answer_is_refused_unless_every_guard_holds[worker-header], tests/api/test_agents_answer.py::test_an_answer_is_refused_unless_every_guard_holds[another-agent], tests/api/test_agents_answer.py::test_an_answer_is_refused_unless_every_guard_holds[grant-revoked], tests/api/test_agents_answer.py::test_an_answer_is_refused_unless_every_guard_holds[session-grant-other-session], tests/api/test_agents_answer.py::test_an_answer_is_refused_unless_every_guard_holds[item-paused], tests/api/test_agents_answer.py::test_an_answer_is_refused_unless_every_guard_holds[stopped-on-a-new-question], tests/api/test_agents_answer.py::test_an_answer_whose_question_changed_during_the_wait_is_refused_not_queued, tests/api/test_agents_answer.py::test_a_queued_answer_replays_through_the_question_guards[grant-revoked-while-queued], tests/api/test_agents_answer.py::test_a_queued_answer_replays_through_the_question_guards[door-refuses-on-replay], tests/store/test_work_items_questions.py::test_a_claim_expecting_a_question_refuses_once_it_changed[stopped-on-a-new-question]
+origin: src/kraft/role_asks.py §question_refusal
+
+## REQ deciding-answer-resumes-as-the-agent
+WHEN an agent answers a question under a deciding grant, the system SHALL resume the item recorded `by: agent` with the agent and the ask, and SHALL carry the answer to Kraft's coding agent named as that agent's, fenced, stripped of control characters and cut at 16 KB on a character, past the fix-loop judge.
+enforced-by: tests/api/test_agents_answer.py::test_a_deciding_answer_resumes_the_item_as_the_agent, tests/executor/test_prompts.py::test_steer_prefix_names_the_notes_author[outside-answer], tests/executor/test_prompts.py::test_an_outside_agents_text_is_fenced_stripped_and_capped[answer-over-16kb], tests/executor/test_prompts.py::test_an_outside_agents_text_is_fenced_stripped_and_capped[answer-control-chars], tests/executor/test_prompts.py::test_an_outside_agents_text_is_fenced_stripped_and_capped[answer-with-a-fence], tests/store/test_work_items_questions.py::test_a_stamped_steer_keeps_its_source[stamped]
+origin: src/kraft/api/routes/lifecycle.py §resume_work_item
+
+## REQ advising-answer-waits-for-the-person
+WHEN an agent answers a question under an advising grant, the system SHALL NOT resume the item, SHALL page the person with the answer, and SHALL show it on the item only while that question is still the one the item is stopped on.
+enforced-by: tests/api/test_agents_answer.py::test_an_advising_answer_waits_for_the_person, tests/api/test_agents_answer.py::test_the_detail_carries_an_advised_answer_for_the_current_question_only[advised-current], tests/api/test_agents_answer.py::test_the_detail_carries_an_advised_answer_for_the_current_question_only[advised-then-new-question]
+origin: src/kraft/role_asks.py §agent_answer
+
+## REQ a-sent-advised-answer-stays-the-agents
+WHEN a person sends an advising agent's answer unedited for the question still asked, the system SHALL record the resume as the person's and SHALL carry the answer to Kraft's coding agent as that agent's; an edited answer SHALL be the person's.
+enforced-by: tests/api/test_agents_answer.py::test_a_person_sending_an_advised_answer_keeps_it_the_agents[sent-as-advised], tests/api/test_agents_answer.py::test_a_person_sending_an_advised_answer_keeps_it_the_agents[edited-before-sending]
+origin: src/kraft/api/routes/lifecycle.py §_answer_stamp
+
+## REQ agent-answers-capped-per-node-per-run
+The system SHALL apply at most 3 agent answers on a node in one run, counting past an agent's own resume, and SHALL send the next question on that node to the person, recording the ask closed `question_cap`.
+enforced-by: tests/test_role_asks_questions.py::test_agent_answers_count_per_node_per_run[three-agent-answers-on-implementation], tests/test_role_asks_questions.py::test_agent_answers_count_per_node_per_run[agent-resume-is-not-a-boundary], tests/test_role_asks_questions.py::test_the_fourth_question_on_a_node_goes_to_the_person
+origin: src/kraft/role_asks.py §agent_answers_this_run
+
+## REQ persons-steer-closes-the-question-ask
+WHEN a person steers, resumes or retries an item an agent holds a question ask on, the system SHALL close the ask `person_decided` without paging, and SHALL refuse the agent's later answer.
+enforced-by: tests/api/test_agents_answer.py::test_a_person_acting_first_closes_the_question_ask[steer], tests/api/test_agents_answer.py::test_a_person_acting_first_closes_the_question_ask[resume], tests/api/test_agents_answer.py::test_a_person_acting_first_closes_the_question_ask[retry]
+origin: src/kraft/role_asks.py §close_open_question_asks
+
+## REQ a-question-ask-closes-once-its-question-is-gone
+WHEN the item an open question ask is about is paused, ended, resumed or stopped on a new question, the system SHALL close the ask `stopped` without paging; WHILE the item is queued or blocked holding the agent's answer, the system SHALL keep it open.
+enforced-by: tests/test_role_asks_questions.py::test_a_question_ask_closes_stopped_once_its_question_is_gone[paused], tests/test_role_asks_questions.py::test_a_question_ask_closes_stopped_once_its_question_is_gone[abandoned], tests/test_role_asks_questions.py::test_a_question_ask_closes_stopped_once_its_question_is_gone[escalation-resumed], tests/test_role_asks_questions.py::test_a_question_ask_closes_stopped_once_its_question_is_gone[a-new-question], tests/test_role_asks_questions.py::test_a_question_ask_closes_stopped_once_its_question_is_gone[queued]
+origin: src/kraft/role_asks.py §_question_ended

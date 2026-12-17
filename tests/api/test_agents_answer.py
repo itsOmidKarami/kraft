@@ -32,17 +32,20 @@ def _write(fn):
         return fn(c)
 
 
-@pytest.fixture(autouse=True)
-def _no_walk(monkeypatch):
-    """The walk a resume starts: recorded, never run."""
-    runs = []
+pytestmark = pytest.mark.usefixtures("no_walk")
 
-    async def run(*args, **kw):
-        runs.append(kw)
-        return "completed"
 
-    monkeypatch.setattr("kraft.executor.run", run)
-    return runs
+def full_board(client, repo, monkeypatch) -> str:
+    """One slot, taken, and the app's own queue poller stopped, so only a
+    test's own ticks start what waits: the busy item's id."""
+    import dataclasses
+
+    st = client.app.state
+    client.portal.call(st.queue_task.cancel)
+    monkeypatch.setattr(st, "policy", dataclasses.replace(st.policy, max_concurrent=1))
+    busy = _paused(client, repo, chain_template="quick-task")
+    _write(lambda c: c.execute("UPDATE work_items SET status = 'active' WHERE id = ?", (busy,)))
+    return busy
 
 
 def answer(client, ask_id, text="use postgres", headers=AGENT):
@@ -61,7 +64,7 @@ def outcome_of(client, ask_id):
     return read_db(client, lambda c: role_asks.ask_of(c, ask_id))["outcome"]
 
 
-def test_a_deciding_answer_resumes_the_item_as_the_agent(client, repo, _no_walk):
+def test_a_deciding_answer_resumes_the_item_as_the_agent(client, repo, no_walk):
     wid = question_item(client, repo)
     ask = seat(client, wid)
     r = answer(client, ask)
@@ -79,7 +82,7 @@ def test_a_deciding_answer_resumes_the_item_as_the_agent(client, repo, _no_walk)
     assert of_type(client, wid, AgentEvent.ROLE_ASK_CLOSED) == [
         {"ask_id": ask, "outcome": "answered"}
     ]
-    (run,) = _no_walk
+    (run,) = no_walk
     assert (run["steer_source"], run["steer_agent"]) == ("outside_answer", "reviewer")
     # The agent's resume is no run boundary: an auto escalation before it still counts.
     evts = read_db(client, lambda c: events.read_after(c, 0, wid))
@@ -222,14 +225,9 @@ def test_an_answer_whose_question_changed_during_the_wait_is_refused_not_queued(
     """The route awaits between its guards and its claim; a new question
     meanwhile makes the claim fail, and with every slot busy that failure
     must not queue the stale answer."""
-    import dataclasses
-
     from kraft.api.routes import lifecycle
 
-    st = client.app.state
-    monkeypatch.setattr(st, "policy", dataclasses.replace(st.policy, max_concurrent=1))
-    busy = _paused(client, repo, chain_template="quick-task")
-    _write(lambda c: c.execute("UPDATE work_items SET status = 'active' WHERE id = ?", (busy,)))
+    full_board(client, repo, monkeypatch)
     wid = question_item(client, repo)
     ask = seat(client, wid)
     real = lifecycle._close_agent_unless_queued
@@ -268,7 +266,7 @@ def test_a_person_acting_first_closes_the_question_ask(client, repo, act):
     ids=["sent-as-advised", "edited-before-sending"],
 )
 def test_a_person_sending_an_advised_answer_keeps_it_the_agents(
-    client, repo, _no_walk, steer, source, spawned
+    client, repo, no_walk, steer, source, spawned
 ):
     wid = question_item(client, repo)
     ask = seat(client, wid, decides=0)
@@ -280,7 +278,7 @@ def test_a_person_sending_an_advised_answer_keeps_it_the_agents(
     (steered,) = of_type(client, wid, "steer_context_set")
     assert steered.get("source") == source
     assert steered.get("agent") == (AGENT_PAYLOAD if source else None)
-    (run,) = _no_walk
+    (run,) = no_walk
     assert run["steer_source"] == spawned
 
 
@@ -304,3 +302,57 @@ def test_the_detail_carries_an_advised_answer_for_the_current_question_only(clie
         assert shown == {"ask_id": ask, "text": "use postgres", "agent": AGENT_PAYLOAD}
     else:
         assert shown is None
+
+
+def _revoke_grant(wid, monkeypatch):
+    _write(lambda c: store.revoke_grant(c, "gr_seeded"))
+
+
+def _taken_over(wid, monkeypatch):
+    from fastapi import HTTPException
+
+    from kraft.api import deps
+
+    async def taken(st, w):
+        raise HTTPException(409, "a person took this item over")
+
+    monkeypatch.setattr(deps, "refuse_if_taken_over", taken)
+
+
+@pytest.mark.parametrize(
+    ("meanwhile", "outcome", "handed"),
+    [
+        (None, "answered", []),
+        (_revoke_grant, "revoked", ["revoked"]),
+        (_taken_over, "stale", ["replay_refused"]),
+    ],
+    ids=["slots-then-free", "grant-revoked-while-queued", "door-refuses-on-replay"],
+)
+def test_a_queued_answer_replays_through_the_question_guards(
+    client, repo, monkeypatch, meanwhile, outcome, handed
+):
+    """An agent's answer queued for a slot carries its ask and the agent's
+    header; the replay runs the question guards again, and a door that
+    refuses it hands the question to the person."""
+    from support.api import _queue_tick, _set_status
+
+    busy = full_board(client, repo, monkeypatch)
+    wid = question_item(client, repo)
+    ask = seat(client, wid)
+    r = answer(client, ask)
+    assert r.json()["outcome"] == "queued", r.text
+    if meanwhile is not None:
+        meanwhile(wid, monkeypatch)
+
+    _set_status(busy, "paused")
+    _queue_tick(client)
+
+    evts = read_db(client, lambda c: events.read_after(c, 0, wid))
+    assert read_db(client, lambda c: role_asks.ask_of(c, ask))["outcome"] == outcome
+    assert [
+        e["payload"]["reason"] for e in evts if e["type"] == "agent_role_ask_handed_to_person"
+    ] == handed
+    resumed = [e["payload"] for e in evts if e["type"] == "work_item_resumed"]
+    assert [(p["by"], p.get("ask_id")) for p in resumed] == (
+        [("agent", ask)] if outcome == "answered" else []
+    )
