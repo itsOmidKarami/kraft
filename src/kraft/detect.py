@@ -850,6 +850,7 @@ _CI_WRAPPERS = {
     "uv", "uvx", "poetry", "pdm", "pipenv", "hatch", "tox", "nox", "cargo", "go", "gradle",
     "mvn", "sbt", "dotnet", "bundle", "composer", "mix", "swift", "flutter", "dart", "zig",
     "stack", "cabal", "julia", "bazel", "bazelisk", "cmake", "ctest", "meson", "sh", "bash",
+    "pixi",
 }  # fmt: skip
 #: A workflow file named for the repo's tests or its CI as a whole.
 _CI_TEST_FILE = re.compile(
