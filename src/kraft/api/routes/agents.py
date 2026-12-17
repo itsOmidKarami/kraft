@@ -14,7 +14,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
 from kraft import config as config_mod
-from kraft import store
+from kraft import role_asks, store
 from kraft.api import api_router, deps
 from kraft.identity import AgentIdentity
 from kraft.templates.models import GateNode
@@ -207,20 +207,41 @@ async def get_role_request(rid: str, request: Request):
     found = st.db.read(lambda c: store.get_role_request(c, rid))
     if found is None:
         raise HTTPException(404, f"no role request {rid}")
+    asker = AgentIdentity(found["harness"], found["name"], found["session"])
     return found | {
         "gate_matches": _gate_matches(st, found["gates"]),
         "unsandboxed": _unsandboxed(st, found),
+        # Whether the asking session has made Kraft calls that aren't a role's own (edge case 8).
+        "other_work": st.listening.other_work(asker),
     }
 
 
 async def _decide(request: Request, rid: str, **decision) -> dict:
     _a_person(request)
+    st = request.app.state
     try:
-        return await request.app.state.db.write(
-            lambda c: store.decide_role_request(c, rid, **decision)
-        )
+        answer = await st.db.write(lambda c: store.decide_role_request(c, rid, **decision))
     except store.RoleRefused as exc:
         raise _refused(exc) from exc
+    # The asking session hears it now: on its event stream, and in a waiting inbox.
+    q = answer["request"]
+    asker = AgentIdentity(q["harness"], q["name"], q["session"])
+    st.broadcaster.send_to(
+        asker,
+        {
+            "frame": "live",
+            "type": "role_decided",
+            "payload": {
+                "request_id": q["id"],
+                "kind": q["kind"],
+                "status": q["status"],
+                "note": q["note"],
+            },
+            "created_at": q["decided_at"],
+        },
+    )
+    st.listening.wake(asker)
+    return answer
 
 
 @api_router.post("/agents/role-requests/{rid}/approve")
@@ -267,9 +288,84 @@ async def list_grants(request: Request, include_revoked: bool = False):
 
 @api_router.post("/agents/grants/{gid}/revoke")
 async def revoke_grant(gid: str, request: Request):
-    """A person revokes a grant: nothing goes to it from now on."""
+    """A person revokes a grant: nothing goes to it from now on, and every
+    ask it holds goes back to the person."""
     _a_person(request, "revokes a grant")
+
+    def revoked(c):
+        grant = store.revoke_grant(c, gid)
+        role_asks.revoke_asks(c, gid)
+        return grant
+
     try:
-        return await request.app.state.db.write(lambda c: store.revoke_grant(c, gid))
+        return await request.app.state.db.write(revoked)
     except store.RoleRefused as exc:
         raise _refused(exc) from exc
+
+
+def _an_agent(request: Request) -> AgentIdentity:
+    """The asking agent session; a worker, or a caller naming no agent
+    session, has no inbox."""
+    who = deps.caller(request)
+    if who.worker_session is not None:
+        raise HTTPException(403, "a Kraft worker has no inbox")
+    if who.agent is None or not who.agent.name or not who.agent.session:
+        raise HTTPException(
+            400,
+            "only an agent has an inbox: send X-Kraft-Agent with a name and session"
+            " (request_role returns them)",
+        )
+    return who.agent
+
+
+def _its_open_ask(st, ask_id: str, who: AgentIdentity) -> dict:
+    ask = st.db.read(lambda c: role_asks.ask_of(c, ask_id))
+    if ask is None:
+        raise HTTPException(404, f"no ask {ask_id}")
+    if not role_asks.mine(ask, who):
+        raise HTTPException(403, f"{ask_id} was given to another agent")
+    if ask["outcome"] is not None:
+        raise HTTPException(409, f"{ask_id} is closed: {ask['outcome']}")
+    return ask
+
+
+@api_router.get("/agents/inbox")
+async def get_inbox(request: Request, wait_s: int = 0):
+    """This session's open asks and role decisions it hasn't seen, without
+    item text. With `wait_s`, waits up to that long for something to come."""
+    who = _an_agent(request)
+    if not 0 <= wait_s <= role_asks.WAIT_MAX_S:
+        raise HTTPException(422, f"wait_s: 0 to {role_asks.WAIT_MAX_S}")
+    st = request.app.state
+    answer = await st.db.write(lambda c: role_asks.inbox(c, who))
+    if wait_s and not answer["asks"] and not answer["role_decisions"]:
+        await st.listening.wait(who, wait_s)
+        answer = await st.db.write(lambda c: role_asks.inbox(c, who))
+    return answer
+
+
+@api_router.get("/agents/asks/{ask_id}")
+async def get_ask(ask_id: str, request: Request):
+    """The ask itself; reading it takes it."""
+    who = _an_agent(request)
+    st = request.app.state
+    ask = _its_open_ask(st, ask_id, who)
+    await st.db.write(lambda c: role_asks.take_ask(c, ask_id))
+    return role_asks.ask_view(st, ask)
+
+
+class Decline(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = None
+
+
+@api_router.post("/agents/asks/{ask_id}/decline")
+async def decline_ask(ask_id: str, body: Decline, request: Request):
+    """The agent abstains: the gate goes to the person, who is paged, unless a
+    person decided it first."""
+    who = _an_agent(request)
+    st = request.app.state
+    _its_open_ask(st, ask_id, who)
+    outcome = await st.db.write(lambda c: role_asks.decline(c, ask_id, body.note))
+    return {"ask_id": ask_id, "outcome": outcome}

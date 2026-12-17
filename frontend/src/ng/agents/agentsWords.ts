@@ -15,3 +15,6 @@ export const SANDBOX_WARNING = (repos: string[]): string => `This scope reaches 
 export const COORDINATOR_WARNING = "This session acts as you through Kraft: it may file, steer and decide.";
 export const ANY_SESSION = "any session";
 export const decidesWord = (decides: boolean): string => (decides ? "decides" : "advises");
+
+/** A session that also makes Kraft calls no role needs: its asks share a context with other work (edge case 8). */
+export const OTHER_WORK = "This session also does other work.";

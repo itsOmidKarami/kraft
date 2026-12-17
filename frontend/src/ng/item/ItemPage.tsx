@@ -86,6 +86,7 @@ function Item({ item: live, version, reload }: { item: ItemDetail; version: stri
       {!past && (
         <>
           <Banner item={item} onRaise={raise} reload={reload} onTalk={talk} />
+          {item.agent_sandbox_warning && <p className="item-warn" role="note">{item.agent_sandbox_warning}</p>}
           <StateCard item={item} files={files} reload={reload} onCancel={() => setCancelling(true)} onEscalate={talk} onDuplicate={duplicate} onOpenNode={openNode} />
           {cardError && <p className="item-error" role="alert">{cardError}</p>}
           <ComesAfterCard item={item} reload={reload} />

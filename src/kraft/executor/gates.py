@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+import sqlite3
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,7 @@ from kraft import (
     item_rules,
     node_runs,
     reviewed_head,
+    role_asks,
     store,
 )
 from kraft import policy as _policy
@@ -181,6 +183,7 @@ async def apply_rejection(
     expect_requested_seq: int | None = None,
     agent: dict | None = None,
     ask_id: str | None = None,
+    guard: Callable[[sqlite3.Connection], str | None] | None = None,
 ) -> int | str | None:
     """Record a gate rejection and return the node index the chain re-enters at,
     or None when the reject loop's cap breached and the item is now parked, or
@@ -257,6 +260,7 @@ async def apply_rejection(
                 expect_requested_seq=expect_requested_seq,
                 agent=agent,
                 ask_id=ask_id,
+                guard=guard,
             ),
         )
     )
@@ -293,6 +297,7 @@ async def apply_verdict(
     seen: str | None = None,
     agent: dict | None = None,
     ask_id: str | None = None,
+    guard: Callable[[sqlite3.Connection], str | None] | None = None,
 ) -> VerdictOutcome:
     """Apply a reviewer's verdict on `gate`'s request `(round, requested_seq)`,
     only while that request still stands (`store.verdict_refusal`). Checked
@@ -303,6 +308,9 @@ async def apply_verdict(
     approval's write, but whatever `on_approve` already wrote (a revised
     chain) stays.
 
+    `guard` (an outside agent's ask, `role_asks.verdict_guard`) is checked
+    beside the request in each of those writes, its reason the refusal's.
+
     It starts no walk and holds no bracket: a caller that claims the item
     brackets this call and starts the walk from `start`.
     """
@@ -312,7 +320,10 @@ async def apply_verdict(
     nodes = store.effective_nodes(walk.chain_of(row), store.node_overrides_of(row))
     expect = {"expect_round": round, "expect_requested_seq": requested_seq}
     refusal = db.read(
-        lambda c: store.verdict_refusal(c, wid, gate, round=round, requested_seq=requested_seq)
+        lambda c: (
+            store.verdict_refusal(c, wid, gate, round=round, requested_seq=requested_seq)
+            or (guard(c) if guard else None)
+        )
     )
     if refusal is not None:
         return VerdictOutcome(False, refusal)
@@ -340,7 +351,7 @@ async def apply_verdict(
                     # outranks this refusal's stop as it does the approval.
                     if why := store.verdict_refusal(
                         c, wid, gate, round=round, requested_seq=requested_seq
-                    ):
+                    ) or (guard(c) if guard else None):
                         return why
                     store.mark_needs_human(c, wid, node, reason, kind=StopKind.CONFIG)
                     return "refused"
@@ -349,7 +360,15 @@ async def apply_verdict(
             # What a final gate's approval lets merge (`kraft.reviewed_head`).
             approval = await db.write(
                 lambda c: store.approve_gate(
-                    c, wid, gate, by=by, tips=tips, agent=agent, ask_id=ask_id, **expect
+                    c,
+                    wid,
+                    gate,
+                    by=by,
+                    tips=tips,
+                    agent=agent,
+                    ask_id=ask_id,
+                    guard=guard,
+                    **expect,
                 )
             )
             if isinstance(approval, str):
@@ -377,6 +396,7 @@ async def apply_verdict(
             verdict=verdict,
             agent=agent,
             ask_id=ask_id,
+            guard=guard,
             **expect,
         )
     except GateNotPending as exc:
@@ -701,6 +721,11 @@ async def review_gates(
             # checkout straight back from them. Or its reply waits for the
             # checkout (`follow_up`), and the review runs after it.
             return row["status"]
+        # A listening agent granted this gate gets it instead of Kraft's own
+        # review; once it has, every later call for the same request leaves
+        # the gate to it or, handed back, to the person.
+        if await role_asks.open_gate_ask(db, run_dirs, work_item_id, gate) is not None:
+            return status
         # The item's own chain, node overrides folded in (UI v2 · 04 point 1):
         # an `auto_escalate` override must suppress review here the same way it
         # does the Config tab's read, not just the gate's own declaration.
@@ -1038,6 +1063,8 @@ def auto_check_due(row, gate: str | None, evts: list, policy) -> bool:
         # (`gate-auto-review-is-explicit-and-bounded`): no task, no review, and
         # no `auto_escalate: true` override can supply one.
         if node.auto_review is None:
+            return False
+        if role_asks.ask_since_request(evts, gate):
             return False
         attempts = policy.auto_review_attempts if policy else 1
         if _gate_review_attempts(evts, gate) >= attempts:

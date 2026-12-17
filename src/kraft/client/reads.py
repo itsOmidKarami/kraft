@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 
-from kraft import auth, ids, logs
+from kraft import auth, identity, ids, logs
 from kraft.client import context, transport
 from kraft.paths import RunDirs, default_run_dir
 from kraft.vocab import DisplayStatus, ThreadState, WorkItemStatus
@@ -480,6 +480,9 @@ async def stream_events(after_seq: int = 0) -> AsyncIterator[dict]:
         run_dir = Path(os.environ.get("KRAFT_RUN_DIR") or default_run_dir())
         token = auth.read_mcp_token(run_dir)
         headers = {"Authorization": f"Bearer {token}"} if token else {}
+    # An agent session's watcher: the server sends it only its own asks.
+    if agent := os.environ.get("KRAFT_AGENT"):
+        headers = {**headers, identity.HEADER: agent}
     try:
         async with connect(url, additional_headers=headers) as socket:
             async for message in socket:

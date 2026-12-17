@@ -78,7 +78,7 @@ origin: src/kraft/api/deps.py §Caller
 ## REQ kraft-reviewer-readers-skip-outside-agents
 
 WHEN a gate decision is recorded `by: agent` with an `agent`, the system SHALL NOT read it as Kraft's own reviewer's: no reviewer verdict on its round, no `gate_review` steer source, and not "passed on its own".
-enforced-by: tests/store/test_gates.py::test_a_rounds_reviewer_verdict[an-outside-agents-decision-is-no-reviewer], tests/store/test_gates.py::test_an_outside_agents_rejection_note_is_a_persons_steer[an-outside-agents-note-is-a-persons-steer], tests/store/test_gates.py::test_a_rejection_held_for_the_checkout_queues_its_steer_source[an-outside-agents-rejection-is-no-reviewers], tests/console/test_item_chain.py::test_a_gate_node_says_waiting_or_every_decision_in_the_servers_words[an-outside-agent-is-named-not-passed-on-its-own]
+enforced-by: tests/store/test_gates.py::test_a_rounds_reviewer_verdict[an-outside-agents-decision-is-no-reviewer], tests/store/test_gates.py::test_an_outside_agents_rejection_note_is_its_own_steer_source[an-outside-agents-note-is-its-opinion], tests/store/test_gates.py::test_a_rejection_held_for_the_checkout_queues_its_steer_source[an-outside-agents-rejection-is-outside-review], tests/console/test_item_chain.py::test_a_gate_node_says_waiting_or_every_decision_in_the_servers_words[an-outside-agent-is-named-not-passed-on-its-own]
 origin: src/kraft/store/gates.py §gate_rounds
 
 ## REQ malformed-kraft-agent-is-left-off
@@ -86,3 +86,8 @@ origin: src/kraft/store/gates.py §gate_rounds
 IF `KRAFT_AGENT` is malformed, THEN the `kraft` client SHALL send no `X-Kraft-Agent` from it and SHALL warn once on stderr naming the variable, and SHALL NOT fail the command.
 enforced-by: tests/client/test_transport.py::test_a_malformed_kraft_agent_is_left_off_with_one_warning
 origin: src/kraft/client/transport.py §_kraft_agent
+
+## REQ a-role-ask-decision-is-the-agents
+WHEN an agent decides a gate through an ask Kraft gave it under a grant, the system SHALL record the decision `by: agent` with the agent and the ask, as nobody paged.
+enforced-by: tests/api/test_gates_ask.py::test_an_ask_verdict[deciding-approve-clears], tests/api/test_gates_ask.py::test_an_ask_verdict[reject-sends-it-back]
+origin: src/kraft/api/routes/gates.py §_ask_verdict

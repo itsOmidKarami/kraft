@@ -25,7 +25,12 @@ from kraft import config, events, notify
 from kraft import db as kdb
 from kraft.vocab import BY_VALUE
 
-DEFAULT_EVENTS = ["gate_requested", "work_item_needs_human", "agent_role_requested"]
+DEFAULT_EVENTS = [
+    "gate_requested",
+    "work_item_needs_human",
+    "agent_role_requested",
+    "agent_role_ask_handed_to_person",
+]
 DEFAULTS = {
     "enabled": False,
     "url": None,

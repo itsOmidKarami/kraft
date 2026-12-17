@@ -724,6 +724,7 @@
       "takeover": "_",
       "title": "_",
       "updated_at": "_",
+      "with_agent": "_",
       "worktree_exists": "_"
      }
     ]
@@ -738,6 +739,7 @@
      "_"
     ],
     "agent_overrides": "_",
+    "agent_sandbox_warning": "_",
     "archived_at": "_",
     "archived_by": "_",
     "attachments": [],
@@ -908,6 +910,7 @@
      ],
      "total": "_"
     },
+    "with_agent": "_",
     "worker_sessions": [
      {
       "attempt": "_",

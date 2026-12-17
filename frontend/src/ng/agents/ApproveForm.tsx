@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { RoleRequest, Scope } from "../../types";
-import { COORDINATOR_WARNING, DECIDES_CANNOT, harnessWords, KIND_WORDS, SANDBOX_WARNING, SCOPE_WORDS, WHO_WORDS } from "./agentsWords";
+import { COORDINATOR_WARNING, DECIDES_CANNOT, harnessWords, KIND_WORDS, OTHER_WORK, SANDBOX_WARNING, SCOPE_WORDS, WHO_WORDS } from "./agentsWords";
 import "./agents.css";
 
 export type ApproveChoice = { scope: Scope; who: "session" | "agent"; decides: boolean; gates: string[] };
@@ -21,6 +21,7 @@ export function ApproveForm({ request: r, value, onChange }: { request: RoleRequ
         <strong>{r.name}</strong> {harnessWords(r.harness)} and asks for the {KIND_WORDS[r.kind]} role{r.session ? <> in session <code>{r.session}</code></> : null}.
       </p>
       <blockquote className="ag-reason">{r.reason}</blockquote>
+      {r.other_work && <p className="ag-warn" role="note">{OTHER_WORK}</p>}
       {r.kind === "coordinator" && <p className="ag-warn" role="note">{COORDINATOR_WARNING}</p>}
       <fieldset className="ag-set">
         <legend>Scope</legend>

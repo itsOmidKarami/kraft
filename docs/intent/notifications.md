@@ -4,7 +4,7 @@ The webhook `notify.py` sends when a work item needs a person: which events it
 sends, and when it sends them.
 
 ## REQ notify-default-subscription-is-the-two-stops
-The system SHALL subscribe a `notify.yaml` that names no `events` to `gate_requested`, `work_item_needs_human` and `agent_role_requested` and to no other event type.
+The system SHALL subscribe a `notify.yaml` that names no `events` to `gate_requested`, `work_item_needs_human`, `agent_role_requested` and `agent_role_ask_handed_to_person` and to no other event type.
 enforced-by: tests/test_notify.py::test_notify_yaml_loads_with_every_missing_key_defaulted[no-file], tests/test_notify.py::test_notify_yaml_loads_with_every_missing_key_defaulted[partial-file]
 origin: src/kraft/config.py §Notify
 
@@ -29,8 +29,8 @@ enforced-by: tests/test_notify.py::test_start_honours_a_passed_cursor_instead_of
 origin: src/kraft/notify.py §start
 
 ## REQ notify-coalesces-per-item-family
-WHEN a subscribed event is committed for a work item within the coalescing window (`COALESCE_SECONDS`) of a message of the same kind (a stop, or a chat event) sent for that item or for another item of its slice family, the notifier SHALL send nothing for it; a message of the other kind SHALL not hold it back.
-enforced-by: tests/test_notify_chat.py::test_the_window_is_per_item_family_and_kind[an-ask-after-a-stop-is-not-dropped], tests/test_notify_chat.py::test_the_window_is_per_item_family_and_kind[a-stop-after-an-ask-is-not-dropped], tests/test_notify_chat.py::test_the_window_is_per_item_family_and_kind[another-item-has-its-own-window], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[one-item-two-stops], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[two-items], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[slice-children-stopping-together-fold-into-one], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[parent-and-child-share-one-window], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[family-stops-outside-the-window-each-send]
+WHEN a subscribed event is committed for a work item within the coalescing window (`COALESCE_SECONDS`) of a message of the same kind (a stop, or a chat event) sent for that item or for another item of its slice family, the notifier SHALL send nothing for it; a message of the other kind SHALL not hold it back, and a held event counts as no message.
+enforced-by: tests/test_notify_chat.py::test_the_window_is_per_item_family_and_kind[an-ask-after-a-stop-is-not-dropped], tests/test_notify_chat.py::test_the_window_is_per_item_family_and_kind[a-stop-after-an-ask-is-not-dropped], tests/test_notify_chat.py::test_the_window_is_per_item_family_and_kind[another-item-has-its-own-window], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[one-item-two-stops], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[two-items], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[slice-children-stopping-together-fold-into-one], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[parent-and-child-share-one-window], tests/test_notify.py::test_stops_in_one_window_coalesce_per_item[family-stops-outside-the-window-each-send], tests/test_notify_held.py::test_a_held_page_takes_no_coalescing_window[hand-back-after-held], tests/test_notify_held.py::test_a_held_page_takes_no_coalescing_window[needs-human-after-held]
 origin: src/kraft/notify.py §_should_send
 
 ## REQ notify-never-sends-events-from-before-it-started
@@ -47,3 +47,8 @@ origin: src/kraft/notify.py §_send_notice
 WHERE `notify.yaml` names `agent_asking` or `agent_replied`, the notifier SHALL send it with a `url` ending in `?chat=1` and no tool or arguments in the body, and a `notify.yaml` that names no `events` SHALL send neither.
 enforced-by: tests/test_notify_chat.py::test_the_default_subscription_sends_neither_chat_event, tests/test_notify_chat.py::test_a_subscribed_chat_event_links_to_the_chat_and_says_nothing_of_the_call[asking], tests/test_notify_chat.py::test_a_subscribed_chat_event_links_to_the_chat_and_says_nothing_of_the_call[replied], tests/test_notify_chat.py::test_a_stop_still_links_to_the_item
 origin: src/kraft/notify.py §_body
+
+## REQ notify-holds-a-gate-page-while-an-agent-has-it
+WHILE a listening agent holds a grant for a gate and `agent_role_ask_handed_to_person` is subscribed, the notifier SHALL hold that gate's `gate_requested` page, and SHALL send it at once when the hand-back is not subscribed.
+enforced-by: tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[held-while-an-agent-has-it], tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[no-agent-sends], tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[custom-list-without-hand-back-sends], tests/test_notify_held.py::test_a_gate_request_is_held_only_while_an_agent_has_it[no-hook-as-today], tests/test_role_asks.py::test_holds_page[auto-gate-off-sends], tests/test_role_asks.py::test_holds_page[no-listening-grantee-sends], tests/test_role_asks.py::test_holds_page[listening-grantee-holds]
+origin: src/kraft/role_asks.py §holds_page

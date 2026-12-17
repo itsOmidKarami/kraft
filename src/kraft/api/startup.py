@@ -22,6 +22,7 @@ from kraft import (
     mr_poller,
     open_agents,
     rate_limit_retry,
+    role_asks,
     start_queue,
     storage,
     supervisor,
@@ -87,6 +88,7 @@ BACKGROUND_TASKS = (
     "addon_update_task",
     "when_free_task",
     "forge_probe_task",
+    "agent_asks_task",
 )
 
 
@@ -149,6 +151,8 @@ def start_background(app: FastAPI) -> None:
     app.state.when_free_task = asyncio.ensure_future(when_free.loop(app))
     # Always on: a token expires or is revoked while nobody runs a forge node.
     app.state.forge_probe_task = asyncio.ensure_future(forge_probe.loop(app))
+    # Always on: an agent's ask is handed back on a timer while nothing of the item runs.
+    app.state.agent_asks_task = asyncio.ensure_future(role_asks.poller(app))
     credentials.set_token_context(partial(forge_probe.read_context, app.state))
     git_auth.set_reader(partial(git_auth.server_context, app.state))
     load_workers(app)
@@ -424,6 +428,10 @@ async def _lifespan(app: FastAPI):
     # An open agent does not survive a restart: killed through its launch key and its running
     # turn settled as failed before reap_stopped and reattach see the turn's row, or `hold()`
     # would record a second job for a process that is still going.
+    # Before reattach: a resumed walk that reaches a gate asks who is listening. Reset per
+    # lifespan, so a restart forgets every session until it is heard again.
+    app.state.listening = role_asks.Listening()
+    role_asks.install(app.state.listening)
     open_agents.install(supervisor.SupervisorCloser(database, run_dirs))
     from kraft.api.routes import sessions as session_routes
 
@@ -592,6 +600,7 @@ async def _lifespan(app: FastAPI):
         ),
     )
     await notifier.start(cursor=notify_cursor)
+    notifier.hold = partial(role_asks.holds_page, app.state)
     database.set_on_commit(lambda: (broadcaster.notify(), indexer.notify(), notifier.notify()))
     app.state.broadcaster = broadcaster
     app.state.notifier = notifier
@@ -655,6 +664,7 @@ async def _lifespan(app: FastAPI):
             app.state.apply_task,
             app.state.when_free_task,
             app.state.forge_probe_task,
+            app.state.agent_asks_task,
         ):
             await _cancel(task)
         credentials.set_token_context(None)
@@ -685,6 +695,7 @@ async def _lifespan(app: FastAPI):
         # nothing; joined here, before the database closes.
         await supervisor.stop_all()
         open_agents.install(None)
+        role_asks.install(None)
         asks_mod.install(None)
         asks_mod.drop_all()
         # After the walks: a cancelled walk stops its own git and aborts what

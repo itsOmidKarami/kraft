@@ -26,7 +26,7 @@ T = TypeVar("T")
 
 _STOP = object()
 
-SCHEMA_VERSION = 68
+SCHEMA_VERSION = 69
 
 _SCHEMA_TEMPLATE = """
 CREATE TABLE work_items (
@@ -518,7 +518,9 @@ CREATE TABLE agent_role_requests (
   status       TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'withdrawn')),
   created_at   TEXT NOT NULL,
   decided_at   TEXT,
-  note         TEXT
+  note         TEXT,
+  -- set once the asking agent's inbox has shown the decision
+  read_at      TEXT
 )
 ;
 
@@ -1764,6 +1766,8 @@ SELECT rowid, id, work_item_id, node_id, hook_point, pid, pid_start_time, log_pa
 )""",
         "CREATE INDEX idx_agent_asks_item ON agent_asks(work_item_id, state)",
     ],
+    # A role decision an agent's inbox has shown (Kraft asks agents, PR 4).
+    68: ["ALTER TABLE agent_role_requests ADD COLUMN read_at TEXT"],
 }
 
 # Two branches picking the same migration key merges as a silent last-write-wins

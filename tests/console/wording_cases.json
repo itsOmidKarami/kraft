@@ -39,6 +39,12 @@
       "tail": "approve plan review"
     },
     {
+      "name": "with-agent",
+      "row": { "display_status": "needs_you", "current_node_id": "plan_approval", "pending_gate": "plan_approval", "stop": { "kind": "gate", "node": "plan_approval" }, "with_agent": { "ask_id": "ask_1", "name": "payments-reviewer", "harness": "claude-code", "until": "2026-10-15T14:05:00" } },
+      "group": "needs",
+      "tail": "with payments-reviewer until 14:05"
+    },
+    {
       "name": "question",
       "row": { "display_status": "needs_you", "current_node_id": "implement", "stop": { "kind": "question", "node": "implement", "reason": "needs_context: which database?" } },
       "group": "needs",

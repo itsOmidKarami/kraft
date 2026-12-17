@@ -75,7 +75,7 @@ export function GateReview({ item, gate, events, doc, by, files, threads, isView
       </div>
       {outcome && (
         <section className="rv-gate-next rv-gate-auto" aria-label="Agent review">
-          <span>Reviewer:</span>
+          <span>{outcome.by ?? "Reviewer"}:</span>
           <Badge tone={CHIP_TONE[OUTCOME[outcome.kind].tone]}>{OUTCOME[outcome.kind].word}</Badge>
           {outcome.note && <span className="rv-gate-auto-note">{outcome.note}</span>}
         </section>

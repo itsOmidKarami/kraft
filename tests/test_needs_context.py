@@ -24,8 +24,9 @@ from support.harness import (
     v1_named_chain,
     v1_seeded_chain,
 )
+from support.store_fixtures import events_of
 
-from kraft import events, executor, store
+from kraft import executor, store
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _FAKE_AGENT = Path(__file__).parent / "support" / "fake_agent.py"
@@ -40,12 +41,8 @@ def _quick_task(tmp_path):
     return v1_named_chain(tmp_path / "templates", agent_command=_FAKE)
 
 
-def _events(database, wid):
-    return database.read(lambda c: events.read_after(c, 0, wid))
-
-
 def _reason(database, wid) -> str | None:
-    for e in reversed(_events(database, wid)):
+    for e in reversed(events_of(database, wid)):
         if e["type"] == "work_item_needs_human":
             return e["payload"]["reason"]
     return None

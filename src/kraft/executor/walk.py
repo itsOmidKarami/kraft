@@ -4029,6 +4029,7 @@ async def run_once(
     policy: _policy.Policy | None = None,
     steer: str | None = None,
     steer_source: str = "human",
+    steer_agent: str | None = None,
     steer_to: dict[str, str] | None = None,
     launch: LaunchContext | None = None,
     conflict: str | _builtins.RebaseConflict | None = None,
@@ -4060,7 +4061,7 @@ async def run_once(
     the span fresh cap counters (`only-a-person-resets-a-cap-counter`).
     """
     # the note is good for one agent launch, whichever task gets there first
-    carried = Steer(steer, source=steer_source, to=steer_to)
+    carried = Steer(steer, source=steer_source, to=steer_to, agent=steer_agent)
     row = db.read(
         lambda c: c.execute("SELECT * FROM work_items WHERE id = ?", (work_item_id,)).fetchone()
     )
@@ -4650,6 +4651,7 @@ async def run(
     policy: _policy.Policy | None = None,
     steer: str | None = None,
     steer_source: str = "human",
+    steer_agent: str | None = None,
     steer_to: dict[str, str] | None = None,
     launch: LaunchContext | None = None,
     on_approve: OnApprove | None = None,
@@ -4667,6 +4669,7 @@ async def run(
         policy=policy,
         steer=steer,
         steer_source=steer_source,
+        steer_agent=steer_agent,
         steer_to=steer_to,
         launch=launch,
         conflict=conflict,

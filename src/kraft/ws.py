@@ -6,17 +6,29 @@ from datetime import UTC, datetime
 
 from kraft import events
 from kraft.db import Database
+from kraft.identity import AgentIdentity
 
 logger = logging.getLogger(__name__)
 
 
 class Client:
-    __slots__ = ("queue", "dropped", "live")
+    __slots__ = ("queue", "dropped", "live", "who")
 
-    def __init__(self, maxsize: int, live: bool = False) -> None:
+    def __init__(self, maxsize: int, live: bool = False, who: AgentIdentity | None = None) -> None:
         self.queue: asyncio.Queue = asyncio.Queue(maxsize=maxsize)
         self.dropped: bool = False
         self.live = live
+        #: The agent session this connection is (`X-Kraft-Agent` with a
+        #: session), or None for a person's board and every other client.
+        self.who = who
+
+
+def same_session(who: AgentIdentity, identity: AgentIdentity) -> bool:
+    """Whether a connection's identity is `identity`'s session. A stream may
+    carry no name (a channel's), so the name counts only when it has one."""
+    if (who.harness, who.session) != (identity.harness, identity.session):
+        return False
+    return who.name is None or identity.name is None or who.name == identity.name
 
 
 class Broadcaster:
@@ -71,15 +83,26 @@ class Broadcaster:
             "created_at": datetime.now(UTC).isoformat(),
         }
         for client in self._clients:
-            if client.live and not client.dropped:
-                try:
-                    client.queue.put_nowait(frame)
-                except asyncio.QueueFull:
-                    client.dropped = True
-                    logger.warning("ws client queue overflow; dropping client")
+            if client.live:
+                self._put(client, frame)
 
-    def register(self, *, live: bool = False) -> Client:
-        client = Client(self._maxsize, live)
+    def send_to(self, identity: AgentIdentity, frame: dict) -> None:
+        """`frame` to every connection of `identity`'s agent session."""
+        for client in self._clients:
+            if client.who is not None and same_session(client.who, identity):
+                self._put(client, frame)
+
+    def _put(self, client: Client, frame: dict) -> None:
+        if client.dropped:
+            return
+        try:
+            client.queue.put_nowait(frame)
+        except asyncio.QueueFull:
+            client.dropped = True
+            logger.warning("ws client queue overflow; dropping client")
+
+    def register(self, *, live: bool = False, who: AgentIdentity | None = None) -> Client:
+        client = Client(self._maxsize, live, who)
         self._clients.add(client)
         return client
 
