@@ -283,7 +283,7 @@ class Steer:
 
     #: Sources whose note reaches a dispatch without the fix-loop judge getting
     #: a say. See `exempts_judge`.
-    _JUDGE_EXEMPT = ("human", "gate_review", "outside_review")
+    _JUDGE_EXEMPT = ("human", "gate_review", "outside_review", "outside_answer")
 
     def __init__(
         self,
