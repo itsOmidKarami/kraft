@@ -34,8 +34,8 @@ something. This is normative for `tests/` and `frontend/src/**/*.test.*`;
   itself still fails without one.
 
 The ACP e2e tests in `tests/acp/` (OpenCode over `opencode acp`, Claude Code
-through `claude-agent-acp`) run in their own nightly job,
-`.github/workflows/acp-nightly.yml`, never on a pull request. It installs
+through `claude-agent-acp`) run in their own job,
+`.github/workflows/acp-nightly.yml`, by hand only for now and never on a pull request. It installs
 the agent versions the fixtures were measured against, points both at Claude
 Haiku 4.5, and sets `KRAFT_E2E_REQUIRE` so a missing agent fails it. It needs
 the repository secret `ACP_E2E_ANTHROPIC_API_KEY`, and fails naming it when
