@@ -1944,9 +1944,7 @@ def _cmd_init(ns: argparse.Namespace) -> None:
     from kraft.init import install
 
     raise SystemExit(
-        install(
-            ns.repo, agents=ns.agent, plugins=ns.plugins, assume_yes=ns.yes, channel=ns.channel
-        )
+        install(ns.repo, agents=ns.agent, plugins=ns.plugins, assume_yes=ns.yes, channel=ns.channel)
     )
 
 
