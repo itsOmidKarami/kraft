@@ -445,3 +445,85 @@ def test_a_message_queued_behind_the_checkout_starts_its_turn_once_it_frees(
     )
     assert turns == 1
     assert client.get(f"/api/work-items/{wid}").json()["chat"]["records"] == []
+
+
+def _escalate_on_an_open_acp_agent(templates_dir) -> None:
+    """Escalation turns on the profile `acp`: an ACP entry running the stand-in agent, sending
+    what codex-acp sends unasked (`idle_updates`). Its flags ride in its command."""
+    import sys
+
+    import yaml
+    from support.acp import FAKE
+
+    from kraft import paths
+
+    entry = {
+        "id": "fake-acp",
+        "kind": "acp",
+        "command": [
+            "env",
+            "KRAFT_FAKE_ACP=idle_updates",
+            f"KRAFT_FAKE_ACP_SENT={paths.kraft_home() / 'sent'}",
+            sys.executable,
+            str(FAKE),
+        ],
+        "reports": ["tokens", "cost"],
+        "asks_everything": {"env": {"FAKE_ACP_ASK_ALL": "1"}},
+        "tool_names": {"execute": "Bash"},
+    }
+    paths.default_harnesses_dir().mkdir(parents=True, exist_ok=True)
+    (paths.default_harnesses_dir() / "fake-acp.yaml").write_text(json.dumps(entry))
+    for name, edit in (
+        (
+            "harnesses.yaml",
+            lambda d: d.setdefault("harnesses", {}).update(acp={"provider": "fake-acp"}),
+        ),
+        ("policy.yaml", lambda d: d.setdefault("defaults", {}).update(escalation_harness="acp")),
+    ):
+        path = templates_dir / name
+        data = (yaml.safe_load(path.read_text()) if path.is_file() else None) or {}
+        edit(data)
+        path.write_text(yaml.safe_dump(data))
+
+
+@pytest.mark.api_client(edit_templates=_escalate_on_an_open_acp_agent)
+def test_two_messages_at_the_door_are_two_turns_of_one_open_acp_agent(client, repo):
+    """The door launches a person's first message on an ACP agent open, and delivers the second
+    to it as a turn of its own: one driver process, both turns done, the agent still open."""
+    from support.api import _in_state
+
+    wid = _in_state(client, repo, _STUCK)
+    (Path(os.environ["KRAFT_RUN_DIR"]) / "worktrees" / wid).mkdir(parents=True)  # it runs there
+
+    def turns():
+        return _sql(
+            "SELECT status, pid FROM worker_sessions WHERE work_item_id = ? "
+            "AND hook_point = 'escalation' ORDER BY created_at, rowid",
+            wid,
+        )
+
+    def wait_for(n):
+        deadline = time.monotonic() + 30
+        while [t[0] for t in turns()] != ["done"] * n:
+            assert time.monotonic() < deadline, turns()
+            time.sleep(0.1)
+
+    assert _escalate(client, wid, "one").status_code == 200
+    wait_for(1)
+    agent = client.get(f"/api/work-items/{wid}").json()["chat"]["agent"]
+    assert agent["stays_open"] is True
+    # The `session_info_update` the agent sends half a second after a turn lands idle.
+    from kraft import paths
+
+    sent, deadline = paths.kraft_home() / "sent", time.monotonic() + 20
+    while "session_info_update" not in (sent.read_text() if sent.exists() else ""):
+        assert time.monotonic() < deadline, "the agent never sent its update"
+        time.sleep(0.02)
+    time.sleep(0.1)  # for the driver to read it
+    r = _escalate(client, wid, "two")
+    assert r.status_code == 200, r.text
+    wait_for(2)
+
+    pids = {t[1] for t in turns()}
+    assert len(pids) == 1  # the same driver ran both turns
+    assert _sql("SELECT closing_at FROM open_agents WHERE work_item_id = ?", wid) == [(None,)]

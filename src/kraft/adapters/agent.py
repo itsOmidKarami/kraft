@@ -1243,8 +1243,8 @@ async def _run_agent_task(
     #: reader names (`kraft.outputs`).
     extra_ro: tuple[str, ...] = (),
     #: Keep the agent open (`kraft.supervisor`), its `prompt` left for this call to fill. Only
-    #: a local launch of a harness that declares `stream_input` is kept open; any other
-    #: launch ignores it and runs once, as ever.
+    #: a local launch of an ACP harness, or of one that declares `stream_input`, is kept open;
+    #: any other launch ignores it and runs once, as ever.
     open_agent: OpenSpec | None = None,
     #: A person's escalation turn: an ACP agent on it may put a tool call to the person
     #: (`kraft.asks`). Any other launch ignores it.
@@ -1634,7 +1634,14 @@ async def _run_agent_task(
             await asyncio.to_thread(write_whole, handed, text.encode(), 0o600)
             options["extra_mcp_config"] = str(handed)
     driver_spec: Path | None = None
+    #: What `run_task` opens the agent with: `open_agent`, its first prompt filled, when this
+    #: launch keeps the agent; None runs it once.
+    opened: OpenSpec | None = None
     if h.kind == "acp":
+        if open_agent is not None and not runner:
+            # The first prompt is the driver's first `message`, final only here (bounded, with
+            # the resumed-files note), as a Claude driver's is.
+            opened = dataclasses.replace(open_agent, prompt=task_instruction)
         cmd = _acp.command(
             h,
             files=files,
@@ -1647,6 +1654,7 @@ async def _run_agent_task(
             effort=effort,
             allowed_tools=allowed_tools,
             deny_tools=deny_tools,
+            open=opened is not None,
         )
     else:
         keeps_open = (
@@ -1672,7 +1680,7 @@ async def _run_agent_task(
             # Kraft's driver runs the agent: the first prompt is its first `message`, final
             # only here (bounded, with the resumed-files note).
             cmd = _acp.claude_command(h, files=files, agent_argv=cmd, cwd=cwd)
-            open_agent = dataclasses.replace(open_agent, prompt=task_instruction)
+            opened = dataclasses.replace(open_agent, prompt=task_instruction)
             driver_spec = Path(cmd[-1])
     if codex_hook is not None:
         codex_hook["at"] = cmd.index(_MACHINE_HOOK_FLAGS)
@@ -1798,11 +1806,8 @@ async def _run_agent_task(
         runner=runner,
         codex_hook=codex_hook,
         placed_claim=placed_claim,
-        **(
-            {"driver": True, "driver_spec": driver_spec, "open_agent": open_agent}
-            if driver_spec
-            else {}
-        ),
+        **({"driver": True, "driver_spec": driver_spec} if driver_spec else {}),
+        **({"open_agent": opened} if opened is not None else {}),
         **({"asks": True} if asks and h.kind == "acp" else {}),
     )
     if borrows:

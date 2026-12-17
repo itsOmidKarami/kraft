@@ -280,20 +280,35 @@ async def test_an_agent_that_does_not_resolve_is_still_the_profile_shipped_under
 @pytest.mark.parametrize(
     ("harness", "where", "want"),
     [
-        ("claude", None, (False, True, None)),
-        ("fake-acp", None, (True, True, None)),
-        ("codex", None, (False, True, "Codex isn't kept open")),
-        ("gemini", None, (False, False, "Gemini isn't kept open")),
-        ("claude", "remote", (False, True, "the item runs on gpu")),
-        ("claude", "in_place", (False, True, "the item runs in place")),
+        ("claude", None, (False, False, True, None)),
+        ("fake-acp", None, (True, True, True, None)),
+        ("codex", None, (False, False, True, "Codex isn't kept open")),
+        ("gemini", None, (False, False, False, "Gemini isn't kept open")),
+        ("claude", "remote", (False, False, True, "the item runs on gpu")),
+        ("claude", "in_place", (False, False, True, "the item runs in place")),
+        ("fake-acp", "remote", (False, True, True, "the item runs on gpu")),
+        ("fake-acp", "in_place", (False, True, True, "the item runs in place")),
+        ("fake-acp", "legacy", (False, True, True, None)),
     ],
-    ids=["claude", "an-acp-agent", "codex", "gemini-forgets", "remote", "in-place"],
+    ids=[
+        "claude",
+        "an-acp-agent",
+        "codex",
+        "gemini-forgets",
+        "remote",
+        "in-place",
+        "an-acp-agent-remote",
+        "an-acp-agent-in-place",
+        "an-acp-agent-on-a-legacy-thread",
+    ],
 )
-async def test_the_chat_says_why_its_agent_does_not_stay_open(
+async def test_the_chat_says_whether_its_agent_stays_open_and_why_not(
     database, run_dirs, monkeypatch, harness, where, want
 ):
-    """None stays open yet; the chat names the reason beyond that, if there
-    is one, and whether the agent remembers the thread between messages."""
+    """An ACP agent on a local item that is not in place stays open, unless its thread is a
+    legacy one; Claude does not yet. The chat names the reason against it, if there is one, and
+    whether the agent remembers the thread between messages. Whatever stays open has no reason
+    against it."""
     from support.escalate import _NODE, _acp_agent, _seed_needs_human, _turn_agent
     from support.harness import IN_PLACE, v1_chain
 
@@ -303,6 +318,19 @@ async def test_the_chat_says_why_its_agent_does_not_stay_open(
         await database.write(
             lambda c: c.execute('UPDATE work_items SET agent_overrides = \'{"runner": "gpu"}\'')
         )
+    if where == "legacy":  # its first turn's log is not in a session folder
+        await database.write(
+            lambda c: store.create_session(
+                c,
+                id="e0",
+                work_item_id="w1",
+                node_id="implementation",
+                hook_point="escalation",
+                thread=1,
+                log_path=str(run_dirs.base / "logs" / "e0.log"),
+                result_path="r",
+            )
+        )
     if harness == "fake-acp":
         _acp_agent(monkeypatch, ["cost"])
     else:
@@ -310,8 +338,10 @@ async def test_the_chat_says_why_its_agent_does_not_stay_open(
 
     agent = _chat(database, run_dirs)["agent"]
 
-    assert agent["harness"] == harness and agent["stays_open"] is False
-    assert (agent["acp"], agent["remembers"], agent["why_not_open"]) == want
+    assert agent["harness"] == harness
+    got = (agent["stays_open"], agent["acp"], agent["remembers"], agent["why_not_open"])
+    assert got == want
+    assert not agent["stays_open"] or agent["why_not_open"] is None
 
 
 async def _ended_turn(database, run_dirs, status: str, summary: str | None = None) -> None:

@@ -167,9 +167,13 @@ def test_escalate_runs_the_pre_turn_check_on_a_budget_stop(
         undo()
 
 
-def test_escalate_requires_a_nonempty_message(client, repo):
+def test_escalate_requires_a_nonempty_message_that_fits_one_frame(client, repo):
+    from kraft import escalate
+
     wid = _needs_human_item(client, repo)
     assert _escalate(client, wid, "   ").status_code == 400
+    over = _escalate(client, wid, "\x01" * (escalate.MESSAGE_MAX_BYTES // 6 + 1))
+    assert over.status_code == 400 and "too long" in over.json()["detail"]
 
 
 def test_escalate_refuses_a_second_call_while_one_is_running(client, repo):

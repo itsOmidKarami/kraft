@@ -3336,6 +3336,8 @@ async def escalate_work_item(wid: str, body: Escalate, request: Request):
     message = body.message.strip()
     if not message:
         raise HTTPException(400, "message is required")
+    if (too_long := escalate.message_too_long(message)) is not None:
+        raise HTTPException(400, too_long)
     # `message_id` is the start queue's own, naming the message it held: set
     # only while it replays a queued request (`store.REPLAY_CLAIMED`), never
     # read from anyone else's body.

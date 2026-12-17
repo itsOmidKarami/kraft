@@ -20,7 +20,7 @@ import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from kraft import caps, events, executor, inplace, item_paths, reviewed_head, store
+from kraft import caps, events, executor, ids, inplace, item_paths, reviewed_head, store
 from kraft import config as _config
 from kraft import harness as _harness
 from kraft import policy as _policy
@@ -786,6 +786,22 @@ async def dispatch(
         return "withdrawn"
 
 
+#: The most a person's message may be, as JSON encodes it (`message_too_long`). An open agent is
+#: sent each turn's prompt as one control frame, which `control_frames.LINE_LIMIT` (1 MiB) bounds;
+#: the message takes at most a quarter of it. The rest of the prompt (the item's description, its
+#: last stop, the judge's line) is not bounded here, so a frame can still be too long.
+MESSAGE_MAX_BYTES = 256 * 1024
+
+
+def message_too_long(message: str) -> str | None:
+    """Why `message` is too long to be a chat message, or None. Measured as JSON writes it (a
+    control character is six bytes there), so its share of the frame is what is bounded."""
+    size = len(json.dumps(message)) - 2  # without the quotes
+    if size <= MESSAGE_MAX_BYTES:
+        return None
+    return f"message is too long: {size} bytes as sent, and the most is {MESSAGE_MAX_BYTES}"
+
+
 def turn_prompt(db, row, *, message: str, auto: bool, sandbox: dict | None, evts=None) -> str:
     """What an escalation turn is told: the item's state as it stands, then `message`. The
     first turn's, and every later turn's, an open agent's delivered ones included."""
@@ -926,6 +942,21 @@ async def _launch(
     if original is not None:
         inv = inv._replace(**original)
     runtime = {k: getattr(inv, k) for k in _RUNTIME}
+    # A person's turn on an ACP agent keeps it open (`stays_open`), under the rules it starts
+    # with (`policy_hash`); rules that cannot be read open nothing, and the turn runs once.
+    open_agent = None
+    if stays_open(db, row, harnesses.valid.get(inv.harness), thread=thread, auto=auto):
+        digest = policy_hash(db, row, launch)
+        if digest is not None:
+            from kraft.supervisor import OpenSpec  # it imports the launch adapters
+
+            open_agent = OpenSpec(
+                thread=thread,
+                job_ref=ids.session_ref(work_item_id, session_id),
+                policy_hash=digest,
+                harness=inv.harness,
+                prompt="",  # the launch's own, filled by `run_agent_task`
+            )
     # An automatic turn is its node running, so the node's time cap bounds it
     # (Kraft-8en38). A person's turn is a person talking: no cap.
     time_cap = None
@@ -1014,6 +1045,7 @@ async def _launch(
             follow_node=True,
             # A person's turn may put a tool call to them; Kraft's own automatic turn may not.
             asks=not auto,
+            open_agent=open_agent,
         )
     except (store.CheckoutBusy, store.MessageWithdrawn):
         raise
@@ -1058,6 +1090,20 @@ def thread_files(
     `result_path`, so after one turn that no longer says where the thread
     began. Every other thread uses `sessions/escalation-<thread>/out/` in the
     item's folder."""
+    own = item_paths.session_files(run_dirs, work_item_id, session_id)
+    if legacy_thread(db, work_item_id, thread):
+        result, summary = item_paths.legacy_thread_files(run_dirs, work_item_id, thread)
+        return dataclasses.replace(own, result=result, summary=summary, writable=run_dirs.results)
+    out = item_paths.thread_out(run_dirs, work_item_id, thread)
+    return dataclasses.replace(
+        own, result=out / "result.json", summary=out / "summary.md", writable=out
+    )
+
+
+def legacy_thread(db, work_item_id: str, thread: int) -> bool:
+    """Whether the thread began before the upgrade that gave each thread a folder: its first
+    turn's log is not in a session folder (`item_paths.is_legacy_log`). A thread with no turn
+    yet is not."""
     first = db.read(
         lambda c: c.execute(
             "SELECT log_path FROM worker_sessions WHERE work_item_id = ? "
@@ -1065,14 +1111,7 @@ def thread_files(
             (work_item_id, thread),
         ).fetchone()
     )
-    own = item_paths.session_files(run_dirs, work_item_id, session_id)
-    if first is not None and item_paths.is_legacy_log(first["log_path"]):
-        result, summary = item_paths.legacy_thread_files(run_dirs, work_item_id, thread)
-        return dataclasses.replace(own, result=result, summary=summary, writable=run_dirs.results)
-    out = item_paths.thread_out(run_dirs, work_item_id, thread)
-    return dataclasses.replace(
-        own, result=out / "result.json", summary=out / "summary.md", writable=out
-    )
+    return first is not None and item_paths.is_legacy_log(first["log_path"])
 
 
 def _summary_place(run_dirs, work_item_id: str, summary: Path) -> tuple[Path, str, str]:
@@ -1205,11 +1244,36 @@ def reader_of(h) -> str | None:
     return "acp" if h.kind == "acp" else _agent.log_reader(h)
 
 
-def stays_open(row, launch, h) -> bool:
-    """Whether the item's escalation agent is kept open between messages. False for every row
-    until the harnesses' drivers exist (parts 3 and 4): no production path opens an agent, and
-    a test that needs one patches this or starts it through the `open_agent` fixture."""
-    return False
+def _open_reason(row, harness_id: str, h) -> str | None:
+    """Why the item's escalation agent on `harness_id` (its profile `h`, or None) cannot be kept
+    open, as the chat says it, or None: the item runs on another machine, or in place, or its
+    agent is one Kraft has no open driver for."""
+    runner = (
+        _placement.remote(_placement.node_runner(row, row["current_node_id"]))
+        if row["current_node_id"]
+        else None
+    )
+    if runner is not None:
+        return f"the item runs on {runner}"
+    if store.is_in_place(row):
+        return "the item runs in place"
+    acp = h is not None and h.kind == "acp"
+    if harness_id != _policy.DEFAULT_ESCALATION_HARNESS and not acp:
+        return f"{AGENT_NAMES.get(harness_id, harness_id)} isn't kept open"
+    return None
+
+
+def stays_open(db, row, h, *, thread: int, auto: bool) -> bool:
+    """Whether a turn on the item's escalation `thread`, on the profile `h`, keeps its agent open
+    between messages: a person's turn (never Kraft's own, `auto`) on an ACP harness, on an item
+    with no reason against it (`_open_reason`), on a thread whose result and summary are its own
+    folder's (a legacy thread's are single files, which a turn of its own cannot archive). A
+    Claude agent is not kept open yet."""
+    if auto or h is None or h.kind != "acp":
+        return False
+    if _open_reason(row, h.id, h) is not None:
+        return False
+    return not legacy_thread(db, row["id"], thread)
 
 
 def policy_hash(db, row, launch) -> str | None:
@@ -1258,9 +1322,9 @@ def policy_hash(db, row, launch) -> str | None:
 def chat_agent(db, row, launch) -> dict:
     """Which agent the item's chat talks to, as the chat introduces it: the
     thread's own runtime once one exists, else the node's `escalation_harness`.
-    `stays_open` is False in every case today (`escalate.stays_open`), and `why_not_open` says why
-    when there is a reason beyond that (a remote machine, an in-place item, an
-    agent that is not kept open), else None."""
+    `stays_open` says whether the next message keeps it open (`stays_open`), and
+    `why_not_open` why it cannot be when there is a reason the chat can name (a
+    remote machine, an in-place item, an agent that is not kept open), else None."""
     policy = _node_policy(row) if row["current_node_id"] else None
     resolved = _turn_runtime(db, row, launch, policy, new_thread=False) if policy else None
     if resolved is None:
@@ -1276,19 +1340,7 @@ def chat_agent(db, row, launch) -> dict:
     reader = reader_of(h)
     acp = h is not None and h.kind == "acp"
     label = AGENT_NAMES.get(harness_id, harness_id)
-    runner = (
-        _placement.remote(_placement.node_runner(row, row["current_node_id"]))
-        if row["current_node_id"]
-        else None
-    )
-    if runner is not None:
-        why = f"the item runs on {runner}"
-    elif store.is_in_place(row):
-        why = "the item runs in place"
-    elif harness_id != _policy.DEFAULT_ESCALATION_HARNESS and not acp:
-        why = f"{label} isn't kept open"
-    else:
-        why = None
+    thread = db.read(lambda c: store.latest_escalation_thread(c, row["id"])) or 1
     return {
         "harness": harness_id,
         "label": label,
@@ -1296,6 +1348,7 @@ def chat_agent(db, row, launch) -> dict:
         "streams": reader in STREAMING_READERS,
         # Gemini's `--resume` takes no session id: each message stands alone.
         "remembers": acp or h is None or "resume" in h.capabilities,
-        "stays_open": stays_open(row, launch, h),
-        "why_not_open": why,
+        # The next message's: a person's, on the latest thread.
+        "stays_open": stays_open(db, row, h, thread=thread, auto=False),
+        "why_not_open": _open_reason(row, harness_id, h),
     }

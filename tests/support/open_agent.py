@@ -116,16 +116,17 @@ class OpenRig:
         return await sup.begin_turn(sid, files.log, prompt, **kw)
 
     async def end(self) -> None:
+        # An agent a test launched some other way (`escalate.dispatch`) has no `first`.
+        firsts = [s.first for s in self.started if hasattr(s, "first")]
         for sup in self.started:
             with contextlib.suppress(OSError):
                 os.killpg(sup.launch.pgid, signal.SIGKILL)
-            sup.first.cancel()
+        for first in firsts:
+            first.cancel()
         await supervisor.stop_all()
         for task in list(open_agents._closing.values()):
             task.cancel()
-        await asyncio.gather(
-            *(s.first for s in self.started), *open_agents._closing.values(), return_exceptions=True
-        )
+        await asyncio.gather(*firsts, *open_agents._closing.values(), return_exceptions=True)
         supervisor._registry.clear()
         open_agents.install(None)
 
