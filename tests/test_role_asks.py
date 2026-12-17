@@ -61,15 +61,28 @@ def test_listening(calls, now, expected, seen):
     assert lst.last_seen(ID) == seen
 
 
-def test_an_agent_identity_without_a_session_hears_its_freshest_session():
+@pytest.mark.parametrize(
+    ("calls", "now", "heard", "session"),
+    [
+        pytest.param([("s1", 0, False), ("s2", 5, False)], 5, 5, "s2", id="latest-call-wins"),
+        pytest.param(
+            [("s1", 0, True), ("s2", 5, False)], 50, 50, "s2", id="a-caller-beats-a-bare-stream"
+        ),
+        pytest.param([("s1", 0, True)], 50, 50, "s1", id="a-bare-stream-alone"),
+    ],
+)
+def test_an_agent_identity_without_a_session_hears_its_freshest_session(calls, now, heard, session):
+    """Among a name's listening sessions, the one that called last; an open
+    stream counts as listening but ranks below any call."""
     clock = Clock()
     lst = Listening(clock=clock)
-    lst.heard(ID)
-    clock.at = 5
-    lst.heard(AgentIdentity("claude-code", "rev", "s2"))
+    for sid, at, stream in calls:
+        clock.at = at
+        lst.heard(AgentIdentity("claude-code", "rev", sid), stream=stream)
+    clock.at = now
     agent = AgentIdentity("claude-code", "rev")
-    assert lst.last_heard(agent) == 5
-    assert lst.freshest(agent) == AgentIdentity("claude-code", "rev", "s2")
+    assert lst.last_heard(agent) == heard
+    assert lst.freshest(agent) == AgentIdentity("claude-code", "rev", session)
 
 
 @pytest.mark.parametrize(
