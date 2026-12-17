@@ -34,7 +34,7 @@ import pytest
 from support.api import _FAKE_CLAUDE
 from support.harness import connect_repo, fake_templates_dir, make_repo
 from support.interactive_cli import NeedsSetup, _plain, drive
-from support.server import running_server
+from support.server import child_env, running_server
 
 pytestmark = [pytest.mark.e2e("claude"), pytest.mark.timeout(600)]
 
@@ -76,7 +76,7 @@ def _session(tmp_path: Path, env: dict[str, str]) -> Path:
     subprocess.run(
         [sys.executable, "-m", "kraft", "admin", "init", "--repo", "--channel"],
         cwd=session,
-        env=env,
+        env=child_env(env, bd=False),
         check=True,
     )
     mcp = json.loads((session / ".mcp.json").read_text())
