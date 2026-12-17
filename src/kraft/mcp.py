@@ -20,6 +20,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from kraft import client, identity
+from kraft.client import remote as remote_mod
 from kraft.update import installed
 
 
@@ -110,6 +111,10 @@ def _learns_the_harness(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awai
 #: Set once this process asks for a role (`request_role`): `{identity, kind,
 #: grants}`. From then on it is in role mode (`_role_refusal`).
 _role: dict | None = None
+
+#: The normalized base of the Kraft this process serves with `--server`, or
+#: None for the local one. Each tool call reads its stored session again.
+_remote: str | None = None
 
 #: What a session that asked for a role may still call: reads, and its own
 #: role's tools. Text an agent in a role reads can come from an issue tracker,
@@ -259,9 +264,10 @@ class _Server(MCPServer):
 StatusFilter = Literal[client.STATUS_FILTERS]
 
 
-def build() -> MCPServer:
+def build(*, remote: bool = False) -> MCPServer:
     """The server, tools registered. Split from `serve_stdio` so a test can list
-    the tools without owning a transport."""
+    the tools without owning a transport. `remote`: it serves a Kraft on
+    another machine (`serve_stdio(server=)`)."""
     server = _Server("kraft", version=installed())
 
     @server.tool()
@@ -1061,10 +1067,18 @@ def build() -> MCPServer:
     return server
 
 
-def serve_stdio() -> None:
+def serve_stdio(server: str | None = None) -> None:
+    """Serve over stdio, against the local Kraft or, with `server`, the Kraft
+    at that URL on the session `kraft admin mcp --server URL --sign-in`
+    stored. With none stored it refuses before serving: stdio can't prompt."""
+    global _remote
+    if server is not None:
+        target = remote_mod.mcp_target(server)
+        client.set_remote(target)
+        _remote = target.base
     # Tag every call this process makes through `kraft.client` as MCP's
     # (Kraft-s7c04.43). `setdefault`, so an embedder that has already named
     # itself keeps its own answer.
     os.environ.setdefault("KRAFT_CLIENT", "mcp")
     # `KRAFT_AGENT`, which the first tool call sets, is what `transport.http()` sends.
-    build().run(transport="stdio")
+    build(remote=server is not None).run(transport="stdio")

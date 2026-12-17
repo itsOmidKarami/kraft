@@ -62,3 +62,13 @@ origin: frontend/src/ua.ts
 WHERE the client was given `--server`, the system SHALL send the same `X-Kraft-Client`, `X-Kraft-Agent` and `X-Kraft-Session-Id` it sends to a local server.
 enforced-by: tests/client/test_transport.py::test_a_remote_client_says_who_is_calling[plain], tests/client/test_transport.py::test_a_remote_client_says_who_is_calling[agent-shell], tests/client/test_transport.py::test_a_remote_client_says_who_is_calling[worker]
 origin: src/kraft/client/transport.py §http
+
+## REQ remote-mcp-never-serves-a-worker
+IF `KRAFT_SESSION_ID` or `KRAFT_WORK_ITEM_ID` is set, THEN `kraft admin mcp --server` SHALL refuse to serve.
+enforced-by: tests/cli/test_admin_mcp.py::test_a_worker_is_refused_a_remote_mcp_server[session-id], tests/cli/test_admin_mcp.py::test_a_worker_is_refused_a_remote_mcp_server[work-item-id]
+origin: src/kraft/cli/admin.py §_cmd_mcp
+
+## REQ remote-mcp-starts-only-with-a-stored-session
+WHEN `kraft admin mcp --server` starts with no stored MCP session for the server, the system SHALL refuse with the sign-in command and SHALL NOT prompt.
+enforced-by: tests/cli/test_admin_mcp.py::test_with_no_stored_session_it_refuses_with_the_sign_in_command, tests/cli/test_admin_mcp.py::test_sign_in_needs_a_terminal
+origin: src/kraft/cli/admin.py §_cmd_mcp

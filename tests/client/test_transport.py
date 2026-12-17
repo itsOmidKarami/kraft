@@ -8,9 +8,9 @@ from pathlib import Path
 
 import httpx
 import pytest
+from support.sign_in import mock_http
 
 from kraft import client
-from support.sign_in import mock_http
 
 
 @pytest.mark.parametrize(
