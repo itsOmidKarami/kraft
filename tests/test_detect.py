@@ -18,6 +18,8 @@ DJANGO = "[project]\nname = 'x'\n"
 EXTRAS = "[project]\nname = 'x'\n[project.optional-dependencies]\ntest = ['pytest']\n"
 ANDROID = "plugins { id 'com.android.application' }\n"
 WS = '{"private": true, "workspaces": ["packages/*"]}'
+PIXI = ("pixi run test", "pixi install")
+TOOL_PIXI = "[tool.pixi.tasks]\ntest = 'pytest'\n"
 
 #: (case, files, the proposed test command, the proposed setup command): at
 #: least one case per packaged detector, `test_every_packaged_detector_has_a_case`
@@ -306,6 +308,15 @@ KINDS = [
         {"dune-project": "", "lib/dune": "(library (name x))\n"},
         None,
         None,
+    ),
+    ("pixi", {"pixi.toml": '[tasks]\ntest = "pytest"\n', "pixi.lock": ""}, *PIXI),
+    ("pixi-test-table", {"pixi.toml": '[tasks.test]\ncmd = "pytest"\n', "pixi.lock": ""}, *PIXI),
+    ("pixi-in-pyproject", {"pyproject.toml": DJANGO + TOOL_PIXI, "pixi.lock": ""}, *PIXI),
+    (
+        "pixi-without-a-test-task",
+        {"pixi.toml": "[workspace]\n", "pixi.lock": ""},
+        None,
+        "pixi install",
     ),
 ]
 
