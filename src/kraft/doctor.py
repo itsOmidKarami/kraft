@@ -1574,7 +1574,8 @@ def _forge_check(
 
     Fails rather than reporting with detail: a chain that runs a forge task
     means the operator intends to run it, and the alternative is finding out
-    three nodes into a work item.
+    three nodes into a work item. A repo with no forge recorded only warns:
+    it may be one used only with chains that need no forge, like `quick-task`.
     """
     name = f"forge {_label(repo)}"
     try:
@@ -1582,7 +1583,7 @@ def _forge_check(
         # disagree about either the answer or the wording of the failure.
         cli = forge.backend_for("auto", repo.forge)
     except forge.ForgeError as exc:
-        return _check(name, False, str(exc))
+        return _check(name, True, str(exc), warn=True)
     if cli == "fake":
         return _check(name, True, "fake · dev only: opens, merges and pushes nothing", warn=True)
     host = found = None

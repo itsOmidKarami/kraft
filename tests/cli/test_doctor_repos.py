@@ -127,16 +127,41 @@ def test_doctor_passes_a_repo_entry_carrying_a_renamed_key(app, tmp_path):
     )
 
 
-def test_doctor_fails_when_a_forge_task_has_no_forge_recorded(app, tmp_path):
+def test_doctor_warns_when_a_forge_task_has_no_forge_recorded(app, tmp_path):
     """make_repo never adds an origin, so `probe_repo` records forge: None —
-    the state every pre-forge repos.yaml entry is already in."""
+    the state every pre-forge repos.yaml entry is already in. Such a repo may
+    run only chains that need no forge, so the row warns and leaves the exit
+    code alone, and still says how to record one."""
     repo = make_repo(tmp_path, name="noforge")
     asyncio.run(client.ensure_repo(str(repo)))
 
     row = _by_name(asyncio.run(doctor.run_checks()), "forge noforge")
 
-    assert not row["ok"]
+    assert row["ok"] and row["warn"]
     assert "repos.yaml" in row["detail"]
+
+
+def test_doctor_still_fails_a_recorded_forge_whose_cli_is_missing(app, tmp_path, monkeypatch):
+    """Only a repo with no forge recorded warns: one that records `github`
+    and has no `gh` cannot run its forge nodes, so the row still fails."""
+    repo = make_repo(tmp_path, name="nogh")
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:group/repo.git"],
+        cwd=repo,
+        check=True,
+    )
+    asyncio.run(client.ensure_repo(str(repo)))
+    which = doctor.shutil.which
+
+    def no_gh(cmd, *args, **kwargs):
+        return None if cmd == "gh" else which(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(doctor.shutil, "which", no_gh)
+
+    row = _by_name(asyncio.run(doctor.run_checks()), "forge nogh")
+
+    assert not row["ok"]
+    assert "`gh` is not on PATH" in row["detail"]
 
 
 def test_doctor_reports_the_resolved_forge_cli(app, tmp_path, monkeypatch):
