@@ -73,22 +73,29 @@ for (const slow of [false, true]) {
   });
 }
 
-test("Start reads a one-off chain's custom content first, and Approve and start runs it", async ({ page }) => {
-  await connectRepo(page, REPO);
-  const text = "id: one-off\nextends: quick-task\nadd:\n  - after: implementation\n    node:\n      id: load_test\n      kind: exec\n      tasks:\n        - id: run\n          kind: agent\n          harness: claude\n          prompt: run k6 against staging\n";
-  const made = await page.request.post("/api/work-items", { data: { title: "ui one-off start", repo: REPO, one_off_chain: text, autostart: false } });
-  expect(made.status()).toBe(201);
-  const id = (await made.json()).id;
-  // Nobody approved it: the server will not start it, and the page says so by reading it first.
-  expect((await page.request.post(`/api/work-items/${id}/resume`, { data: {} })).status()).toBe(409);
+for (const slow of [false, true]) {
+  const variant = slow ? "slow" : "idle";
+  test(`Start reads a one-off chain's custom content first, and Approve and start runs it [${variant}]`, async ({ page }) => {
+    await connectRepo(page, REPO);
+    const text = "id: one-off\nextends: quick-task\nadd:\n  - after: implementation\n    node:\n      id: load_test\n      kind: exec\n      tasks:\n        - id: run\n          kind: agent\n          harness: claude\n          prompt: run k6 against staging\n";
+    const made = await page.request.post("/api/work-items", { data: { title: `ui one-off start ${variant}`, repo: REPO, one_off_chain: text, autostart: false } });
+    expect(made.status()).toBe(201);
+    const id = (await made.json()).id;
+    // Nobody approved it: the server will not start it, and the page says so by reading it first.
+    expect((await page.request.post(`/api/work-items/${id}/resume`, { data: {} })).status()).toBe(409);
 
-  await page.goto(`/work-items/${id}`);
-  await page.getByRole("banner").getByRole("button", { name: "Start" }).click();
-  const review = page.getByRole("dialog", { name: /Approve this chain, then start/ });
-  await expect(review.getByText("custom content")).toBeVisible();
-  await expect(review.getByText(/run k6 against staging/)).toBeVisible();
-  await review.getByRole("button", { name: "Approve and start" }).click();
-  await expect(status(page, "DONE")).toBeVisible({ timeout: scaledTimeout(90_000) });
-  const item = await (await page.request.get(`/api/work-items/${id}`)).json();
-  expect(item.one_off.approval).toMatchObject({ by: "human", door: "web" });
-});
+    // page.request does not pass through page routes, so the create above is not delayed.
+    // The slow variant delays only the review read, GET /api/work-items/{id}/one-off.
+    const delayed = slow ? await delayMatching(page, (u, method) => u.pathname === `/api/work-items/${id}/one-off` && method === "GET") : { hits: 0 };
+    await page.goto(`/work-items/${id}`);
+    await page.getByRole("banner").getByRole("button", { name: "Start" }).click();
+    const review = page.getByRole("dialog", { name: /Approve this chain, then start/ });
+    await expect(review.getByText("custom content")).toBeVisible({ timeout: AFTER_ROUND_TRIP });
+    if (slow) expect(delayed.hits).toBeGreaterThanOrEqual(1);
+    await expect(review.getByText(/run k6 against staging/)).toBeVisible({ timeout: AFTER_ROUND_TRIP });
+    await review.getByRole("button", { name: "Approve and start" }).click();
+    await expect(status(page, "DONE")).toBeVisible({ timeout: scaledTimeout(90_000) });
+    const item = await (await page.request.get(`/api/work-items/${id}`)).json();
+    expect(item.one_off.approval).toMatchObject({ by: "human", door: "web" });
+  });
+}
