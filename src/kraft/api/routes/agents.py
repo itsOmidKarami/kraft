@@ -393,11 +393,18 @@ async def answer_question(ask_id: str, body: Answer, request: Request):
     ask = st.db.read(lambda c: role_asks.ask_of(c, ask_id))
     grant = st.db.read(lambda c: store.get_grant(c, ask["grant_id"]))
     if not grant["decides"]:
-        await st.db.write(
-            lambda c: role_asks.close_ask(
-                c, ask_id, "answered", hand_back="advised", extra={"answer": text}
-            )
-        )
+
+        def advised(c) -> bool:
+            # The advised hand-back is written even after the deadline paged:
+            # it carries the answer the person may send.
+            current = role_asks.ask_of(c, ask_id)
+            if not role_asks.close_ask(c, ask_id, "answered"):
+                return False
+            role_asks.hand_answer_back(c, current, text)
+            return True
+
+        if not await st.db.write(advised):
+            raise HTTPException(409, f"{ask_id} closed before the answer arrived")
         return {"ask_id": ask_id, "outcome": "advised"}
     answer = await lifecycle.resume_work_item(
         ask["work_item_id"], lifecycle.Resume(steer=text, ask_id=ask_id), request

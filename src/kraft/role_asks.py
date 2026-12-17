@@ -22,6 +22,7 @@ import secrets
 import socket
 import sqlite3
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -536,6 +537,13 @@ def question_capped(evts: list[dict], node: str | None) -> bool:
     return agent_answers_this_run(evts, node) >= QUESTION_ANSWERS_PER_RUN
 
 
+def _capped_now(conn, wid: str) -> bool:
+    """The item's current question is on a node past its cap: it stays the
+    person's, who the stop already paged, and no grant use is counted."""
+    asked = store.question_stop(conn, wid)
+    return asked is not None and question_capped(events.read_after(conn, 0, wid), asked["node"])
+
+
 def _question_ask(conn, wid: str, seq: int) -> str | None:
     """The ask opened for the question stop `seq`, open or closed."""
     r = conn.execute(
@@ -665,6 +673,13 @@ def _gate_ended(conn, ask: dict) -> str | None:
 _HANDED_ON_CLOSE = frozenset({"revoked", "not_taken", "stopped_listening"})
 
 
+def _holds_its_answer(conn, ask: dict) -> bool:
+    """Whether the item is queued or blocked holding this ask's answer."""
+    row = _row(conn, ask["work_item_id"])
+    held = store.queued_request_of(row) if row is not None else None
+    return bool(held) and (held.get("body") or {}).get("ask_id") == ask["ask_id"]
+
+
 def _due(conn, ask: dict, now: float, listening: Listening) -> tuple[str, str] | None:
     """`("close", outcome)` or `("deadline", "")` for what is due now, first
     match wins."""
@@ -673,6 +688,8 @@ def _due(conn, ask: dict, now: float, listening: Listening) -> tuple[str, str] |
     grant = store.get_grant(conn, ask["grant_id"])
     if grant is None or grant["revoked_at"]:
         return "close", "revoked"
+    if _holds_its_answer(conn, ask):
+        return None  # answered: the queued replay decides it, not the clock
     started = _epoch(ask["started_at"])
     if ask["taken_at"] is None:
         if now - max(started, listening.started_at) >= NOT_TAKEN_S:
@@ -696,7 +713,11 @@ async def tick(st, now: float) -> list[str]:
     for wid in st.db.read(_question_stops):
         try:
             found = question_grantee(st, wid)
-            if found is not None and (ask_id := await open_question_ask(st, wid, *found)):
+            if found is not None and not st.db.read(lambda c, wid=wid: _capped_now(c, wid)):
+                ask_id = await open_question_ask(st, wid, *found)
+            else:
+                ask_id = None
+            if ask_id:
                 changed.append(ask_id)
         except Exception:  # noqa: BLE001 -- one item Kraft can't read must not stop the others
             logger.exception("agent ask tick could not ask %s's question", wid)
@@ -979,42 +1000,56 @@ class Refusal(NamedTuple):
 
 
 def cut_answer(text: str) -> str:
-    """`text` cut to `ANSWER_MAX_BYTES` on a character boundary, so the
-    event, the item page and a person's send carry no more than the prompt."""
-    return text.encode()[:ANSWER_MAX_BYTES].decode(errors="ignore")
+    """`text` as Kraft keeps an agent's answer: line ends as `\\n`, control
+    characters but newline and tab dropped, cut to `ANSWER_MAX_BYTES` on a
+    character, then stripped. Idempotent, so the person's unedited send
+    normalises back to the same text whatever the browser did to it."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    clean = "".join(ch for ch in text if ch in "\n\t" or unicodedata.category(ch)[0] != "C")
+    return clean.encode()[:ANSWER_MAX_BYTES].decode(errors="ignore").strip()
 
 
-def question_refusal(st, ask_id: str, caller) -> Refusal | None:
+def question_refusal(st, ask_id: str, caller, *, resuming: bool = False) -> Refusal | None:
     """Why `caller` may not answer `ask_id` now, or None. Checked by the
-    answer route, again by the resume it calls, and by a queued answer's
-    replay. The grant isn't matched again: a `once` grant has counted its use."""
+    answer route, again by the resume it calls (`resuming`), inside the
+    resume's claim, and by a queued answer's replay. The grant isn't matched
+    again: a `once` grant has counted its use."""
     if caller.worker_session is not None:
         return Refusal(403, "a Kraft worker can't answer an ask")
+    return st.db.read(lambda c: refusal_in(c, ask_id, caller, resuming=resuming))
 
-    def read(c) -> Refusal | None:
-        ask = ask_of(c, ask_id)
-        if ask is None:
-            return Refusal(404, f"no ask {ask_id}")
-        if ask["outcome"] is not None:
-            return Refusal(409, f"{ask_id} is closed: {ask['outcome']}")
-        if ask["kind"] != "questions":
-            return Refusal(409, f"{ask_id} is not a question: answer it with its own tool")
-        who, owner = caller.agent, ask["agent"]
-        if who is None or (who.name, who.harness) != (owner["name"], owner["harness"]):
-            return Refusal(403, f"{ask_id} was given to another agent")
-        if grant_refusal(c, ask, who.session) is not None:
-            return Refusal(409, f"the grant {ask_id} came under is revoked", "revoked", True)
-        row = _row(c, ask["work_item_id"])
-        if row is not None and row["status"] in ("queued", "blocked"):
-            return Refusal(409, f"an answer to {ask_id} is already waiting for its slot")
-        asked = store.question_stop(c, ask["work_item_id"])
-        if row is None or row["status"] != "needs_human" or asked is None:
-            return Refusal(409, f"{ask_id}'s question is no longer asked", "stale")
-        if asked["seq"] != ask["question_seq"]:
-            return Refusal(409, f"the item stopped on a new question since {ask_id}", "stale")
-        return None
 
-    return st.db.read(read)
+def refusal_in(conn, ask_id: str, caller, *, resuming: bool = False) -> Refusal | None:
+    """`question_refusal` on `conn`, for a write that must hold it."""
+    if caller.worker_session is not None:
+        return Refusal(403, "a Kraft worker can't answer an ask")
+    ask = ask_of(conn, ask_id)
+    if ask is None:
+        return Refusal(404, f"no ask {ask_id}")
+    if ask["outcome"] is not None:
+        return Refusal(409, f"{ask_id} is closed: {ask['outcome']}")
+    if ask["kind"] != "questions":
+        return Refusal(409, f"{ask_id} is not a question: answer it with its own tool")
+    who = caller.agent
+    if who is None or not mine(ask, who) or who.name != ask["agent"]["name"]:
+        return Refusal(403, f"{ask_id} was given to another agent session")
+    if grant_refusal(conn, ask, who.session) is not None:
+        return Refusal(409, f"the grant {ask_id} came under is revoked", "revoked", True)
+    if resuming and not store.get_grant(conn, ask["grant_id"])["decides"]:
+        return Refusal(403, f"{ask_id}'s grant advises: answer it with answer_question")
+    wid = ask["work_item_id"]
+    row = _row(conn, wid)
+    if row is not None and row["status"] in ("queued", "blocked"):
+        return Refusal(409, f"an answer to {ask_id} is already waiting for its slot")
+    asked = store.question_stop(conn, wid)
+    if row is None or row["status"] != "needs_human" or asked is None:
+        return Refusal(409, f"{ask_id}'s question is no longer asked", "stale")
+    if asked["seq"] != ask["question_seq"]:
+        return Refusal(409, f"the item stopped on a new question since {ask_id}", "stale")
+    if store.pending_rewind(conn, wid) is not None:
+        # A rewind's note would join the answer and make it a person's steer.
+        return Refusal(409, f"a review sent {wid} back: the person answers", "stale", True)
+    return None
 
 
 async def refuse(st, ask_id: str, r: Refusal) -> NoReturn:
@@ -1056,6 +1091,11 @@ def agent_answer(conn: sqlite3.Connection, wid: str) -> dict | None:
     if ask is None or ask.get("question_seq") != asked["seq"]:
         return None
     return {"ask_id": ask["ask_id"], "text": handed["answer"], "agent": ask["agent"]}
+
+
+def hand_answer_back(conn: sqlite3.Connection, ask: dict, answer: str) -> None:
+    """Page the person with an advising agent's answer to send."""
+    _handed(conn, ask, "advised", {"answer": answer})
 
 
 def close_open_question_asks(conn: sqlite3.Connection, wid: str) -> list[str]:

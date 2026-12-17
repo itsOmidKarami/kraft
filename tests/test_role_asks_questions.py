@@ -9,7 +9,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from support.role_asks import HOLDER, Clock, listening_to
+from support.role_asks import Clock, listening_to
 from support.roles import grant
 
 from kraft import events, role_asks, store
@@ -192,21 +192,20 @@ async def _answer_through_an_ask(database, st):
 
 
 async def test_the_fourth_question_on_a_node_goes_to_the_person(database):
+    """Past the cap neither the hold nor the tick asks the agent: the stop's
+    own page already went to the person, and no grant use is counted."""
     await grant_questions(database)
     st = state(database)
     for _ in range(3):
         await seed_question(database)
         await _answer_through_an_ask(database, st)
     seq = await seed_question(database)
-    # At the cap no ask holds the page: it goes out as today.
     assert role_asks.holds_page(st, event_at(database, seq)) is False
     await role_asks.tick(st, time.time())
-    (fourth,) = [a for a in payloads(database) if a["question_seq"] == seq]
-    closed = payloads(database, AgentEvent.ROLE_ASK_CLOSED)
-    assert closed[-1] == {"ask_id": fourth["ask_id"], "outcome": "question_cap"}
-    handed = payloads(database, AgentEvent.ROLE_ASK_HANDED_TO_PERSON)
-    assert [h["reason"] for h in handed] == ["question_cap"]
-    assert (await database.write(lambda c: role_asks.inbox(c, HOLDER)))["asks"] == []
+    assert [a for a in payloads(database) if a["question_seq"] == seq] == []
+    assert payloads(database, AgentEvent.ROLE_ASK_HANDED_TO_PERSON) == []
+    uses = database.read(lambda c: store.get_grant(c, "gr_seeded")["uses"])
+    assert uses == 3
 
 
 async def test_a_held_page_opens_its_ask_even_if_the_grantee_left(database):

@@ -1600,8 +1600,12 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
     asked = None
     if body.ask_id is not None:
         # Before any door that queues: a queued answer is one the guards passed.
-        if (refused := role_asks.question_refusal(st, body.ask_id, who)) is not None:
+        refused = role_asks.question_refusal(st, body.ask_id, who, resuming=True)
+        if refused is not None:
             await role_asks.refuse(st, body.ask_id, refused)
+        body.steer = role_asks.cut_answer(body.steer or "")
+        if not body.steer:
+            raise HTTPException(400, "an answer is required")
         asked = st.db.read(lambda c: role_asks.ask_of(c, body.ask_id))
     if row["current_node_id"] is None:
         # #1198: an agent does not start a person's item on a disabled repo.
@@ -1706,19 +1710,26 @@ async def resume_work_item(wid: str, body: Resume, request: Request):
         reason="resume claimed this item but could not start a walk",
         handed_off=lambda: deps.task_is_live(request.app, wid),
     ):
-        claimed = await st.db.write(
-            lambda c: store.claim_for_run(
+
+        def claim(c) -> bool:
+            # An answer's guards hold in the claim's own write: a person's steer or
+            # a revoke while the route waited closed the ask, and wins.
+            if asked is not None and role_asks.refusal_in(c, body.ask_id, who, resuming=True):
+                return False
+            return store.claim_for_run(
                 c,
                 wid,
                 from_statuses=from_statuses,
                 limit=limit,
                 expect_question_seq=asked["question_seq"] if asked else None,
             )
-        )
+
+        claimed = await st.db.write(claim)
         if not claimed:
             if (
                 asked is not None
-                and (refused := role_asks.question_refusal(st, body.ask_id, who)) is not None
+                and (refused := role_asks.question_refusal(st, body.ask_id, who, resuming=True))
+                is not None
             ):
                 # The question changed while the route waited: never queue a stale answer.
                 await role_asks.refuse(st, body.ask_id, refused)
@@ -1894,7 +1905,7 @@ def _answer_stamp(st, asked: dict | None, who, body: Resume, text: str) -> dict:
         current = store.question_stop(c, ask["work_item_id"]) if ask else None
         if not current or current["seq"] != ask.get("question_seq"):
             return {}
-        if role_asks.advised_answer(c, body.advised) != text:
+        if role_asks.advised_answer(c, body.advised) != role_asks.cut_answer(text):
             return {}
         return {"source": "outside_answer", "agent": ask["agent"]}
 
