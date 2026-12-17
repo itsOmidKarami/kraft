@@ -2,9 +2,10 @@ name: acp nightly
 
 # The ACP e2e tests (tests/acp/*_e2e.py) against real agents: OpenCode over
 # `opencode acp`, and Claude Code through the `claude-agent-acp` bridge. They
-# spend tokens, so they run once a day and by hand, never on a pull request: a
-# red run means an agent at the pinned version no longer does what Kraft
-# assumes. No `pull_request` trigger, so a fork never reaches the secret.
+# spend tokens, so they run by hand only, never on a pull request: a red run
+# means an agent at the pinned version no longer does what Kraft assumes. No
+# `pull_request` trigger, so a fork never reaches the secret. Its daily
+# schedule is off until we decide how to fund and run it.
 #
 # Needs the repository secret ACP_E2E_ANTHROPIC_API_KEY. Run it by hand with
 # `gh workflow run acp-nightly.yml`.
@@ -13,8 +14,6 @@ name: acp nightly
 # as a repository secret, and none has been added. Add the secret and install
 # `@agentclientprotocol/codex-acp` here before it can be.
 on:
-  schedule:
-    - cron: "37 3 * * *"
   workflow_dispatch:
 
 permissions:
