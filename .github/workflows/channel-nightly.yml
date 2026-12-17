@@ -4,15 +4,14 @@ name: channel nightly
 # session on a pty, since Claude Code ignores
 # --dangerously-load-development-channels under -p, is woken by a
 # `kraft agent channel` push and answers a gate ask. It spends tokens, so it
-# runs once a day and by hand, never on a pull request: a red run means Claude
-# Code at the pinned version no longer loads the channel or acts on a push. No
-# `pull_request` trigger, so a fork never reaches the secret.
+# runs by hand only, never on a pull request: a red run means Claude Code at
+# the pinned version no longer loads the channel or acts on a push. No
+# `pull_request` trigger, so a fork never reaches the secret. Its daily
+# schedule is off until we decide how to fund and run it.
 #
 # Needs the repository secret ACP_E2E_ANTHROPIC_API_KEY, as acp-nightly.yml.
 # Run it by hand with `gh workflow run channel-nightly.yml`.
 on:
-  schedule:
-    - cron: "11 4 * * *"
   workflow_dispatch:
 
 permissions:
