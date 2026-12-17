@@ -65,11 +65,44 @@ def test_signing_in_sends_the_console_label(tmp_path, monkeypatch):
     seen = []
 
     async def sign_in(url, password, label, **kw):
-        seen.append((password, label))
+        seen.append((password, label, kw.get("kind")))
         return remote.Target(remote.normalize_url(url), "t")
 
     _connect(tmp_path, "https://box", Prompts(password="hunter2"), sign_in)
-    assert seen == [("hunter2", "Kraft console on laptop")]
+    assert seen == [("hunter2", "Kraft console on laptop", "console")]
+
+
+def test_an_mcp_sign_in_sends_its_own_label_and_kind(tmp_path):
+    seen = []
+
+    async def sign_in(url, password, label, **kw):
+        seen.append((password, label, kw.get("kind")))
+        return remote.Target(remote.normalize_url(url), "t")
+
+    signin.connect(
+        "https://box",
+        label="Kraft MCP on laptop",
+        kind="mcp",
+        ask_password=Prompts(password="hunter2").password,
+        sign_in=sign_in,
+        store=remote.SessionStore(tmp_path / "s.json"),
+    )
+    assert seen == [("hunter2", "Kraft MCP on laptop", "mcp")]
+
+
+def test_a_fresh_sign_in_asks_even_with_a_session_stored(tmp_path):
+    store = remote.SessionStore(tmp_path / "s.json")
+    store.put("https://box:443", "dead")
+    prompts = Prompts()
+    signin.connect(
+        "https://box",
+        fresh=True,
+        ask_password=prompts.password,
+        ask_continue=prompts.go_on,
+        sign_in=_ok,
+        store=store,
+    )
+    assert prompts.asked == ["box:443"] and store.get("https://box:443") == "fresh"
 
 
 @pytest.mark.parametrize(

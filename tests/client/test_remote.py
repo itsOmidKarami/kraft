@@ -177,7 +177,7 @@ def test_sign_in_posts_the_password_with_a_label_and_reads_the_cookie_by_hand():
     assert seen == {
         "url": "http://box:8765/api/login",
         "ua": "Kraft console on laptop",
-        "body": {"password": "pw", "stay_signed_in": True},
+        "body": {"password": "pw", "stay_signed_in": True, "kind": "console"},
         "cookie": None,
     }
 
@@ -242,3 +242,32 @@ def test_kraft_client_remote_is_the_submodule_not_a_copied_global():
     code = 'from kraft.client import remote; assert type(remote).__name__ == "module"'
     ran = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
     assert ran.returncode == 0, ran.stderr
+
+
+def test_the_mcp_keeps_its_own_store_label_and_sign_in_command(tmp_path, monkeypatch):
+    monkeypatch.setenv("KRAFT_RUN_DIR", str(tmp_path))
+    monkeypatch.setattr(remote.socket, "gethostname", lambda: "work-laptop")
+    assert remote.mcp_sessions_path() == tmp_path / "mcp-sessions.json"
+    assert remote.mcp_label() == "Kraft MCP on work-laptop"
+    assert (
+        remote.sign_in_command("https://k:443")
+        == "kraft admin mcp --server https://k:443 --sign-in"
+    )
+
+
+@pytest.mark.parametrize(
+    "stored_in", ["mcp", "console-only"], ids=["mcp-store", "console-store-is-not-read"]
+)
+def test_mcp_target_reads_only_the_mcp_store(tmp_path, monkeypatch, stored_in):
+    monkeypatch.setenv("KRAFT_RUN_DIR", str(tmp_path))
+    path = remote.mcp_sessions_path() if stored_in == "mcp" else remote.sessions_path()
+    remote.SessionStore(path).put("https://kraft.example:443", "tok-1")
+    if stored_in == "mcp":
+        assert remote.mcp_target("https://kraft.example") == remote.Target(
+            "https://kraft.example:443", "tok-1"
+        )
+        return
+    with pytest.raises(
+        client.ClientError, match="kraft admin mcp --server https://kraft.example:443 --sign-in"
+    ):
+        remote.mcp_target("https://kraft.example")
