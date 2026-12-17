@@ -840,7 +840,7 @@ def message_too_long(message: str) -> str | None:
 def turn_prompt(db, row, *, message: str, auto: bool, sandbox: dict | None, evts=None) -> str:
     """What an escalation turn is told: the item's state as it stands, then `message`. The
     first turn's, and every later turn's, an open agent's delivered ones included. The parts that
-    come from the item are cut to `PART_MAX_BYTES` each; the message never is."""
+    come from the item are cut to `PART_MAX_BYTES` each; the message is left whole here."""
     work_item_id = row["id"]
     return _STATE.format(
         opening=_AUTO_OPENING if auto else _MANUAL_OPENING,
