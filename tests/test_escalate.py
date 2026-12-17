@@ -782,3 +782,20 @@ async def test_a_resumed_escalation_keeps_its_original_runtime(
     assert second["resume_session_id"] == (None if new_thread else "cli-1")
     assert (second["model"], second["effort"]) == ("sonnet" if new_thread else "opus", "high")
     assert second["harness"] == first["harness"]
+
+
+async def test_the_longest_message_the_door_takes_fits_an_open_agents_message_frame(
+    database, run_dirs
+):
+    """A control character is six bytes in JSON: a message of them at the door's limit, inside
+    the turn's prompt, is still one frame (`control_frames.LINE_LIMIT`), and one more is refused."""
+    from kraft import control_frames
+
+    await _seed_needs_human(database, run_dirs, "w1")
+    row = database.read(lambda c: c.execute("SELECT * FROM work_items WHERE id = 'w1'").fetchone())
+    longest = "\x01" * (escalate.MESSAGE_MAX_BYTES // 6)
+
+    assert escalate.message_too_long(longest) is None
+    assert escalate.message_too_long(longest + "\x01") is not None
+    prompt = escalate.turn_prompt(database, row, message=longest, auto=False, sandbox=None)
+    control_frames.encode({"t": "message", "turn": 2, "log": "/x" * 100, "prompt": prompt})

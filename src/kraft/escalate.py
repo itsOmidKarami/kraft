@@ -786,6 +786,21 @@ async def dispatch(
         return "withdrawn"
 
 
+#: The most a person's message may be, as JSON encodes it (`message_too_long`). An open agent is
+#: sent each turn's prompt as one control frame, which `control_frames.LINE_LIMIT` (1 MiB) bounds,
+#: and the prompt is this message inside the item's state: this leaves the state the rest.
+MESSAGE_MAX_BYTES = 256 * 1024
+
+
+def message_too_long(message: str) -> str | None:
+    """Why `message` is too long to be a chat message, or None. Measured as JSON writes it (a
+    control character is six bytes there), so a message that passes always fits its frame."""
+    size = len(json.dumps(message)) - 2  # without the quotes
+    if size <= MESSAGE_MAX_BYTES:
+        return None
+    return f"message is too long: {size} bytes as sent, and the most is {MESSAGE_MAX_BYTES}"
+
+
 def turn_prompt(db, row, *, message: str, auto: bool, sandbox: dict | None, evts=None) -> str:
     """What an escalation turn is told: the item's state as it stands, then `message`. The
     first turn's, and every later turn's, an open agent's delivered ones included."""
