@@ -112,8 +112,10 @@ class Turn:
     #: How much longer than `START_WAIT_S` the session line may take. Turn 1 of an ACP launch
     #: is given one handshake request's timeout (`LaunchSpec.handshake_timeout_s`): its line is
     #: written once the agent has answered `initialize` and opened its session, which a first
-    #: start (an `npx` download) can take minutes over. Every later turn's line is written when
-    #: its message arrives, so `START_WAIT_S` alone is a lost message's bound.
+    #: start (an `npx` download) can take minutes over. That covers one slow request, such as a
+    #: first-run download on `initialize`, not every request of the handshake at its limit. Every
+    #: later turn's line is written when its message arrives, so `START_WAIT_S` alone is a lost
+    #: message's bound.
     handshake_s: float = 0.0
     seen: dict = field(default_factory=dict)
     usage_offset: int = 0
