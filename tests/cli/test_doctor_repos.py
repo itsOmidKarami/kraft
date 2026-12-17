@@ -405,6 +405,43 @@ def _set_entry(tmp_path, **values):
     path.write_text(yaml.safe_dump(data))
 
 
+@pytest.mark.parametrize(
+    "unset",
+    [("user.name",), ("user.email",), ("user.name", "user.email")],
+    ids=["no-name", "no-email", "neither"],
+)
+def test_doctor_fails_a_repo_with_no_git_identity(app, tmp_path, monkeypatch, unset):
+    """A repo whose git config resolves no user.name or user.email passes
+    connect, then its first work item stops at `_pin_identity`. Doctor says so
+    first, and names the key and the command that sets it."""
+    repo = make_repo(tmp_path, name="anon")
+    asyncio.run(client.ensure_repo(str(repo)))
+    empty = tmp_path / "empty-gitconfig"
+    empty.write_text("")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for key in unset:
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", key], check=True)
+
+    row = _by_name(asyncio.run(doctor.run_checks()), "identity anon")
+
+    assert not row["ok"], row
+    for key in unset:
+        assert f"no {key}" in row["detail"] or f"or {key}" in row["detail"], row
+        assert f"git -C {repo} config {key} " in row["detail"], row
+    for key in {"user.name", "user.email"} - set(unset):
+        assert key not in row["detail"], row
+
+
+def test_doctor_passes_a_repo_with_a_git_identity(app, tmp_path):
+    repo = make_repo(tmp_path, name="named")
+    asyncio.run(client.ensure_repo(str(repo)))
+
+    row = _by_name(asyncio.run(doctor.run_checks()), "identity named")
+
+    assert row["ok"] and not row["warn"], row
+
+
 def test_doctor_says_an_empty_test_command_runs_no_tests(app, tmp_path):
     """1.4 stopped such a repo's items at verify; now they pass it with no test
     run, and nothing a person looks at said so."""

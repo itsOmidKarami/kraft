@@ -1776,6 +1776,9 @@ async def _repo_checks(accounts: dict[str, dict] | None) -> list[dict]:
             checks.append(_check(name, True, f"{path} — no .beads: work items here file no bead"))
         else:
             checks.append(_check(name, True, str(path)))
+        if path.is_dir() and (path / ".git").exists():
+            # A gone or non-git path already fails its `repo` row above.
+            checks.append(await asyncio.to_thread(_identity_check, repo, path))
         # Probed only for what the entry leaves undecided, as connecting it
         # again would: a decided entry is the operator's, and costs no probe.
         undecided = repo.setup_command is None or (
@@ -1837,6 +1840,29 @@ async def _repo_checks(accounts: dict[str, dict] | None) -> list[dict]:
     if networked:
         checks.append(await _tls_listener_check())
     return checks or [_check("repos", True, "none connected")]
+
+
+def _identity_check(repo: config.RepoEntry, path: Path) -> dict:
+    """`_pin_identity` stops a work item's first worktree when the repo's git
+    config resolves no `user.name` or `user.email`. Doctor is where people
+    check their setup, so it says so here first. `git config --get` reads the
+    global and system config too, as the commit would."""
+    missing = [
+        key
+        for key in ("user.name", "user.email")
+        if not config.git_read(path, "config", "--get", key, expected_failure=True)
+    ]
+    name = f"identity {_label(repo)}"
+    if not missing:
+        return _check(name, True, "user.name and user.email are set")
+    examples = {"user.name": '"Your Name"', "user.email": "you@example.com"}
+    commands = "; ".join(f"git -C {path} config {key} {examples[key]}" for key in missing)
+    return _check(
+        name,
+        False,
+        f"no {' or '.join(missing)} configured: work items here stop before "
+        f"their first commit — set it with {commands}",
+    )
 
 
 def _duplicate_repo_checks(repos: list[config.RepoEntry]) -> list[dict]:
