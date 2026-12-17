@@ -986,7 +986,7 @@ async def _launch(
     # with (`policy_hash`); rules that cannot be read open nothing, and the turn runs once.
     open_agent = None
     if stays_open(db, row, harnesses.valid.get(inv.harness), thread=thread, auto=auto):
-        digest = policy_hash(db, row, launch)
+        digest = policy_hash(db, row, launch, new_thread=resume_session_id is None)
         if digest is not None:
             from kraft.supervisor import OpenSpec  # it imports the launch adapters
 
@@ -1316,7 +1316,7 @@ def stays_open(db, row, h, *, thread: int, auto: bool) -> bool:
     return not legacy_thread(db, row["id"], thread)
 
 
-def policy_hash(db, row, launch) -> str | None:
+def policy_hash(db, row, launch, *, new_thread: bool = False) -> str | None:
     """A digest of what the item's open agent was launched under, which a message delivered to
     it is checked against (an agent runs under the rules it started with). It covers the policy
     as resolved for the escalation turn (denied and allowed tools, grants, steering texts), the
@@ -1326,11 +1326,15 @@ def policy_hash(db, row, launch) -> str | None:
     It leaves out what a thread fixes by itself (`_RUNTIME`: command, harness, model, effort,
     permission mode) and every cap (budget, tokens, time): a raised cap changes no rule the
     agent is running under, so "Raise cap" never closes it. None when the policy cannot be
-    resolved, which counts as changed: an agent is only kept under rules that can be read."""
+    resolved, which counts as changed: an agent is only kept under rules that can be read.
+
+    `new_thread`: hash the agent a new thread opens, on the profile's own harness, not on the
+    latest thread's. A launch on a new thread passes it; a delivery reads the thread the agent
+    opened, which is the latest one by then."""
     policy = _node_policy(row) if row["current_node_id"] else None
     if policy is None:
         return None
-    resolved = _turn_runtime(db, row, launch, policy, new_thread=False)
+    resolved = _turn_runtime(db, row, launch, policy, new_thread=new_thread)
     if resolved is None:
         return None
     inv, harnesses = resolved

@@ -20,7 +20,7 @@ from support.escalate import (  # noqa: F401 -- autouse
 from support.harness import v1_resolved, write_harness_profiles
 from support.open_agent import agent_record, fixture_open_agent  # noqa: F401 -- the fixture
 
-from kraft import delivery, escalate, events, executor, paths, store, supervisor
+from kraft import delivery, escalate, events, executor, open_agents, paths, store, supervisor
 from kraft.acp import log
 from kraft.policy import InstancePolicy, InstancePolicyInput
 from kraft.store import chat
@@ -66,18 +66,26 @@ def acp_profile(escalation_profile):
     write_harness_profiles(escalation_profile, {"acp": {"provider": "fake-acp"}})
 
 
-async def _stuck_on_acp(database, run_dirs) -> None:
-    """Item `w1`, stopped for a person, its escalation turns on the profile `acp`."""
-    chain = v1_resolved([_NODE]).materialize(
-        target=WorkItemTarget.for_repository("target"),
-        effective_policy=InstancePolicy.from_input(
-            InstancePolicyInput.model_validate({"defaults": {"escalation_harness": "acp"}})
-        ),
+def _chain_on(profile: str) -> str:
+    """`w1`'s chain, its escalation turns on `profile`."""
+    return (
+        v1_resolved([_NODE])
+        .materialize(
+            target=WorkItemTarget.for_repository("target"),
+            effective_policy=InstancePolicy.from_input(
+                InstancePolicyInput.model_validate({"defaults": {"escalation_harness": profile}})
+            ),
+        )
+        .to_json()
     )
+
+
+async def _stuck_on_acp(database, run_dirs, profile: str = "acp") -> None:
+    """Item `w1`, stopped for a person, its escalation turns on `profile`."""
     (run_dirs.worktrees / "w1").mkdir(parents=True, exist_ok=True)
 
     def make(c):
-        c.execute("UPDATE work_items SET materialized_chain = ?", (chain.to_json(),))
+        c.execute("UPDATE work_items SET materialized_chain = ?", (_chain_on(profile),))
         store.enter_node(c, "w1", "implementation")
         store.mark_needs_human(c, "w1", "implementation", "stuck", kind="failed")
 
@@ -183,3 +191,59 @@ async def test_the_longest_message_the_door_takes_fits_an_open_agents_message_fr
     assert len(json.dumps(prompt)) <= shares + 8 * 1024
     cut = ["the description", "why it stopped", "the judge's read"]
     assert [what for what in cut if f"[Kraft cut {what} here" in prompt] == (cut if huge else [])
+
+
+async def test_an_agent_opened_on_a_new_thread_on_another_harness_takes_the_next_message(
+    open_agent, database, run_dirs, escalation_profile, monkeypatch
+):
+    """Thread 1 ran on one ACP harness, then the item's escalation harness changed and a person
+    started thread 2. The agent thread 2 opens holds the rules of thread 2's own harness, so the
+    next message is delivered to it, not reopened under "changed" rules (Kraft-nqghj)."""
+    monkeypatch.setattr(supervisor, "POLL_S", 0.05)
+    other = json.loads((paths.default_harnesses_dir() / "fake-acp.yaml").read_text())
+    (paths.default_harnesses_dir() / "fake-acp-b.yaml").write_text(
+        json.dumps({**other, "id": "fake-acp-b"})
+    )
+    write_harness_profiles(escalation_profile, {"acp-b": {"provider": "fake-acp-b"}})
+    await _stuck_on_acp(database, run_dirs, "acp-b")
+    dispatch = escalate.dispatch(
+        database, run_dirs, work_item_id="w1", message="one", launch=LAUNCH
+    )
+    assert await asyncio.wait_for(dispatch, 30) == "done"
+    assert await open_agents.close(database, "w1", timeout=10)
+    # What makes thread 2's launch differ from its delivery: a thread 1 to resume, on its own
+    # harness, whose profile file is not thread 2's.
+    row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
+    assert row["escalation_session_id"] is not None
+    assert escalate._thread_runtime(database, "w1", 1)["harness"] == "fake-acp-b"
+    await database.write(
+        lambda c: c.execute("UPDATE work_items SET materialized_chain = ?", (_chain_on("acp"),))
+    )
+    _sent().unlink(missing_ok=True)  # thread 1's agent's updates
+
+    second = escalate.dispatch(
+        database, run_dirs, work_item_id="w1", message="two", launch=LAUNCH, new_thread=True
+    )
+    assert await asyncio.wait_for(second, 30) == "done"
+    sup = open_agent.started[-1]
+    rec = agent_record(database)
+    assert (rec.thread, rec.harness) == (2, "fake-acp")
+    row = database.read(lambda c: c.execute("SELECT * FROM work_items").fetchone())
+    assert rec.policy_hash == escalate.policy_hash(database, row, LAUNCH)
+    await asyncio.to_thread(until_sent, "available_commands_update", "session_info_update")
+    mid = await database.write(lambda c: chat.create(c, "w1", thread=2, text="three", sender="h"))
+    third = await asyncio.wait_for(
+        delivery.deliver(
+            database,
+            run_dirs,
+            work_item_id="w1",
+            message="three",
+            launch=LAUNCH,
+            message_id=mid,
+            cursor=database.read(lambda c: events.last_seq(c, "w1")),
+        ),
+        30,
+    )
+
+    assert (third.kind, third.status) == (delivery.DELIVERED, "done")
+    assert supervisor.get("w1") is sup
