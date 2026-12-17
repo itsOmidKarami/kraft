@@ -43,4 +43,4 @@ verification runs it.
 
 Branch protection requires `test` alongside the kraft-lite checks, `removals declared` and `release impact declared`. Once the ruleset names only those, the supported Python range and the job list change without editing repo settings.
 
-One job runs outside pull requests: `e2e (real ACP agents)`, in `acp-nightly.yml`, runs the ACP e2e tests against real OpenCode and Claude Code once a day. [The testing guide](testing.md) says what it needs and how to run it by hand.
+Two jobs run outside pull requests, once a day: `e2e (real ACP agents)`, in `acp-nightly.yml`, runs the ACP e2e tests against real OpenCode and Claude Code, and `e2e (Claude Code channel)`, in `channel-nightly.yml`, has a real Claude Code session answer a gate ask a `kraft agent channel` push woke it for. [The testing guide](testing.md) says what it needs and how to run it by hand.

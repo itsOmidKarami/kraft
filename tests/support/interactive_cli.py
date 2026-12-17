@@ -13,6 +13,7 @@ import struct
 import subprocess
 import termios
 import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]")
@@ -48,6 +49,9 @@ def drive(
     turns: list[str],
     quit_keys: str = "\x03\x03",
     trust_keys: str = "",
+    answers: Sequence[tuple[str, str]] = (),
+    until: Callable[[str], bool] | None = None,
+    hold_s: float = 0.0,
     settle_s: float = 3.0,
     turn_cap_s: float = 90.0,
     timeout_s: float = 240.0,
@@ -57,7 +61,11 @@ def drive(
     for the process to exit (killing it past `timeout_s`). Returns everything
     the terminal printed. If the first screen asks to trust the folder and
     `trust_keys` is given, they answer it (the keys a person would press) before
-    the turns; the folder is a throwaway the caller made.
+    the turns; the folder is a throwaway the caller made. Each of `answers`,
+    a `(regex, keys)` pair, is then answered in order when the screen since
+    the last answer matches its regex; an answered screen is never read as a
+    first-run prompt. After the turns, `until(screen so far)` is polled for up
+    to `hold_s` seconds before the quit keys, with nothing typed meanwhile.
 
     Each wait ends at the first of: `settle_s` (`settle_s * 3` after a turn) of
     silence, `turn_cap_s` since it began, `timeout_s` overall. The cap is what
@@ -108,12 +116,22 @@ def drive(
             os.write(master, trust_keys.encode())
             seen = len(out)
             pump(settle_s)
+        for pattern, keys in answers:
+            if re.search(pattern, _plain(bytes(out[seen:]))):
+                os.write(master, keys.encode())
+                seen = len(out)
+                pump(settle_s)
         screen = _plain(bytes(out[seen:]))
         if _FIRST_RUN.search(screen):
             raise NeedsSetup(f"{argv[0]} stopped at a first-run prompt:\n{screen.strip()[-1500:]}")
         for turn in turns:
             os.write(master, turn.encode() + b"\r")
             pump(settle_s * 3)  # the model's answer
+        held = time.monotonic()
+        while until is not None and time.monotonic() - held < hold_s and proc.poll() is None:
+            if until(_plain(bytes(out))):
+                break
+            pump(0.5, cap=0.5)
         for key in quit_keys:
             os.write(master, key.encode())
             time.sleep(0.5)
