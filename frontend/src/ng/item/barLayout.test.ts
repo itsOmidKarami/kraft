@@ -82,6 +82,9 @@ describe("the words", () => {
     ["an event", "plan started", { seq: 1, ms: ms(0) }, "24 Oct 00:00, plan started, event 1 of 4", tl],
     ["a send-back's first moment", "sent back", { seq: 3, ms: ms(400) }, "24 Oct 06:40, sent back to implementation, event 3 of 4", tl],
     ["a folded stretch", "folded", { seq: 2, ms: ms(100) }, "24 Oct 01:40, paused 6h 30m, folded, event 2 of 4", tl],
+    // The words fold on the bar's own line, "over 30 minutes": 30 is drawn to scale and says no "folded", 31 does.
+    ["a quiet stretch of exactly 30 minutes", "30m", { seq: 2, ms: ms(20) }, "24 Oct 00:20, paused, event 2 of 4", { ...tl, quiet: [{ ...tl.quiet[0], ...span(at(10), at(40), 2, 3), seconds: 1800 }] }],
+    ["a quiet stretch of 31 minutes", "31m", { seq: 2, ms: ms(20) }, "24 Oct 00:20, paused 31m, folded, event 2 of 4", { ...tl, quiet: [{ ...tl.quiet[0], ...span(at(10), at(41), 2, 3), seconds: 1860 }] }],
     ["a fork", "retried", { seq: 4, ms: ms(480) }, "24 Oct 08:00, retried from here, event 4 of 4", { ...tl, changes: [{ kind: "fork" as const, seq: 4, index: 4, at: at(480) }] }],
   ])("names %s for a screen reader, with its place among the events", (_n, _id, m, want, t) => {
     expect(momentWords(t, frames, m)).toBe(want);

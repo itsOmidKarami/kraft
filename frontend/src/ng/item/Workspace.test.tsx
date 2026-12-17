@@ -876,6 +876,14 @@ describe("the time bar", () => {
       expect(where()).toBe("/work-items/w1/nodes/slices.implementation?at=2");
     });
 
+    it("keeps the body node of a slice group the person is on when Back to now lands inside the same group", async () => {
+      const sf = [frame(1, at(0), { chain: { template_id: "default", nodes: SLICED }, current_node_id: "slices.implementation" }), frame(2, at(10), { chain: { template_id: "default", nodes: SLICED }, current_node_id: "slices.verification" })];
+      stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf(sf, { visits: [v("slices.implementation", 0, null, 1, null)] })] });
+      mount("/work-items/w1/nodes/slices.implementation?at=1", { chain_definition: { template_id: "default", nodes: SLICED }, current_node_id: "slices.verification" });
+      await userEvent.click(await screen.findByRole("button", { name: "Back to now" }));
+      expect(where()).toBe("/work-items/w1/nodes/slices.implementation");
+    });
+
     it("opens the chain and not a node today's chain has lost when Back to now is pressed", async () => {
       const gone = { template_id: "default", nodes: [...V1, { ...V1[0], id: "retired" }] };
       stubFetch({ "GET /work-items/w1/timeline": [200, timelineOf([frame(1, at(0), { chain: gone as never, current_node_id: "retired" }), frame(2, at(90), { current_node_id: null })], { visits: [] })] });
