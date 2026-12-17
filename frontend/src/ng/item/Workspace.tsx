@@ -226,11 +226,10 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     return changed;
   };
   // Every move the bar makes by itself goes through here: it replaces history, never adds to it, and it notes the `at` it
-  // wrote, so the address showing it a beat late is not mistaken for a Back. An address whose `at` did not change has
-  // nothing to show late, so nothing is noted for it.
+  // wrote, so the address showing it a beat late is not mistaken for a Back. A note an address never shows (the move kept
+  // `at`) ends with the next address the page did not write: the effect above clears what is in flight then.
   const write = (to: Place) => {
-    const from = live.current.place.at;
-    if (go(to, true) && to.at !== from) wrote.current.push(to.at);
+    if (go(to, true)) wrote.current.push(to.at);
   };
   // The node the page itself switched to (settle, Back to now): the focus hand-off below must not fire for it.
   const followed = useRef(false);
@@ -464,7 +463,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
       {viewing && <ChainStrip nodes={graph.nodes} viewing={viewing.id} names onOpen={(node) => dispatch({ type: "focus", node })} onBack={() => dispatch({ type: "back" })} />}
       <div className="item-area" ref={areaRef}>
         {viewing?.kind === "gate" ? (
-          <GateView {...gateView(item, viewing, now, sel, { doc: () => setArtifact(true), reject: (to) => dispatch({ type: "focus", node: to }), read: (note, button) => { noteButton.current = button; setRoundNote(note); }, readReview: (doc, button) => { noteButton.current = button; setRoundNote(doc); } }, pickedPass)} right={reserve}
+          <GateView {...gateView(item, viewing, clock, sel, { doc: () => setArtifact(true), reject: (to) => dispatch({ type: "focus", node: to }), read: (note, button) => { noteButton.current = button; setRoundNote(note); }, readReview: (doc, button) => { noteButton.current = button; setRoundNote(doc); } }, pickedPass)} right={reserve}
             past={looking}
             onRound={(n) => { if (!looking) go({ ...place, pass: n }); else if (n !== undefined) pickRun(viewing.id, { gateRun: n }); }}
             onGate={() => pick({ kind: "node", node: viewing.id })}

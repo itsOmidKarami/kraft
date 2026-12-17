@@ -265,7 +265,7 @@ origin: frontend/src/ng/item/Workspace.tsx
 
 ## REQ pickers-hide-latest-in-the-past
 WHILE the item page shows a past moment, the round and pass pickers SHALL NOT offer latest or the words latest and now.
-enforced-by: frontend/src/ng/graph/NodeGraph.test.tsx::NodeGraph › hides `latest ↩` and the words latest and now when the graph is a past moment's
+enforced-by: frontend/src/ng/graph/NodeGraph.test.tsx::NodeGraph › fix loop › hides `latest ↩` and the words latest and now when the graph is a past moment's
 origin: frontend/src/ng/graph/RoundPicker.tsx
 
 ## REQ picking-a-run-moves-the-bar
