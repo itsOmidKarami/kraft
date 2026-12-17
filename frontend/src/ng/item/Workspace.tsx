@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { create } from "zustand";
 import * as api from "../../api";
@@ -24,7 +24,7 @@ import { gateView, reviewerSel } from "./gateView";
 import { asOfPass, nodeGraph, passList, roundShown } from "./nodeGraph";
 import { isScopeTask, scopesView } from "./scopeView";
 import { paneContent } from "./panes/paneContent";
-import { pushes, placeUrl, readPlace, selPath, type Place } from "./url";
+import { pushes, placeUrl, readAt, readPlace, selPath, type Place } from "./url";
 import { useDocuments } from "./useDocuments";
 import { useEvents } from "./useEvents";
 import { runVersion, type ItemDetail } from "./useItem";
@@ -37,7 +37,8 @@ import { Chat } from "../chat/Chat";
 import { itemChatProps } from "../chat/forItem";
 import { CHAT_RESERVE, columns } from "../chat/model";
 import { PANE } from "../graph/useResizable";
-import { snapEnd } from "./barLayout";
+import { momentOf, snapEnd } from "./barLayout";
+import { echoOf } from "./follow";
 import { LookingContext } from "./looking";
 import { useMoment } from "./moment";
 import { TimeBar } from "./TimeBar";
@@ -78,6 +79,13 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const draftCtx = useDraft();
   const loaded = useTimeline(raw.id, version);
   const [moment, setMoment] = useState<Moment | null>(null);
+  // A pointer is down on the bar: its canvas redraws on every pixel, and what loads or navigates waits for it to settle.
+  const [dragging, setDragging] = useState(false);
+  // The moment held right now. A ref, because `settle` runs from a pointer-up in the render that did not see the drag's
+  // own `move`: the closure's `moment` is the one from before it.
+  const momentRef = useRef<Moment | null>(null);
+  // The `at` values this page wrote that the address has not shown yet, oldest first (navigation runs in a transition).
+  const wrote = useRef<(number | undefined)[]>([]);
   // The bar keeps its layout while someone looks at the past, so blocks do not shift under the pointer: the timeline
   // it had when they first moved it, and when that was. The newest one only counts what came since.
   const [held, setHeld] = useState<{ timeline: Extract<typeof loaded, { state: "ready" }>; end: number } | null>(null);
@@ -92,7 +100,9 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const { node: nodeParam } = useParams();
   const [search] = useSearchParams();
   const nodes = item.chain_definition.nodes ?? [];
-  const place = readPlace(nodeParam, search, nodes);
+  // The moment is the item page's alone (`?at=`): `readPlace` never reads it, so the phone, which has no bar, never sees it.
+  const atParam = readAt(search);
+  const place: Place = { ...readPlace(nodeParam, search, nodes), at: atParam };
   const applied = useApplied(item.id, version, place.tab === "config");
   // The sub-agents of the node view's sessions and the selection's: running ones polled, finished ones read once.
   const subagents = useSubagentLists(raw, [place.node, place.sel.kind === "chain" ? undefined : place.sel.node]);
@@ -146,20 +156,46 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   // What a click opened at one moment is not shown at another (the viewers hide while looking): drop it, so it does not
   // pop up when the person comes back to now.
   const closeViewers = () => { setArtifact(false); setProduced(null); setRoundNote(null); };
+  // Hold the timeline loaded now on the first look, and look at `m`.
+  const look = (m: Moment) => {
+    if (!held && loaded.state === "ready") setHeld({ timeline: loaded, end: endOf(loaded.frames, Date.now()) });
+    momentRef.current = m;
+    setMoment(m);
+  };
   const move = (m: Moment) => {
     // The newest frame is the present, and a running item's present is its bar's right end: a press or drag there (the
     // natural "go to now") returns to now, as a key that lands on it does (`stepFrame`), instead of looking at a page that
     // reads as the present. The key and the pointer meet here.
     const newest = bar?.frames.at(-1);
     if (bar && newest && m.seq === newest.seq && m.ms >= (held?.end ?? endOf(bar.frames, now))) return backToNow();
-    if (!held && loaded.state === "ready") setHeld({ timeline: loaded, end: endOf(loaded.frames, Date.now()) });
-    setMoment(m);
+    setDragging(true);
+    look(m);
   };
-  const toNow = () => { setMoment(null); setHeld(null); };
-  const backToNow = () => { closeViewers(); toNow(); };
-  // part 5: the node view follows the moment; until then entering one returns the page to now.
-  useEffect(() => { if (place.node) { if (moment) closeViewers(); toNow(); } // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [place.node]);
+  const toNow = () => { setMoment(null); setHeld(null); setDragging(false); momentRef.current = null; };
+  const backToNow = () => {
+    closeViewers();
+    toNow();
+    // The address drops the moment (a node view lands on the node active now: below).
+    const p = live.current.place;
+    if (p.at != null) write({ ...p, at: undefined });
+  };
+  // The moment in the address, once the timeline is ready and whenever `?at=` changes (Back, Forward, a pasted link).
+  useLayoutEffect(() => {
+    // An open link's moment waits for the timeline: until then `readPlace` has read today's chain, and a node the chain has
+    // lost since would be dropped from a link that names it. (`awaiting`, below, draws nothing meanwhile.)
+    if (loaded.state !== "ready") return;
+    const { echo, rest } = echoOf(wrote.current, atParam);
+    // What nobody on this page wrote (Back, a pasted link) also ends what was in flight: it must not outlive its address.
+    wrote.current = echo ? rest : [];
+    if (echo) return; // the address shows what this page wrote a beat late: the moment already is it
+    const newest = loaded.frames.at(-1);
+    if (atParam == null) { if (momentRef.current && !dragging) toNow(); return; }
+    const f = frameAt(loaded.frames, atParam);
+    // `at` is the present (the newest frame): the page reads as now, so the address does too.
+    if (!f || f.seq === newest?.seq) return void write({ ...live.current.place, at: undefined });
+    if (momentRef.current?.seq !== f.seq) look(momentOf(f));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [atParam, loaded.state]);
   // The page outside the workspace reads the past item from the store.
   useEffect(() => {
     if (past && moment) useMoment.getState().set(raw.id, past, moment.ms);
@@ -168,11 +204,28 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   useEffect(() => () => useMoment.getState().clear(), []);
 
   const state: PaneState = { level: place.node ? "node" : "chain", node: place.node, sel: place.sel, open: pane_.open, userCollapsed: pane_.userCollapsed };
-  const go = (to: Place) => {
+  // Whether it navigated (the address changed). Entering or leaving a node view pushes; anything else replaces, as does `replace`.
+  const go = (to: Place, replace?: boolean): boolean => {
     const from = live.current.place;
     const next = placeUrl(item.id, to);
-    if (next !== placeUrl(item.id, from)) navigate(next, { replace: !pushes(from, to) });
+    const changed = next !== placeUrl(item.id, from);
+    if (changed) navigate(next, { replace: replace ?? !pushes(from, to) });
     live.current.place = to;
+    return changed;
+  };
+  // Every move the bar makes by itself goes through here: it replaces history, never adds to it, and it notes the `at` it
+  // wrote, so the address showing it a beat late is not mistaken for a Back. An address whose `at` did not change has
+  // nothing to show late, so nothing is noted for it.
+  const write = (to: Place) => {
+    const from = live.current.place.at;
+    if (go(to, true) && to.at !== from) wrote.current.push(to.at);
+  };
+  const settle = (m: Moment) => {
+    setDragging(false);
+    // No moment held: a drag that ended on the right end already went back to now in `move`, and the pointer-up that follows
+    // carries the newest moment. Writing it would navigate a second time (and `?at=` the present, which the effect above takes out).
+    if (!momentRef.current) return;
+    write({ ...live.current.place, at: m.seq });
   };
   const dispatch = (a: PaneAction, extra: Partial<Place> = {}) => {
     const next = paneReducer(state, a);
@@ -181,7 +234,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     // The pass and the fix-loop round shown are the node view's: they stay while the selection moves inside it, and
     // another node has its own. The chain view has neither: `placeUrl` writes them only with a node.
     const stays = next.node === place.node;
-    go({ node: next.level === "node" ? next.node : undefined, sel: next.sel, tab: moved ? undefined : place.tab, attempt: moved ? undefined : place.attempt, round: stays ? place.round : undefined, pass: stays ? place.pass : undefined, chat: place.chat, ...extra });
+    go({ node: next.level === "node" ? next.node : undefined, sel: next.sel, tab: moved ? undefined : place.tab, attempt: moved ? undefined : place.attempt, round: stays ? place.round : undefined, pass: stays ? place.pass : undefined, chat: place.chat, at: place.at, ...extra });
   };
   // One Escape for the whole page (WI-1, the prototype's `key()`): what is open over the page takes
   // it first (the review, a picker, the escalation card, the full-screen log, a document: each a
@@ -333,6 +386,10 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const selNode = sel.kind === "chain" ? undefined : sel.node;
   const inGroup = viewing && selNode?.startsWith(`${viewing.id}.`) ? selNode.slice(viewing.id.length + 1) : undefined;
 
+  // A `?at=` link draws no chain and no node from today's item while its timeline is read (a failed read falls through to
+  // the page as it is now): it would show today's chain, and drop a node the moment had and today's chain has lost.
+  if (atParam != null && loaded.state === "loading") return <div className="item-canvas" ref={frame}><p role="status" className="item-muted item-loading">Loading…</p></div>;
+
   return (
     // While the chat is open the canvas keeps room for a conversation: the page scrolls instead (item.css).
     // One provider each, whatever the moment: swapping the root's type on the first move would remount the canvas and
@@ -443,8 +500,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
           <button type="button" className="chat-open" style={{ right: reserve + cover + 12 }} onClick={openChat}><MessageSquare size={13} aria-hidden /> Agent</button>
         )}
       </div>
-      {/* part 5: the bar in the node view. */}
-      {!viewing && bar && (
+      {bar && (
         <TimeBar
           timeline={bar.timeline}
           frames={bar.frames}
@@ -453,7 +509,9 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
           end={held?.end ?? endOf(bar.frames, now)}
           newEvents={held && loaded.state === "ready" ? loaded.timeline.events_total + loaded.timeline.children_events_total - (held.timeline.timeline.events_total + held.timeline.timeline.children_events_total) : 0}
           onMove={move}
+          onSettle={settle}
           onNow={backToNow}
+          focus={place.node}
         />
       )}
       {adding && draft && <AddNodeMenu at={adding.at} seam={adding.seam} onClose={() => setAdding(null)} />}

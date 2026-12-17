@@ -1,24 +1,29 @@
+import { useEffect } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { WorkerSession } from "../../types";
 import { layout } from "../graph/layout";
-import { canvasWidth, chatting, detail, FROZEN, fresh, frame, SLICED, span, stubFetch, timelineOf } from "./testkit";
+import { canvasWidth, chatting, detail, FROZEN, fresh, frame, holdFetch, SLICED, span, stubFetch, timelineOf, V1 } from "./testkit";
 import { chat, record, turn } from "../chat/testkit";
 import { resetHarnessOptions } from "../templates/panes/useHarnessOptions";
 import { askChat, openBudgetEditor, usePaneMemory, Workspace } from "./Workspace";
 
 beforeEach(() => {
+  trail.length = 0;
   stubFetch();
   usePaneMemory.setState({ pane: { open: true, userCollapsed: false } });
 });
 afterEach(() => vi.unstubAllGlobals());
 
 let nav: ReturnType<typeof useNavigate>;
+// Each distinct address the page showed, in order: a navigation that replaced, or that did nothing, leaves one entry.
+const trail: string[] = [];
 function Where() {
   const loc = useLocation();
   nav = useNavigate();
+  useEffect(() => { const here = loc.pathname + loc.search; if (trail.at(-1) !== here) trail.push(here); }, [loc]);
   return <output data-testid="where">{loc.pathname + loc.search}</output>;
 }
 const mount = (path = "/work-items/w1", over: Parameters<typeof detail>[0] = {}) =>
@@ -467,14 +472,94 @@ describe("the time bar", () => {
   const route = { "GET /work-items/w1/timeline": [200, timeline] as [number, unknown] };
   beforeEach(() => { stubFetch(route); });
 
-  it("draws the bar under the chain canvas, and not in a node view", async () => {
+  it("draws the bar under the canvas in the chain view and in a node view", async () => {
     mount("/work-items/w1");
     expect(await screen.findByRole("slider", { name: "Time bar" })).toBeInTheDocument();
     cleanup();
     mount("/work-items/w1/nodes/verification");
-    // Wait for something only the node view renders (the strip's way back to the chain), then look for the bar.
+    // Something only the node view renders (the strip's way back to the chain), and the bar beside it.
     await screen.findByRole("button", { name: /chain/ });
-    expect(screen.queryByRole("slider", { name: "Time bar" })).toBeNull();
+    expect(await screen.findByRole("slider", { name: "Time bar" })).toBeInTheDocument();
+  });
+
+  it("writes the moment into the address when the bar settles and Back to now takes it out", async () => {
+    mount("/work-items/w1");
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    bar.focus();
+    await userEvent.keyboard("{Home}");
+    expect(where()).toBe("/work-items/w1?at=1");
+    await userEvent.keyboard("{ArrowRight}");
+    expect(where()).toBe("/work-items/w1?at=2");
+    // Replace: Back has nothing earlier in this history to go to.
+    await act(async () => { await nav(-1); });
+    expect(where()).toBe("/work-items/w1?at=2");
+    await userEvent.click(screen.getByRole("button", { name: "Back to now" }));
+    expect(where()).toBe("/work-items/w1");
+  });
+
+  it("opens a shared ?at= on that moment and the browser Back to a link without it returns to now", async () => {
+    mount("/work-items/w1?at=2");
+    expect(await screen.findByRole("button", { name: "Back to now" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Time bar" })).toHaveAttribute("aria-valuenow", "2");
+    await act(async () => { await nav("/work-items/w1"); });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull());
+  });
+
+  it("reads an ?at= on the newest event as now and takes it out of the address", async () => {
+    mount("/work-items/w1?at=3");
+    await screen.findByRole("slider", { name: "Time bar" });
+    await waitFor(() => expect(where()).toBe("/work-items/w1"));
+    expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
+  });
+
+  it("keeps the moment when a node is clicked and when Escape walks back", async () => {
+    mount("/work-items/w1?at=2&sel=plan");
+    await screen.findByRole("button", { name: "Back to now" });
+    await userEvent.click(screen.getByRole("button", { name: /^verification, node/ }));
+    expect(where()).toContain("at=2");
+    await userEvent.keyboard("{Escape}");
+    expect(where()).toContain("at=2");
+    expect(screen.getByRole("button", { name: "Back to now" })).toBeInTheDocument();
+  });
+
+  it("shows Loading… until an ?at= link's timeline is read and then opens the node as it was", async () => {
+    // `retired` is in the moment's chain and not in today's: a read against today's chain would drop it.
+    const then = timelineOf([frame(1, at(0), { current_node_id: "plan", chain: { template_id: "default", nodes: [...V1, { ...V1[0], id: "retired" }] } }), frame(2, at(90))], { visits: [] });
+    const held = holdFetch(/\/work-items\/w1\/timeline$/);
+    mount("/work-items/w1/nodes/retired?at=1");
+    expect(await screen.findByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Chain" })).toBeNull();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await act(async () => { held[0](then); });
+    expect(await screen.findByRole("group", { name: "retired" })).toBeInTheDocument();
+    expect(where()).toBe("/work-items/w1/nodes/retired?at=1");
+    expect(screen.queryByText(/did not exist/)).toBeNull();
+  });
+
+  it("a drag that ends at now takes the moment out of the address once", async () => {
+    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth") ?? Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!;
+    const spy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("timebar-track") ? 600 : (own.get!.call(this) as number); });
+    onTestFinished(() => spy.mockRestore());
+    // An ended item: its bar ends at its last event, so the right end is the newest frame.
+    mount("/work-items/w1?at=2", { display_status: "done" });
+    const bar = await screen.findByRole("slider", { name: "Time bar" });
+    await screen.findByRole("button", { name: "Back to now" });
+    bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 20, right: 600, bottom: 20, x: 0, y: 0, toJSON() {} });
+    const before = trail.length;
+    fireEvent.pointerDown(bar, { clientX: 600, pointerId: 1 });
+    fireEvent.pointerUp(bar, { clientX: 600, pointerId: 1 });
+    await waitFor(() => expect(where()).toBe("/work-items/w1"));
+    expect(trail.slice(before)).toEqual(["/work-items/w1"]);
+  });
+
+  it("keeps the last key's moment when several keys come at once", async () => {
+    // jsdom batches the router's updates, so this does not reproduce the lag itself (`echoOf`'s rows in follow.test.ts pin the
+    // rule); it guards the wiring: the bar and the address end on the same, last moment.
+    mount("/work-items/w1");
+    (await screen.findByRole("slider", { name: "Time bar" })).focus();
+    await userEvent.keyboard("{Home}{ArrowRight}");
+    expect(where()).toBe("/work-items/w1?at=2");
+    expect(screen.getByRole("slider", { name: "Time bar" })).toHaveAttribute("aria-valuenow", "2");
   });
 
   it("moving the bar draws the item as it stood: the node it was on and its status; Back to now returns", async () => {

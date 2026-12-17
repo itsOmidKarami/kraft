@@ -438,6 +438,18 @@ const ROWS: Row[] = [
       expect((await p.locator(".timebar").boundingBox())!.height).toBeLessThanOrEqual(48);
     },
   },
+  {
+    name: "time bar: in a node view the bar keeps its row and the canvas keeps its room",
+    run: async (p) => {
+      await app(p, item("running", "/nodes/verification"), { ready: (pg) => pg.getByRole("slider", { name: "Time bar" }).waitFor() });
+      await expect(p.getByRole("slider", { name: "Time bar" })).toBeVisible();
+      expect((await p.locator(".timebar").boundingBox())!.height).toBeLessThanOrEqual(90);
+      expect((await p.locator(".item-area").boundingBox())!.height).toBeGreaterThanOrEqual(150);
+      await p.setViewportSize({ width: 1280, height: 700 }); await pause(p, 300);
+      expect((await p.locator(".timebar").boundingBox())!.height).toBeLessThanOrEqual(48);
+      expect((await p.locator(".item-area").boundingBox())!.height).toBeGreaterThanOrEqual(150);
+    },
+  },
 ];
 
 contract(ROWS);
