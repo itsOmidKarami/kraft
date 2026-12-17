@@ -25,6 +25,7 @@ from kraft.acp import log
 from kraft.policy import InstancePolicy, InstancePolicyInput
 from kraft.store import chat
 from kraft.templates.environment import WorkItemTarget
+from kraft.vocab import ChainEvent, WorkItemEvent
 
 LAUNCH = executor.LaunchContext(repo_entry=None, skills_dir=None)
 
@@ -140,15 +141,35 @@ async def test_a_persons_two_messages_are_two_turns_of_one_open_acp_agent(
     assert [t["cost_usd"] for t in turns] == [pytest.approx(0.25), pytest.approx(0.25)]
 
 
+@pytest.mark.parametrize("huge", [False, True], ids=["a-short-item", "an-item-with-huge-parts"])
 async def test_the_longest_message_the_door_takes_fits_an_open_agents_message_frame(
-    database, run_dirs
+    database, run_dirs, huge
 ):
     """A control character is six bytes in JSON: a message of them at the door's limit, inside
-    a short item's turn prompt, is still one frame (`control_frames.LINE_LIMIT`), and one more is
-    refused. A long item description can still overflow it (Kraft-21k65)."""
+    a turn prompt, is still one frame (`control_frames.LINE_LIMIT`), and one more is refused.
+    However long the item's description, last stop and judge's read are, each is cut to its
+    share with a note, and the message is sent whole."""
     from kraft import control_frames
 
     await _seed_needs_human(database, run_dirs, "w1")
+    if huge:
+        over = control_frames.LINE_LIMIT  # each part alone would overflow the frame
+        stop = {
+            "reason": "\U0001f600" * over,  # twelve bytes each as JSON writes it
+            "suggested_action": {"action": "retry", "reason": "r" * over},
+        }
+
+        def grow(c):
+            c.execute("UPDATE work_items SET description = ?", ("\x01" * over,))
+            events.append(c, "w1", WorkItemEvent.NEEDS_HUMAN, stop)
+            events.append(
+                c,
+                "w1",
+                ChainEvent.JUDGE_VERDICT,
+                {"node_id": "implementation", "reasoning": "j" * over},
+            )
+
+        await database.write(grow)
     row = database.read(lambda c: c.execute("SELECT * FROM work_items WHERE id = 'w1'").fetchone())
     longest = "\x01" * (escalate.MESSAGE_MAX_BYTES // 6)
 
@@ -156,3 +177,9 @@ async def test_the_longest_message_the_door_takes_fits_an_open_agents_message_fr
     assert escalate.message_too_long(longest + "\x01") is not None
     prompt = escalate.turn_prompt(database, row, message=longest, auto=False, sandbox=None)
     control_frames.encode({"t": "message", "turn": 2, "log": "/x" * 100, "prompt": prompt})
+    assert prompt.endswith(f"The human's message:\n{longest}")
+    # Each part within its share, as JSON writes it; the rest is Kraft's own few KiB.
+    shares = escalate.MESSAGE_MAX_BYTES + 3 * escalate.PART_MAX_BYTES
+    assert len(json.dumps(prompt)) <= shares + 8 * 1024
+    cut = ["the description", "why it stopped", "the judge's read"]
+    assert [what for what in cut if f"[Kraft cut {what} here" in prompt] == (cut if huge else [])

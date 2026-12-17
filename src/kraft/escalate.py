@@ -163,6 +163,40 @@ def _description_line(row) -> str:
     return f"Description: {row['description']}\n" if row["description"] else ""
 
 
+#: The most each part of a turn's prompt that comes from the item may take, as JSON writes it:
+#: its description, why it stopped (with what Kraft suggests) and the judge's read. Each is cut
+#: past it, and says so (`_bounded`), so the three take at most 192 KiB of an open agent's
+#: `message` frame (`MESSAGE_MAX_BYTES`).
+PART_MAX_BYTES = 64 * 1024
+
+
+def _json_size(text: str) -> int:
+    """`text`'s size as JSON writes it, without the quotes: a control character is six bytes
+    there, and a character past the BMP twelve. A control frame is measured the same way."""
+    return len(json.dumps(text)) - 2
+
+
+def _bounded(line: str, what: str) -> str:
+    """`line`, or the longest head of it that fits `PART_MAX_BYTES` with a note that it was
+    cut. The note ends the line as `line`'s own newline did."""
+    size = _json_size(line)
+    if size <= PART_MAX_BYTES:
+        return line
+    note = (
+        f"\n[Kraft cut {what} here: it is {size} bytes as sent, and a turn's prompt carries "
+        f"at most {PART_MAX_BYTES} of it.]\n"
+    )
+    room = PART_MAX_BYTES - _json_size(note)
+    lo, hi = 0, min(len(line), room)
+    while lo < hi:  # the longest head that fits `room`
+        mid = (lo + hi + 1) // 2
+        if _json_size(line[:mid]) <= room:
+            lo = mid
+        else:
+            hi = mid - 1
+    return line[:lo] + note
+
+
 def _last_stop(db, work_item_id: str, evts: list | None = None) -> dict:
     """The most recent `work_item_needs_human` event's payload, or `{}` -- the
     live answer to "why is this stopped", same reverse-scan idiom
@@ -788,8 +822,9 @@ async def dispatch(
 
 #: The most a person's message may be, as JSON encodes it (`message_too_long`). An open agent is
 #: sent each turn's prompt as one control frame, which `control_frames.LINE_LIMIT` (1 MiB) bounds;
-#: the message takes at most a quarter of it. The rest of the prompt (the item's description, its
-#: last stop, the judge's line) is not bounded here, so a frame can still be too long.
+#: the message takes at most a quarter of it, and the parts that come from the item (its
+#: description, its last stop, the judge's line) 64 KiB each (`PART_MAX_BYTES`). The rest is
+#: Kraft's own text and names, so a message the door takes always fits the frame.
 MESSAGE_MAX_BYTES = 256 * 1024
 
 
@@ -804,15 +839,20 @@ def message_too_long(message: str) -> str | None:
 
 def turn_prompt(db, row, *, message: str, auto: bool, sandbox: dict | None, evts=None) -> str:
     """What an escalation turn is told: the item's state as it stands, then `message`. The
-    first turn's, and every later turn's, an open agent's delivered ones included."""
+    first turn's, and every later turn's, an open agent's delivered ones included. The parts that
+    come from the item are cut to `PART_MAX_BYTES` each; the message never is."""
     work_item_id = row["id"]
     return _STATE.format(
         opening=_AUTO_OPENING if auto else _MANUAL_OPENING,
         status=row["status"],
         node_id=row["current_node_id"],
-        reason_line=_reason_line(_last_stop(db, work_item_id, evts), row["status"]),
-        judge_line=_judge_line(db, work_item_id, row["current_node_id"], evts=evts),
-        description_line=_description_line(row),
+        reason_line=_bounded(
+            _reason_line(_last_stop(db, work_item_id, evts), row["status"]), "why it stopped"
+        ),
+        judge_line=_bounded(
+            _judge_line(db, work_item_id, row["current_node_id"], evts=evts), "the judge's read"
+        ),
+        description_line=_bounded(_description_line(row), "the description"),
         action_line=_action_line(row["status"], sandbox),
         merge_line=_merge_line(row),
         hands_off=_HANDS_OFF.format(work_item_id=work_item_id),

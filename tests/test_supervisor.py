@@ -20,7 +20,7 @@ from support.open_agent import agent_record, fixture_open_agent  # noqa: F401 --
 from support.remote import until
 from support.sessions import tokens_in
 
-from kraft import caps, events, open_agents, proc_identity, store, supervisor, usage
+from kraft import caps, control_frames, events, open_agents, proc_identity, store, supervisor, usage
 from kraft.acp.spec import LaunchSpec
 from kraft.adapters import subprocess as sp
 from kraft.adapters.launched import Launched
@@ -302,19 +302,32 @@ async def test_an_agent_that_exits_ends_its_turn_and_is_closed_for_good(
     assert not proc_identity.group_alive(sup.launch.pgid, sup.launch.key.pid_start_time)
 
 
+@pytest.mark.parametrize(
+    ("worker_gone", "prompt", "why"),
+    [
+        (True, "next", "could not be sent"),
+        (False, "x" * control_frames.LINE_LIMIT, "was not accepted (too large)"),
+    ],
+    ids=["the-worker-is-gone", "a-frame-over-the-line-limit"],
+)
 async def test_a_message_that_cannot_be_sent_fails_the_turn_and_closes_the_agent(
-    open_agent, database, monkeypatch
+    open_agent, database, monkeypatch, worker_gone, prompt, why
 ):
+    """A frame the control channel cannot encode is refused by the worker's `Control.send`, so
+    the supervisor sees a refusal, not an error: the turn row settles as failed."""
     monkeypatch.setattr(supervisor, "POLL_S", 0.05)
     sup = await open_agent([{}])
     await asyncio.wait_for(sup.first, 5)
-    local_link.current().set_connected(False)  # `send` raises `Closed`
+    if worker_gone:
+        local_link.current().set_connected(False)  # `send` raises `Closed`
 
-    turn = await open_agent.turn(sup, "t2")
+    turn = await open_agent.turn(sup, "t2", prompt)
 
     assert await asyncio.wait_for(turn.done, 5) == "failed"
     await asyncio.wait_for(sup.closed.wait(), 5)
     assert sup.close_reason == "send"
+    assert why in turn.log.read_text()
+    assert _row(database, "t2") == "failed"
     await until(lambda: agent_record(database) is None)
 
 
