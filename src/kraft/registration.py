@@ -222,11 +222,15 @@ def remote_server(repo: Path | None) -> str | None:
     found = permission_tool(repo)
     if found is None or found[0] != DIRECT:
         return None
-    args = found[2][0][1].get("args")
-    if not isinstance(args, list) or "--server" not in args[:-1]:
-        return None
-    url = args[args.index("--server") + 1]
-    return url if isinstance(url, str) else None
+    # Any scope that applies: which one Claude prefers is checked nowhere here,
+    # and a `--server` form in any of them is wrong on a worker machine.
+    for _where, entry in found[2]:
+        args = entry.get("args")
+        if isinstance(args, list) and "--server" in args[:-1]:
+            url = args[args.index("--server") + 1]
+            if isinstance(url, str):
+                return url
+    return None
 
 
 def on_disk(*folders: Path) -> list[tuple[str, dict]]:

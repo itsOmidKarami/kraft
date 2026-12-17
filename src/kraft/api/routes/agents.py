@@ -62,7 +62,10 @@ def _a_person(request: Request, what: str = "approves or rejects an agent's role
 
 #: Off Kraft's machine a role is decided only on a session the web UI signed
 #: in: the console, the MCP server and the VS Code extension can't.
-BROWSER_ONLY = "a role request is decided in the web UI, signed in from a browser"
+BROWSER_ONLY = (
+    "a role request is decided in the web UI, signed in from a browser; "
+    "a browser signed in before this was recorded must sign out and in again"
+)
 
 
 def _from_a_browser(request: Request) -> None:

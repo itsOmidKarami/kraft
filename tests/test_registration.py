@@ -352,3 +352,15 @@ def test_a_directory_marketplace_is_read_from_its_folder(home, tmp_path, layout,
 def test_remote_server_reads_the_url_a_direct_registration_serves(home, args, url):
     _json(home / ".claude.json", {"mcpServers": {"kraft": {"command": "kraft", "args": args}}})
     assert registration.remote_server(None) == url
+
+
+def test_remote_server_finds_a_repos_server_form_beside_a_plain_user_registration(home, tmp_path):
+    """Claude takes the repo's `.mcp.json` over the user's: its `--server` is what workers start."""
+    _json(home / ".claude.json", KRAFT_SERVER)
+    repo = make_repo(tmp_path)
+    args = ["admin", "mcp", "--server", "https://k:443"]
+    write(
+        repo, ".mcp.json", json.dumps({"mcpServers": {"kraft": {"command": "kraft", "args": args}}})
+    )
+    commit_all(repo)
+    assert registration.remote_server(repo) == "https://k:443"
