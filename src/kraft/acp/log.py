@@ -26,8 +26,16 @@ def _line(direction: str, **fields) -> str:
     )
 
 
+#: Notifications whose params name the logged-in account (codex-acp's carry its email address):
+#: logged by method only, so no session log holds the address.
+REDACTED_METHODS = frozenset({"_auth/status_update", "auth/status_update"})
+
+
 def message(direction: str, msg: dict, *, replay: bool = False) -> str:
-    """One ACP message, `direction` being `from_agent` or `to_agent`."""
+    """One ACP message, `direction` being `from_agent` or `to_agent`. A notification in
+    `REDACTED_METHODS` keeps its method and loses its params."""
+    if msg.get("method") in REDACTED_METHODS and "params" in msg:
+        msg = {**msg, "params": "redacted"}
     return _line(direction, msg=msg, **({"replay": True} if replay else {}))
 
 

@@ -26,6 +26,23 @@ def test_a_replayed_message_is_marked():
     assert rec["replay"] is True
 
 
+@pytest.mark.parametrize(
+    ("method", "kept"),
+    [
+        ("_auth/status_update", False),
+        ("auth/status_update", False),
+        ("session/update", True),
+    ],
+    ids=["codex-auth-status", "auth-status", "another-notification"],
+)
+def test_an_auth_status_notification_is_logged_without_the_account(method, kept):
+    params = {"account": {"email": "someone@example.com"}}
+    msg = {"jsonrpc": "2.0", "method": method, "params": params}
+    rec = next(log.records([log.message("from_agent", msg)]))
+    assert rec["msg"]["method"] == method
+    assert (rec["msg"]["params"] == params) is kept
+
+
 def test_config_error_names_the_first_one(tmp_path):
     path = tmp_path / "log"
     path.write_text(
