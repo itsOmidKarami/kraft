@@ -301,3 +301,37 @@ async def test_a_question_ask_closes_stopped_once_its_question_is_gone(database,
 def test_a_question_ask_reads_as_one_line_in_the_inbox(type_, payload, line):
     frame = {"type": type_, "work_item_id": "w1", "payload": payload}
     assert role_asks.inbox_line(frame).startswith(line)
+
+
+@pytest.mark.parametrize("decides", [0, 1], ids=["advises", "decides"])
+async def test_get_ask_on_a_question_fences_the_question(database, decides):
+    await seed_question(database)
+    await grant_questions(database, decides=decides)
+    st = state(database)
+    await role_asks.tick(st, time.time())
+    (ask,) = database.read(lambda c: role_asks.open_asks(c, "w1"))
+    view = role_asks.ask_view(st, ask)
+    fence = view.pop("fence")
+    assert view == {
+        "ask_id": ask["ask_id"],
+        "kind": "questions",
+        "work_item": "w1",
+        "node": "implementation",
+        "answer_by": ask["answer_by"],
+        "decides": bool(decides),
+        "instructions": role_asks.QUESTION_INSTRUCTIONS,
+        "reply": "answer_question with ask_id, or decline_ask",
+        "question": {"text": f"<{fence}>{QUESTION}</{fence}>"},
+    }
+
+
+async def test_declining_a_question_hands_it_to_the_person(database):
+    await seed_question(database)
+    await grant_questions(database)
+    await role_asks.tick(state(database), time.time())
+    (ask,) = payloads(database)
+    assert await database.write(lambda c: role_asks.decline(c, ask["ask_id"], "no idea")) == (
+        "declined"
+    )
+    handed = payloads(database, AgentEvent.ROLE_ASK_HANDED_TO_PERSON)
+    assert [(h["ask_id"], h["reason"]) for h in handed] == [(ask["ask_id"], "declined")]
