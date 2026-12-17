@@ -127,7 +127,7 @@ def test_server_never_prompts(monkeypatch, tmp_path, capsys, agent_env):
     monkeypatch.setattr("getpass.getpass", lambda *a, **k: pytest.fail("prompted"))
     with pytest.raises(SystemExit):
         cli.main(["agent", "inbox", "--as", "reviewer/s1", "--server", "https://k.example"])
-    assert "not signed in to https://k.example" in capsys.readouterr().err
+    assert "kraft admin mcp --server https://k.example:443 --sign-in" in capsys.readouterr().err
 
 
 class FakeClock:

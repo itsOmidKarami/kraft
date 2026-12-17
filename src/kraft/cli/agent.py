@@ -123,11 +123,8 @@ def _speak_as(ns: argparse.Namespace) -> None:
     elif not os.environ.get("KRAFT_AGENT"):
         raise _refused("--as NAME/SESSION: the name and session request_role returned")
     if ns.server:
-        key = remote.normalize_url(ns.server)
-        token = remote.SessionStore(remote.sessions_path()).get(key)
-        if token is None:
-            raise _refused(f"not signed in to {key}: run `kraft console --server {key}` once")
-        transport.set_remote(remote.Target(key, token))
+        # The MCP server's own sign-in (`kraft admin mcp --server URL --sign-in`).
+        transport.set_remote(remote.mcp_target(ns.server))
 
 
 def _print_frame(frame: dict, as_json: bool) -> None:
@@ -145,15 +142,26 @@ def _inbox_lines(box: dict) -> list[str]:
 
 
 async def follow(
-    *, after: int = 0, as_json: bool = False, clock=time.monotonic, sleep=asyncio.sleep
+    *,
+    after: int = 0,
+    as_json: bool = False,
+    server: str | None = None,
+    clock=time.monotonic,
+    sleep=asyncio.sleep,
 ) -> int:
     """Print every new ask and decision until the server is gone for
     `RECONNECT_GIVE_UP_S`: the exit code. Each (re)connect reads the inbox
-    first, for what has no seq, then streams from the last seq it saw."""
+    first, for what has no seq, then streams from the last seq it saw. With
+    `server`, each one reads the stored session again, so a new sign-in
+    reaches a running watcher, and a session the server rejects ends it."""
     printed: set[str] = set()
     last, first, lost, tries = after, True, None, 0
     while True:
+        target = None
         try:
+            if server:
+                target = remote.mcp_target(server)
+                transport.set_remote(target)
             box = await client.inbox()
             lost, tries = None, 0
             if as_json:
@@ -173,8 +181,10 @@ async def follow(
                 if line is not None:
                     printed.add(line)
                 _print_frame(frame, as_json)
-        except transport.ClientError:
-            pass
+        except transport.ClientError as exc:
+            if target is not None and exc.kind == transport.Failure.UNAUTHORIZED:
+                print(transport.refusal(remote.mcp_session_ended(target)), file=sys.stderr)
+                return 1
         now = clock()
         lost = now if lost is None else lost
         if now - lost >= RECONNECT_GIVE_UP_S:
@@ -191,7 +201,7 @@ async def follow(
 def _cmd_inbox(ns: argparse.Namespace) -> None:
     _speak_as(ns)
     if ns.follow:
-        sys.exit(asyncio.run(follow(as_json=ns.json)))
+        sys.exit(asyncio.run(follow(as_json=ns.json, server=ns.server)))
     box = asyncio.run(client.inbox(ns.wait or 0))
     common.emit(box, lambda b: "\n".join(_inbox_lines(b)) or "nothing for you", ns.json)
 
@@ -258,10 +268,10 @@ def _cmd_answer(ns: argparse.Namespace) -> None:
     )
 
 
-def _cmd_channel(_ns: argparse.Namespace) -> None:
+def _cmd_channel(ns: argparse.Namespace) -> None:
     from kraft import channel
 
-    channel.serve_stdio()
+    channel.serve_stdio(server=ns.server)
 
 
 def _speaker(parser: argparse.ArgumentParser) -> None:
@@ -272,7 +282,9 @@ def _speaker(parser: argparse.ArgumentParser) -> None:
         help="the agent and session request_role returned (needs an agent's shell)",
     )
     parser.add_argument(
-        "--server", metavar="URL", help="a remote Kraft, through the console's stored sign-in"
+        "--server",
+        metavar="URL",
+        help="a remote Kraft, through `kraft admin mcp --server URL --sign-in`'s stored session",
     )
 
 
@@ -354,5 +366,10 @@ def _add_agent(subs, common_parser: argparse.ArgumentParser) -> None:
     chan = subs.add_parser(
         "channel",
         help="push this Claude Code session's Kraft asks into it (run by Claude Code, not by hand)",
+    )
+    chan.add_argument(
+        "--server",
+        metavar="URL",
+        help="a remote Kraft, through `kraft admin mcp --server URL --sign-in`'s stored session",
     )
     chan.set_defaults(func=_cmd_channel)
