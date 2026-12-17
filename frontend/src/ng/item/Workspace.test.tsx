@@ -704,6 +704,57 @@ describe("the time bar", () => {
       expect(screen.queryByText(/attempt 1 of 2/)).toBeNull();
     });
 
+    describe("the pickers", () => {
+      const looped = { template_id: "default", nodes: V1.map((n) => (n.id === "verification" ? { ...n, fix_loop: "verification.fix_loop" } : n)) };
+      const pass = (n: number) => Array.from({ length: n }, (_, i) => ({ pass: i + 1, ...(i ? { reason: "reject" as const, gate: "plan_approval" } : {}) }));
+      const sess = (id: string, round: number, min: number, pass_: number) => ({ id, work_item_id: "w1", node_id: "verification", hook_point: "verification.checks.lint", status: "done", attempt: 1, thread: 1, round, pass: pass_, created_at: at(min), started_at: at(min), wall_ms: 60_000 });
+      const pf = [
+        frame(1, at(0), { chain: looped as never, current_node_id: "verification", active_node_id: "verification", worker_sessions: [sess("a", 0, 1, 1)] as never }),
+        frame(2, at(40), { chain: looped as never, current_node_id: "verification", active_node_id: "verification", node_passes: { verification: pass(2) }, worker_sessions: [sess("b", 0, 41, 2)] as never }),
+        frame(3, at(80), { chain: looped as never, current_node_id: "verification", active_node_id: "verification", node_passes: { verification: pass(2) }, worker_sessions: [sess("c", 1, 81, 2)] as never }),
+        frame(4, at(120), { chain: looped as never, current_node_id: "merge_request", active_node_id: "merge_request", node_passes: { verification: pass(2) } }),
+      ];
+      const mk = (session_id: string, hook_point: string, round: number, a: number, b: number, sa: number, sb: number) => ({ session_id, node_id: "verification", hook_point, round, attempt: 1, status: "done", ...span(at(a), at(b), sa, sb) });
+      const ptl = timelineOf(pf, { visits: [{ node_id: "verification", number: 1, of: 1, send_back: false, open: false, ...span(at(0), at(120), 1, 4), segments: [{ kind: "working", ...span(at(0), at(120), 1, 4) }], marks: [mk("a", "verification.checks.lint", 0, 1, 2, 1, 1), mk("b", "verification.checks.lint", 0, 41, 42, 2, 2), mk("r", "verification.fix_loop.repair", 1, 60, 70, 3, 3), mk("c", "verification.checks.lint", 1, 81, 82, 3, 3)], idle: [] }, { node_id: "merge_request", number: 1, of: 1, send_back: false, open: true, ...span(at(120), null, 4, null), segments: [], marks: [], idle: [] }] });
+      const today = { current_node_id: "merge_request", node_passes: { verification: pass(2) } as never };
+      // `mount` returns before the timeline is read: the picks only move the bar once the page is looking, so wait for it first.
+      const looking = () => screen.findByRole("button", { name: "Back to now" });
+      beforeEach(() => { stubFetch({ "GET /work-items/w1/timeline": [200, ptl] }); });
+
+      it("shows the pass and round of the moment and ignores the URL's and hides latest ↩", async () => {
+        mount("/work-items/w1/nodes/verification?at=3&pass=1&round=1", today);
+        await looking();
+        expect(await screen.findByRole("button", { name: /^pass 2 of 2/ })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "latest ↩" })).toBeNull();
+      });
+      it("moves the bar to the start of the pass a hand picks and rewrites the address in one replace", async () => {
+        mount("/work-items/w1/nodes/verification?at=3", today);
+        await looking();
+        await userEvent.click(await screen.findByRole("button", { name: /^pass 2 of 2/ }));
+        await userEvent.click(screen.getByRole("menuitemradio", { name: /^Pass 1/ }));
+        expect(where()).toBe("/work-items/w1/nodes/verification?at=1");
+        expect(slider()).toHaveAttribute("aria-valuenow", "1");
+        await act(async () => { await nav(-1); });
+        expect(where()).toBe("/work-items/w1/nodes/verification?at=1");
+      });
+      it("moves the bar to the start of the round a hand picks", async () => {
+        mount("/work-items/w1/nodes/verification?at=3", today);
+        await looking();
+        await userEvent.click(await screen.findByRole("button", { name: /^round 2/ }));
+        await userEvent.click(screen.getByRole("menuitemradio", { name: /^Round 1/ }));
+        // Round 1 of pass 2 starts with the pass: frame 2, and the address carries the pass above the first.
+        expect(where()).toBe("/work-items/w1/nodes/verification?pass=2&at=2");
+      });
+      it("leaves the bar where it is when the newest row of a picker is clicked", async () => {
+        mount("/work-items/w1/nodes/verification?at=3", today);
+        await looking();
+        await userEvent.click(await screen.findByRole("button", { name: /^pass 2 of 2/ }));
+        await userEvent.click(screen.getByRole("menuitemradio", { name: /^Pass 2/ }));
+        expect(where()).toBe("/work-items/w1/nodes/verification?at=3");
+        expect(slider()).toHaveAttribute("aria-valuenow", "3");
+      });
+    });
+
     it("does not leave a moment the address once showed to be mistaken for an echo when only the node changed", async () => {
       widths();
       mount("/work-items/w1/nodes/plan?at=1", { display_status: "done", current_node_id: "merge_request" });

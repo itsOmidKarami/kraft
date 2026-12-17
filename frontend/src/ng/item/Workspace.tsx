@@ -38,7 +38,7 @@ import { itemChatProps } from "../chat/forItem";
 import { CHAT_RESERVE, columns } from "../chat/model";
 import { PANE } from "../graph/useResizable";
 import { momentOf, snapEnd } from "./barLayout";
-import { echoOf, followNode, topOf } from "./follow";
+import { echoOf, followNode, runStart, topOf } from "./follow";
 import { LookingContext } from "./looking";
 import { useMoment } from "./moment";
 import { TimeBar } from "./TimeBar";
@@ -363,6 +363,15 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
   const pickedPass = looking ? undefined : place.pass;
   const pickedRound = looking ? undefined : place.round;
   const pickedAttempt = looking && pinnedAt !== moment?.seq ? undefined : place.attempt;
+  // A pick made by hand at a past moment moves the bar to the start of that run: the page then shows it because the frame
+  // says so, never because the URL does. (The newest row of a picker is no pick: the frame's own run is already shown.)
+  const pickRun = (node: string, pick: { pass?: number; round?: number; gateRun?: number }) => {
+    const to = bar && runStart(bar.frames, bar.timeline, node, { pass: pick.pass, round: pick.round, gateRound: pick.gateRun });
+    if (!to) return;
+    const m = momentOf(to);
+    move(m);
+    settle(m);
+  };
   const passes = viewing && passList(item, viewing.id, pickedPass);
   const shown = viewing ? asOfPass(item, viewing.id, passes?.selected) : item;
   const round = viewing ? roundShown(shown, viewing, pickedRound) : undefined;
@@ -394,7 +403,7 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
     focus: (node) => dispatch({ type: "focus", node }),
     pass: pickedPass,
     // A History row of a gate opens the gate's view on that round: from the chain overview too, which has no `?pass=` of its own.
-    setPass: (n) => go({ ...place, node: selNode, sel: selNode ? { kind: "node", node: selNode } : place.sel, pass: n }),
+    setPass: (n) => (looking && selNode ? void (n !== undefined && pickRun(selNode, { gateRun: n })) : go({ ...place, node: selNode, sel: selNode ? { kind: "node", node: selNode } : place.sel, pass: n })),
     attempt: pickedAttempt,
     setAttempt: (attempt) => { setPinnedAt(moment?.seq ?? null); go({ ...place, attempt }); },
     agent: place.agent,
@@ -445,7 +454,8 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
       <div className="item-area" ref={areaRef}>
         {viewing?.kind === "gate" ? (
           <GateView {...gateView(item, viewing, now, sel, { doc: () => setArtifact(true), reject: (to) => dispatch({ type: "focus", node: to }), read: (note, button) => { noteButton.current = button; setRoundNote(note); }, readReview: (doc, button) => { noteButton.current = button; setRoundNote(doc); } }, pickedPass)} right={reserve}
-            onRound={(n) => go({ ...place, pass: n })}
+            past={looking}
+            onRound={(n) => { if (!looking) go({ ...place, pass: n }); else if (n !== undefined) pickRun(viewing.id, { gateRun: n }); }}
             onGate={() => pick({ kind: "node", node: viewing.id })}
             onReviewer={() => pick(reviewerSel(item, viewing))}
             onBackground={() => dispatch({ type: "background" })}
@@ -469,10 +479,11 @@ export function Workspace({ item: raw, version, reload }: { item: ItemDetail; ve
             side={inside.side}
             loop={inside.loop}
             rounds={inside.rounds}
-            onRound={(r) => go({ ...place, round: r })}
+            onRound={(r) => { if (!looking) go({ ...place, round: r }); else if (r !== undefined) pickRun(viewing.id, { pass: passes?.selected, round: r }); }}
             passes={passes}
             // Another pass has its own rounds: the round picked does not carry over.
-            onPass={(n) => go({ ...place, pass: n, round: undefined })}
+            onPass={(n) => { if (!looking) go({ ...place, pass: n, round: undefined }); else if (n !== undefined) pickRun(viewing.id, { pass: n }); }}
+            past={looking}
             onFailure={inside.onFailure}
             reserve={reserve}
             selected={sel.kind === "task" || sel.kind === "step" ? { step: sel.step, task: sel.kind === "task" ? sel.task : undefined, agent: sel.kind === "task" ? agentOn(sel.step, sel.task) : undefined } : undefined}
