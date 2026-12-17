@@ -246,9 +246,7 @@ async def _run_follow(cursor_results, connections):
 
 
 async def test_follow_starts_at_the_board_cursor_and_resumes_after_the_last_frame(capsys):
-    calls, pushed, _ = await _run_follow(
-        [40], [[_frame(41), _frame(42), _down()], [_frame(43)]]
-    )
+    calls, pushed, _ = await _run_follow([40], [[_frame(41), _frame(42), _down()], [_frame(43)]])
     assert calls == [40, 42, 43]
     assert [m["ask_id"] for _, m in pushed] == ["ask_41", "ask_42", "ask_43"]
     assert capsys.readouterr().out == ""
