@@ -228,6 +228,14 @@ describe("the node screen (D)", () => {
     expect(where()).toBe("/work-items/w1/nodes/verification?sel=verification.on_failure.repair.repair_pass");
   });
 
+  it("ignores ?at= on the phone: the screen opens as the item is now and its own links drop the moment", async () => {
+    mount(looped(), "/work-items/w1/nodes/verification?at=3&round=1");
+    const rounds = await screen.findByRole("group", { name: "Fix loop rounds" });
+    await userEvent.click(within(rounds).getByRole("button", { name: /round 2/ }));
+    expect(where()).toBe("/work-items/w1/nodes/verification");
+    expect(screen.queryByRole("button", { name: "Back to now" })).toBeNull();
+  });
+
   it("picks a fix-loop round: its tasks, its repair and its judge, with the round in the URL", async () => {
     mount(looped(), "/work-items/w1/nodes/verification");
     const rounds = await screen.findByRole("group", { name: "Fix loop rounds" });

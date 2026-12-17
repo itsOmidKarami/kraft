@@ -16,6 +16,9 @@ export interface Place {
   round?: number;
   /** The pass of the node a node view shows, 1-based (`WorkerSession.pass`); absent on the newest. Carried as the round is. */
   pass?: number;
+  /** The moment the time bar is on (`?at=`): a frame's event number (`seq`). Only the item page's workspace reads it
+   *  (`readAt`): `readPlace` never does, so the phone, which has no time bar, neither reads nor writes it. */
+  at?: number;
   /** The scope of an open changed-test-scope task, picked: its chip's key (`scopeKey`). Only with that task selected. */
   scope?: string;
   /** The sub-agent an open task's log is filtered to: its id, or "main". Only with that task selected. */
@@ -84,6 +87,12 @@ export function readPlace(nodeParam: string | undefined, search: URLSearchParams
   return { node, sel, tab: search.get("tab") ?? undefined, attempt: count("attempt"), round: node ? count("round") : undefined, pass: node ? count("pass") : undefined, scope: (sel.kind === "task" && search.get("scope")) || undefined, agent: (sel.kind === "task" && search.get("agent")) || undefined, doc: search.get("doc") || undefined, q: (search.get("doc") && search.get("q")) || undefined, chat: search.get("chat") === "1" || search.get("tab") === "thread" || undefined };
 }
 
+/** The moment `?at=` names, or undefined when it names none (absent, not a positive whole number). */
+export function readAt(search: URLSearchParams): number | undefined {
+  const n = Number(search.get("at"));
+  return search.get("at") !== null && Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
 /** The URL for a place. */
 export function placeUrl(id: string, p: Place): string {
   const q = new URLSearchParams();
@@ -93,6 +102,7 @@ export function placeUrl(id: string, p: Place): string {
   if (p.attempt) q.set("attempt", String(p.attempt));
   if (p.round && p.node) q.set("round", String(p.round));
   if (p.pass && p.node) q.set("pass", String(p.pass));
+  if (p.at) q.set("at", String(p.at));
   if (p.scope && p.sel.kind === "task") q.set("scope", p.scope);
   if (p.agent && p.sel.kind === "task") q.set("agent", p.agent);
   if (p.doc) q.set("doc", p.doc);

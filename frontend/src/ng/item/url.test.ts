@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChainNode } from "../../types";
 import { SLICED } from "./testkit";
-import { placeUrl, pushes, readPlace, stopPlace } from "./url";
+import { placeUrl, pushes, readAt, readPlace, stopPlace } from "./url";
 
 const nodes: ChainNode[] = [
   { id: "plan", gate_after: null, tasks: ["plan.write.plan"], steps: [["plan.write.plan"]] },
@@ -11,6 +11,15 @@ const gated: ChainNode[] = [...nodes, { id: "final_review", kind: "gate", gate_a
 const q = (s: string) => new URLSearchParams(s);
 
 describe("item URL", () => {
+  it("writes the moment (?at=) after pass and round and readPlace leaves it to the item page", () => {
+    const sel = { kind: "node", node: "verification" } as const;
+    expect(placeUrl("w1", { node: "verification", sel, round: 2, pass: 1, at: 14 })).toBe("/work-items/w1/nodes/verification?round=2&pass=1&at=14");
+    expect(placeUrl("w1", { sel: { kind: "chain" }, at: 14 })).toBe("/work-items/w1?at=14");
+    expect(readPlace("verification", q("at=14&round=2"), nodes)).not.toHaveProperty("at");
+  });
+  it.each([["14", 14], ["0", undefined], ["-3", undefined], ["1.5", undefined], ["x", undefined], ["", undefined]])("reads ?at=%s as %s", (raw, want) => {
+    expect(readAt(q(`at=${raw}`))).toBe(want);
+  });
   it("reads node view, selection, tab and attempt", () => {
     expect(readPlace("verification", q("sel=verification.checks.lint&tab=log&attempt=2"), nodes)).toEqual({
       node: "verification",
