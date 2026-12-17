@@ -34,12 +34,25 @@ def _refusals_reach_the_agent(fn: Callable[..., Awaitable[Any]]) -> Callable[...
     and an agent needs that sentence to recover. So both go out as the line
     `kraft <verb>` prints. Anything else is still a crash, logged with its
     traceback.
+
+    Serving a Kraft on another machine (`_remote`), each call reads the stored
+    session again, so a new sign-in reaches it without a restart, and a session
+    the server rejects is said with the sign-in command and forgotten, unless
+    a sign-in replaced it meanwhile.
     """
 
     @functools.wraps(fn)
     async def tool(*args: Any, **kwargs: Any) -> Any:
+        target = None
         try:
+            if _remote is not None:
+                target = remote_mod.mcp_target(_remote)
+                client.set_remote(target)
             return await fn(*args, **kwargs)
+        except client.ClientError as exc:
+            if target is not None and exc.kind == client.Failure.UNAUTHORIZED:
+                raise ToolError(client.refusal(remote_mod.mcp_session_ended(target))) from exc
+            raise ToolError(client.refusal(exc)) from exc
         except (ValueError, PermissionError) as exc:
             raise ToolError(client.refusal(exc)) from exc
 
@@ -1060,6 +1073,10 @@ def build(*, remote: bool = False) -> MCPServer:
         request_changes re-runs; left out, it is derived from the threads.
         Only a human should decide this — ask first."""
         return await client.submit_review(outcome, work_item_id, summary, node, head)
+
+    if remote:
+        # A remote agent's harness asks its own Kraft's permission gate, if any.
+        return server
 
     @server.tool()
     async def permission_request(
