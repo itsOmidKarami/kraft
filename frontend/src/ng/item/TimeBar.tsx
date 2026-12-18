@@ -100,12 +100,12 @@ export function TimeBar({ timeline, frames, moment, end, newEvents, onMove, onNo
           {layout.pieces.map((p) => (
             <span
               key={p.key}
-              className={`${p.type === "seg" ? `tb-seg tb-${p.kind}` : p.folded ? `tb-fold tb-${p.kind}` : `tb-quiet tb-${p.kind}`}${p.type === "seg" && (p.visit ?? 0) % 2 ? " tb-alt" : ""}${p.type === "seg" && focus ? (topOf(p.node_id ?? "") === focus ? " is-focus" : " is-dim") : ""}`}
+              className={`${p.type === "seg" ? `tb-seg tb-${p.kind}${p.folded ? " is-folded" : ""}` : p.folded ? `tb-fold tb-${p.kind}` : `tb-quiet tb-${p.kind}`}${p.type === "seg" && (p.visit ?? 0) % 2 ? " tb-alt" : ""}${p.type === "seg" && focus ? (topOf(p.node_id ?? "") === focus ? " is-focus" : " is-dim") : ""}`}
               data-node={p.type === "seg" ? p.node_id : undefined}
               style={{ left: p.x, width: p.w }}
               data-tip={pieceWords(p)}
             >
-              {p.folded ? "⋯" : p.first && p.w >= NAME_PX ? <span className="tb-name">{p.node_id}</span> : null}
+              {p.folded ? <span className="tb-dots">⋯</span> : p.first && p.w >= NAME_PX ? <span className="tb-name">{p.node_id}</span> : null}
             </span>
           ))}
           {layout.idles.map((i, n) => <i key={`i${n}`} className="tb-idle" style={{ left: i.x, width: i.w }} data-tip={i.words} />)}

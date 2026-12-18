@@ -12,7 +12,7 @@ const tl: Timeline = timelineOf(
   {
     visits: [
       { node_id: "plan", number: 1, of: 1, send_back: false, open: false, ...span(at(0), at(10), 1, 2), segments: [{ kind: "working", ...span(at(0), at(10), 1, 2) }], marks: [], idle: [] },
-      { node_id: "implementation", number: 1, of: 2, send_back: true, open: false, ...span(at(400), at(480), 3, 4), segments: [{ kind: "working", ...span(at(400), at(440), 3, 3) }, { kind: "you", ...span(at(440), at(480), 3, 4) }], marks: [{ session_id: "s", node_id: "implementation", hook_point: "implementation.work.code", round: 1, attempt: 1, status: "done", ...span(at(405), at(430), 3, 3) }], idle: [{ ...span(at(410), at(425), 3, 3), seconds: 2400 }] },
+      { node_id: "implementation", number: 1, of: 2, send_back: true, open: false, ...span(at(400), at(480), 3, 4), segments: [{ kind: "working", ...span(at(400), at(450), 3, 3) }, { kind: "you", ...span(at(450), at(480), 3, 4) }], marks: [{ session_id: "s", node_id: "implementation", hook_point: "implementation.work.code", round: 1, attempt: 1, status: "done", ...span(at(405), at(430), 3, 3) }], idle: [{ ...span(at(410), at(425), 3, 3), seconds: 2400 }] },
     ],
     quiet: [{ kind: "paused", ...span(at(10), at(400), 2, 3), seconds: 23_400 }],
     ticks: [{ seq: 3, index: 3, at: at(402), node_id: "implementation", task: 1, total: 3, title: "write it" }],
@@ -108,8 +108,14 @@ describe("TimeBar", () => {
     const { container } = render(<TimeBar {...props({ timeline: three, frames: resolve(three.frames), end: ms(30) })} />);
     expect([...container.querySelectorAll(".tb-seg")].map((s) => s.classList.contains("tb-alt"))).toEqual([false, true, false]);
   });
+  it("folds a wait for a person of over 30 minutes to a chip that keeps its colour", () => {
+    widthOf(600);
+    const long = { ...tl, visits: [tl.visits[0], { ...tl.visits[1], segments: [{ kind: "working" as const, ...span(at(400), at(440), 3, 3) }, { kind: "you" as const, ...span(at(440), at(480), 3, 4) }] }] };
+    const { container } = render(<TimeBar {...props({ timeline: long })} />);
+    expect(container.querySelector(".tb-seg.tb-you.is-folded")).toHaveAttribute("data-tip", "implementation · needs you · 40m, folded");
+  });
   it("names a name only on a block 74 px wide or more", () => {
-    widthOf(200);
+    widthOf(180);
     render(<TimeBar {...props()} />);
     expect(screen.queryByText("implementation", { selector: ".tb-name" })).toBeNull();
   });
