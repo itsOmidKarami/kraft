@@ -356,7 +356,8 @@ summary.ip-subagent-head:focus-visible { outline: 2px solid var(--focus); outlin
 :root[data-mode="dark"] .tb-working.tb-alt { background: color-mix(in srgb, var(--run) 26%, var(--bg)); }
 .tb-waiting { background: var(--surface-2); }
 .tb-waiting::before { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, var(--stroke) 0 3px, transparent 3px 6px); opacity: .6; }
-.tb-waiting .tb-name { text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); }
+.tb-dots { position: relative; }
+.tb-waiting .tb-name, .tb-waiting .tb-dots { text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); }
 /* Node view: the other nodes' blocks recede (opacity) and the shown node's are underlined (a shape), so it does not rest on colour alone. */
 .tb-seg.is-dim { opacity: .4; }
 .tb-seg.is-focus { box-shadow: inset 0 -3px 0 var(--text); }

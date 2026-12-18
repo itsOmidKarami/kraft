@@ -105,7 +105,7 @@ export function TimeBar({ timeline, frames, moment, end, newEvents, onMove, onNo
               style={{ left: p.x, width: p.w }}
               data-tip={pieceWords(p)}
             >
-              {p.folded ? "⋯" : p.first && p.w >= NAME_PX ? <span className="tb-name">{p.node_id}</span> : null}
+              {p.folded ? <span className="tb-dots">⋯</span> : p.first && p.w >= NAME_PX ? <span className="tb-name">{p.node_id}</span> : null}
             </span>
           ))}
           {layout.idles.map((i, n) => <i key={`i${n}`} className="tb-idle" style={{ left: i.x, width: i.w }} data-tip={i.words} />)}

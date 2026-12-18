@@ -39,9 +39,10 @@ export function layoutOf(tl: Timeline, frames: Whole[], width: number, end: numb
   const pieces: Piece[] = [];
   const seen = new Set<number>();
   const push = (s: Src, startMs: number, endMs: number) => {
-    const first = s.visit != null && !seen.has(s.visit);
-    if (s.visit != null) seen.add(s.visit);
     const folded = foldsAt(s.type, s.kind, endMs - startMs);
+    // A folded piece is too narrow for the node's name, so it leaves the name to the visit's next piece.
+    const first = s.visit != null && !folded && !seen.has(s.visit);
+    if (first) seen.add(s.visit!);
     pieces.push({ key: `${s.type}-${pieces.length}`, type: s.type, kind: s.kind, node_id: s.node_id, visit: s.visit, first, startMs, endMs, startSeq: s.startSeq, folded, x: 0, w: 0 });
   };
   let cursor = t0;
@@ -92,7 +93,9 @@ export function layoutOf(tl: Timeline, frames: Whole[], width: number, end: numb
 export function xAtTime(l: Layout, ms: number): number {
   const p = l.pieces.find((q) => q.endMs >= ms && q.startMs <= ms) ?? l.pieces.find((q) => q.startMs > ms);
   if (!p) return l.pieces.length ? l.pieces.at(-1)!.x + l.pieces.at(-1)!.w : 0;
-  if (p.folded || p.endMs === p.startMs) return p.x;
+  // A folded piece's end is its right edge: what happens when a long wait ends (a send-back, a retry) sits after the chip.
+  if (p.folded) return ms >= p.endMs ? p.x + p.w : p.x;
+  if (p.endMs === p.startMs) return p.x;
   return p.x + ((ms - p.startMs) / (p.endMs - p.startMs)) * p.w;
 }
 
@@ -146,14 +149,15 @@ export function momentParts(tl: Timeline, frames: Whole[], m: Moment | null): { 
   const f = (m ? frameAt(frames, m.seq) : frames.at(-1))!;
   const v = visitAt(tl, f.seq);
   const q = tl.quiet.find((x) => x.start_seq <= f.seq && (x.end_seq == null || f.seq < x.end_seq));
-  // A closed wait's length: an open one is still growing, and the strip draws its folded piece up to now.
-  const s = v?.segments.find((x) => x.start_seq <= f.seq && (x.end_seq == null || f.seq < x.end_seq));
-  const sLen = s ? (s.end ? Date.parse(s.end) : f.atMs) - Date.parse(s.start) : 0;
+  // Said on the wait's first event only, so the events inside it keep their own words. A closed wait only: an open one's
+  // length is still growing, as an open quiet stretch's is.
+  const s = v?.segments.find((x) => x.start_seq === f.seq && x.end);
+  const sLen = s ? Date.parse(s.end!) - Date.parse(s.start) : 0;
   const what =
     q && (q.seconds ?? 0) * 1000 > FOLD_MS ? `${q.kind} ${elapsed(q.seconds! * 1000)}, folded`
     : v?.send_back && v.start_seq === f.seq ? `sent back to ${v.node_id}`
     : tl.changes.some((c) => c.kind === "fork" && c.seq === f.seq) ? "retried from here"
-    : s && s.end && foldsAt("seg", s.kind, sLen) ? `${KIND_WORD[s.kind]} ${elapsed(sLen)}, folded`
+    : s && foldsAt("seg", s.kind, sLen) ? `${KIND_WORD[s.kind]} ${elapsed(sLen)}, folded`
     : f.type === "node_started" ? `${f.current_node_id ?? "a node"} started`
     : f.type.replace(/_/g, " ");
   return { clock: clock(m?.ms ?? f.atMs), what, place: `event ${f.index} of ${tl.events_total}` };
