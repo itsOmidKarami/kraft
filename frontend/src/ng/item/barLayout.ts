@@ -105,7 +105,9 @@ export const momentOf = (f: Whole): Moment => ({ seq: f.seq, ms: f.atMs });
 export function momentAtX(l: Layout, frames: Whole[], x: number): Moment {
   // Pointer capture lets a drag go past either edge: the time stays on the bar, never before its start or after its end.
   const p = l.pieces.find((q) => x >= q.x && x < q.x + q.w) ?? (x < 0 ? l.pieces[0] : l.pieces.at(-1));
-  const raw = !p ? l.t0 : p.folded || p.w <= 0 ? p.startMs : p.startMs + ((x - p.x) / p.w) * (p.endMs - p.startMs);
+  // Past the right end is now, even when the strip ends in a folded piece (an open wait), whose body answers its start.
+  const last = l.pieces.at(-1);
+  const raw = !p ? l.t0 : last && x >= last.x + last.w ? l.t1 : p.folded || p.w <= 0 ? p.startMs : p.startMs + ((x - p.x) / p.w) * (p.endMs - p.startMs);
   const ms = Math.min(Math.max(raw, l.t0), l.t1);
   let at = frames[0];
   for (const f of frames) { if (f.atMs <= ms) at = f; else break; }
@@ -149,9 +151,10 @@ export function momentParts(tl: Timeline, frames: Whole[], m: Moment | null): { 
   const f = (m ? frameAt(frames, m.seq) : frames.at(-1))!;
   const v = visitAt(tl, f.seq);
   const q = tl.quiet.find((x) => x.start_seq <= f.seq && (x.end_seq == null || f.seq < x.end_seq));
-  // Said on the wait's first event only, so the events inside it keep their own words. A closed wait only: an open one's
-  // length is still growing, as an open quiet stretch's is.
-  const s = v?.segments.find((x) => x.start_seq === f.seq && x.end);
+  // Said on the wait's first frame only, so the events inside it keep their own words. Its first frame, not its own seq:
+  // a wait can start mid-write, and a frame is cut at the write's last event. A closed wait only: an open one's length
+  // is still growing, as an open quiet stretch's is.
+  const s = v?.segments.find((x) => x.end && x.end_seq != null && f.seq < x.end_seq && frames.find((fr) => fr.seq >= x.start_seq)?.seq === f.seq);
   const sLen = s ? Date.parse(s.end!) - Date.parse(s.start) : 0;
   const what =
     q && (q.seconds ?? 0) * 1000 > FOLD_MS ? `${q.kind} ${elapsed(q.seconds! * 1000)}, folded`

@@ -77,6 +77,11 @@ describe("momentAtX", () => {
   it.each([["past the right edge", L.width + 200, { seq: 4, ms: ms(500) }], ["past the left edge", -50, { seq: 1, ms: ms(0) }]])("clamps a drag %s to the bar's ends", (_n, x, want) => {
     expect(momentAtX(L, frames, x)).toEqual(want);
   });
+  it("lands on now past the right end of a strip that ends in a folded wait", () => {
+    const q = layoutOf({ ...tl, visits: [...tl.visits.slice(0, 3), { ...tl.visits[3], segments: [seg("you", 480, null, 4, null)] }] }, frames, 600, ms(560));
+    expect(q.pieces.at(-1)!.folded).toBe(true);
+    expect(momentAtX(q, frames, q.width + 10)).toEqual({ seq: 4, ms: ms(560) });
+  });
   it("lands on the start of a folded piece", () => {
     const p = L.pieces.find((q) => q.folded)!;
     expect(momentAtX(L, frames, p.x + p.w / 2)).toEqual({ seq: 2, ms: ms(10) });
@@ -102,6 +107,8 @@ describe("the words", () => {
     ["a folded wait for a person", "needs you", { seq: 3, ms: ms(440) }, "24 Oct 07:20, needs you 1h, folded, event 3 of 4", { ...tl, visits: [...tl.visits.slice(0, 2), { ...tl.visits[2], send_back: false, segments: [seg("you", 420, 480, 3, 4)] }, tl.visits[3]] }],
     // Only the wait's first event says so: an event inside it keeps its own words.
     ["an event inside a folded wait", "inside", { seq: 4, ms: ms(480) }, "24 Oct 08:00, verification started, event 4 of 4", { ...tl, visits: [...tl.visits.slice(0, 2), { ...tl.visits[2], send_back: false, ...span(at(420), at(490), 3, 5), segments: [seg("you", 420, 480, 3, 5)] }] }],
+    // A wait that starts mid-write (seq 2.5) is said on the first frame after it starts.
+    ["a folded wait that starts mid-write", "mid-write", { seq: 3, ms: ms(440) }, "24 Oct 07:20, needs you 1h, folded, event 3 of 4", { ...tl, visits: [...tl.visits.slice(0, 2), { ...tl.visits[2], send_back: false, segments: [seg("you", 420, 480, 2.5, 4)] }, tl.visits[3]] }],
     ["a fork", "retried", { seq: 4, ms: ms(480) }, "24 Oct 08:00, retried from here, event 4 of 4", { ...tl, changes: [{ kind: "fork" as const, seq: 4, index: 4, at: at(480) }] }],
   ])("names %s for a screen reader, with its place among the events", (_n, _id, m, want, t) => {
     expect(momentWords(t, frames, m)).toBe(want);
