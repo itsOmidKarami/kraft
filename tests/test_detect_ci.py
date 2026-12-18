@@ -113,6 +113,13 @@ def test_a_ci_line_running_a_bare_tool_ranks_below_the_toolchain(tmp_path):
     assert alone.test_command == "pytest -x"
 
 
+def test_a_ci_line_run_through_pixi_is_the_projects_own(tmp_path):
+    """`pixi run` runs a task from the repo's own manifest, as `uv run` does;
+    the bare `pytest` before it is a tool CI installed on its own PATH."""
+    steps = "      - run: pytest -x\n      - run: pixi run test\n"
+    assert _propose(_repo(tmp_path, _workflow(steps))).test_command == "pixi run test"
+
+
 def test_the_repos_test_workflow_is_read_before_its_e2e_one(tmp_path):
     files = {
         ".github/workflows/e2e.yml": "jobs:\n  e:\n    steps:\n      - run: npm run test:e2e\n",
