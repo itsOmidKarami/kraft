@@ -4,6 +4,10 @@ import { frameAt, type Gap, type Moment, type SegKind, type Timeline, type Visit
 export const FOLD_MS = 30 * 60_000;
 export const FOLD_PX = 28;
 export const MIN_PX = 3;
+/** The blocks that fold over FOLD_MS besides the quiet stretches: an item that waited hours at a gate or for a slot
+ *  would otherwise take the whole strip and squeeze its running time to slivers. Running and failed time stays to scale. */
+export const FOLDING: ReadonlySet<string> = new Set(["you", "waiting"]);
+const foldsAt = (type: Piece["type"], kind: string, ms: number) => (type !== "seg" || FOLDING.has(kind)) && ms > FOLD_MS;
 /** The product's words for a segment (`sharedWords`, `LOOK`): amber is "you", blue is running. */
 export const KIND_WORD: Record<SegKind, string> = { working: "running", waiting: "waiting", you: "needs you", failed: "failed" };
 /** A running item's "now" moves every second, and `layoutOf` scales every block by it. Snapped up to 30 s, the blocks
@@ -37,7 +41,7 @@ export function layoutOf(tl: Timeline, frames: Whole[], width: number, end: numb
   const push = (s: Src, startMs: number, endMs: number) => {
     const first = s.visit != null && !seen.has(s.visit);
     if (s.visit != null) seen.add(s.visit);
-    const folded = s.type !== "seg" && endMs - startMs > FOLD_MS;
+    const folded = foldsAt(s.type, s.kind, endMs - startMs);
     pieces.push({ key: `${s.type}-${pieces.length}`, type: s.type, kind: s.kind, node_id: s.node_id, visit: s.visit, first, startMs, endMs, startSeq: s.startSeq, folded, x: 0, w: 0 });
   };
   let cursor = t0;
@@ -142,10 +146,14 @@ export function momentParts(tl: Timeline, frames: Whole[], m: Moment | null): { 
   const f = (m ? frameAt(frames, m.seq) : frames.at(-1))!;
   const v = visitAt(tl, f.seq);
   const q = tl.quiet.find((x) => x.start_seq <= f.seq && (x.end_seq == null || f.seq < x.end_seq));
+  // A closed wait's length: an open one is still growing, and the strip draws its folded piece up to now.
+  const s = v?.segments.find((x) => x.start_seq <= f.seq && (x.end_seq == null || f.seq < x.end_seq));
+  const sLen = s ? (s.end ? Date.parse(s.end) : f.atMs) - Date.parse(s.start) : 0;
   const what =
     q && (q.seconds ?? 0) * 1000 > FOLD_MS ? `${q.kind} ${elapsed(q.seconds! * 1000)}, folded`
     : v?.send_back && v.start_seq === f.seq ? `sent back to ${v.node_id}`
     : tl.changes.some((c) => c.kind === "fork" && c.seq === f.seq) ? "retried from here"
+    : s && s.end && foldsAt("seg", s.kind, sLen) ? `${KIND_WORD[s.kind]} ${elapsed(sLen)}, folded`
     : f.type === "node_started" ? `${f.current_node_id ?? "a node"} started`
     : f.type.replace(/_/g, " ");
   return { clock: clock(m?.ms ?? f.atMs), what, place: `event ${f.index} of ${tl.events_total}` };
@@ -154,7 +162,7 @@ export function momentParts(tl: Timeline, frames: Whole[], m: Moment | null): { 
 /** What a piece is, for its tooltip and a screen reader. */
 export function pieceWords(p: Piece): string {
   const len = elapsed(p.endMs - p.startMs);
-  if (p.type === "seg") return `${p.node_id} · ${KIND_WORD[p.kind as SegKind] ?? p.kind} · ${len}`;
+  if (p.type === "seg") return `${p.node_id} · ${KIND_WORD[p.kind as SegKind] ?? p.kind} · ${len}${p.folded ? ", folded" : ""}`;
   return `${p.type === "between" ? "between nodes" : p.kind} ${len}${p.folded ? ", folded" : ""}`;
 }
 

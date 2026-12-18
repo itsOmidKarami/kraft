@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { frame, span, timelineOf } from "./testkit";
 import { FOLD_PX, MIN_PX, layoutOf, momentAtX, momentWords, snapEnd, stepFrame, summaryLine, visitAt, xAtTime } from "./barLayout";
-import { resolve, type Timeline, type Visit } from "./timeline";
+import { resolve, type SegKind, type Timeline, type Visit } from "./timeline";
 
 const at = (min: number) => new Date(2026, 9, 24, 0, min).toISOString();
 const ms = (min: number) => Date.parse(at(min));
-const seg = (kind: "working" | "you", a: number, b: number | null, sa: number, sb: number | null) => ({ kind, ...span(at(a), b == null ? null : at(b), sa, sb) });
+const seg = (kind: SegKind, a: number, b: number | null, sa: number, sb: number | null) => ({ kind, ...span(at(a), b == null ? null : at(b), sa, sb) });
 const visit = (node: string, n: number, of: number, a: number, b: number | null, sa: number, sb: number | null, over: Partial<Visit> = {}): Visit =>
   ({ node_id: node, number: n, of, send_back: false, open: b == null, ...span(at(a), b == null ? null : at(b), sa, sb), segments: [seg("working", a, b, sa, sb)], marks: [], idle: [], ...over });
 
@@ -34,6 +34,15 @@ describe("layoutOf", () => {
   it.each([[15, false], [29, false], [30, false], [31, true], [45, true]])("a quiet stretch of %i minutes folds: %s", (mins, folds) => {
     const q = layoutOf({ ...tl, quiet: [{ ...tl.quiet[0], ...span(at(10), at(10 + mins), 2, 3), seconds: mins * 60 }], visits: [visit("plan", 1, 1, 0, 10, 1, 2), visit("implementation", 1, 1, 10 + mins, null, 3, null)] }, frames.slice(0, 2), 600, ms(10 + mins + 30));
     expect(q.pieces.some((p) => p.folded)).toBe(folds);
+  });
+  // A long wait at a gate or for a slot folds like a quiet stretch, keeping its colour; running and failed time never
+  // folds. Same "over 30 minutes" line: 30 stays to scale.
+  it.each([["you", 31, true], ["waiting", 31, true], ["you", 30, false], ["working", 120, false], ["failed", 120, false]] as const)("a %s block of %i minutes folds: %s", (kind, mins, folds) => {
+    const v = visit("verification", 1, 1, 0, null, 1, null, { segments: [seg("working", 0, 5, 1, 2), seg(kind, 5, 5 + mins, 2, 3), seg("working", 5 + mins, null, 3, null)] });
+    const q = layoutOf({ ...tl, quiet: [], visits: [v] }, frames, 600, ms(5 + mins + 10));
+    const p = q.pieces.find((x) => x.kind === kind && x.startMs === ms(5))!;
+    expect([p.folded, p.w === FOLD_PX]).toEqual([folds, folds]);
+    expect(q.pieces.reduce((s, x) => s + x.w, 0)).toBeCloseTo(600, 3);
   });
   it("draws the send-back, the tick, the inner mark and the idle piece at their times", () => {
     expect(L.sendBacks).toHaveLength(1);
@@ -85,6 +94,7 @@ describe("the words", () => {
     // The words fold on the bar's own line, "over 30 minutes": 30 is drawn to scale and says no "folded", 31 does.
     ["a quiet stretch of exactly 30 minutes", "30m", { seq: 2, ms: ms(20) }, "24 Oct 00:20, paused, event 2 of 4", { ...tl, quiet: [{ ...tl.quiet[0], ...span(at(10), at(40), 2, 3), seconds: 1800 }] }],
     ["a quiet stretch of 31 minutes", "31m", { seq: 2, ms: ms(20) }, "24 Oct 00:20, paused 31m, folded, event 2 of 4", { ...tl, quiet: [{ ...tl.quiet[0], ...span(at(10), at(41), 2, 3), seconds: 1860 }] }],
+    ["a folded wait for a person", "needs you", { seq: 3, ms: ms(440) }, "24 Oct 07:20, needs you 1h, folded, event 3 of 4", { ...tl, visits: [...tl.visits.slice(0, 2), { ...tl.visits[2], send_back: false, segments: [seg("you", 420, 480, 3, 4)] }, tl.visits[3]] }],
     ["a fork", "retried", { seq: 4, ms: ms(480) }, "24 Oct 08:00, retried from here, event 4 of 4", { ...tl, changes: [{ kind: "fork" as const, seq: 4, index: 4, at: at(480) }] }],
   ])("names %s for a screen reader, with its place among the events", (_n, _id, m, want, t) => {
     expect(momentWords(t, frames, m)).toBe(want);
