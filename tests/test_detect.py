@@ -7,6 +7,7 @@ import fnmatch
 import subprocess
 
 import pytest
+from support.detect_erlang import REBAR3_KINDS
 from support.harness import commit_all
 from support.probe import JEST, PYTEST
 from support.probe import propose as _propose
@@ -342,7 +343,7 @@ def test_every_packaged_detector_has_a_case(tmp_path):
     """A detector added to the table without a case above is a proposal
     nothing has ever checked."""
     proposed = set()
-    for n, (_, files, *_) in enumerate(KINDS):
+    for n, (_, files, *_) in enumerate(KINDS + REBAR3_KINDS):
         p = _propose(_repo(tmp_path / str(n), files))
         proposed |= {c["detector"] for c in p.candidates if c["chosen"]}
         proposed |= {s["detector"] for s in p.stopped}

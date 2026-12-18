@@ -559,6 +559,24 @@ detectors:
     setup:
       - run: "mix deps.get"
 
+  - id: rebar3
+    tier: toolchain
+    family: erlang
+    files: [rebar.config]
+    test:
+      # Common Test suites and EUnit modules are told apart by file name. With
+      # neither, nothing says which runner the repo uses (EUnit tests can sit
+      # inside src/ modules): like go without a _test.go file, no test command
+      # is proposed.
+      - {when: [{contains: {'**/*_SUITE.erl': '', '**/*_tests.erl': ''}}], run: "rebar3 do eunit, ct"}
+      - {when: [{files: ['**/*_SUITE.erl']}], run: "rebar3 ct"}
+      - {when: [{files: ['**/*_tests.erl']}], run: "rebar3 eunit"}
+    setup:
+      # Under the default profile, rebar3 writes a rebar.lock (`[].` with no
+      # dependencies) into every work item's worktree when the repo commits
+      # none. Under `test` it writes none, and it fetches what eunit and ct use.
+      - run: "rebar3 as test get-deps"
+
   - id: swift
     tier: toolchain
     family: swift
