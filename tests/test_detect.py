@@ -255,6 +255,30 @@ KINDS = [
         None,
     ),
     ("mix", {"mix.exs": ""}, "mix test", "mix deps.get"),
+    (
+        "rebar3",
+        {"rebar.config": "{deps, []}.\n", "test/x_SUITE.erl": "", "test/x_tests.erl": ""},
+        "rebar3 do eunit, ct",
+        "rebar3 as test get-deps",
+    ),
+    (
+        "rebar3-common-test",
+        {"rebar.config": "{deps, []}.\n", "test/x_SUITE.erl": ""},
+        "rebar3 ct",
+        "rebar3 as test get-deps",
+    ),
+    (
+        "rebar3-eunit",
+        {"rebar.config": "{deps, []}.\n", "test/x_tests.erl": ""},
+        "rebar3 eunit",
+        "rebar3 as test get-deps",
+    ),
+    (
+        "rebar3-without-tests",
+        {"rebar.config": "{deps, []}.\n", "src/x.erl": ""},
+        None,
+        "rebar3 as test get-deps",
+    ),
     ("swift", {"Package.swift": ""}, "swift test", "swift package resolve"),
     (
         "flutter",
