@@ -637,6 +637,7 @@ describe("the time bar", () => {
       // (days later) and would squeeze them to a few pixels, where clientX 10-40 lands in merge_request.
       mount("/work-items/w1/nodes/verification", { display_status: "done", current_node_id: "merge_request" });
       const bar = await screen.findByRole("slider", { name: "Time bar" });
+      await within(bar).findByText("plan");
       bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 20, right: 600, bottom: 20, x: 0, y: 0, toJSON() {} });
       fireEvent.pointerDown(bar, { clientX: 10, pointerId: 1 });
       fireEvent.pointerMove(bar, { clientX: 40, pointerId: 1, buttons: 1 });
