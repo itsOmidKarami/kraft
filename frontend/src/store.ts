@@ -131,15 +131,19 @@ export const useStore = create<State>((set, get) => ({
   setConnection: (connection) => set({ connection }),
 
   bootstrap: async (stillNeeded = () => true) => {
+    // Concurrent retries of the initial read share one starting cursor. A
+    // slower response must not rewind it after the socket has begun replay.
+    const recovering = get().connection === "connecting" && get().loadError !== null;
+    const stale = () => !stillNeeded() || (recovering && get().loadError === null);
     let list;
     try {
       list = await api.listWorkItems();
     } catch (e) {
-      if (!stillNeeded()) return;
+      if (stale()) return;
       set({ loadError: e instanceof Error ? e.message : String(e) });
       throw e;
     }
-    if (!stillNeeded()) return;
+    if (stale()) return;
     const { items, cursor } = list;
     set({
       workItems: Object.fromEntries(items.map((i) => [i.id, i])),

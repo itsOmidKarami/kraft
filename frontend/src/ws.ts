@@ -10,19 +10,11 @@ export function connectEvents(opts: { onLive?: (frame: { type: string; payload: 
   let stopped = false;
   let socket: WebSocket | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let stopWaiting: (() => void) | undefined;
 
   const open = () => {
     if (stopped) return;
-    const state = useStore.getState();
-    // A failed first read leaves the cursor at zero, so opening now would
-    // notify for the entire history. Reconnects must keep their own cursor.
-    if (!socket && state.loadError !== null) {
-      // A manual retry or a new session can win while this read is pending.
-      const stillNeeded = () => !stopped && useStore.getState().loadError !== null;
-      void state.bootstrap(stillNeeded).then(open, retry);
-      return;
-    }
-    const seq = state.lastSeq;
+    const seq = useStore.getState().lastSeq;
     socket = new WebSocket(
       `${location.origin.replace(/^http/, "ws")}/api/ws/events?after_seq=${seq}${opts.onLive ? "&live=1" : ""}`,
     );
@@ -38,26 +30,44 @@ export function connectEvents(opts: { onLive?: (frame: { type: string; payload: 
       const item = useStore.getState().workItems[ev.work_item_id];
       maybeNotify(ev, item?.title ?? "Kraft", item?.parent_id);
     };
-
-    function retry() {
+    const retry = () => {
       // A broken socket fires 'error' then 'close'; detach both so only the
       // first schedules a reconnect (otherwise attempt double-increments and
       // the first timer leaks a duplicate WebSocket).
       if (socket) socket.onclose = socket.onerror = null;
       if (stopped) return;
-      if (socket) useStore.getState().setConnection("reconnecting");
+      useStore.getState().setConnection("reconnecting");
       const wait = BACKOFF[Math.min(attempt, BACKOFF.length - 1)];
       attempt += 1;
       timer = setTimeout(open, wait);
-    }
+    };
     socket.onclose = retry;
     socket.onerror = retry;
   };
 
-  open();
+  if (useStore.getState().loadError !== null) {
+    // Opening at zero after a failed first read would notify for the whole
+    // history. The Retry now button can get the cursor before this read does.
+    stopWaiting = useStore.subscribe((state) => {
+      if (state.loadError !== null) return;
+      stopWaiting?.();
+      if (timer) clearTimeout(timer);
+      open();
+    });
+    const waiting = () => !stopped && !socket;
+    const read = () => {
+      void useStore.getState().bootstrap(waiting).catch(() => {
+        if (waiting()) timer = setTimeout(read, BACKOFF[Math.min(attempt++, BACKOFF.length - 1)]);
+      });
+    };
+    read();
+  } else {
+    open();
+  }
 
   return () => {
     stopped = true;
+    stopWaiting?.();
     if (timer) clearTimeout(timer);
     socket?.close();
   };

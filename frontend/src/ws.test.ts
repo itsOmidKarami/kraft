@@ -82,16 +82,40 @@ describe("connectEvents", () => {
     useStore.setState({ lastSeq: 0, loadError: "offline" });
     const stop = connectEvents();
     if (outcome === "disposal") stop();
-    else await useStore.getState().bootstrap();
+    else {
+      await useStore.getState().bootstrap();
+      expect(FakeWS.instances[0].url).toContain("after_seq=50");
+    }
     await vi.advanceTimersByTimeAsync(10);
     if (outcome === "disposal") {
       expect(useStore.getState().lastSeq).toBe(0);
       expect(FakeWS.instances).toHaveLength(0);
     } else {
       expect(useStore.getState().loadError).toBeNull();
-      expect(FakeWS.instances[0].url).toContain("after_seq=50");
+      expect(useStore.getState().lastSeq).toBe(50);
+      expect(FakeWS.instances).toHaveLength(1);
       stop();
     }
+  });
+
+  it("a late manual read does not rewind the cursor past a new event", async () => {
+    vi.spyOn(api, "listWorkItems")
+      .mockResolvedValueOnce({ items: [], cursor: 50 })
+      .mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { items: [], cursor: 50 };
+      });
+    useStore.setState({ lastSeq: 0, loadError: "offline" });
+    const stop = connectEvents();
+    const manual = useStore.getState().bootstrap();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = FakeWS.instances[0];
+    first.onopen!();
+    first.onmessage!({ data: JSON.stringify({ seq: 51, work_item_id: "w1", type: "x", payload: {} }) });
+    await vi.advanceTimersByTimeAsync(10);
+    await manual;
+    expect(useStore.getState().lastSeq).toBe(51);
+    stop();
   });
 
   it("applies inbound frames to the store", () => {
