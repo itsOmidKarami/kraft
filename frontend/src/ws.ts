@@ -10,6 +10,7 @@ export function connectEvents(opts: { onLive?: (frame: { type: string; payload: 
   let stopped = false;
   let socket: WebSocket | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let stopWaiting: (() => void) | undefined;
 
   const open = () => {
     if (stopped) return;
@@ -44,10 +45,29 @@ export function connectEvents(opts: { onLive?: (frame: { type: string; payload: 
     socket.onerror = retry;
   };
 
-  open();
+  if (useStore.getState().loadError !== null) {
+    // Opening at zero after a failed first read would notify for the whole
+    // history. The Retry now button can get the cursor before this read does.
+    stopWaiting = useStore.subscribe((state) => {
+      if (state.loadError !== null) return;
+      stopWaiting?.();
+      if (timer) clearTimeout(timer);
+      open();
+    });
+    const waiting = () => !stopped && !socket;
+    const read = () => {
+      void useStore.getState().bootstrap(waiting).catch(() => {
+        if (waiting()) timer = setTimeout(read, BACKOFF[Math.min(attempt++, BACKOFF.length - 1)]);
+      });
+    };
+    read();
+  } else {
+    open();
+  }
 
   return () => {
     stopped = true;
+    stopWaiting?.();
     if (timer) clearTimeout(timer);
     socket?.close();
   };

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as api from "./api";
+import * as notify from "./browserNotify";
 import { useStore } from "./store";
 import { connectEvents } from "./ws";
 
@@ -20,7 +22,7 @@ beforeEach(() => {
   FakeWS.instances = [];
   vi.stubGlobal("WebSocket", FakeWS as unknown as typeof WebSocket);
   vi.useFakeTimers();
-  useStore.setState({ lastSeq: 3, connection: "connecting" } as never);
+  useStore.setState({ lastSeq: 3, connection: "connecting", loadError: null } as never);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -33,6 +35,87 @@ describe("connectEvents", () => {
     expect(FakeWS.instances[0].url).toContain("after_seq=3");
     FakeWS.instances[0].onopen!();
     expect(useStore.getState().connection).toBe("open");
+  });
+
+  it("after a failed first read, skips old stops but not new ones or ones missed on reconnect", async () => {
+    const list = vi.spyOn(api, "listWorkItems")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error("still offline"))
+      .mockResolvedValue({ items: [], cursor: 12 });
+    const alert = vi.spyOn(notify, "maybeNotify").mockImplementation(() => {});
+    useStore.setState({ lastSeq: 0 });
+    await expect(useStore.getState().bootstrap()).rejects.toThrow("offline");
+    const stop = connectEvents();
+    await vi.advanceTimersByTimeAsync(3000);
+
+    const first = FakeWS.instances[0];
+    expect(first.url).toContain("after_seq=12");
+    expect(useStore.getState().connection).toBe("connecting");
+    first.onopen!();
+    const event = (seq: number) => ({
+      data: JSON.stringify({ seq, type: "work_item_needs_human", work_item_id: "w1", payload: {}, created_at: "t" }),
+    });
+    first.onmessage!(event(13));
+    expect(alert).toHaveBeenCalledTimes(1);
+
+    // A later list failure must not reset the cursor on reconnect.
+    useStore.setState({ loadError: "offline again" });
+    first.onclose!();
+    await vi.advanceTimersByTimeAsync(1000);
+    const second = FakeWS.instances[1];
+    expect(second.url).toContain("after_seq=13");
+    second.onopen!();
+    second.onmessage!(event(14));
+    expect(alert).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenCalledTimes(3);
+    stop();
+  });
+
+  it.each(["success", "failure", "disposal"])("ignores a stale initial read after %s", async (outcome) => {
+    vi.spyOn(api, "listWorkItems")
+      .mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        if (outcome === "failure") throw new Error("stale");
+        return { items: [], cursor: 49 };
+      })
+      .mockResolvedValue({ items: [], cursor: 50 });
+    useStore.setState({ lastSeq: 0, loadError: "offline" });
+    const stop = connectEvents();
+    if (outcome === "disposal") stop();
+    else {
+      await useStore.getState().bootstrap();
+      expect(FakeWS.instances[0].url).toContain("after_seq=50");
+    }
+    await vi.advanceTimersByTimeAsync(10);
+    if (outcome === "disposal") {
+      expect(useStore.getState().lastSeq).toBe(0);
+      expect(FakeWS.instances).toHaveLength(0);
+    } else {
+      expect(useStore.getState().loadError).toBeNull();
+      expect(useStore.getState().lastSeq).toBe(50);
+      expect(FakeWS.instances).toHaveLength(1);
+      stop();
+    }
+  });
+
+  it("a late manual read does not rewind the cursor past a new event", async () => {
+    vi.spyOn(api, "listWorkItems")
+      .mockResolvedValueOnce({ items: [], cursor: 50 })
+      .mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { items: [], cursor: 50 };
+      });
+    useStore.setState({ lastSeq: 0, loadError: "offline" });
+    const stop = connectEvents();
+    const manual = useStore.getState().bootstrap();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = FakeWS.instances[0];
+    first.onopen!();
+    first.onmessage!({ data: JSON.stringify({ seq: 51, work_item_id: "w1", type: "x", payload: {} }) });
+    await vi.advanceTimersByTimeAsync(10);
+    await manual;
+    expect(useStore.getState().lastSeq).toBe(51);
+    stop();
   });
 
   it("applies inbound frames to the store", () => {
