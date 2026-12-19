@@ -71,6 +71,29 @@ describe("connectEvents", () => {
     stop();
   });
 
+  it.each(["success", "failure", "disposal"])("ignores a stale initial read after %s", async (outcome) => {
+    vi.spyOn(api, "listWorkItems")
+      .mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        if (outcome === "failure") throw new Error("stale");
+        return { items: [], cursor: 49 };
+      })
+      .mockResolvedValue({ items: [], cursor: 50 });
+    useStore.setState({ lastSeq: 0, loadError: "offline" });
+    const stop = connectEvents();
+    if (outcome === "disposal") stop();
+    else await useStore.getState().bootstrap();
+    await vi.advanceTimersByTimeAsync(10);
+    if (outcome === "disposal") {
+      expect(useStore.getState().lastSeq).toBe(0);
+      expect(FakeWS.instances).toHaveLength(0);
+    } else {
+      expect(useStore.getState().loadError).toBeNull();
+      expect(FakeWS.instances[0].url).toContain("after_seq=50");
+      stop();
+    }
+  });
+
   it("applies inbound frames to the store", () => {
     connectEvents();
     FakeWS.instances[0].onmessage!({

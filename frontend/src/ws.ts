@@ -17,7 +17,9 @@ export function connectEvents(opts: { onLive?: (frame: { type: string; payload: 
     // A failed first read leaves the cursor at zero, so opening now would
     // notify for the entire history. Reconnects must keep their own cursor.
     if (!socket && state.loadError !== null) {
-      void state.bootstrap().then(open, retry);
+      // A manual retry or a new session can win while this read is pending.
+      const stillNeeded = () => !stopped && useStore.getState().loadError !== null;
+      void state.bootstrap(stillNeeded).then(open, retry);
       return;
     }
     const seq = state.lastSeq;

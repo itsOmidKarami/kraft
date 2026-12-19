@@ -18,7 +18,7 @@ interface State {
    *  from the archive endpoint (Header's breadcrumb, the board's Archived
    *  chip) knows to refetch instead of only refreshing after its own click. */
   archivedVersion: number;
-  bootstrap: () => Promise<void>;
+  bootstrap: (stillNeeded?: () => boolean) => Promise<void>;
   hydrateItem: (id: string) => Promise<void>;
   applyEvent: (ev: KraftEvent) => void;
   setConnection: (c: Connection) => void;
@@ -130,14 +130,16 @@ export const useStore = create<State>((set, get) => ({
 
   setConnection: (connection) => set({ connection }),
 
-  bootstrap: async () => {
+  bootstrap: async (stillNeeded = () => true) => {
     let list;
     try {
       list = await api.listWorkItems();
     } catch (e) {
+      if (!stillNeeded()) return;
       set({ loadError: e instanceof Error ? e.message : String(e) });
       throw e;
     }
+    if (!stillNeeded()) return;
     const { items, cursor } = list;
     set({
       workItems: Object.fromEntries(items.map((i) => [i.id, i])),
