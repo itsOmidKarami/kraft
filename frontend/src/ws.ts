@@ -13,7 +13,14 @@ export function connectEvents(opts: { onLive?: (frame: { type: string; payload: 
 
   const open = () => {
     if (stopped) return;
-    const seq = useStore.getState().lastSeq;
+    const state = useStore.getState();
+    // A failed first read leaves the cursor at zero, so opening now would
+    // notify for the entire history. Reconnects must keep their own cursor.
+    if (!socket && state.loadError !== null) {
+      void state.bootstrap().then(open, retry);
+      return;
+    }
+    const seq = state.lastSeq;
     socket = new WebSocket(
       `${location.origin.replace(/^http/, "ws")}/api/ws/events?after_seq=${seq}${opts.onLive ? "&live=1" : ""}`,
     );
@@ -29,17 +36,18 @@ export function connectEvents(opts: { onLive?: (frame: { type: string; payload: 
       const item = useStore.getState().workItems[ev.work_item_id];
       maybeNotify(ev, item?.title ?? "Kraft", item?.parent_id);
     };
-    const retry = () => {
+
+    function retry() {
       // A broken socket fires 'error' then 'close'; detach both so only the
       // first schedules a reconnect (otherwise attempt double-increments and
       // the first timer leaks a duplicate WebSocket).
       if (socket) socket.onclose = socket.onerror = null;
       if (stopped) return;
-      useStore.getState().setConnection("reconnecting");
+      if (socket) useStore.getState().setConnection("reconnecting");
       const wait = BACKOFF[Math.min(attempt, BACKOFF.length - 1)];
       attempt += 1;
       timer = setTimeout(open, wait);
-    };
+    }
     socket.onclose = retry;
     socket.onerror = retry;
   };
