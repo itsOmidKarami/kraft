@@ -6,7 +6,7 @@
 export const sitePages = [
   {
     path: '/',
-    title: 'Kraft runs the task. You make the calls.',
+    title: 'Kraft (kraft-sdlc) runs the task. You make the calls.',
     description: 'Kraft runs on your own machine. It hands coding tasks to your coding agent, checks the work and stops only for the decisions that are yours.',
   },
   {
