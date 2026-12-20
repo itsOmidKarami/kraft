@@ -1399,7 +1399,8 @@
   max-width: 620px;
 }
 
-.site .s-statement .s-arrow {
+.site .s-statement .s-arrow,
+.site .s-hero-text .s-arrow {
   align-self: center;
 }
 

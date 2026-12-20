@@ -235,14 +235,17 @@ const SKILLS = [
       title="Open a stopped item's session yourself."
       :docs="{ to: '/guides/day-to-day/take-over-an-item', label: 'Take over a stopped item' }"
     >
-      <p>When an item is paused or has stopped for you, <code>kraft item takeover</code> opens its agent's session in the item's worktree, with the worker's conversation behind it. You work as in any session, and permission prompts come to you.</p>
+      <p>When an item is paused or has stopped for you, <code>kraft item takeover</code> opens its agent's session in the item's worktree, continuing the worker's conversation when the item is paused. You work as in any session, and permission prompts come to you.</p>
       <p>The board shows the item as taken over, with no buttons, until you exit. Then resume it, skip the step or retry with a note, and the chain carries on from your commits. It needs a local worktree with no sandbox.</p>
       <template #picture>
-        <BlogAnimation
-          name="takeover"
-          still="/blog/whats-new-in-2-7/takeover.png"
-          alt="An illustration of a takeover: an item is paused at implementation. kraft item takeover forks the worker's session into your terminal, and the item reads taken over since 14:02. You fix the failing test and commit, then exit; Kraft frees the item and prints the resume command. The item resumes, and the rest of the chain runs on your commit."
+        <SiteShot
+          src="/blog/whats-new-in-2-7/takeover.png"
+          :width="1436"
+          :height="664"
+          alt="A takeover: the board row reads taken over since 14:02, the chain stops at implementation, and the terminal runs kraft item takeover, then shows the fix and its commit"
+          :phone="{ src: '/blog/whats-new-in-2-7/takeover.png', width: 1436, height: 664 }"
         />
+        <figcaption>A takeover: the board row, the item's chain and your terminal, with a made-up run.</figcaption>
       </template>
     </SiteBlock>
 
