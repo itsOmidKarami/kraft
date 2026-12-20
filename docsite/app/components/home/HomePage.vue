@@ -60,6 +60,9 @@ const RUN_POINTS = [
               :href="demo"
             >Try the live demo</a>
           </div>
+          <SiteArrowLink to="/blog/whats-new-in-2-7">
+            New in 2.7: any ACP agent, and your hands on a stopped item
+          </SiteArrowLink>
         </div>
         <figure class="s-hero-figure">
           <HomeDemo />

@@ -213,7 +213,8 @@ const SKILLS = [
       :docs="{ to: '/guides/day-to-day/agent-integration', label: 'Use Kraft from your agent' }"
     >
       <p>The Kraft plugin gives Claude Code, Codex, Cursor and Antigravity slash commands and MCP tools. File work and clear gates without leaving the session.</p>
-      <p>Ask "what is waiting on me in Kraft?" and the agent answers from the board. Other agents reach the same tools through the MCP server.</p>
+      <p>Ask "what is waiting on me in Kraft?" and the agent answers from the board. Other agents reach the same tools through the MCP server, and <code>kraft admin init</code> sets Kraft up in every agent installed on your machine at once.</p>
+      <p>Running Herdr? Its Kraft plugin shows each live work item as a tab.</p>
       <template #picture>
         <dl class="s-ways">
           <div
@@ -225,6 +226,23 @@ const SKILLS = [
           </div>
         </dl>
         <figcaption>Some of the plugin's commands.</figcaption>
+      </template>
+    </SiteBlock>
+    <SiteBlock
+      id="takeover"
+      picture="below"
+      label="09 · TAKEOVER"
+      title="Open a stopped item's session yourself."
+      :docs="{ to: '/guides/day-to-day/take-over-an-item', label: 'Take over a stopped item' }"
+    >
+      <p>When an item is paused or has stopped for you, <code>kraft item takeover</code> opens its agent's session in the item's worktree, with the worker's conversation behind it. You work as in any session, and permission prompts come to you.</p>
+      <p>The board shows the item as taken over, with no buttons, until you exit. Then resume it, skip the step or retry with a note, and the chain carries on from your commits. It needs a local worktree with no sandbox.</p>
+      <template #picture>
+        <BlogAnimation
+          name="takeover"
+          still="/blog/whats-new-in-2-7/takeover.png"
+          alt="An illustration of a takeover: an item is paused at implementation. kraft item takeover forks the worker's session into your terminal, and the item reads taken over since 14:02. You fix the failing test and commit, then exit; Kraft frees the item and prints the resume command. The item resumes, and the rest of the chain runs on your commit."
+        />
       </template>
     </SiteBlock>
 
