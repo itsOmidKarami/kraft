@@ -26,7 +26,7 @@ const CONFIG_FILES = [
   { path: 'default.yaml', note: 'The default chain', nested: true },
   { path: 'with-lint.yaml', note: 'Extends default, adds a lint node', nested: true, yours: true },
   { path: 'library.yaml', note: 'Tasks, with the agent and model for each' },
-  { path: 'harnesses.yaml', note: 'The agents Kraft can launch' },
+  { path: 'harnesses.yaml', note: 'Harness and agent profiles' },
   { path: 'addons.yaml', note: 'The add-ons you installed' },
 ]
 const LITE_INSTALL = [
@@ -110,6 +110,7 @@ const LITE_INSTALL = [
       :docs="{ to: '/reference/harnesses', label: 'Agent harnesses' }"
     >
       <p>Each agent task names a harness and a model. Kraft ships seven harnesses: Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI and Amp.</p>
+      <p>Any other agent that speaks the Agent Client Protocol runs from one short harness file. Kraft counts its spend against your dollar caps and holds your tool limits, or refuses to launch when the agent can't support them. Kraft also bundles ACP entries for OpenCode, pi and Codex.</p>
       <p>Every shipped task runs on Claude Code, so moving one to another harness is a chain edit.</p>
       <template #picture>
         <SiteShot

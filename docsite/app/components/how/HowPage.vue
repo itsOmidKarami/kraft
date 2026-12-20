@@ -106,6 +106,7 @@ const REPOS_YAML = [
     >
       <p>A gate is a node where the chain stops for you. Read what the agent wrote, then approve it, or request changes with a note that re-runs the node that wrote it.</p>
       <p>The default chain waits for you at the spec, at the plan, before it opens a draft merge request, and before it marks it ready.</p>
+      <p>When an item stops, <code>kraft item takeover</code> opens its agent's session so you can work in it yourself, then hand the item back.</p>
       <template #picture>
         <SiteShot
           src="/site/gate-review.png"
@@ -127,6 +128,7 @@ const REPOS_YAML = [
     >
       <p>Kraft runs your tests in a node of its own, waits for your CI and has a separate reviewer decide whether a fix is done.</p>
       <p>When verification fails, an agent repairs the change and Kraft measures the whole node again. After the first repair, a judge rules whether another attempt is worth it.</p>
+      <p>The default chain also waits for your review bots before CI and fixes whichever finds a problem first. If you turn it on, Kraft also answers a bot's threads and resolves them once it confirms the fix.</p>
       <template #picture>
         <div class="s-drawing s-drawing-roomy">
           <SiteDrawingFixLoop />
