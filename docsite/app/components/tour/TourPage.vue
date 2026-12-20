@@ -239,13 +239,13 @@ const SKILLS = [
       <p>The board shows the item as taken over, with no buttons, until you exit. Then resume it, skip the step or retry with a note, and the chain carries on from your commits. It needs a local worktree with no sandbox.</p>
       <template #picture>
         <SiteShot
-          src="/blog/whats-new-in-2-7/takeover.png"
+          src="/site/takeover.png"
           :width="1436"
           :height="664"
-          alt="A takeover: the board row reads taken over since 14:02, the chain stops at implementation, and the terminal runs kraft item takeover, then shows the fix and its commit"
-          :phone="{ src: '/blog/whats-new-in-2-7/takeover.png', width: 1436, height: 664 }"
+          alt="A takeover: in your terminal, kraft item takeover opens the worker's session, and you fix the parser test and commit. On the board the item reads taken over since 14:02."
+          :phone="{ src: '/site/takeover-phone.png', width: 856, height: 300 }"
         />
-        <figcaption>A takeover: the board row, the item's chain and your terminal, with a made-up run.</figcaption>
+        <figcaption>A takeover, drawn with a made-up run.</figcaption>
       </template>
     </SiteBlock>
 
