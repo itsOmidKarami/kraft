@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 _TOOL = """#!{python}
-import json, os, sys
+import json, os, sys, time
 root = {root!r}
 name = {name!r}
 argv = sys.argv[1:]
@@ -34,6 +34,7 @@ if isinstance(reply, list):
     counts[name + " " + str(key)] = n + 1
     json.dump(counts, open(counts_path, "w"))
     reply = reply[min(n, len(reply) - 1)]
+time.sleep(reply.get("sleep", 0))
 out = reply.get("stdout", "")
 sys.stdout.write(out if isinstance(out, str) else json.dumps(out))
 sys.stderr.write(reply.get("stderr", ""))

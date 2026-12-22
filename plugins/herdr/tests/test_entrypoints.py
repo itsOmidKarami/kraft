@@ -103,6 +103,7 @@ def test_start_opens_the_bridge_once(fakes, tmp_path, present, running, close_fa
         pytest.param("w2", None, "w7", id="workspace-closed"),
         # Herdr's saved session was lost and its ids start over.
         pytest.param("w2", "notes", "w7", id="id-now-a-persons-own"),
+        pytest.param("w2", "wip", "w7", id="a-name-a-person-gave-an-item"),
         pytest.param("w2", "", "w7", id="id-now-an-unnamed-pane"),
         # A bridge tab an older plugin put in a person's own workspace.
         pytest.param(None, "kraft bridge", "w7", id="never-recorded"),
@@ -111,7 +112,8 @@ def test_start_opens_the_bridge_once(fakes, tmp_path, present, running, close_fa
 def test_start_uses_only_a_workspace_it_made(fakes, tmp_path, recorded, label, want):
     state = tmp_path / "state"
     state.mkdir()
-    items = {**ITEMS, "bbbbbbbb1": {"pane": "w2:p9"}}  # one whose naming failed has no label
+    # One whose naming failed has no label, and an older bridge kept a person's.
+    items = {**ITEMS, "bbbbbbbb1": {"pane": "w2:p9"}, "cccccccc1": {"label": "wip"}}
     (state / "panes.json").write_text(json.dumps({"items": items, "workspace": recorded}))
     panes = [] if label is None else [{"pane_id": "w2:p1", "workspace_id": "w2"}]
     if label:
@@ -125,7 +127,18 @@ def test_start_uses_only_a_workspace_it_made(fakes, tmp_path, recorded, label, w
     assert (["pane", "close", "w7:p1"] in fakes.calls("herdr")) is made
     assert len(fakes.calls("herdr", "workspace create")) == made
     saved = json.loads((state / "panes.json").read_text())
-    assert saved == {"items": items, "workspace": want}
+    assert saved["workspace"] == want and saved["items"].keys() == items.keys()
+
+
+def test_start_knows_an_item_pane_a_person_renamed(fakes, tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    items = {"aaaaaaaa1": {"pane": "w2:p1", "terminal": "term-1"}}
+    (state / "panes.json").write_text(json.dumps({"items": items, "workspace": "w2"}))
+    pane = {"pane_id": "w2:p1", "workspace_id": "w2", "terminal_id": "term-1", "label": "wip"}
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
+    assert kraft_herdr.start(kraft_herdr.Herdr(), state_dir=state) == 0
+    assert fakes.calls("herdr", "workspace create") == []
 
 
 def test_a_bridge_that_does_not_open_leaves_no_workspace_behind(fakes, tmp_path):

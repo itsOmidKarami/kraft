@@ -35,6 +35,21 @@ existing tab, found by its label, and SHALL NOT open a second tab for it.
 enforced-by: plugins/herdr/tests/test_bridge.py::test_reconcile_readopts_tabs_by_label_after_restart[beside-the-bridge], plugins/herdr/tests/test_bridge.py::test_reconcile_readopts_tabs_by_label_after_restart[elsewhere]
 origin: plugins/herdr/kraft_herdr.py §Bridge.reconcile
 
+## REQ herdr-bridge-never-finds-a-pane-by-a-persons-name
+
+The bridge SHALL find an item's pane by its terminal, by the title the bridge
+gave it, or by its recorded ID while that item's tab runs in it. It SHALL NOT
+take a pane for an item's because of a name a person gave it.
+enforced-by: plugins/herdr/tests/test_bridge.py::test_a_name_two_panes_share_is_not_an_items[name-in-the-record-closed], plugins/herdr/tests/test_bridge.py::test_a_name_two_panes_share_is_not_an_items[name-in-the-record-same-id], plugins/herdr/tests/test_bridge.py::test_a_pane_id_that_now_names_another_pane_is_left_alone[a-name-a-person-gave-both-running]
+origin: plugins/herdr/kraft_herdr.py §Bridge._find
+
+## REQ herdr-bridge-opens-one-tab-when-herdr-is-unclear
+
+IF Herdr doesn't say which tab it opened, THEN the bridge SHALL NOT open another
+for that item until the bridge starts again.
+enforced-by: plugins/herdr/tests/test_bridge.py::test_a_tab_herdr_does_not_name_is_opened_once[not-json], plugins/herdr/tests/test_bridge.py::test_a_tab_herdr_does_not_name_is_opened_once[no-answer]
+origin: plugins/herdr/kraft_herdr.py §Bridge._one
+
 ## REQ herdr-plugin-opens-only-in-a-workspace-it-made
 
 WHEN the plugin starts its bridge, it SHALL open it in a workspace it made

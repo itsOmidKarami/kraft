@@ -39,10 +39,8 @@ FINISHED = frozenset({"done", "cancelled", "archived"})
 #: Moving into one of these is the moment a person is needed.
 NEEDS_A_PERSON = frozenset({"needs_you", "failed"})
 
-#: What names the bridge's own tab, so the next `start` finds it, and what
-#: `herdr-plugin.toml` calls an item's pane until the bridge has named it.
+#: What names the bridge's own tab, so the next `start` finds it.
 BRIDGE_LABEL = "kraft bridge"
-ITEM_TITLE = "Kraft item"
 
 #: Herdr truncates a tab's name itself; this keeps the label readable first.
 LABEL_LIMIT = 60
@@ -57,6 +55,9 @@ DEBOUNCE = 1.0
 #: Seconds between reconnects: doubles from the first to the second, and a
 #: stream that stayed up a while starts over.
 BACKOFF_MIN, BACKOFF_MAX = 1.0, 30.0
+
+#: Seconds before a call is given up: a hung one would stop the bridge for good.
+HERDR_TIMEOUT, KRAFT_TIMEOUT = 15.0, 60.0
 
 DEFAULT_CONFIG = {"notify": False, "kraft": "kraft"}
 
@@ -147,6 +148,32 @@ class CommandFailed(RuntimeError):
     pass
 
 
+class Unclear(CommandFailed):
+    """No answer, or one that can't be read: the command may have done its work."""
+
+
+def _call(argv: list[str], timeout: float) -> str:
+    """What a `herdr` or `kraft` command prints."""
+    said = " ".join([Path(argv[0]).name, *argv[1:4]])
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Unclear(f"{said}: no answer in {timeout:.0f}s") from None
+    if done.returncode:
+        raise CommandFailed(f"{said}: {done.stderr.strip() or done.returncode}")
+    return done.stdout
+
+
+def _dig(answer: dict, *keys: str):
+    """One value out of Herdr's answer, which a newer Herdr may shape differently."""
+    try:
+        for key in keys:
+            answer = answer[key]
+    except (KeyError, TypeError):
+        raise Unclear(f"herdr: no {'.'.join(keys)} in its answer") from None
+    return answer
+
+
 class Herdr:
     """The `herdr` command, and nothing else of Herdr.
 
@@ -159,13 +186,9 @@ class Herdr:
         self.plugin = os.environ.get("HERDR_PLUGIN_ID") or PLUGIN_ID
 
     def run(self, *args: str) -> dict:
-        done = subprocess.run([self.binary, *args], capture_output=True, text=True)
-        if done.returncode:
-            raise CommandFailed(
-                f"herdr {' '.join(args[:3])}: {done.stderr.strip() or done.returncode}"
-            )
+        """The answer, or {} for none: where one is needed, `_dig` says it is missing."""
         try:
-            return json.loads(done.stdout)["result"] if done.stdout.strip() else {}
+            return json.loads(_call([self.binary, *args], HERDR_TIMEOUT))["result"]
         except (ValueError, KeyError, TypeError):
             return {}
 
@@ -173,15 +196,17 @@ class Herdr:
         """A new workspace, without taking focus, and the pane of the shell Herdr
         starts it with."""
         made = self.run("workspace", "create", "--label", label, "--no-focus")
-        return made["workspace"]["workspace_id"], made["root_pane"]["pane_id"]
+        return _dig(made, "workspace", "workspace_id"), _dig(made, "root_pane", "pane_id")
 
     def open_tab(self, workspace: str, entrypoint: str, *extra: str) -> dict:
-        """Open one of the plugin's panes as a tab: `pane_id`, `tab_id` and more."""
+        """Open one of the plugin's panes as a tab: `pane_id`, `tab_id`, `terminal_id`."""
         opened = self.run(
             "plugin", "pane", "open", "--plugin", self.plugin, "--entrypoint", entrypoint,
             "--workspace", workspace, "--placement", "tab", *extra, "--no-focus",
         )  # fmt: skip
-        return opened["plugin_pane"]["pane"]
+        pane = _dig(opened, "plugin_pane", "pane")
+        _dig(pane, "pane_id"), _dig(pane, "tab_id")
+        return pane
 
     def open_item_tab(self, workspace: str, item_id: str) -> dict:
         """The `item` entrypoint has no argv of its own: the item travels in the
@@ -191,12 +216,13 @@ class Herdr:
     def open_bridge_tab(self, workspace: str) -> dict:
         return self.open_tab(workspace, "bridge")
 
-    def rename(self, pane: dict, label: str, *, tab: bool = True) -> None:
-        """Name the pane, which is how it is found again, and its tab, which is
-        what Herdr's tab bar and sidebar show."""
+    def rename_pane(self, pane: dict, label: str) -> None:
+        """How it is found again once Herdr has restarted."""
         self.run("pane", "rename", pane["pane_id"], label)
-        if tab:
-            self.run("tab", "rename", pane["tab_id"], label)
+
+    def rename_tab(self, pane: dict, label: str) -> None:
+        """What Herdr's tab bar and sidebar show."""
+        self.run("tab", "rename", pane["tab_id"], label)
 
     def close(self, pane: str) -> None:
         self.run("pane", "close", pane)
@@ -223,12 +249,33 @@ class Herdr:
 
     def panes(self) -> list[dict]:
         """Every pane of every workspace: a person may have moved one of ours."""
-        return self.run("pane", "list").get("panes", [])
+        panes = _dig(self.run("pane", "list"), "panes")
+        for pane in panes:
+            _dig(pane, "pane_id")
+        return panes
+
+    def shows_item(self, pane: dict, item_id: str) -> bool:
+        """Whether a pane runs that item's tab. After a restart Herdr lists a tab
+        nobody has opened yet but runs nothing in it. Then its saved session is back,
+        so its ids still mean what they did when they were written down."""
+        try:
+            info = self.run("pane", "process-info", "--pane", pane["pane_id"])
+        except CommandFailed as exc:
+            if "pane_not_found" in str(exc):
+                return True
+            raise
+        for process in _dig(info, "process_info", "foreground_processes"):
+            argv = process.get("argv") or []
+            for at, part in enumerate(argv):
+                if Path(part).name == Path(__file__).name:
+                    # A tab the bridge opened has its item in the environment, not here.
+                    return argv[at + 1 :][:2] in (["item"], ["item", item_id])
+        return False
 
     def split(self, pane: str) -> str:
         """A new shell beside `pane`, focused: a person is about to type there."""
         made = self.run("pane", "split", pane, "--direction", "right", "--focus")
-        return made["pane"]["pane_id"]
+        return _dig(made, "pane", "pane_id")
 
     def run_in(self, pane: str, command: str) -> None:
         self.run("pane", "run", pane, command)
@@ -260,6 +307,8 @@ class Bridge:
 
     def __init__(self, herdr: Herdr, kraft: str, state_dir: Path, *, notify: bool = False) -> None:
         self.herdr, self.kraft, self.state_dir, self.notify = herdr, kraft, state_dir, notify
+        #: Items whose tab Herdr may have opened without saying which it is.
+        self._unclear: set[str] = set()
 
     # -- the file that outlives a restart ------------------------------------
 
@@ -270,8 +319,13 @@ class Bridge:
     def _load(self) -> dict:
         try:
             data = json.loads(self._panes_file.read_text())
-            return data if isinstance(data.get("items"), dict) else {"items": {}}
-        except (OSError, ValueError, AttributeError):
+            items = {i: r for i, r in data["items"].items() if isinstance(r, dict)}
+            for item_id, record in items.items():
+                # Only a title the bridge gave starts with the item's id.
+                if not str(record.get("label")).startswith(item_id[:8]):
+                    record["label"] = None
+            return {**data, "items": items}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return {"items": {}}
 
     def _save(self, data: dict) -> None:
@@ -283,12 +337,7 @@ class Bridge:
     # -- Kraft ---------------------------------------------------------------
 
     def _kraft(self, *args: str) -> str:
-        done = subprocess.run([self.kraft, *args], capture_output=True, text=True)
-        if done.returncode:
-            raise CommandFailed(
-                f"kraft {' '.join(args[:3])}: {done.stderr.strip() or done.returncode}"
-            )
-        return done.stdout
+        return _call([self.kraft, *args], KRAFT_TIMEOUT)
 
     def _board(self) -> list[dict]:
         # --all: without it the list is scoped to the repo the bridge runs in.
@@ -313,34 +362,41 @@ class Bridge:
         data = self._load()
         records: dict[str, dict] = data["items"]
         seen = set()
-        for item in board:
-            seen.add(item["id"])
-            try:
-                self._one(item, panes, records)
-            except CommandFailed as exc:
-                log(f"{item['id'][:8]}: {exc}")
-        for item_id, record in records.items():
-            if item_id not in seen:
+        try:
+            for item in board:
+                seen.add(item["id"])
                 try:
-                    self._finish(record, "archived", panes)
+                    self._one(item, panes, records)
+                except CommandFailed as exc:
+                    log(f"{item['id'][:8]}: {exc}")
+            for item_id in [i for i in records if i not in seen]:
+                try:
+                    self._finish(item_id, "archived", panes, records)
                 except CommandFailed as exc:
                     log(f"{item_id[:8]}: {exc}")
-        self._save(data)
+        finally:  # or the next pass opens every tab of this one again
+            self._save(data)
 
-    @staticmethod
-    def _recorded(record: dict, panes: list[dict]) -> dict | None:
-        """The pane a record names, while it is still that pane. Herdr's ids start
-        over when its saved session is lost, and then name a person's own panes. The
-        agent is what tells a pane of ours that a person has renamed."""
+    def _find(
+        self, item_id: str, panes: list[dict], records: dict[str, dict], label: str | None = None
+    ) -> dict | None:
+        """The item's pane. Its terminal is the same through a move and a rename,
+        until Herdr restarts. Then the title the bridge gave it finds it, and last its
+        id: Herdr's ids start over when its saved session is lost, and then name a
+        person's own panes, so what runs there has to say it too. A name a person gave
+        is never enough: two panes can share one."""
+        record = records.get(item_id, {})
+        others = {r.get("terminal") for r in records.values() if r is not record} - {None}
         for pane in panes:
-            if pane["pane_id"] == record.get("pane"):
-                named = pane.get("label") in {record.get("label"), ITEM_TITLE} - {None}
-                return pane if named or pane.get("agent") == AGENT else None
-        # Moved to another workspace, which changes its id, under a name of its own.
-        if record.get("label") in (None, ITEM_TITLE):
-            return None
-        named = (p for p in panes if p.get("label") == record["label"])
-        return next((p for p in named if p.get("agent") == AGENT), None)
+            if record.get("terminal") and pane.get("terminal_id") == record["terminal"]:
+                return pane
+        for pane in panes:
+            if pane.get("label") and pane["label"] in (label, record.get("label")):
+                return pane
+        for pane in panes:
+            if pane["pane_id"] == record.get("pane") and pane.get("terminal_id") not in others:
+                return pane if self.herdr.shows_item(pane, item_id) else None
+        return None
 
     @staticmethod
     def _workspace(panes: list[dict]) -> str:
@@ -351,11 +407,14 @@ class Bridge:
         found += [p for p in panes if p.get("label") == BRIDGE_LABEL]
         return found[0]["workspace_id"] if found else os.environ.get("HERDR_WORKSPACE_ID", "")
 
-    def _finish(self, record: dict, status: str, panes: list[dict]) -> None:
+    def _finish(
+        self, item_id: str, status: str, panes: list[dict], records: dict[str, dict]
+    ) -> None:
         """Say a tab's item has ended, once. A tab someone closed has nothing to say."""
+        record = records[item_id]
         if record.get("finished") or not record.get("pane"):
             return
-        if pane := self._recorded(record, panes):
+        if pane := self._find(item_id, panes, records):
             self.herdr.report(pane["pane_id"], "idle", state_for({"display_status": status})[1])
         record.update(finished=True, status=status)
 
@@ -363,35 +422,32 @@ class Bridge:
         status = item.get("display_status") or ""
         if status in FINISHED:
             # No record means a finished item that never had a tab: it gets none.
-            if record := records.get(item["id"]):
-                self._finish(record, status, panes)
+            if item["id"] in records:
+                self._finish(item["id"], status, panes, records)
             return
         record = records.setdefault(item["id"], {})
         label = tab_label(item)
-        pane = next((p for p in panes if p.get("label") == label), None)
-        pane = pane or self._recorded(record, panes)  # the title changed: same tab, new name
+        pane = self._find(item["id"], panes, records, label)
         if pane is None:
-            pane = self.herdr.open_item_tab(self._workspace(panes), item["id"])
-            record.update(named=None, tab=None)  # a new tab can have an old one's id
+            if item["id"] in self._unclear:
+                return
+            try:
+                pane = self.herdr.open_item_tab(self._workspace(panes), item["id"])
+            except Unclear:
+                self._unclear.add(item["id"])
+                log(f"{item['id'][:8]}: its tab may be open; no other until the bridge restarts")
+                raise
+            record.update(label=None, named=None, tab=None)  # a new tab can have an old one's id
         # Written down before anything can fail: the next pass must find this tab,
-        # not open a second. An id is one item's, whatever an older record says.
+        # not open a second. A pane is one item's, whatever an older record says.
         for other in records.values():
             if other.get("pane") == pane["pane_id"]:
-                other["pane"] = None
-        record["pane"] = pane["pane_id"]
-        called = pane.get("label")  # what the pane goes by, which a person may choose
-        name = [pane["tab_id"], label]
-        if record.get("named") != name:  # once a tab, so a person's own name for it stays
-            # A tab with other panes in it may be a person's, unless we named it before.
-            shared = sum(p.get("tab_id") == pane["tab_id"] for p in panes) > 1
-            tab = not shared or pane["tab_id"] == record.get("tab")
-            try:
-                self.herdr.rename(pane, label, tab=tab)
-                record.update(named=name, tab=pane["tab_id"] if tab else None)
-                called = label
-            except CommandFailed as exc:  # the next pass tries again
-                log(f"{item['id'][:8]}: {exc}")
-        record["label"] = called
+                other.update(pane=None, terminal=None)
+        record.update(pane=pane["pane_id"], terminal=pane.get("terminal_id"))
+        try:
+            self._name(pane, label, record, panes)
+        except CommandFailed as exc:  # the next pass tries again
+            log(f"{item['id'][:8]}: {exc}")
         state, text = state_for(item)
         resume = resume_command(item["id"], self.kraft)
         self.herdr.report(pane["pane_id"], state, text, resume=resume)
@@ -400,6 +456,21 @@ class Bridge:
         if self.notify and before and before != status and status in NEEDS_A_PERSON:
             reason = self._stop_reason(item["id"], text)
             self.herdr.notify(item.get("title") or item["id"], reason)
+
+    def _name(self, pane: dict, label: str, record: dict, panes: list[dict]) -> None:
+        """Give the pane and its tab the item's title: each once a title, so a
+        person's own name for one stays."""
+        if record.get("label") != label:
+            if pane.get("label") != label:
+                self.herdr.rename_pane(pane, label)
+            record["label"] = label
+        if record.get("named") != [pane["tab_id"], label]:
+            # A tab with other panes in it may be a person's, unless we named it before.
+            shared = sum(p.get("tab_id") == pane["tab_id"] for p in panes) > 1
+            tab = not shared or pane["tab_id"] == record.get("tab")
+            if tab:
+                self.herdr.rename_tab(pane, label)
+            record.update(named=[pane["tab_id"], label], tab=pane["tab_id"] if tab else None)
 
     # -- the loop ------------------------------------------------------------
 
@@ -460,20 +531,19 @@ class Bridge:
                     last, dirty = time.monotonic(), False
         finally:
             stream.terminate()
-            stream.wait()
+            try:
+                stream.wait(HERDR_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                stream.kill()
+                stream.wait()
 
 
 def _show(kraft: str, item_id: str) -> dict | None:
     """The whole item, or None (after saying why) when Kraft cannot be asked."""
     try:
-        done = subprocess.run(
-            [kraft, "view", "show", item_id, "--json"], capture_output=True, text=True
-        )
-        if done.returncode:
-            raise ValueError(done.stderr.strip() or f"exit {done.returncode}")
-        return json.loads(done.stdout)
-    except (OSError, ValueError) as exc:  # OSError: no such command
-        print(f"kraft view show: {exc}", file=sys.stderr, flush=True)
+        return json.loads(_call([kraft, "view", "show", item_id, "--json"], KRAFT_TIMEOUT))
+    except (CommandFailed, OSError, ValueError) as exc:  # OSError: no such command
+        print(exc, file=sys.stderr, flush=True)
         return None
 
 
@@ -569,14 +639,19 @@ def start(herdr: Herdr, *, state_dir: Path | None = None) -> int:
     panes = herdr.panes()
     store = Bridge(herdr, "kraft", state_dir)
     data = store._load()
-    ours = {BRIDGE_LABEL, *(record.get("label") for record in data["items"].values())} - {None}
+    records = data["items"].values()
+    labels = {BRIDGE_LABEL, *(r.get("label") for r in records)} - {None}
+    terminals = {r.get("terminal") for r in records} - {None}
+    ours = [p for p in panes if p.get("label") in labels or p.get("terminal_id") in terminals]
     workspace, starter = data.get("workspace"), None
-    if not any(p.get("workspace_id") == workspace and p.get("label") in ours for p in panes):
+    if not any(p.get("workspace_id") == workspace for p in ours):
         workspace, starter = herdr.make_workspace(WORKSPACE)
         data["workspace"] = workspace
         store._save(data)  # before the bridge opens: from then on the file is the bridge's
     try:
-        herdr.rename(herdr.open_bridge_tab(workspace), BRIDGE_LABEL)
+        bridge = herdr.open_bridge_tab(workspace)
+        herdr.rename_pane(bridge, BRIDGE_LABEL)
+        herdr.rename_tab(bridge, BRIDGE_LABEL)
     finally:
         if starter:  # with no bridge beside it, this closes the workspace too
             _close(herdr, starter)
