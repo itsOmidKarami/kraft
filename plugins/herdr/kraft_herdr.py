@@ -386,15 +386,16 @@ class Bridge:
         person's own panes, so what runs there has to say it too. A name a person gave
         is never enough: two panes can share one."""
         record = records.get(item_id, {})
-        others = {r.get("terminal") for r in records.values() if r is not record} - {None}
         for pane in panes:
             if record.get("terminal") and pane.get("terminal_id") == record["terminal"]:
                 return pane
-        for pane in panes:
+        others = {r.get("terminal") for r in records.values() if r is not record} - {None}
+        free = [p for p in panes if p.get("terminal_id") not in others]
+        for pane in free:
             if pane.get("label") and pane["label"] in (label, record.get("label")):
                 return pane
-        for pane in panes:
-            if pane["pane_id"] == record.get("pane") and pane.get("terminal_id") not in others:
+        for pane in free:
+            if pane["pane_id"] == record.get("pane"):
                 return pane if self.herdr.shows_item(pane, item_id) else None
         return None
 
@@ -442,7 +443,7 @@ class Bridge:
         # not open a second. A pane is one item's, whatever an older record says.
         for other in records.values():
             if other.get("pane") == pane["pane_id"]:
-                other.update(pane=None, terminal=None)
+                other["pane"] = None
         record.update(pane=pane["pane_id"], terminal=pane.get("terminal_id"))
         try:
             self._name(pane, label, record, panes)
@@ -461,8 +462,7 @@ class Bridge:
         """Give the pane and its tab the item's title: each once a title, so a
         person's own name for one stays."""
         if record.get("label") != label:
-            if pane.get("label") != label:
-                self.herdr.rename_pane(pane, label)
+            self.herdr.rename_pane(pane, label)
             record["label"] = label
         if record.get("named") != [pane["tab_id"], label]:
             # A tab with other panes in it may be a person's, unless we named it before.
@@ -678,8 +678,11 @@ def takeover(herdr: Herdr, context: dict, *, state_dir: Path | None = None) -> i
     """Open `kraft item takeover` for the item whose tab has focus, in a pane
     beside it. The tab itself keeps following the log."""
     pane = _focused_pane(context)
-    items = Bridge(herdr, "kraft", state_dir or _dir("HERDR_PLUGIN_STATE_DIR"))._load()["items"]
-    item_id = next((i for i, r in items.items() if pane and r.get("pane") == pane), None)
+    bridge = Bridge(herdr, "kraft", state_dir or _dir("HERDR_PLUGIN_STATE_DIR"))
+    records = bridge._load()["items"]
+    # Found as the bridge does: a record can be older than the pane that has its id now.
+    panes = [p for p in herdr.panes() if p["pane_id"] == pane]
+    item_id = next((i for i in records if bridge._find(i, panes, records)), None)
     if item_id is None:
         message = "The focused pane is not a Kraft item tab."
         herdr.notify("Kraft", message)  # stderr ends in Herdr's plugin log, unseen

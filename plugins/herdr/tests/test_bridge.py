@@ -319,8 +319,12 @@ def test_a_pane_moved_under_another_name_is_found(fakes, state_dir, name):
         pytest.param({"pane": "w1:p6", "terminal": "term-0"}, id="same-id"),
     ],
 )
-@pytest.mark.parametrize("label", ["wip", None], ids=["name-in-the-record", "no-name"])
-def test_a_name_two_panes_share_is_not_an_items(fakes, state_dir, record, label):
+@pytest.mark.parametrize(
+    ("label", "name"),
+    [("wip", "wip"), (None, "wip"), (TITLE, TITLE)],
+    ids=["name-in-the-record", "no-name", "the-other-items-title"],
+)
+def test_a_name_two_panes_share_is_not_an_items(fakes, state_dir, record, label, name):
     """A person called both items' panes `wip` and closed one: a takeover there
     must not reach the other item."""
     save(
@@ -328,7 +332,7 @@ def test_a_name_two_panes_share_is_not_an_items(fakes, state_dir, record, label)
         aaaaaaaa1={**record, "label": label},
         bbbbbbbb1={"pane": "w1:p6", "terminal": "term-6", "label": label},
     )
-    other = {"pane_id": "w1:p6", "tab_id": "w1:t6", "terminal_id": "term-6", "label": "wip"}
+    other = {"pane_id": "w1:p6", "tab_id": "w1:t6", "terminal_id": "term-6", "label": name}
     fakes.reply("herdr", "pane list", result(panes=[{**other, "agent": "kraft"}]))
     fakes.reply("herdr", "pane process-info", runs("kraft_herdr.py", "item"))
     board(fakes, row("aaaaaaaa1", "running"), row("bbbbbbbb1", "running"))
@@ -562,6 +566,14 @@ def test_a_kraft_that_hangs_is_given_up(fakes, state_dir, monkeypatch):
     with pytest.raises(kraft_herdr.CommandFailed, match="no answer"):
         bridge(state_dir).reconcile()
     assert time.monotonic() - started < 10
+
+
+def test_a_board_row_it_cannot_read_loses_no_tab(fakes, state_dir):
+    """The tabs this pass opened are written down, or the next one opens them again."""
+    board(fakes, row("aaaaaaaa1", "running"), {"title": "no id"})
+    with pytest.raises(KeyError):
+        bridge(state_dir).reconcile()
+    assert saved(state_dir)["aaaaaaaa1"]["pane"] == "w1:p9"
 
 
 def test_a_refused_label_still_records_the_item(fakes, state_dir):

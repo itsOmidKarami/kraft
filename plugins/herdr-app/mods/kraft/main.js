@@ -30,16 +30,17 @@ const FORMS = {
   answer: { hint: "Your answer", send: "Send answer" },
 };
 
-// Read once, before the first `kraft`: which Kraft the person's shell points at.
-let settings;
-const readSettings = () => (settings ??= herdr.exec("sh", board.SETTINGS, { timeout: board.READ_TIMEOUT })
-  .then(({ stdout }) => board.settings(stdout))
-  .catch((error) => {
-    console.error("kraft panel:", error); // a shell that hangs: the default Kraft
-    return [];
-  }));
-const kraft = async (args, timeout = board.READ_TIMEOUT) => {
-  const [program, ...rest] = board.kraftArgv(await readSettings(), args);
+// Which Kraft the person's shell points at; null until that shell has said.
+let settings = null;
+const readSettings = async () => {
+  try {
+    settings ??= board.settings(await herdr.exec("sh", board.SETTINGS, { timeout: board.READ_TIMEOUT }));
+  } catch (error) {
+    console.error("kraft panel:", error); // the next poll asks again
+  }
+};
+const kraft = (args, timeout = board.READ_TIMEOUT) => {
+  const [program, ...rest] = board.kraftArgv(settings ?? [], args);
   return herdr.exec(program, rest, { timeout });
 };
 const icon = (name) => svg(`mods/kraft/${name}.svg`).size(15).flex_none();
@@ -293,7 +294,8 @@ export default class Kraft extends View {
     this.opening = false;
   }
 
-  doctor() {
+  async doctor() {
+    await readSettings(); // a click can come before the first poll's answer
     return kraft(["admin", "doctor", "--json"], ACTION_TIMEOUT);
   }
 
@@ -327,6 +329,7 @@ export default class Kraft extends View {
     const open = reuse && runningTab(name);
     if (open) return herdr.run("tab.select", { id: open.id });
     if (!args) return;
+    await readSettings();
     // `kraft` runs here, so the tab must not land in a space on another machine.
     const here = herdr.spaces().filter((space) => !space.machine);
     const space = here.find((space) => space.active) ?? here[0];
@@ -336,7 +339,7 @@ export default class Kraft extends View {
     herdr.run("tab.new", {
       name,
       folder: found ? row.repo : herdr.home(),
-      argv: board.shellArgv(await readSettings(), args),
+      argv: board.shellArgv(settings ?? [], args),
       ...(space && { space: space.id }),
     });
   }

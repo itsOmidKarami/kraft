@@ -251,10 +251,18 @@ cases("a tab keeps a shell open after kraft ends, and its arguments stay argumen
 });
 
 test("which Kraft comes from the person's own login shell, whatever else it prints", () => {
-  const shell = program("shell", 'echo "Welcome KRAFT_HOME=/no"; KRAFT_PORT=9000 KRAFT_HOME="/my kraft" KRAFT_X=1 KRAFT_HOST= sh -c "$2"');
+  const shell = program("shell", 'echo "Welcome KRAFT_HOME=/no"; KRAFT_PORT=9000 KRAFT_HOME="/my kraft" KRAFT_X=1 KRAFT_HOST= SAID="$1" sh -c "$2"');
   const { KRAFT_HOME: _, KRAFT_PORT: __, ...env } = process.env;
   const printed = execFileSync("sh", board.SETTINGS, { env: { ...env, SHELL: shell }, encoding: "utf8" });
-  assert.deepEqual(board.settings(printed).sort(), ["KRAFT_HOME=/my kraft", "KRAFT_PORT=9000"]);
+  assert.match(printed, /^SAID=-ilc$/m); // zsh reads .zshrc only with -i
+  assert.deepEqual(board.settings({ code: 0, stdout: printed }).sort(), ["KRAFT_HOME=/my kraft", "KRAFT_PORT=9000"]);
+  assert.deepEqual(board.settings({ code: 0, stdout: "HOME=/me\n" }), []);
+  assert.equal(board.settings({ code: 1, stdout: "" }), null);
+});
+
+test("kraft runs as itself when the shell sets nothing", () => {
+  assert.deepEqual(board.kraftArgv([], ["view"]), ["kraft", "view"]);
+  assert.deepEqual(board.kraftArgv(["KRAFT_PORT=1"], ["view"]), ["env", "KRAFT_PORT=1", "kraft", "view"]);
 });
 
 const tabOf = (id, name, named = true) => ({ id, name, named });

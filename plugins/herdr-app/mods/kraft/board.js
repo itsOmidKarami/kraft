@@ -232,9 +232,9 @@ export const webPath = (detail) =>
  *  Herdr opened from the Dock has only that shell's PATH. */
 export const SETTINGS = ["-c", 'exec "${SHELL:-sh}" -ilc env'];
 
-/** Those settings, as `NAME=value`, out of what `SETTINGS` printed. */
-export const settings = (stdout) =>
-  stdout.split("\n").filter((line) => /^KRAFT_(HOME|RUN_DIR|CONFIG_DIR|TEMPLATES_DIR|HOST|PORT)=./.test(line));
+/** Those settings, as `NAME=value`, out of how `SETTINGS` ended: null when the shell failed. */
+export const settings = ({ code, stdout }) => (code ? null
+  : stdout.split("\n").filter((line) => /^KRAFT_(HOME|RUN_DIR|CONFIG_DIR|TEMPLATES_DIR|HOST|PORT)=./.test(line)));
 
 /** The program and arguments that run `kraft` with those settings. */
 export const kraftArgv = (env, args) => (env.length ? ["env", ...env, "kraft", ...args] : ["kraft", ...args]);

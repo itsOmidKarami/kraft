@@ -152,25 +152,33 @@ def test_a_bridge_that_does_not_open_leaves_no_workspace_behind(fakes, tmp_path)
 def state_dir(tmp_path):
     directory = tmp_path / "state"
     directory.mkdir()
-    (directory / "panes.json").write_text(json.dumps({"items": {"aaaaaaaa1": {"pane": "w1:p3"}}}))
+    record = {"pane": "w1:p3", "terminal": "term-3"}
+    (directory / "panes.json").write_text(json.dumps({"items": {"aaaaaaaa1": record}}))
     return directory
 
 
-def test_takeover_runs_kraft_item_takeover_for_the_focused_item(fakes, state_dir):
+@pytest.mark.parametrize("focused", ["w1:p3", "w5:p1"], ids=["in-place", "just-moved"])
+def test_takeover_runs_kraft_item_takeover_for_the_focused_item(fakes, state_dir, focused):
+    fakes.reply("herdr", "pane list", result(panes=[{"pane_id": focused, "terminal_id": "term-3"}]))
     fakes.reply("herdr", "pane split", result(pane={"pane_id": "w1:p8"}))
     code = kraft_herdr.takeover(
-        kraft_herdr.Herdr(), {"focused_pane_id": "w1:p3"}, state_dir=state_dir
+        kraft_herdr.Herdr(), {"focused_pane_id": focused}, state_dir=state_dir
     )
     assert code == 0
     (split,) = fakes.calls("herdr", "pane split")
-    assert split[2] == "w1:p3"  # beside the item's tab
+    assert split[2] == focused  # beside the item's tab
     (run,) = fakes.calls("herdr", "pane run")
     assert run[2:] == ["w1:p8", "kraft item takeover aaaaaaaa1"]
 
 
-def test_takeover_refuses_a_non_kraft_pane(fakes, state_dir, capsys):
+# Herdr's ids start over when its saved session is lost, so the recorded one can be a person's.
+@pytest.mark.parametrize("focused", ["w1:p99", "w1:p3"], ids=["another-id", "a-recorded-id"])
+def test_takeover_refuses_a_non_kraft_pane(fakes, state_dir, capsys, focused):
+    pane = {"pane_id": focused, "terminal_id": "term-9"}
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
+    fakes.reply("herdr", "pane process-info", result(process_info={"foreground_processes": []}))
     code = kraft_herdr.takeover(
-        kraft_herdr.Herdr(), {"focused_pane_id": "w1:p99"}, state_dir=state_dir
+        kraft_herdr.Herdr(), {"focused_pane_id": focused}, state_dir=state_dir
     )
     assert code == 1
     assert "not a Kraft item tab" in capsys.readouterr().err
