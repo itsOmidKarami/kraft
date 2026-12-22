@@ -35,6 +35,12 @@ IF its gate or `updated_at` changed since it was drawn, THEN it SHALL send
 nothing and ask the person to look again.
 origin: plugins/herdr-app/mods/kraft/main.js §act
 
+## REQ herdr-app-a-double-click-never-approves
+
+The panel SHALL approve only on a second click made after a double click could
+have ended.
+origin: plugins/herdr-app/mods/kraft/board.js §deliberate
+
 ## REQ herdr-app-acts-only-on-clicks
 
 The panel SHALL NOT offer a Kraft action, or starting Kraft, as a mod command or a palette entry: any
@@ -45,8 +51,8 @@ origin: plugins/herdr-app/mods/kraft/main.js
 
 WHEN Kraft isn't running on this machine, the panel SHALL offer to start it, and
 SHALL start it in the person's login shell, so the server finds the same agents
-as one started from their terminal. It SHALL NOT offer this for a Kraft on
-another machine.
+as one started from their terminal. It SHALL NOT start one beside a Kraft on
+another machine that the person's agents are set to use.
 origin: plugins/herdr-app/mods/kraft/board.js §START
 
 ## REQ herdr-app-folds-without-stopping

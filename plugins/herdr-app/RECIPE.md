@@ -17,7 +17,7 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 
 - Order: `needs_you` and `failed`; `taken_over` and `paused`; `running` and `escalated`; the rest. `done`, `cancelled` and `archived` are left out.
 - Dots: `blocked` for `needs_you` and `failed`, `working` for `running`, `escalated`, `taken_over` and a gate under review, `idle` for the rest, `unknown` for a status it doesn't know.
-- One row is open at a time, and it keeps its place while the list re-sorts around it. Approve takes a second click that names the gate. Every action reads the item again first, and sends nothing if it changed; a note stays in its field.
+- One row is open at a time, and it keeps its place while the list re-sorts around it. Approve takes a second click that names the gate, at least half a second after the first: the list can move, and a double click must not approve. Every action reads the item again first, and sends nothing if it changed; a note stays in its field, also while another row is open.
 - The header's button, the strip and the `fold` command switch between 44 px and the width it had, by resizing the panel's own block. A copy draws the strip when it is itself under 160 px wide, and only a panel in a row with a `px` width folds. A copy in a tab has no button.
 - A stop is told once: `notify` while the window is active, otherwise a macOS notification. The Dock badge shows the count.
 
@@ -34,6 +34,7 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 - Import `herdr` whole. Naming `systemNotify` in the import stops the mod from loading on 0.1.21.
 - `setShared` redraws every mod, so write only what changed. It is also what stops a second copy of the panel from telling twice.
 - `exec` rejects for a missing program and for a timeout alike. Only the time tells them apart.
+- The panel reads only the Kraft on this machine: `kraft view` never follows `kraft admin init --server`. So Start Kraft looks at `kraft admin doctor` first and refuses when that is set.
 - Start Kraft goes through `$SHELL -ilc`: Kraft finds the agents through the `PATH` it starts with, and Herdr's can be the short one of an app opened from the Dock.
 - Approve and the rest are clicks, never mod commands (`fold` is the only one): any program can send a command, and Kraft records a decision as a person's.
 - The built-in layout doesn't dock a mod. Clone it first.

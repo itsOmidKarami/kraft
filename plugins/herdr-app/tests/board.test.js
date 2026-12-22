@@ -2,7 +2,10 @@
 process.env.TZ = "UTC";
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import * as board from "../mods/kraft/board.js";
@@ -139,7 +142,7 @@ cases("under review", [
 ], (d, expected) => assert.equal(board.underReview(d), expected));
 
 cases("why", [
-  ["a gate, which its label names", at("plan_approval"), ""],
+  ["a gate, which its label names", at("plan_approval", { stop_reason: "waiting at plan_approval" }), ""],
   ["a stop", detail({ stop_reason: "tests failed\nlong trace" }), "tests failed"],
   ["a question, whole", detail({ stop: { kind: "question" }, stop_reason: "needs_context: Keep the header?\nOr drop it?" }), "Keep the header?\nOr drop it?"],
   ["a question's blank ends", detail({ stop: { kind: "question" }, stop_reason: "needs_context: Which one? \n" }), "Which one?"],
@@ -413,7 +416,10 @@ cases("a gate's name", [
   ["what it approves", "spec_approval", "approve spec"],
   ["one not named after its document", "local_review", "approve local review"],
   ["with dashes", "api-design-approval", "approve api design"],
+  ["the word in the middle", "pre_approval_check", "approve pre approval check"],
 ], (id, name) => assert.equal(board.gateName(id), name));
+
+test("a button starts with a capital", () => assert.equal(board.sentence("approve spec"), "Approve spec"));
 
 test("a running row names its node in words", () =>
   assert.equal(board.label(row("a", "running", { current_node_id: "draft_merge_request" })), "draft merge request"));
@@ -429,24 +435,52 @@ const check = (over) => JSON.stringify([{ name: "home", ok: true, detail: "" }, 
 cases("the web UI's address", [
   ["from kraft admin doctor", check(), "http://127.0.0.1:8765"],
   ["no server", check({ ok: false, detail: "no Kraft server at http://127.0.0.1:8765" }), null],
+  ["over https", check({ detail: "https://kraft.example" }), "https://kraft.example"],
+  ["a failed check that names one", check({ ok: false }), null],
   ["not an address to open", check({ detail: "file:///etc/passwd" }), null],
+  ["an address inside a sentence", check({ detail: "see http://127.0.0.1:8765" }), null],
+  ["an address with more after it", check({ detail: "http://127.0.0.1:8765 (old)" }), null],
   ["no answer to read", "Traceback", null],
 ], (stdout, address) => assert.equal(board.webAddress(stdout), address));
 
 cases("the item's web page", [
   ["the final review", at("final_review"), "/work-items/ab12cd34/review"],
+  ["the local review", at("local_review_approval"), "/work-items/ab12cd34"],
   ["any other gate", at("spec_approval"), "/work-items/ab12cd34"],
   ["no gate", detail(), "/work-items/ab12cd34"],
 ], (d, path) => assert.equal(board.webPath(d), path));
 
-const down = (sentence) => board.problem({ result: { code: 1, stdout: "", stderr: sentence } }, 5);
 cases("Start Kraft", [
-  ["this machine's", down("no Kraft server at http://127.0.0.1:8765 — start one with `kraft`"), true],
-  ["another machine's, through a tunnel", down("no Kraft server at http://127.0.0.1:9000"), false],
-  ["running, but not answering", { title: "Kraft didn't answer", detail: "The panel keeps trying." }, false],
+  ["when it isn't running", { title: "Kraft isn't running", detail: "" }, true],
+  ["not when it doesn't answer", { title: "Kraft didn't answer", detail: "The panel keeps trying." }, false],
 ], (error, offered) => assert.equal(board.canStart(error), offered));
+
+const agents = (detail) => JSON.stringify([{ name: "mcp server", ok: true, detail }]);
+cases("the Kraft this person's agents use, when it's another machine's", [
+  ["set by kraft admin init --server", agents("uses https://kraft.example"), "https://kraft.example"],
+  ["this machine's", agents("registered as kraft"), null],
+  ["no answer to read", "Traceback", null],
+], (stdout, address) => assert.equal(board.elsewhere(stdout), address));
+
+test("Kraft starts in the person's own login shell", () => {
+  const shell = join(mkdtempSync(join(tmpdir(), "kraft-panel-")), "shell");
+  writeFileSync(shell, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  const ran = execFileSync("sh", board.START, { env: { ...process.env, SHELL: shell }, encoding: "utf8" });
+  assert.deepEqual(ran.trim().split("\n"), ["-ilc", "kraft admin start --detach"]);
+});
+
+test("looking never decides", () => {
+  assert.deepEqual(board.VIEWS, ["read", "diff", "log", "web"]);
+});
+
+test("a second click counts only once a double click is over", () => {
+  assert.deepEqual([board.deliberate(1000, 1200), board.deliberate(1000, 1600)], [false, true]);
+});
 
 cases("why Kraft didn't start", [
   ["Kraft's own words, after the shell's", { code: 1, stdout: "", stderr: "bash: no job control in this shell\nkraft: detached start failed: port 8765 is taken\n" }, "detached start failed: port 8765 is taken"],
+  ["after a note about an old pidfile", { code: 1, stdout: "", stderr: "kraft: removed a stale pidfile: pid 12 is gone\nkraft: refusing to start - port taken\n" }, "refusing to start - port taken"],
+  ["a refusal without Kraft's name", { code: 1, stdout: "", stderr: "refusing to bind 0.0.0.0: no password is set.\n" }, "refusing to bind 0.0.0.0: no password is set."],
+  ["a failure with no reason", { code: 1, stdout: "", stderr: "kraft: detached start failed:\nsome output\nkraft: the whole log is /x/server.log\n" }, "Kraft didn't start. Run `kraft` in a terminal to see why."],
   ["only the shell spoke", { code: 127, stdout: "", stderr: "zsh: command not found: kraft\n" }, "Kraft didn't start. Run `kraft` in a terminal to see why."],
 ], (result, text) => assert.equal(board.notStarted(result), text));

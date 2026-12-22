@@ -340,13 +340,29 @@ export function problem({ result, error }, elapsed) {
   return line.startsWith("no Kraft server at") ? { title: "Kraft isn't running", detail: line } : { title: line, detail: "" };
 }
 
-/** Kraft says so itself, and only for a server on this machine. */
-export const canStart = ({ detail }) => detail.includes("start one with `kraft`");
+export const canStart = ({ title }) => title === "Kraft isn't running";
+
+/** The other machine's Kraft that this person's agents are set to use, from `kraft admin
+ *  doctor --json`. The panel reads only this machine's, which must not run beside it. */
+export function elsewhere(stdout) {
+  try {
+    const { detail } = JSON.parse(stdout).find((check) => check.name === "mcp server");
+    return detail.match(/^uses (https?:\/\/\S+)$/)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /** `kraft admin start` in the person's own shell, as if typed there: the server finds the
  *  agents through the PATH it starts with, and Herdr's can be shorter. */
 export const START = ["-c", 'exec "${SHELL:-sh}" -ilc "kraft admin start --detach"'];
 
-/** Why it didn't start. The shell may have spoken first. */
+/** Why it didn't start. The shell, and a note about an old pidfile, may come first. */
 export const notStarted = ({ stderr }) =>
-  stderr.match(/^kraft: (.+)$/m)?.[1] ?? "Kraft didn't start. Run `kraft` in a terminal to see why.";
+  stderr.match(/^kraft: ((?!removed a stale pidfile|the whole log is).*[^:\n])$/m)?.[1]
+  ?? stderr.match(/^refusing to bind .+$/m)?.[0]
+  ?? "Kraft didn't start. Run `kraft` in a terminal to see why.";
+
+/** Whether a second click is a choice of its own: the list can move between the two clicks
+ *  of a double click, and put the button that approves under the pointer. */
+export const deliberate = (first, second) => second - first > 500;

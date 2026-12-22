@@ -41,10 +41,13 @@ export default class Kraft extends View {
     this.details = {}; // item id -> its `view show`
     this.open = null; // the open row's item id
     this.form = null; // { verb, detail, input }: a note being written
-    this.confirm = null; // the detail whose Approve was clicked once
+    this.confirm = null; // the detail whose Approve was clicked once, and when
+    this.confirmAt = 0;
     this.busy = false; // an action is running
     this.said = null; // { id, text, failed }: how the last action went
-    this.starting = false; // `kraft admin start` is running
+    this.starting = false; // from the click on Start Kraft until the board is read again
+    this.started = false; // `kraft admin start` ended
+    this.opening = false; // the web UI is on its way
     this.trouble = null; // why starting Kraft or opening its web UI failed
     this.error = null; // why the board couldn't be read
     this.readAt = null; // when it last could
@@ -59,11 +62,13 @@ export default class Kraft extends View {
   async follow(cx) {
     for (;;) {
       this.again = false;
+      const { started } = this;
       try {
         await this.poll();
       } catch (error) {
         console.error("kraft panel:", error);
       }
+      if (started) this.starting = this.started = false;
       cx.notify();
       if (this.again) continue;
       await new Promise((resolve) => {
@@ -178,7 +183,7 @@ export default class Kraft extends View {
 
   toggle(id, cx) {
     this.open = this.open === id ? null : id;
-    this.form = this.confirm = this.trouble = null;
+    this.confirm = this.trouble = null; // a note being written waits for its row
     if (this.said?.id !== id) this.said = null;
     if (this.open) this.refresh();
     cx.notify();
@@ -187,10 +192,11 @@ export default class Kraft extends View {
   click(verb, row, detail, cx) {
     if (this.busy) return;
     if (this.form?.verb === verb && this.form.detail.id === detail.id) return this.form.input.focus();
-    this.said = this.trouble = null;
+    this.said = null;
     if (verb === "approve") {
       this.confirm = detail;
-      this.form = null;
+      this.confirmAt = Date.now();
+      if (this.form?.detail.id === detail.id) this.form = null;
     } else if (FORMS[verb]) {
       const input = InputState.new({ placeholder: FORMS[verb].hint });
       input.on("change", (_e, cx) => cx.notify());
@@ -230,12 +236,12 @@ export default class Kraft extends View {
           this.said = { id, text: "Kraft didn't answer. Nothing was sent.", failed: true };
         } else if (!board.sameGate(drawn, fresh) || !board.buttons(fresh).includes(verb)) {
           this.details[id] = fresh;
-          if (this.form) this.form.detail = fresh; // the text stays, to send after a look
+          if (this.form?.detail.id === id) this.form.detail = fresh; // the text stays, to send after a look
           this.said = { id, text: "This item just changed, so nothing was sent. Look again.", failed: true };
         } else {
           const result = await kraft(board.command(verb, drawn, note), ACTION_TIMEOUT);
           this.said = { id, text: board.reply(result), failed: result.code !== 0 };
-          if (result.code === 0) this.form = null; // a refused note stays, to send again
+          if (result.code === 0 && this.form?.detail.id === id) this.form = null; // a refused note stays, to send again
         }
       } catch (error) {
         const { title } = board.problem({ error }, Date.now() - startedAt);
@@ -248,25 +254,34 @@ export default class Kraft extends View {
     });
   }
 
-  /** Runs `work` off the click that asked for it, and draws what came of it. */
+  /** Starts `work` on a click, and draws again when it's done. */
   later(work, cx) {
+    const done = work();
+    cx.notify();
     cx.spawn(async (cx) => {
-      await work().catch((error) => console.error("kraft panel:", error));
+      await done.catch((error) => console.error("kraft panel:", error));
       cx.notify();
     });
   }
 
   /** Kraft's web UI in the browser. Kraft is asked for the address each time: it can move. */
   async openWeb(path = "") {
+    if (this.opening) return;
+    this.opening = true;
     let opened = false;
     try {
       // Its exit code tells of any failed check, so only the answer counts.
-      const address = board.webAddress((await kraft(["admin", "doctor", "--json"])).stdout);
+      const address = board.webAddress((await this.doctor()).stdout);
       opened = address && (await herdr.exec("open", [address + path])).code === 0;
     } catch (error) {
       console.error("kraft panel:", error);
     }
     this.trouble = opened ? null : "Couldn't open Kraft's web UI.";
+    this.opening = false;
+  }
+
+  doctor() {
+    return kraft(["admin", "doctor", "--json"], ACTION_TIMEOUT);
   }
 
   /** Starts Kraft on this machine; it outlives Herdr. */
@@ -277,13 +292,18 @@ export default class Kraft extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const result = await herdr.exec("sh", board.START, { timeout: ACTION_TIMEOUT });
-        if (result.code) this.trouble = board.notStarted(result);
+        const other = board.elsewhere((await this.doctor()).stdout);
+        if (other) {
+          this.trouble = `Your agents use the Kraft at ${other}. This panel shows only a Kraft on this Mac.`;
+        } else {
+          const result = await herdr.exec("sh", board.START, { timeout: ACTION_TIMEOUT });
+          if (result.code) this.trouble = board.notStarted(result);
+        }
       } catch (error) {
         console.error("kraft panel:", error);
         this.trouble = "Kraft didn't start.";
       }
-      this.starting = false;
+      this.started = true;
       this.refresh();
       cx.notify();
     });
@@ -328,7 +348,7 @@ export default class Kraft extends View {
       .when(!this.error && count, (el) => el.child(
         text(`${count} need${count === 1 ? "s" : ""} you`, t.blocked).flex_none().mr(4)))
       .when(!this.error && !(this.width < 240), (el) => el
-        .child(this.tool("web", "Open Kraft in the browser", later(() => this.openWeb()), t))
+        .child(this.tool("web", "Open Kraft in the browser", later(() => this.openWeb()), t, this.opening))
         .child(this.tool("console", "Open Kraft's console", later(() => this.openTab("console", {})), t)))
       .when(dock, (el) => el.child(this.tool("fold", "Fold the Kraft panel", () => this.fold(), t)));
     const list = v_flex().id("kraft-rows").flex_1().min_h(0).overflow_y_scrollbar().mode("hover").px(8).pb(8).gap(1)
@@ -351,10 +371,10 @@ export default class Kraft extends View {
   }
 
   /** An icon button in the header, sized as Herdr's own. */
-  tool(name, label, action, t) {
+  tool(name, label, action, t, off = false) {
     return h_flex().id(`kraft-${name}`).size(26).flex_none().items_center().justify_center().rounded(7)
       .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
-      .tooltip(label).accessibility_label(label).on_click(action).child(icon(name));
+      .tooltip(label).accessibility_label(label).on_click(action).child(icon(name)).when(off, (el) => el.opacity(0.5));
   }
 
   button(id, words, action, t, { primary = false, off = false } = {}) {
@@ -415,12 +435,13 @@ export default class Kraft extends View {
       .child(h_flex().flex_wrap().ml(-6).my(-3).gap(2).children(views.map((verb) => h_flex().id(`${verb}-${row.id}`)
         .h(24).px(6).items_center().rounded(6).text_size(12).text_color(t.muted).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).active((s) => s.opacity(0.7))
-        .on_click(click(verb)).child(BUTTONS[verb]))))
+        .on_click(click(verb)).child(BUTTONS[verb]).when(verb === "web" && this.opening, (el) => el.opacity(0.5)))))
       .when(acts.length, (el) => el.child(line(...acts.map((verb) => button(verb, BUTTONS[verb], click(verb))))))
       .when(board.approveElsewhere(detail), (el) => el.child(text("Approve this one in the web UI or the console.")))
       .when(confirm, (el) => el.child(line(
         button("confirm", board.sentence(board.gateName(detail.pending_gate)),
-          (_e, cx) => this.act("approve", this.confirm, undefined, cx), { primary: true }),
+          (_e, cx) => board.deliberate(this.confirmAt, Date.now()) && this.act("approve", this.confirm, undefined, cx),
+          { primary: true }),
         button("cancel", "Cancel", (_e, cx) => this.dismiss(cx)))))
       .when(form, (el) => el
         .child(v_flex().on_key_down((e, cx) => {
