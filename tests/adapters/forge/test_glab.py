@@ -242,12 +242,30 @@ async def test_glab_ci_status_only_trusts_a_pipeline_for_the_current_head(
 
     assert status.state == expected
     assert ("no pipeline for" in status.jobs[0]) is (expected == "pending"), status.jobs
-    assert not status.no_checks, "before the merge a missing pipeline is a plain wait"
+    assert not status.no_checks, "another head's pipeline shows the project has CI"
     assert says in "\n".join(status.jobs)
     if expected == "success":
         assert status.sha == branch_head, "reported the merge commit, not the head it tested"
     asked = any("/repository/commits/" in call for call in cli.calls("glab"))
     assert asked is reads_a_commit
+
+
+@pytest.mark.parametrize(
+    ("merge_status", "no_checks"),
+    [("mergeable", True), ("draft_status", True), ("conflict", False)],
+)
+async def test_glab_ci_status_says_when_a_merge_request_has_no_pipeline(
+    cli, repo, merge_status, no_checks
+):
+    """What `run._no_ci` reads, on a draft too. Not on an unmergeable read,
+    which would start a rebase over GitLab's stale answer just after a push."""
+    subprocess.run(["git", "branch", "kraft/abc"], cwd=repo, check=True)
+    view = json.dumps({**json.loads(_mr_view()), "detailed_merge_status": merge_status})
+    cli.stub("glab", routes={**glab_mr(view), PIPELINES: "[]"})
+
+    status = await forge.GlabCli().ci_status(repo=repo, mr=NO_MR, branch="kraft/abc")
+
+    assert (status.state, status.no_checks) == ("pending", no_checks)
 
 
 def _payload_lags(head: str, status: str) -> dict:

@@ -633,7 +633,7 @@ async def create_work_item(body: NewWorkItem, request: Request, dry_run: bool = 
 
     # Present only when there is one: a null field on every successful create is
     # noise in `kraft item create`'s kv block and in the API.
-    warning = deps._bead_warning(st, wid)
+    warning = deps._bead_warning(st, wid, named=bool(body.implements_beads))
     extra = {"bead_warning": warning} if warning else {}
     if duplicates:
         extra["duplicate_warning"] = (
@@ -890,7 +890,7 @@ async def duplicate_work_item(wid: str, request: Request):
             repository_steering=repo_steering,
             attachments=attachments,
             status=WorkItemStatus.PAUSED,
-            auto_gate=True,
+            auto_gate=bool(row["auto_gate"]),
             policy_override=item_policy.model_dump(exclude_none=True, exclude_defaults=True)
             if item_policy is not None
             else None,

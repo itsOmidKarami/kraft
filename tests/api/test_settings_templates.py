@@ -411,7 +411,7 @@ def test_a_chain_summary_names_its_parent_and_its_children(client):
         assert client.put(f"/api/templates/chains/{id}", json={"text": text}).status_code == 200
     listed = {t["id"]: t for t in client.get("/api/templates/chains").json()}
     assert (listed["team"]["extends"], listed["team"]["extended_by"]) == ("middle", [])
-    assert listed["default"]["extended_by"] == ["middle", "team"]
+    assert listed["default"]["extended_by"] == ["hands-off", "middle", "team"]
     # A child that writes no description shows the one it inherits.
     assert listed["team"]["description"] == "Ours."
 

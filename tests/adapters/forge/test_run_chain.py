@@ -603,6 +603,26 @@ async def test_merge_does_not_treat_a_rebased_submodule_as_landed_in_a_multi_rep
     assert fake.merged == []
 
 
+async def test_a_root_without_ci_checks_does_not_merge_a_member_whose_ci_is_late(
+    item_on, database, run_dirs, tmp_path, monkeypatch
+):
+    """`ci_checks: false` is the root's word on the root: `mr.ci` skipped the
+    member on it, so the member's merge is the only thing that looks."""
+    it, worktree, branch = await _multi_repo_item(item_on, database, run_dirs, tmp_path, "ignore")
+    member = worktree / "repos" / "pkg"
+    write(member, ".github/workflows/ci.yml", "on: pull_request\n")
+    commit_all(member)
+    fake = forge.FakeForge(ci_states=["pending"], ci_no_checks=True)
+    await fake.open_mr(repo=member, branch=branch, base="main", title="t", body="b")
+
+    status = await _run_task(
+        database, run_dirs, it, worktree, branch, fake, monkeypatch, handler="merge",
+        ci_checks=False,
+    )  # fmt: skip
+
+    assert (status, fake.merged) == ("waiting", [])
+
+
 async def test_the_shape_that_broke_on_9d0ab38ff3c9439b90506df0f6966660(
     walk, item_on, database, run_dirs, tmp_path
 ):

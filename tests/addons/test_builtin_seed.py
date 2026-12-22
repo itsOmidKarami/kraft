@@ -40,13 +40,14 @@ def test_a_seeded_home_runs_the_builtin_chain(tmp_path, monkeypatch):
         .read_text()
         .endswith("id: default\nextends: kraft-default:default\n")
     )
-    quick = (home / "chains" / "quick-task.yaml").read_text()
-    assert quick.endswith("id: quick-task\nextends: kraft-default:quick-task\n")
+    for chain in ("hands-off", "quick-task"):
+        text = (home / "chains" / f"{chain}.yaml").read_text()
+        assert text.endswith(f"id: {chain}\nextends: kraft-default:{chain}\n")
     assert (home / "library.yaml").read_text().endswith("\ntasks: {}\n")
     addons = load.installed(home, tmp_path / "run" / "addons")
     library = TemplateLibrary.from_yaml_dir(home, skills_dir=None, addons=addons)
     builtin_library = TemplateLibrary.from_yaml_dir(REPO_CONFIG, skills_dir=None)
-    for chain in ("default", "quick-task"):
+    for chain in ("default", "hands-off", "quick-task"):
         assert _node_ids(library, chain) == _node_ids(builtin_library, chain)
     report = lint_report(home, addons=addons)
     assert report["valid"], report["issues"]

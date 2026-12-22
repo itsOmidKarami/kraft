@@ -67,8 +67,8 @@ _PROMPT = (
     + _REJECT
     + '  "verdict": "fixed"     -- you repaired something in this worktree. You '
     "may edit and commit here, but you may not then approve your own edit: the "
-    "node re-runs and is measured again. `concerns` says what you changed. Note "
-    "what that costs: the whole node runs again and is reviewed again, so this "
+    "work goes back, as after a rejection, and is measured again. `concerns` says "
+    "what you changed. Note what that costs: it is done and reviewed again, so this "
     "is the right call for a defect you would otherwise have rejected for, and "
     "the wrong one for a nit you could have let through.\n"
     '  "verdict": "undecided" -- anything else. A person looks at it, with your '

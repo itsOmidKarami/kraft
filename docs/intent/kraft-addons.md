@@ -710,7 +710,7 @@ origin: src/kraft/addons/builtin.py
 
 ## REQ a-new-home-seeds-thin-chains
 
-WHEN Kraft seeds a home that has no config, it SHALL write `chains/default.yaml` and `chains/quick-task.yaml` as chains that only `extend: kraft-default:<id>`, and an empty `library.yaml`, so a release's changes to the built-in reach the home beneath any override.
+WHEN Kraft seeds a home that has no config, it SHALL write `chains/default.yaml`, `chains/hands-off.yaml` and `chains/quick-task.yaml` as chains that only `extend: kraft-default:<id>`, and an empty `library.yaml`, so a release's changes to the built-in reach the home beneath any override.
 enforced-by: tests/addons/test_builtin_seed.py::test_a_seeded_home_runs_the_builtin_chain
 origin: src/kraft/addons/builtin.py §write_thin_seed
 

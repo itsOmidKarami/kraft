@@ -122,7 +122,7 @@ kraft repo connect
 
 Open `http://127.0.0.1:8765`, then follow
 [Your first work item](https://kraft-sdlc.dev/get-started/first-work-item): it
-files a small change, stops at a gate for your approval and finishes. The
+runs one small change from a single command to a finished item. The
 [install guide](https://kraft-sdlc.dev/get-started/install) has the other agents,
 updating and uninstalling. Coming from 1.4? Read
 [Upgrade from 1.4](https://kraft-sdlc.dev/guides/run/upgrade-from-1-4) first.

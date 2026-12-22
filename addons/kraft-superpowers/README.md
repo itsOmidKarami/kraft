@@ -1,7 +1,7 @@
 # kraft-superpowers
 
-A [Kraft](https://kraft-sdlc.dev) add-on: Kraft's shipped chains, `default` and
-`quick-task`, with the methods of the
+A [Kraft](https://kraft-sdlc.dev) add-on: Kraft's shipped chains, `default`,
+`hands-off` and `quick-task`, with the methods of the
 [superpowers](https://github.com/obra/superpowers) plugin on the tasks that write
 the spec and the plan, implement and repair.
 

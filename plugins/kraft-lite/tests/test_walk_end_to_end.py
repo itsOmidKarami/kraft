@@ -474,7 +474,12 @@ def test_chains_available_lists_every_library(kl_cli, tmp_path):
 
     found = {c["id"]: c["source"] for c in kl_cli(tmp_path, "chains", "--available")}
 
-    assert found == {"repo:mine": "repo", "default": "bundled", "quick-task": "bundled"}
+    assert found == {
+        "repo:mine": "repo",
+        "default": "bundled",
+        "hands-off": "bundled",
+        "quick-task": "bundled",
+    }
 
 
 #: What a run or a registry from before V1 is refused with, by where it lies.

@@ -202,10 +202,13 @@ class Notifier:
             except Exception:
                 logger.exception("notifier drain iteration failed")
 
-    def _should_send(self, ev: dict) -> bool:
+    def _subscribed(self, ev: dict) -> bool:
         if not self._config.get("enabled") or not self._config.get("url"):
             return False
-        if ev["type"] not in (self._config.get("events") or []):
+        return ev["type"] in (self._config.get("events") or [])
+
+    def _should_send(self, ev: dict) -> bool:
+        if not self._subscribed(ev):
             return False
         # Before the coalescing window: a held event is no message, so a
         # hand-back seconds later still pages.
@@ -238,9 +241,10 @@ class Notifier:
             return False
 
     def release(self, seq: int) -> None:
-        """Send a held event now, outside the coalescing window."""
+        """Send a held event now, outside the coalescing window, if it is still
+        subscribed."""
         ev = self.held.pop(seq, None)
-        if ev is not None:
+        if ev is not None and self._subscribed(ev):
             self._dispatch(ev)
 
     def _parent_id(self, work_item_id: str) -> str | None:

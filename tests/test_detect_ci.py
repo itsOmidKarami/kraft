@@ -11,6 +11,8 @@ from support.probe import chosen as _chosen
 from support.probe import propose as _propose
 from support.probe import repo_with as _repo
 
+from kraft import detect
+
 # ── CI ──
 
 _WORKFLOW = ".github/workflows/ci.yml"
@@ -412,3 +414,29 @@ def test_a_quoted_pattern_a_test_runner_reads_is_still_chosen(tmp_path, line):
     is not perl's `-E`, and `-Werror` holds no `c` to read (R11s-02)."""
     p = _propose(_repo(tmp_path, _workflow(f"      - run: {_yaml_quoted(line)}\n")))
     assert p.test_command == line
+
+
+@pytest.mark.parametrize(
+    ("file", "is_ci"),
+    [
+        (".github/workflows/ci.yaml", True),
+        (".gitlab-ci.yml", True),
+        (".circleci/config.yaml", True),
+        ("azure-pipelines.yaml", True),
+        (".buildkite/pipeline.yaml", True),
+        (".cirrus.yml", True),
+        (".woodpecker.yaml", True),
+        ("Jenkinsfile", True),
+        ("appveyor.yml", True),
+        (".semaphore/semaphore.yml", True),
+        ("src/ci.py", False),
+        (".github/dependabot.yml", False),
+        (".gitlab/merge_request_templates/special.md", False),
+        ("docs/Jenkinsfile.md", False),
+    ],
+    ids=lambda v: v if isinstance(v, str) else "",
+)
+def test_a_repo_has_ci_when_it_holds_a_ci_file_of_any_known_system(file, is_ci):
+    """Wider than the files a test command is read from: a miss here ends the
+    wait for CI that is only slow."""
+    assert detect.has_ci(["README.md", file]) is is_ci

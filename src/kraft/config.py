@@ -458,7 +458,7 @@ class RepoEntry(BaseModel):
     #: `false`: this repository runs no CI, so both CI waits, `mr.ci` before
     #: the merge and `mr.post_merge_ci` after it, pass at once instead of
     #: waiting on checks that never come (Kraft-9efnk.12). Opt-in: an absent
-    #: key waits, as before.
+    #: key waits, but not for CI the repo has no file for (`forge.run._no_ci`).
     ci_checks: bool = True
     #: Failed-job name globs (`fnmatch`, case-insensitive) that are publish
     #: jobs, such as a deploy to Pages. A red post-merge pipeline whose every

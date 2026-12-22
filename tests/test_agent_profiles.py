@@ -602,6 +602,10 @@ SHIPPED_LAUNCHES = [
     ]
     for launch in _and_its_reviewer(row)
 ]
+#: `hands-off` launches what `default` does: it changes only what a verdict may do.
+SHIPPED_LAUNCHES[-1:-1] = [
+    ("hands-off", *row[1:]) for row in SHIPPED_LAUNCHES if row[0] == "default"
+]
 
 
 def test_the_shipped_library_selects_profiles_and_launches_as_before(monkeypatch):

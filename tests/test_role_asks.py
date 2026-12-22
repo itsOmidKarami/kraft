@@ -344,18 +344,19 @@ async def test_no_krafts_review_after_a_hand_back(database, run_dirs, monkeypatc
 
 
 @pytest.mark.parametrize(
-    ("auto_gate", "listening", "held"),
+    ("auto_gate", "listening", "hands_back", "held"),
     [
-        pytest.param(False, True, False, id="auto-gate-off-sends"),
-        pytest.param(True, False, False, id="no-listening-grantee-sends"),
-        pytest.param(True, True, True, id="listening-grantee-holds"),
-        pytest.param(True, "final", False, id="a-final-review-is-never-held"),
+        pytest.param(False, True, True, False, id="auto-gate-off-sends"),
+        pytest.param(True, False, True, False, id="no-listening-grantee-sends"),
+        pytest.param(True, True, True, True, id="listening-grantee-holds"),
+        pytest.param(True, "final", True, False, id="a-final-review-is-never-held"),
+        # The agent is asked before Kraft's own reviewer, which then never runs.
+        pytest.param(True, "reviewed", False, False, id="a-grantee-before-a-reviewer-sends"),
     ],
 )
-async def test_holds_page(database, run_dirs, auto_gate, listening, held):
-    await seed_gate(
-        database, run_dirs, **({"chain_finalized": True} if listening == "final" else {})
-    )
+async def test_holds_page(database, run_dirs, auto_gate, listening, hands_back, held):
+    keys = {"final": {"chain_finalized": True}, "reviewed": {"auto_review": True}}
+    await seed_gate(database, run_dirs, **keys.get(listening, {}))
     await database.write(
         lambda c: c.execute("UPDATE work_items SET auto_gate = ?", (int(auto_gate),))
     )
@@ -365,7 +366,7 @@ async def test_holds_page(database, run_dirs, auto_gate, listening, held):
         db=database,
         listening=listening_to() if listening else Listening(),
         notifier=SimpleNamespace(
-            config={"events": ["gate_requested", "agent_role_ask_handed_to_person"]}
+            config={"events": ["gate_requested", *["agent_role_ask_handed_to_person"] * hands_back]}
         ),
     )
     assert role_asks.holds_page(st, ev) is held

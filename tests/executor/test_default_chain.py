@@ -11,12 +11,12 @@ which a test library seeded for the fake agent turns into a subprocess.
 from pathlib import Path
 
 import pytest
-from support.harness import NO_SETUP
+from support.harness import NO_SETUP, write
 from support.item_walk import approve, commits_a_fix, merge_drops, walk_once
 
-from kraft import db, events, executor, item_paths, store
+from kraft import db, events, executor, gate_review, item_paths, store
 from kraft import policy as _policy
-from kraft.executor import gates, stops
+from kraft.executor import gates, stops, walk
 from kraft.templates.library import TemplateLibrary
 from kraft.templates.models import BuiltinTask
 from kraft.vocab import ChainEvent
@@ -446,6 +446,45 @@ async def test_default_chain_rewinds_a_train_drop_through_final_review(
         "post_merge_ci",
     ]
     assert script.calls[:2] == ["merge", "repair"]
+
+
+@pytest.mark.parametrize(
+    ("chain_id", "stops_at"),
+    [("default", "spec_approval"), ("hands-off", "final_review")],
+)
+async def test_an_approving_reviewer_carries_hands_off_to_the_final_review(
+    item_on, script, run_dirs, monkeypatch, chain_id, stops_at
+):
+    """One reviewer that approves every gate it is given. `default` still asks a
+    person at its first gate. `hands-off` asks at none before `final_review`,
+    whose approval merges: there the approval is a pass, and the draft waits."""
+    chain = TemplateLibrary.from_yaml_dir(SEEDED).resolve_chain(chain_id)
+    it = await item_on(chain, "spec", auto_gate=True)
+    for kind in ("spec", "plan", "work_brief", "review_brief"):
+        write(item_paths.docs_dir(run_dirs, it.id), f"{kind}.md", f"# {kind}\n")
+
+    async def approves(*_, **__):
+        return "approve", "checked it"
+
+    async def cleared(row, gate, **_):
+        return walk.chain_of(row).chain.nodes, None
+
+    monkeypatch.setattr(gate_review, "review", approves)
+    status = await gates.review_gates(
+        await _walk(it, chain, "spec"),
+        it.database,
+        run_dirs,
+        work_item_id=it.id,
+        policy=POLICY,
+        launch=executor.LaunchContext(repo_entry=NO_SETUP),
+        on_approve=cleared,
+    )
+
+    assert status == "awaiting_gate"
+    assert gates.pending_gate(it.database, it.id) == stops_at
+    approved = [(e["payload"]["gate"], e["payload"]["by"]) for e in it.events("gate_approved")]
+    assert approved == [(g, "agent") for g in _GATES[: _GATES.index(stops_at)]]
+    assert "merge" not in script.calls
 
 
 async def test_a_final_review_rejection_asks_the_approved_local_review_again(

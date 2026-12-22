@@ -15,15 +15,15 @@ def test_the_table_lists_each_component_its_kind_and_the_chains_using_it(app, ca
     monkeypatch.setenv("COLUMNS", "400")
     cli.main(["admin", "templates", "library"])
     rows = {line.split()[0]: line.split() for line in capsys.readouterr().out.splitlines()[1:]}
-    assert rows["tasks.implementer"][1:] == ["tasks", "default,", "quick-task"]
-    assert rows["nodes.verification"][1:] == ["nodes", "default"]
+    assert rows["tasks.implementer"][1:] == ["tasks", "default,", "hands-off,", "quick-task"]
+    assert rows["nodes.verification"][1:] == ["nodes", "default,", "hands-off"]
 
 
 def test_one_component_prints_its_definition_and_users(app, capsys):
     cli.main(["admin", "templates", "library", "implementer"])
     out = capsys.readouterr().out
     assert "tasks.implementer" in out
-    assert "used by  default, quick-task" in out
+    assert "used by  default, hands-off, quick-task" in out
     # The definition as written, readable as YAML.
     definition = yaml.safe_load(out.split("definition:\n", 1)[1])
     assert definition["prompt"] == "Implement the approved plan."

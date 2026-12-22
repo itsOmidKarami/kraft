@@ -57,6 +57,22 @@ def test_it_documents_the_result_file_keys(text):
         assert f"`{key}`" in text
 
 
+def test_it_walks_the_spec_and_leaves_out_what_was_built_elsewhere(text):
+    """A requirement nobody built is not in the diff. A slice's plan tags every
+    other slice's tasks `[DONE]`, and flagging those would spend its fix loop."""
+    intent = " ".join(
+        text.split("**Correctness against intent.**", 1)[1].split("- **", 1)[0].split()
+    )
+
+    assert "Go through the spec's requirements one at a time" in intent
+    assert "One the code doesn't meet is `critical`" in intent
+    assert "with nothing built it needs no `file`" in intent
+    assert "a step done another way is no finding while the requirement holds" in intent
+    assert "Leave out what the spec puts out of scope" in intent
+    assert "Tasks it tags `[DONE]`, and tasks your instructions give to another slice" in intent
+    assert "findings from an earlier round, don't walk the whole spec again" in intent
+
+
 def test_the_seeded_code_review_task_selects_this_skill():
     """V1 selects a skill by name from a task (`skill: kraft:code-review`); the
     seeded in-loop reviewer is the task that does."""
