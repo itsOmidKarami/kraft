@@ -36,6 +36,15 @@ Look for, in rough order of what actually bites:
   instructions point at them, and with no spec, judge against the task line.
   Code that passes its tests and does something else is the most expensive
   defect on this list, because nothing downstream catches it.
+
+  Go through the spec's requirements one at a time and find the code that meets
+  each, in the diff or already there. The diff shows only what was built, so a
+  requirement nobody built is found no other way. One the code doesn't meet is
+  `critical`; its `message` quotes the requirement. The plan is how someone meant
+  to get there: a step done another way is no finding while the requirement
+  holds. Leave out what the spec puts out of scope. When the plan tags tasks
+  `[DONE]`, those were built elsewhere, so only what its other tasks deliver is
+  yours to look for.
 - **Error and edge paths.** What happens on empty, on missing, on a failed
   call, on a concurrent second caller. Tests written alongside a change tend to
   cover the path the author had in mind.
