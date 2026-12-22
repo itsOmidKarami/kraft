@@ -215,11 +215,11 @@ def _say_connected(result: dict) -> None:
     if result.get("held"):
         _print(result["held"])
     elif result.get("enabled") is False:
-        again = f"kraft repo connect {shlex.quote(result['path'])}"
+        again = f"kraft repo connect {shlex.quote(result['path'])} -y"
         _print(
             "saved disabled: no test command found in its task runners, toolchain files or CI. "
-            f"To enable it, run `{again} --test-command 'YOUR TEST COMMAND'`, "
-            f"or `{again} --no-tests` if it has none"
+            f"To enable it, run `{again} --test-command 'YOUR TEST COMMAND'` with its test "
+            f"command filled in, or `{again} --no-tests` if it has none"
         )
 
 

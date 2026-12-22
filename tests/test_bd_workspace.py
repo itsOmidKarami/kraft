@@ -110,18 +110,25 @@ def test_a_repo_with_no_beads_workspace_still_files_a_work_item(client, repo):
 
 @pytest.mark.beads_adapter
 @pytest.mark.parametrize(
-    ("tracked", "implements", "warned"),
-    [(False, [], False), (True, [], True), (False, ["bd-1"], True)],
-    ids=["beads-unused", "repo-has-a-tracker", "a-bead-is-named"],
+    ("tracked", "implements", "bd_folder", "warned"),
+    [
+        (False, [], None, False),
+        (True, [], None, True),
+        (False, ["bd-1"], None, True),
+        (False, [], "moved-away", True),
+    ],
+    ids=["beads-unused", "repo-has-a-tracker", "a-bead-is-named", "its-folder-is-gone"],
 )
 def test_no_bd_on_path_still_files_a_work_item(
-    client, tmp_path, monkeypatch, repo, tracked, implements, warned
+    client, tmp_path, monkeypatch, repo, tracked, implements, bd_folder, warned
 ):
     """Kraft-7gy: bd is a tracker a newcomer has never heard of. Not having it
     installed is not an intake failure, nor worth a warning to someone who uses
     no beads. The timeline records it either way."""
     if tracked:
         (repo / ".beads").mkdir()
+    if bd_folder:
+        monkeypatch.setenv("KRAFT_BD_CWD", str(tmp_path / bd_folder))
     # After the fixtures, which need the real bd to build their workspaces.
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     connect_repo(repo)

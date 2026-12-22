@@ -131,8 +131,10 @@ def _bead_warning(st, wid: str, *, named: bool) -> str | None:
     if row is None:
         return None
     payload = json.loads(row["payload"])
-    missing = payload["reason"].startswith(beads.NOT_INSTALLED)
-    if missing and not named and not (Path(payload["cwd"]) / ".beads").is_dir():
+    # A folder that is gone reads as "not installed" too, and somebody set it.
+    cwd = Path(payload["cwd"])
+    missing = payload["reason"].startswith(beads.NOT_INSTALLED) and cwd.is_dir()
+    if missing and not named and not (cwd / ".beads").is_dir():
         return None
     return payload["reason"]
 

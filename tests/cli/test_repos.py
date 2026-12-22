@@ -6,6 +6,8 @@ import asyncio
 import fnmatch
 import json
 import os
+import re
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -101,20 +103,19 @@ def test_connect_says_when_it_saved_the_repo_disabled(app, capsys, repo):
 
 
 @pytest.mark.parametrize(
-    ("said", "flags", "saved"),
-    [
-        ("--test-command", ["--test-command", "pytest -q"], "pytest -q"),
-        ("--no-tests", ["--no-tests"], ""),
-    ],
+    ("said", "saved"),
+    [("--test-command", "pytest -q"), ("--no-tests", "")],
     ids=["a-command", "no-tests"],
 )
-def test_what_connect_says_to_run_enables_the_repo(app, capsys, repo, said, flags, saved):
-    """The line a repo saved disabled ends with is a command that works as is,
-    not an edit of repos.yaml."""
+def test_what_connect_says_to_run_enables_the_repo(app, capsys, tmp_path, said, saved):
+    """The line a repo saved disabled ends with holds a command that works as
+    it is printed, its test command filled in, not an edit of repos.yaml."""
+    repo = make_repo(tmp_path, "my repo")
     cli.main(["repo", "connect", str(repo)])
-    assert f"`kraft repo connect {repo} {said}" in capsys.readouterr().out
+    printed = re.findall(r"`(kraft repo connect [^`]*)`", capsys.readouterr().out)
+    [command] = [c for c in printed if said in c]
 
-    cli.main(["repo", "connect", str(repo), *flags])
+    cli.main(shlex.split(command.replace("YOUR TEST COMMAND", "pytest -q"))[1:])
     [entry] = asyncio.run(client.repos())
     assert (entry["test_command"], entry["enabled"]) == (saved, True)
 
