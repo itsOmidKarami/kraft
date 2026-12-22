@@ -24,7 +24,7 @@ from kraft import (
 )
 from kraft import policy as _policy
 from kraft import slices as _slices
-from kraft.executor import stops
+from kraft.executor import read_only, stops
 from kraft.executor.context import LaunchContext, OnApprove
 from kraft.store import _now as _now
 from kraft.store.gates import GateNotPending as GateNotPending
@@ -298,6 +298,7 @@ async def apply_verdict(
     agent: dict | None = None,
     ask_id: str | None = None,
     guard: Callable[[sqlite3.Connection], str | None] | None = None,
+    edited: bool = False,
 ) -> VerdictOutcome:
     """Apply a reviewer's verdict on `gate`'s request `(round, requested_seq)`,
     only while that request still stands (`store.verdict_refusal`). Checked
@@ -310,6 +311,8 @@ async def apply_verdict(
 
     `guard` (an outside agent's ask, `role_asks.verdict_guard`) is checked
     beside the request in each of those writes, its reason the refusal's.
+    `edited` says the reviewer changed the checkout, which decides where its
+    `fixed` goes back to.
 
     It starts no walk and holds no bracket: a caller that claims the item
     brackets this call and starts the walk from `start`.
@@ -381,9 +384,11 @@ async def apply_verdict(
         # the gate" would dispatch nothing and re-request the same gate (Ruling
         # 54). `None` when the gate is first in the chain -- there is nothing to
         # re-measure, and `reject_target`'s own fallback lands back on the gate.
-        # `reject` takes the chain's own `reject_to`. Both count against the
-        # same cap.
-        repaired = preceding_exec_node(nodes, gate_node_index(nodes, gate))
+        # `reject` takes the chain's own `reject_to`, and so does a `fixed` that
+        # changed the checkout: the node before the gate may only have written
+        # its document (`work_brief` before `local_review`), and code goes back
+        # through its tests and its review. Both count against the same cap.
+        repaired = None if edited else preceding_exec_node(nodes, gate_node_index(nodes, gate))
         target = await apply_rejection(
             db,
             policy,
@@ -783,6 +788,15 @@ async def review_gates(
         # checks it moved nothing (`reviewed_head.moved_under`).
         folder = inplace.item_folder(run_dirs, row)
         read_tips = reviewed_head.pin_for(db, row, gate, folder)
+        # What a deciding reviewer changed, committed or not (one that checks
+        # first is compared inside `review`, which ignores its verdict).
+        decides = not gate_review.checks_first(node)
+        before = None
+        if decides:
+            await read_only.close_idle_agent(db, row, launch)
+            before = read_only.snapshot(db, row, launch, folder)
+            if before is not None and any(None in was for was in before.values()):
+                before = None  # git can't read it now, so it has nothing to compare
         try:
             verdict, note = await gate_review.review(
                 db,
@@ -829,6 +843,12 @@ async def review_gates(
             await _discard_verdict(db, work_item_id, gate, verdict, refusal)
             return status_of(db, work_item_id)
 
+        edited = (
+            read_only.changed(db, row, launch, folder, before)
+            if before is not None and verdict in ("approve", "fixed")
+            else []
+        )
+
         # A checks-first reviewer never clears its gate, whatever `review()`
         # returned: an allowlist here, not trust in the mapping there.
         if gate_review.checks_first(node):
@@ -865,6 +885,14 @@ async def review_gates(
             why = (
                 f"Kraft last pushed {behind['pushed'][:12]}, not the head the agent "
                 "reviewed: the merge request and its CI never saw it, so a person decides"
+            )
+        elif verdict == "approve" and edited:
+            # Any other gate: its approval pins no head, so nothing later would
+            # notice code that no test and no review has seen.
+            verdict = "undecided"
+            why = (
+                f"the checkout changed while the agent reviewed it ({read_only.named(edited)}), "
+                "and no reviewer approves its own edit: a person decides"
             )
 
         if verdict == "undecided":
@@ -930,6 +958,7 @@ async def review_gates(
                 by="agent",
                 tips=read_tips,
                 seen=seen,
+                edited=bool(edited),
             )
             if not outcome.applied:
                 if outcome.reason == "refused":
