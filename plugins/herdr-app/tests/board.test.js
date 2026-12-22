@@ -191,6 +191,8 @@ cases("Take over", [
   ["a step's own agent ran", stopped("implementation", "failed", [ran("implementation")]), true],
   ["only the repair agent ran", stopped("implementation", "cap", [ran("implementation", { hook_point: "implementation.fix_loop.repair.fix" })]), true],
   ["only the fix loop's judge ran", stopped("implementation", "cap", [ran("implementation", { hook_point: "implementation.fix_loop.judge" })]), false],
+  ["only the judge of a node in the group ran", stopped("implementation", "cap", [ran("implementation", { hook_point: "implementation.build.fix_loop.judge" })]), false],
+  ["only the helper of a node in the group ran", stopped("implementation", "failed", [ran("implementation", { hook_point: "implementation.build.escalation.help" })]), false],
   ["only the step's helper agent ran", stopped("implementation", "failed", [ran("implementation", { hook_point: "implementation.escalation" })]), false],
   ["failed at a gate its reviewer read", stopped("local_review", "failed", [ran("local_review", { hook_point: "local_review.auto_review" })]), false],
   ["failed at a gate that got a reply", stopped("local_review", "failed", [ran("local_review", { hook_point: "local_review.reply" })]), false],
@@ -400,6 +402,6 @@ cases("folding", [
   ["folded, no width remembered", 44, undefined, true, 320],
   ["dragged narrow", 120, 90, true, 320],
 ], (px, remembered, folded, next) => {
-  assert.equal(board.folded(panel(px)), folded);
+  assert.equal(board.narrow(px), folded);
   assert.equal(board.nextWidth(panel(px), remembered), next);
 });

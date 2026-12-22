@@ -17,7 +17,7 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 - Order: `needs_you` and `failed`; `taken_over` and `paused`; `running` and `escalated`; the rest. `done`, `cancelled` and `archived` are left out.
 - Dots: `blocked` for `needs_you` and `failed`, `working` for `running`, `escalated`, `taken_over` and a gate under review, `idle` for the rest, `unknown` for a status it doesn't know.
 - One row is open at a time, and it keeps its place while the list re-sorts around it. Approve takes a second click that names the gate. Every action reads the item again first, and sends nothing if it changed; a note stays in its field.
-- The header's button, the strip and the `fold` command switch between 44 px and the width it had, by resizing the panel's own block. Under 160 px it draws the strip. A copy in a tab has no button.
+- The header's button, the strip and the `fold` command switch between 44 px and the width it had, by resizing the panel's own block. A copy draws the strip when it is itself under 160 px wide, and only a panel in a row with a `px` width folds. A copy in a tab has no button.
 - A stop is told once: `notify` while the window is active, otherwise a macOS notification. The Dock badge shows the count.
 
 ## Built from

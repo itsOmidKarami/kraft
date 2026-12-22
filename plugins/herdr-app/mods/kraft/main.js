@@ -49,7 +49,7 @@ export default class Kraft extends View {
     if (herdr.checking()) return;
     cx.spawn((cx) => this.follow(cx));
     cx.spawn((cx) => this.followClicks(cx));
-    if (!herdr.props()?.tab) cx.spawn(() => this.followCommands());
+    if (!herdr.props()?.tab) cx.spawn((cx) => this.followCommands(cx));
   }
 
   /** The only loop that reads the board. `refresh` cuts its wait short. */
@@ -150,8 +150,12 @@ export default class Kraft extends View {
   }
 
   /** The panel's one command, for a key or the palette. It decides nothing in Kraft. */
-  async followCommands() {
-    for (;;) if ((await herdr.nextCommand()) === "fold") this.fold();
+  async followCommands(cx) {
+    for (;;) {
+      const command = await herdr.nextCommand();
+      cx.notify(); // ends the loop of a build that was replaced
+      if (command === "fold") this.fold();
+    }
   }
 
   /** The panel's block in the layout; none for a copy in a tab. */
@@ -164,7 +168,7 @@ export default class Kraft extends View {
     const dock = this.dock();
     if (!dock) return;
     const px = board.nextWidth(dock, herdr.shared(WIDTH));
-    if (!board.folded(dock)) herdr.setShared(WIDTH, dock.size.px);
+    if (!board.narrow(dock.size.px)) herdr.setShared(WIDTH, dock.size.px);
     herdr.run("layout.resize", { id: dock.id, px });
   }
 
@@ -265,7 +269,9 @@ export default class Kraft extends View {
     const t = herdr.theme();
     const count = board.needCount(this.rows, this.details);
     const dock = this.dock();
-    if (dock && board.folded(dock)) return this.strip(count, t);
+    // Its own width: a copy elsewhere stays whole while the docked one is folded.
+    const measure = ({ width }, cx) => { this.width = width; cx.notify(); };
+    if (dock && board.narrow(this.width)) return this.strip(count, t).on_size_change(measure);
     const quiet = (text) => div().text_size(12).text_color(t.dim).child(text);
     const header = h_flex().flex_none().items_center().px(14).pt(12).pb(8)
       .child(div().flex_1().text_size(13).font_semibold().child("Kraft"))
@@ -280,7 +286,7 @@ export default class Kraft extends View {
       .children(this.rows.map((row) => this.row(row, t)))
       .when(!this.rows.length && !this.error, (el) => el.child(
         div().px(8).child(quiet(this.readAt ? "No live work items." : "Reading the board…"))));
-    return v_flex().size_full().bg(t.chrome).text_color(t.foreground)
+    return v_flex().size_full().on_size_change(measure).bg(t.chrome).text_color(t.foreground)
       .child(header)
       .when(this.error, (el) => el.child(
         v_flex().flex_none().mx(10).mb(8).p(10).gap(3).rounded(8).bg(t.surface)

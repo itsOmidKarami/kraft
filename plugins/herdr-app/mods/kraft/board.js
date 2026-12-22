@@ -151,7 +151,7 @@ function mayTakeOver(detail) {
   }
   return detail.worker_sessions.some(({ harness, node_id, hook_point }) =>
     harness && node_id === detail.current_node_id && hook_point.startsWith(`${node_id}.`)
-    && !/^(fix_loop\.judge|escalation)\b|^(auto_review|reply)$/.test(hook_point.slice(node_id.length + 1)));
+    && !/(^|\.)(fix_loop\.judge|escalation)(\.|$)|^(auto_review|reply)$/.test(hook_point.slice(node_id.length + 1)));
 }
 
 /** The open row's buttons, in order. Kraft's `actions` decide what may be asked. */
@@ -283,14 +283,12 @@ export function dockOf(node) {
   return null;
 }
 
-const isOpen = (px) => px >= 160;
-
 /** Goes by the width, so an edge dragged narrow folds the panel too. */
-export const folded = (dock) => !isOpen(dock.size.px);
+export const narrow = (px) => px < 160;
 
 /** The width that folds an open panel, or opens a folded one as wide as it was. */
 export const nextWidth = (dock, remembered) =>
-  folded(dock) ? (isOpen(remembered) ? remembered : 320) : 44;
+  narrow(dock.size.px) ? (remembered >= 160 ? remembered : 320) : 44;
 
 export const interval = (visible) => (visible ? 10_000 : 30_000);
 
