@@ -189,6 +189,12 @@ const stopped = (id, kind, sessions) =>
 cases("Take over", [
   ["a plan gate", at("plan_approval"), false],
   ["a step's own agent ran", stopped("implementation", "failed", [ran("implementation")]), true],
+  ["only the repair agent ran", stopped("implementation", "cap", [ran("implementation", { hook_point: "implementation.fix_loop.repair.fix" })]), true],
+  ["only the fix loop's judge ran", stopped("implementation", "cap", [ran("implementation", { hook_point: "implementation.fix_loop.judge" })]), false],
+  ["only the step's helper agent ran", stopped("implementation", "failed", [ran("implementation", { hook_point: "implementation.escalation" })]), false],
+  ["failed at a gate its reviewer read", stopped("local_review", "failed", [ran("local_review", { hook_point: "local_review.auto_review" })]), false],
+  ["failed at a gate that got a reply", stopped("local_review", "failed", [ran("local_review", { hook_point: "local_review.reply" })]), false],
+  ["a step that is itself called reply", stopped("implementation", "failed", [ran("implementation", { hook_point: "implementation.reply.write" })]), true],
   ["only a command ran", stopped("merge", "failed", [ran("merge", { harness: null })]), false],
   ["only a helper agent ran", stopped("implementation", "failed", [ran("implementation", { hook_point: "escalation" })]), false],
   ["rejected too often at a spec", stopped("spec_approval", "cap", [ran("spec"), reviewer()]), false],

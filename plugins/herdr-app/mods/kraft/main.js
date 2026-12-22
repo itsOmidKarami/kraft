@@ -190,7 +190,7 @@ export default class Kraft extends View {
   /** Runs one action at a time and shows Kraft's own sentence about it. Only for the item
    *  as it was `drawn`: Kraft can't tell an answer to one question from the next. */
   act(verb, drawn, text, cx) {
-    if (this.busy) return;
+    if (this.busy || !drawn) return; // a click can land just after its button went
     this.busy = true;
     cx.notify();
     cx.spawn(async (cx) => {

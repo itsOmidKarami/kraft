@@ -140,16 +140,18 @@ function mayApprove(detail) {
 export const approveInConsole = (detail) => detail.actions.includes("approve") && !mayApprove(detail);
 
 /** Kraft refuses a gate whose work is a document. An item can also be stopped at a gate
- *  that no longer waits: rejected too often, or handed back. Away from a gate, one of
- *  the step's own agents must have run. */
+ *  that no longer waits: rejected too often, or handed back. Away from a gate, an agent
+ *  must have run in one of the node's steps, repairs included. The judge, a helper, a
+ *  gate's reviewer and a gate's reply are in no step. */
 function mayTakeOver(detail) {
   if (!["paused", "needs_human"].includes(detail.status)) return false;
   const node = nodesOf(detail).find(({ id }) => id === (detail.pending_gate ?? detail.current_node_id));
   if (detail.pending_gate || (node?.kind === "gate" && ["cap", "takeover"].includes(detail.stop?.kind))) {
     return !["spec", "plan", "chain_revision"].includes(node?.artifact);
   }
-  return detail.worker_sessions.some((session) =>
-    session.harness && session.node_id === node?.id && node.tasks?.includes(session.hook_point));
+  return detail.worker_sessions.some(({ harness, node_id, hook_point }) =>
+    harness && node_id === detail.current_node_id && hook_point.startsWith(`${node_id}.`)
+    && !/^(fix_loop\.judge|escalation)\b|^(auto_review|reply)$/.test(hook_point.slice(node_id.length + 1)));
 }
 
 /** The open row's buttons, in order. Kraft's `actions` decide what may be asked. */

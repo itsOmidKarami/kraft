@@ -67,7 +67,6 @@ def test_a_gates_detail_says_what_it_decides_and_who_is_on_it(client, repo):
         "review_brief",
     ]
     assert [nodes[n]["kind"] for n in ("spec_approval", "spec")] == ["gate", "exec"]
-    assert nodes["spec"]["tasks"] == ["spec.main.author"]
     session = next(s for s in detail["worker_sessions"] if s["id"] == "reviewer")
     assert (session["node_id"], session["hook_point"]) == (
         "spec_approval",
