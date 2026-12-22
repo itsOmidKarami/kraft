@@ -1305,7 +1305,7 @@ def _add_item(subs, common: argparse.ArgumentParser) -> None:
     archive.add_argument(
         "--reclaimable",
         action="store_true",
-        help="the 200 largest completed or abandoned items not archived yet (run again for more)",
+        help="the 200 largest items `view storage` marks reclaimable (run again for more)",
     )
     archive.add_argument(
         "--yes",

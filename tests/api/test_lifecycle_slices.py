@@ -5,7 +5,9 @@ children."""
 from __future__ import annotations
 
 import dataclasses
+import os
 from functools import partial
+from pathlib import Path
 
 import pytest
 from support.api import _budget_stopped_item, _paused, _status_of
@@ -152,6 +154,22 @@ def test_archiving_a_parent_already_archived_alone_archives_its_slices_too(clien
             for k in kids
         ]
     assert all(archived)
+
+
+@pytest.mark.parametrize("door", ["slice", "parent"])
+def test_an_archived_slices_leftover_worktree_can_be_removed(client, repo, door):
+    """Archived with its parent, but its folder could not be deleted: the
+    Storage page lists the slice itself, so archiving either one frees it."""
+    parent, kids = _family(client, repo, parent_status="abandoned", children=("abandoned",))
+    assert client.post(f"/api/work-items/{parent}/archive").status_code == 200
+    left = Path(os.environ["KRAFT_RUN_DIR"]) / "worktrees" / kids[0]
+    left.mkdir(parents=True)
+
+    r = client.post(f"/api/work-items/{kids[0] if door == 'slice' else parent}/archive")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["worktree_removed"] is (door == "slice")  # the answer is about the id asked
+    assert not left.exists()
 
 
 def test_a_child_cannot_be_archived_alone(client, repo):

@@ -323,7 +323,8 @@ def open_doors(f: DoorFacts) -> tuple[ItemAction, ...]:
         ItemAction.CANCEL: s not in ENDED,
         # restore_work_item.
         ItemAction.RESTORE: f.archived,
-        # archive_work_item answers an archived item 200 and changes nothing.
+        # archive_work_item answers an archived item 200, and only retries deleting
+        # a worktree it could not: the Storage page offers that.
         ItemAction.ARCHIVE: a(V.ARCHIVE) and not f.archived,
         ItemAction.ABANDON: a(V.ABANDON),
         # `kraft item takeover` is a terminal's door, not a button: what decides it
