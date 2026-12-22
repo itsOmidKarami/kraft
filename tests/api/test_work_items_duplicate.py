@@ -53,6 +53,17 @@ def test_a_failed_intake_is_a_502_naming_why(client, repo, monkeypatch):
     assert r.json()["detail"] == "intake failed: disk full"
 
 
+@pytest.mark.parametrize("auto_gate", [True, False])
+def test_a_duplicate_keeps_who_decides_its_gates(client, repo, auto_gate):
+    """It turned automatic review back on, so a copy of an item filed with
+    `--no-auto-gate` had its gates decided by an agent."""
+    src_id = _paused(client, repo, auto_gate=auto_gate)
+
+    r = client.post(f"/api/work-items/{src_id}/duplicate")
+
+    assert bool(client.get(f"/api/work-items/{r.json()['id']}").json()["auto_gate"]) is auto_gate
+
+
 def test_a_chain_the_policy_now_refuses_is_a_422(client, repo, templates_dir):
     """The chain is resolved again, under today's policy: a maximum lowered
     since the source was filed refuses the shipped implementer's own

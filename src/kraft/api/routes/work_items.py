@@ -890,7 +890,7 @@ async def duplicate_work_item(wid: str, request: Request):
             repository_steering=repo_steering,
             attachments=attachments,
             status=WorkItemStatus.PAUSED,
-            auto_gate=True,
+            auto_gate=bool(row["auto_gate"]),
             policy_override=item_policy.model_dump(exclude_none=True, exclude_defaults=True)
             if item_policy is not None
             else None,
