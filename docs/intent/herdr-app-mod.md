@@ -37,9 +37,17 @@ origin: plugins/herdr-app/mods/kraft/main.js §act
 
 ## REQ herdr-app-acts-only-on-clicks
 
-The panel SHALL NOT offer a Kraft action as a mod command or a palette entry: any
+The panel SHALL NOT offer a Kraft action, or starting Kraft, as a mod command or a palette entry: any
 local program can send those, and Kraft would record a person's decision.
 origin: plugins/herdr-app/mods/kraft/main.js
+
+## REQ herdr-app-starts-kraft-as-the-person-would
+
+WHEN Kraft isn't running on this machine, the panel SHALL offer to start it, and
+SHALL start it in the person's login shell, so the server finds the same agents
+as one started from their terminal. It SHALL NOT offer this for a Kraft on
+another machine.
+origin: plugins/herdr-app/mods/kraft/board.js §START
 
 ## REQ herdr-app-folds-without-stopping
 

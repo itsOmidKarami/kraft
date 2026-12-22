@@ -107,14 +107,14 @@ cases("the open row keeps its place", [
 // --- labels
 
 cases("label and state", [
-  ["a gate", row("a", "needs_you", { pending_gate: "plan_approval" }), at("plan_approval"), "plan_approval", "blocked"],
-  ["a gate before its detail is read", row("a", "needs_you", { pending_gate: "plan_approval" }), null, "plan_approval", "blocked"],
-  ["a slice's gate, known from its detail", child("a", "needs_you"), at("spec_approval"), "spec_approval", "blocked"],
+  ["a gate", row("a", "needs_you", { pending_gate: "plan_approval" }), at("plan_approval"), "approve plan", "blocked"],
+  ["a gate before its detail is read", row("a", "needs_you", { pending_gate: "plan_approval" }), null, "approve plan", "blocked"],
+  ["a slice's gate, known from its detail", child("a", "needs_you"), at("spec_approval"), "approve spec", "blocked"],
   ["queued at a gate", row("a", "queued", { pending_gate: "plan_approval" }), null, "queued", "idle"],
   ["running", row("a", "running"), null, "implementation", "working"],
   ["taken over", row("a", "taken_over", { takeover: { since: "2026-12-22T09:05:00Z" } }), null, "taken over since 09:05", "working"],
   ["under review", row("a", "needs_you", { pending_gate: "spec_approval" }), at("spec_approval", { worker_sessions: [reviewer()] }), "being reviewed", "working"],
-  ["a review of an earlier gate", row("a", "needs_you", { pending_gate: "plan_approval" }), at("spec_approval", { worker_sessions: [reviewer()] }), "plan_approval", "blocked"],
+  ["a review of an earlier gate", row("a", "needs_you", { pending_gate: "plan_approval" }), at("spec_approval", { worker_sessions: [reviewer()] }), "approve plan", "blocked"],
   ["a tool permission", row("a", "needs_you"), detail({ display_status: "needs_you" }), "asking permission", "blocked"],
   ["a parent whose slice needs you", row("a", "needs_you"), detail({ display_status: "needs_you", slices: { needs_you: 1 } }), "needs you", "blocked"],
   ["a question", row("a", "needs_you"), detail({ display_status: "needs_you", stop: { kind: "question" } }), "needs you", "blocked"],
@@ -139,7 +139,7 @@ cases("under review", [
 ], (d, expected) => assert.equal(board.underReview(d), expected));
 
 cases("why", [
-  ["a gate", at("plan_approval"), "Waiting for you at plan_approval"],
+  ["a gate, which its label names", at("plan_approval"), ""],
   ["a stop", detail({ stop_reason: "tests failed\nlong trace" }), "tests failed"],
   ["a question, whole", detail({ stop: { kind: "question" }, stop_reason: "needs_context: Keep the header?\nOr drop it?" }), "Keep the header?\nOr drop it?"],
   ["a question's blank ends", detail({ stop: { kind: "question" }, stop_reason: "needs_context: Which one? \n" }), "Which one?"],
@@ -163,24 +163,24 @@ cases("Approve", [
   ["a head to name", at("local_review", { review_head: "abc" }), false, true],
   ["a document that isn't there", at("spec_approval", { gate_artifact: null }), false, true],
   ["not offered by Kraft", at("spec_approval", { actions: ["reject"] }), false, false],
-], (d, shown, inConsole) => {
+], (d, shown, elsewhere) => {
   assert.equal(board.buttons(d).includes("approve"), shown);
-  assert.equal(board.approveInConsole(d), inConsole);
+  assert.equal(board.approveElsewhere(d), elsewhere);
 });
 
 cases("buttons", [
-  ["a spec gate", at("spec_approval"), ["read", "approve", "reject", "log", "console"]],
-  ["the local review", at("local_review"), ["read", "diff", "approve", "reject", "takeover", "log", "console"]],
-  ["the final review", at("final_review"), ["read", "diff", "reject", "takeover", "log", "console"]],
-  ["a chain revision", at("chain_revision_approval"), ["read", "reject", "log", "console"]],
-  ["retry at a gate", at("final_review", { actions: ["reject", "retry"] }), ["read", "diff", "reject", "takeover", "log", "console"]],
-  ["a question", detail({ status: "needs_human", display_status: "needs_you", stop: { kind: "question" }, actions: ["resume", "retry"] }), ["answer", "retry", "takeover", "log", "console"]],
-  ["paused", detail({ status: "paused", display_status: "paused", actions: ["resume"] }), ["resume", "takeover", "log", "console"]],
-  ["failed", detail({ status: "needs_human", display_status: "failed", actions: ["retry"] }), ["retry", "takeover", "log", "console"]],
-  ["running", detail({ actions: ["pause"] }), ["log", "console"]],
-  ["filed paused", detail({ status: "paused", display_status: "paused", current_node_id: null, worker_sessions: [], actions: ["resume"] }), ["resume", "console"]],
-  ["paused before its step ran", detail({ status: "paused", display_status: "paused", current_node_id: "verification", actions: ["resume"] }), ["resume", "log", "console"]],
-  ["taken over", detail({ status: "paused", display_status: "taken_over", actions: ["resume"] }), ["session", "log", "console"]],
+  ["a spec gate", at("spec_approval"), ["read", "approve", "reject", "log", "web"]],
+  ["the local review", at("local_review"), ["read", "diff", "approve", "reject", "takeover", "log", "web"]],
+  ["the final review", at("final_review"), ["read", "diff", "reject", "takeover", "log", "web"]],
+  ["a chain revision", at("chain_revision_approval"), ["read", "reject", "log", "web"]],
+  ["retry at a gate", at("final_review", { actions: ["reject", "retry"] }), ["read", "diff", "reject", "takeover", "log", "web"]],
+  ["a question", detail({ status: "needs_human", display_status: "needs_you", stop: { kind: "question" }, actions: ["resume", "retry"] }), ["answer", "retry", "takeover", "log", "web"]],
+  ["paused", detail({ status: "paused", display_status: "paused", actions: ["resume"] }), ["resume", "takeover", "log", "web"]],
+  ["failed", detail({ status: "needs_human", display_status: "failed", actions: ["retry"] }), ["retry", "takeover", "log", "web"]],
+  ["running", detail({ actions: ["pause"] }), ["log", "web"]],
+  ["filed paused", detail({ status: "paused", display_status: "paused", current_node_id: null, worker_sessions: [], actions: ["resume"] }), ["resume", "web"]],
+  ["paused before its step ran", detail({ status: "paused", display_status: "paused", current_node_id: "verification", actions: ["resume"] }), ["resume", "log", "web"]],
+  ["taken over", detail({ status: "paused", display_status: "taken_over", actions: ["resume"] }), ["session", "log", "web"]],
 ], (d, expected) => assert.deepEqual(board.buttons(d), expected));
 
 /** Stopped at `id`, away from a waiting gate. */
@@ -282,21 +282,21 @@ const sliceReviewed = [slice[0], { kid: at("spec_approval", { id: "kid", worker_
 const sliceMoved = [slice[0], { kid: at("plan_approval", { id: "kid" }) }];
 
 cases("news", [
-  ["one stop, once", [spec, spec], [["a: spec_approval"], []]],
-  ["from gate to gate", [spec, planned], [["a: spec_approval"], ["a: plan_approval"]]],
-  ["stopped again after running", [spec, running, spec], [["a: spec_approval"], [], ["a: spec_approval"]]],
-  ["after the reviewer leaves", [reviewing, reviewing, spec], [[], [], ["a: spec_approval"]]],
-  ["a reviewer that starts late", [spec, reviewing, spec], [["a: spec_approval"], [], []]],
-  ["the next gate, first seen under review", [spec, planReviewed, planned], [["a: spec_approval"], [], ["a: plan_approval"]]],
-  ["a slice's reviewer that starts late", [slice, sliceReviewed, slice], [["kid: spec_approval"], [], []]],
-  ["a detail that can't be read waits", [unread, spec], [[], ["a: spec_approval"]]],
-  ["a slice, under its own name", [slice, slice], [["kid: spec_approval"], []]],
-  ["a slice from gate to gate", [slice, sliceMoved], [["kid: spec_approval"], ["kid: plan_approval"]]],
+  ["one stop, once", [spec, spec], [["a: approve spec"], []]],
+  ["from gate to gate", [spec, planned], [["a: approve spec"], ["a: approve plan"]]],
+  ["stopped again after running", [spec, running, spec], [["a: approve spec"], [], ["a: approve spec"]]],
+  ["after the reviewer leaves", [reviewing, reviewing, spec], [[], [], ["a: approve spec"]]],
+  ["a reviewer that starts late", [spec, reviewing, spec], [["a: approve spec"], [], []]],
+  ["the next gate, first seen under review", [spec, planReviewed, planned], [["a: approve spec"], [], ["a: approve plan"]]],
+  ["a slice's reviewer that starts late", [slice, sliceReviewed, slice], [["kid: approve spec"], [], []]],
+  ["a detail that can't be read waits", [unread, spec], [[], ["a: approve spec"]]],
+  ["a slice, under its own name", [slice, slice], [["kid: approve spec"], []]],
+  ["a slice from gate to gate", [slice, sliceMoved], [["kid: approve spec"], ["kid: approve plan"]]],
 ], (steps, expected) => assert.deepEqual(poll(steps), expected));
 
 cases("the first run is silent", [
-  ["about what already waits", [spec, spec, planned], [[], [], ["a: plan_approval"]]],
-  ["also when a detail couldn't be read", [unread, spec, planned], [[], [], ["a: plan_approval"]]],
+  ["about what already waits", [spec, spec, planned], [[], [], ["a: approve plan"]]],
+  ["also when a detail couldn't be read", [unread, spec, planned], [[], [], ["a: approve plan"]]],
 ], (steps, expected) => assert.deepEqual(poll(steps, null), expected));
 
 test("a stop whose detail can't be read again keeps its record", () => {
@@ -406,3 +406,47 @@ cases("folding", [
   assert.equal(board.narrow(px), folded);
   assert.equal(board.nextWidth(panel(px), remembered), next);
 });
+
+// --- words
+
+cases("a gate's name", [
+  ["what it approves", "spec_approval", "approve spec"],
+  ["one not named after its document", "local_review", "approve local review"],
+  ["with dashes", "api-design-approval", "approve api design"],
+], (id, name) => assert.equal(board.gateName(id), name));
+
+test("a running row names its node in words", () =>
+  assert.equal(board.label(row("a", "running", { current_node_id: "draft_merge_request" })), "draft merge request"));
+
+cases("which item a row is", [
+  ["its repo and id", { id: "a", repo: "/code/app" }, "app · a"],
+  ["a folder with a slash at the end", { id: "a", repo: "/code/app/" }, "app · a"],
+], (item, words) => assert.equal(board.which(item), words));
+
+// --- the web UI, and a Kraft that isn't running
+
+const check = (over) => JSON.stringify([{ name: "home", ok: true, detail: "" }, { name: "server", ok: true, detail: "http://127.0.0.1:8765", ...over }]);
+cases("the web UI's address", [
+  ["from kraft admin doctor", check(), "http://127.0.0.1:8765"],
+  ["no server", check({ ok: false, detail: "no Kraft server at http://127.0.0.1:8765" }), null],
+  ["not an address to open", check({ detail: "file:///etc/passwd" }), null],
+  ["no answer to read", "Traceback", null],
+], (stdout, address) => assert.equal(board.webAddress(stdout), address));
+
+cases("the item's web page", [
+  ["the final review", at("final_review"), "/work-items/ab12cd34/review"],
+  ["any other gate", at("spec_approval"), "/work-items/ab12cd34"],
+  ["no gate", detail(), "/work-items/ab12cd34"],
+], (d, path) => assert.equal(board.webPath(d), path));
+
+const down = (sentence) => board.problem({ result: { code: 1, stdout: "", stderr: sentence } }, 5);
+cases("Start Kraft", [
+  ["this machine's", down("no Kraft server at http://127.0.0.1:8765 — start one with `kraft`"), true],
+  ["another machine's, through a tunnel", down("no Kraft server at http://127.0.0.1:9000"), false],
+  ["running, but not answering", { title: "Kraft didn't answer", detail: "The panel keeps trying." }, false],
+], (error, offered) => assert.equal(board.canStart(error), offered));
+
+cases("why Kraft didn't start", [
+  ["Kraft's own words, after the shell's", { code: 1, stdout: "", stderr: "bash: no job control in this shell\nkraft: detached start failed: port 8765 is taken\n" }, "detached start failed: port 8765 is taken"],
+  ["only the shell spoke", { code: 127, stdout: "", stderr: "zsh: command not found: kraft\n" }, "Kraft didn't start. Run `kraft` in a terminal to see why."],
+], (result, text) => assert.equal(board.notStarted(result), text));

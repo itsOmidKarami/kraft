@@ -40,7 +40,9 @@ def _prime(tmp_path):
 def test_doctor_on_a_live_instance_reaches_every_check(app, tmp_path):
     _prime(tmp_path)
     rows = asyncio.run(doctor.run_checks())
-    assert _by_name(rows, "server")["ok"]
+    # The panel in Herdr's desktop app opens the web UI at this address.
+    server = _by_name(rows, "server")
+    assert (server["ok"], server["detail"]) == (True, client.base_url())
     for name in (
         "health",
         "config",

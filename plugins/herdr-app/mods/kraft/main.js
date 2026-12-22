@@ -23,7 +23,7 @@ const BUTTONS = {
   takeover: "Take over",
   session: "Go to session",
   log: "Log",
-  console: "Console",
+  web: "Web UI",
 };
 const FORMS = {
   reject: { hint: "What should change?", send: "Reject" },
@@ -31,7 +31,8 @@ const FORMS = {
 };
 
 const kraft = (args, timeout = board.READ_TIMEOUT) => herdr.exec("kraft", args, { timeout });
-const foldIcon = () => svg("mods/kraft/fold.svg").size(15);
+const icon = (name) => svg(`mods/kraft/${name}.svg`).size(15).flex_none();
+const text = (words, color = herdr.theme().muted) => div().text_size(12).line_height("18px").text_color(color).child(words);
 const runningTab = (name) => board.runningTab(herdr.spaces().flatMap((space) => space.tabs), herdr.panes(), name);
 
 export default class Kraft extends View {
@@ -42,7 +43,9 @@ export default class Kraft extends View {
     this.form = null; // { verb, detail, input }: a note being written
     this.confirm = null; // the detail whose Approve was clicked once
     this.busy = false; // an action is running
-    this.said = null; // { id, text }: how the last action went
+    this.said = null; // { id, text, failed }: how the last action went
+    this.starting = false; // `kraft admin start` is running
+    this.trouble = null; // why starting Kraft or opening its web UI failed
     this.error = null; // why the board couldn't be read
     this.readAt = null; // when it last could
     this.badge = undefined; // not set yet: another copy may have left a number
@@ -102,6 +105,7 @@ export default class Kraft extends View {
       else delete details[id];
     }
     rows = board.hold(rows, this.rows, this.open);
+    if (this.error) this.trouble = null; // Kraft is back: why it wouldn't start is over
     Object.assign(this, { rows, details, error: null, readAt: startedAt });
     this.setBadge(board.needCount(rows, details));
 
@@ -174,7 +178,7 @@ export default class Kraft extends View {
 
   toggle(id, cx) {
     this.open = this.open === id ? null : id;
-    this.form = this.confirm = null;
+    this.form = this.confirm = this.trouble = null;
     if (this.said?.id !== id) this.said = null;
     if (this.open) this.refresh();
     cx.notify();
@@ -183,7 +187,7 @@ export default class Kraft extends View {
   click(verb, row, detail, cx) {
     if (this.busy) return;
     if (this.form?.verb === verb && this.form.detail.id === detail.id) return this.form.input.focus();
-    this.said = null;
+    this.said = this.trouble = null;
     if (verb === "approve") {
       this.confirm = detail;
       this.form = null;
@@ -197,10 +201,7 @@ export default class Kraft extends View {
     } else if (verb === "resume" || verb === "retry") {
       this.act(verb, detail, undefined, cx);
     } else {
-      cx.spawn(async (cx) => {
-        await this.openTab(verb, detail, row);
-        cx.notify();
-      });
+      this.later(() => (verb === "web" ? this.openWeb(board.webPath(detail)) : this.openTab(verb, detail, row)), cx);
     }
     cx.notify();
   }
@@ -209,15 +210,16 @@ export default class Kraft extends View {
   send(cx) {
     if (!this.form) return;
     const { verb, detail, input } = this.form;
-    const text = input.value();
-    if (board.canSend(text)) this.act(verb, detail, text, cx);
+    const note = input.value();
+    if (board.canSend(note)) this.act(verb, detail, note, cx);
   }
 
   /** Runs one action at a time and shows Kraft's own sentence about it. Only for the item
    *  as it was `drawn`: Kraft can't tell an answer to one question from the next. */
-  act(verb, drawn, text, cx) {
+  act(verb, drawn, note, cx) {
     if (this.busy || !drawn) return; // a click can land just after its button went
     this.busy = true;
+    this.said = { id: drawn.id, text: "Sending…" };
     cx.notify();
     cx.spawn(async (cx) => {
       const { id } = drawn;
@@ -225,22 +227,63 @@ export default class Kraft extends View {
       try {
         const fresh = await this.show(id);
         if (!fresh) {
-          this.said = { id, text: "Kraft didn't answer. Nothing was sent." };
+          this.said = { id, text: "Kraft didn't answer. Nothing was sent.", failed: true };
         } else if (!board.sameGate(drawn, fresh) || !board.buttons(fresh).includes(verb)) {
           this.details[id] = fresh;
           if (this.form) this.form.detail = fresh; // the text stays, to send after a look
-          this.said = { id, text: "This item just changed, so nothing was sent. Look again." };
+          this.said = { id, text: "This item just changed, so nothing was sent. Look again.", failed: true };
         } else {
-          const result = await kraft(board.command(verb, drawn, text), ACTION_TIMEOUT);
-          this.said = { id, text: board.reply(result) };
+          const result = await kraft(board.command(verb, drawn, note), ACTION_TIMEOUT);
+          this.said = { id, text: board.reply(result), failed: result.code !== 0 };
           if (result.code === 0) this.form = null; // a refused note stays, to send again
         }
       } catch (error) {
         const { title } = board.problem({ error }, Date.now() - startedAt);
-        this.said = { id, text: `${title}. Check the item before you try again.` };
+        this.said = { id, text: `${title}. Check the item before you try again.`, failed: true };
       }
       this.confirm = null;
       this.busy = false;
+      this.refresh();
+      cx.notify();
+    });
+  }
+
+  /** Runs `work` off the click that asked for it, and draws what came of it. */
+  later(work, cx) {
+    cx.spawn(async (cx) => {
+      await work().catch((error) => console.error("kraft panel:", error));
+      cx.notify();
+    });
+  }
+
+  /** Kraft's web UI in the browser. Kraft is asked for the address each time: it can move. */
+  async openWeb(path = "") {
+    let opened = false;
+    try {
+      // Its exit code tells of any failed check, so only the answer counts.
+      const address = board.webAddress((await kraft(["admin", "doctor", "--json"])).stdout);
+      opened = address && (await herdr.exec("open", [address + path])).code === 0;
+    } catch (error) {
+      console.error("kraft panel:", error);
+    }
+    this.trouble = opened ? null : "Couldn't open Kraft's web UI.";
+  }
+
+  /** Starts Kraft on this machine; it outlives Herdr. */
+  start(cx) {
+    if (this.starting) return;
+    this.starting = true;
+    this.trouble = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const result = await herdr.exec("sh", board.START, { timeout: ACTION_TIMEOUT });
+        if (result.code) this.trouble = board.notStarted(result);
+      } catch (error) {
+        console.error("kraft panel:", error);
+        this.trouble = "Kraft didn't start.";
+      }
+      this.starting = false;
       this.refresh();
       cx.notify();
     });
@@ -278,85 +321,119 @@ export default class Kraft extends View {
       cx.notify();
     };
     if (dock && board.narrow(this.width)) return this.strip(count, t).on_size_change(measure);
-    const quiet = (text) => div().text_size(12).text_color(t.dim).child(text);
-    const header = h_flex().flex_none().items_center().px(14).pt(12).pb(8)
-      .child(div().flex_1().text_size(13).font_semibold().child("Kraft"))
-      .when(this.error && this.readAt, (el) => el.child(quiet(`as of ${board.clock(this.readAt)}`)))
+    const later = (work) => (_e, cx) => this.later(work, cx);
+    const header = h_flex().h(46).pt(11).pl(16).pr(8).gap(2).flex_none().items_center()
+      .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().child("Kraft"))
+      .when(this.error && this.readAt, (el) => el.child(text(`as of ${board.clock(this.readAt)}`).flex_none().mr(4)))
       .when(!this.error && count, (el) => el.child(
-        div().text_size(12).text_color(t.blocked).child(`${count} need${count === 1 ? "s" : ""} you`)))
-      .when(dock, (el) => el.child(h_flex().id("kraft-fold").size(22).ml(6).flex_none().items_center().justify_center()
-        .rounded(6).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
-        .tooltip("Fold the Kraft panel").on_click(() => this.fold()).child(foldIcon())));
-    const list = v_flex().id("kraft-rows").flex_1().min_h(0).overflow_y_scrollbar().px(6).pb(10).gap(1)
+        text(`${count} need${count === 1 ? "s" : ""} you`, t.blocked).flex_none().mr(4)))
+      .when(!this.error && !(this.width < 240), (el) => el
+        .child(this.tool("web", "Open Kraft in the browser", later(() => this.openWeb()), t))
+        .child(this.tool("console", "Open Kraft's console", later(() => this.openTab("console", {})), t)))
+      .when(dock, (el) => el.child(this.tool("fold", "Fold the Kraft panel", () => this.fold(), t)));
+    const list = v_flex().id("kraft-rows").flex_1().min_h(0).overflow_y_scrollbar().mode("hover").px(8).pb(8).gap(1)
       .when(this.error && this.rows.length, (el) => el.opacity(0.5))
       .children(this.rows.map((row) => this.row(row, t)))
-      .when(!this.rows.length && !this.error, (el) => el.child(
-        div().px(8).child(quiet(this.readAt ? "No live work items." : "Reading the board…"))));
+      .when(!this.rows.length && !this.error, (el) => el.child(div().px(8).child(
+        text(this.readAt ? "No live work items. New ones show up here." : "Reading the board…"))));
+    const starts = this.error && board.canStart(this.error);
     return v_flex().id("kraft-panel").size_full().on_size_change(measure).bg(t.chrome).text_color(t.foreground)
       .child(header)
-      .when(this.error, (el) => el.child(
-        v_flex().flex_none().mx(10).mb(8).p(10).gap(3).rounded(8).bg(t.surface)
-          .child(div().text_size(12.5).font_medium().child(this.error.title))
-          .when(this.error.detail, (el) => el.child(quiet(this.error.detail)))))
+      .when(this.error || this.trouble, (el) => el.child(
+        v_flex().flex_none().mx(8).mb(8).p(10).gap(4).rounded(8).bg(t.surface)
+          .when(this.error, (el) => el.child(div().text_size(12.5).font_medium().child(this.error.title)))
+          .when(this.error?.detail, (el) => el.child(text(this.error.detail)))
+          .when(this.trouble, (el) => el.child(text(this.trouble, t.blocked)))
+          .when(starts, (el) => el.child(h_flex().mt(4).child(this.button("start",
+            this.starting ? "Starting Kraft…" : "Start Kraft", (_e, cx) => this.start(cx),
+            t, { primary: true, off: this.starting }))))))
       .child(list);
+  }
+
+  /** An icon button in the header, sized as Herdr's own. */
+  tool(name, label, action, t) {
+    return h_flex().id(`kraft-${name}`).size(26).flex_none().items_center().justify_center().rounded(7)
+      .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+      .tooltip(label).accessibility_label(label).on_click(action).child(icon(name));
+  }
+
+  button(id, words, action, t, { primary = false, off = false } = {}) {
+    const el = h_flex().id(id).h(26).px(10).flex_none().items_center().rounded(7).text_size(12)
+      .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground).child(words);
+    if (off) return el.opacity(0.5);
+    return el.cursor_pointer().on_click(action)
+      .hover((s) => (primary ? s.opacity(0.85) : s.bg(t.hover))).active((s) => s.opacity(0.7));
   }
 
   /** The folded panel: how many need you, or "!" when Kraft can't be read. */
   strip(count, t) {
-    return v_flex().id("kraft-strip").size_full().items_center().pt(12).gap(10).bg(t.chrome).text_color(t.dim)
-      .hover((s) => s.bg(t.hover)).cursor_pointer()
-      .tooltip(this.error ? this.error.title : "Open the Kraft panel").on_click(() => this.fold())
-      .child(foldIcon())
+    const label = this.error ? this.error.title : "Open the Kraft panel";
+    return v_flex().id("kraft-strip").size_full().items_center().bg(t.chrome).text_color(t.dim)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+      .tooltip(label).accessibility_label(label).on_click(() => this.fold())
+      .child(h_flex().h(46).pt(11).flex_none().items_center().child(icon("fold")))
       .when(this.error || count, (el) => el.child(div().text_size(12).font_semibold()
-        .text_color(this.error ? t.dim : t.blocked).child(this.error ? "!" : String(count))));
+        .text_color(this.error ? t.muted : t.blocked).child(this.error ? "!" : String(count))));
   }
 
   row(row, t) {
     const detail = this.details[row.id];
     const open = this.open === row.id;
     const state = board.state(row, detail);
+    // One line's height for the dot, the title's first line and the label, so they stay level.
+    const line = (el) => el.h(18).flex_none();
     return v_flex().id(`row-${row.id}`).flex_none().rounded(8).when(open, (el) => el.bg(t.surface))
-      .child(h_flex().id(`head-${row.id}`).h(32).px(8).gap(8).items_center().rounded(8).cursor_pointer()
+      .child(h_flex().id(`head-${row.id}`).py(6).px(8).gap(8).items_start().rounded(8).cursor_pointer()
         .when(row.parentId, (el) => el.pl(24))
         .hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => this.toggle(row.id, cx))
-        .child(div().size(8).rounded(4).flex_none().bg(t[state]))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).child(row.title))
-        .child(div().flex_none().max_w(150).truncate().text_size(11.5)
-          .text_color(state === "blocked" ? t.blocked : t.dim).child(board.label(row, detail))))
+        .child(line(h_flex()).items_center().child(div().size(8).rounded(4).bg(t[state])))
+        .child(div().flex_1().min_w(0).text_size(13).line_height("18px")
+          .when(!open, (el) => el.truncate()).child(row.title))
+        .child(line(h_flex()).max_w(this.width < 240 ? 90 : 150).items_center().child(div().min_w(0).truncate().text_size(11.5)
+          .text_color(state === "blocked" ? t.blocked : t.muted).child(board.label(row, detail)))))
       .when(open, (el) => el.child(this.body(row, detail, t)));
   }
 
   body(row, detail, t) {
-    const text = (words, color) => div().text_size(12).text_color(color).child(words);
-    const body = v_flex().px(8).pb(10).gap(8).pl(row.parentId ? 40 : 24);
-    if (!detail) return body.child(text("Reading…", t.dim));
-    const button = (id, words, action, primary = false) => h_flex().id(`${id}-${row.id}`).h(26).px(10)
-      .items_center().rounded(7).text_size(12).cursor_pointer()
-      .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-      .when(this.busy, (el) => el.opacity(0.5))
-      .hover((s) => s.opacity(0.85)).on_click(action).child(words);
+    const body = v_flex().pr(8).pb(10).gap(8).pl(row.parentId ? 40 : 24).child(text(board.which(row)).mt(-4));
+    if (!detail) return body.child(text("Reading…"));
+    const button = (verb, words, action, look) => this.button(`${verb}-${row.id}`, words, action, t, { off: this.busy, ...look });
     const line = (...buttons) => h_flex().flex_wrap().gap(6).children(buttons);
+    const click = (verb) => (_e, cx) => this.click(verb, row, detail, cx);
     const why = board.why(detail);
     const verbs = board.buttons(detail)
       .filter((verb) => verb !== "session" || runningTab(board.tab(verb, detail).name));
+    const views = verbs.filter((verb) => board.VIEWS.includes(verb));
+    const acts = verbs.filter((verb) => !board.VIEWS.includes(verb));
     const form = this.form?.detail.id === row.id ? this.form : null;
     const confirm = this.confirm?.id === row.id && board.sameGate(this.confirm, detail);
+    const said = this.said?.id === row.id ? this.said : null;
     return body
-      .when(why, (el) => el.child(text(why, t.muted)))
-      .child(line(...verbs.map((verb) => button(verb, BUTTONS[verb], (_e, cx) => this.click(verb, row, detail, cx)))))
-      .when(board.approveInConsole(detail), (el) => el.child(text("Approve this one in the console.", t.dim)))
+      .when(why, (el) => el.child(text(why)))
+      // Looking is quieter than deciding, and comes first.
+      .child(h_flex().flex_wrap().ml(-6).my(-3).gap(2).children(views.map((verb) => h_flex().id(`${verb}-${row.id}`)
+        .h(24).px(6).items_center().rounded(6).text_size(12).text_color(t.muted).cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).active((s) => s.opacity(0.7))
+        .on_click(click(verb)).child(BUTTONS[verb]))))
+      .when(acts.length, (el) => el.child(line(...acts.map((verb) => button(verb, BUTTONS[verb], click(verb))))))
+      .when(board.approveElsewhere(detail), (el) => el.child(text("Approve this one in the web UI or the console.")))
       .when(confirm, (el) => el.child(line(
-        button("confirm", `Approve ${detail.pending_gate}`, (_e, cx) => this.act("approve", this.confirm, undefined, cx), true),
+        button("confirm", board.sentence(board.gateName(detail.pending_gate)),
+          (_e, cx) => this.act("approve", this.confirm, undefined, cx), { primary: true }),
         button("cancel", "Cancel", (_e, cx) => this.dismiss(cx)))))
       .when(form, (el) => el
-        .child(Input.new(form.input).h(32).px(9).rounded(8).border_1().border_color(t.input).bg(t.background)
-          .text_size(12.5).text_color(t.foreground))
+        .child(v_flex().on_key_down((e, cx) => {
+          if (e.key !== "escape") return;
+          cx.stop_propagation();
+          this.dismiss(cx);
+        }).child(Input.new(form.input).h(32).px(9).rounded(7).border_1().border_color(t.input).bg(t.background)
+          .text_size(12.5).text_color(t.foreground)))
         .child(line(
-          button("send", FORMS[form.verb].send, (_e, cx) => this.send(cx), true)
-            .when(!board.canSend(form.input.value()), (el) => el.opacity(0.5)),
+          button("send", FORMS[form.verb].send, (_e, cx) => this.send(cx),
+            { primary: true, off: this.busy || !board.canSend(form.input.value()) }),
           button("cancel", "Cancel", (_e, cx) => this.dismiss(cx)))))
-      .when(this.said?.id === row.id, (el) => el.child(text(this.said.text, t.accent)));
+      .when(said, (el) => el.child(text(said.text, said.failed ? t.blocked : t.muted)));
   }
 
   dismiss(cx) {

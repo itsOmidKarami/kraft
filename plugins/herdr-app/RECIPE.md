@@ -6,11 +6,12 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 
 ## What you see
 
-- 320 px wide on `chrome`. A header: "Kraft" in 13 px semibold, and "2 need you" in `blocked` at the right, gone at zero.
-- One 32 px row per item: an 8 px dot, the title in 13 px cut with an ellipsis, and a label in 11.5 px. A slice that needs a person is indented under its parent.
-- The open row sits on `surface`: the reason in 12 px `muted`, 26 px buttons on `raised` that wrap, then the note field or the confirm button, then Kraft's last reply in `accent`.
-- An error is a card under the header. The old list stays at half opacity, and the header says "as of 14:32".
-- Folded: a 44 px strip on `chrome` with the fold icon and the count in `blocked`, or `!` in `dim` when Kraft can't be read.
+- 320 px wide on `chrome`. A 46 px header, level with Herdr's own: "Kraft" in 13 px semibold, "2 need you" in `blocked`, gone at zero, then three 26 px icon buttons in `dim`: web UI, console, fold. Under 240 px only fold stays.
+- One 30 px row per item: an 8 px dot, the title in 13 px cut with an ellipsis, and a label in 11.5 px. A slice that needs a person is indented under its parent.
+- The open row sits on `surface`, with its title in full. Then, in 12 px `muted`: the repository and ID, the reason, and the ways to look (Read, Diff, Log, Web UI) as plain text. Then the decisions as 26 px buttons on `raised`, the note field or the confirm button on `solid`, and Kraft's last reply, in `blocked` when it refused.
+- Words are `muted`, never `dim`: `dim` is only 3.5:1 on `chrome`, which is enough for an icon and not for text.
+- An error is a card under the header. The old list stays at half opacity, and the header says "as of 14:32". When Kraft isn't running on this machine, the card has a "Start Kraft" button.
+- Folded: a 44 px strip on `chrome` with the fold icon and the count in `blocked`, or `!` in `muted` when Kraft can't be read.
 
 ## How it behaves
 
@@ -25,6 +26,7 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 - `mods/kraft/board.js`: every rule, with no Herdr calls. `mods/kraft/main.js`: one `View`.
 - `kraft view list --all --json` every 10 s, or 30 s while hidden, and `kraft view show ID --json` for the open row and each new stop.
 - `kraft item approve`, `reject`, `resume` and `retry` for actions. `osascript` for notifications, `test -d` for a tab's folder.
+- `kraft admin doctor --json` for the web UI's address, then `open`. `kraft admin start --detach` through the login shell for Start Kraft.
 - From `herdr`: `exec`, `run` (`tab.new`, `tab.select`, `layout.resize`), `spaces`, `panes`, `layout`, `props`, `nextCommand`, `shared`, `setShared`, `setBadge`, `notify`, `window`, `theme`, `home`, `settings`, `checking`; `systemNotify` and `nextSystemNotificationClick` when they exist.
 
 ## Watch out
@@ -32,6 +34,7 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 - Import `herdr` whole. Naming `systemNotify` in the import stops the mod from loading on 0.1.21.
 - `setShared` redraws every mod, so write only what changed. It is also what stops a second copy of the panel from telling twice.
 - `exec` rejects for a missing program and for a timeout alike. Only the time tells them apart.
+- Start Kraft goes through `$SHELL -ilc`: Kraft finds the agents through the `PATH` it starts with, and Herdr's can be the short one of an app opened from the Dock.
 - Approve and the rest are clicks, never mod commands (`fold` is the only one): any program can send a command, and Kraft records a decision as a person's.
 - The built-in layout doesn't dock a mod. Clone it first.
 - macOS only: elsewhere there is no badge, no `osascript`, and maybe no `sh`.
@@ -42,4 +45,4 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 - An item reaching a gate shows a red dot, raises the count and is announced once, also after a reload.
 - A rejection's note reaches Kraft as typed, with quotes and a leading dash.
 - An item that changes before Approve's second click, or while a note is written, gets nothing sent.
-- With Kraft stopped, the panel says so, and recovers by itself when it's back.
+- With Kraft stopped, the panel says so, offers to start it, and recovers by itself when it's back.

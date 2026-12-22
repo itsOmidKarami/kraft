@@ -89,18 +89,29 @@ export const clock = (iso) => {
   return [at.getHours(), at.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
 };
 
+const words = (id) => id.replace(/[_-]+/g, " ");
+
+/** A gate by what it decides, as the web UI and the console name it. */
+export const gateName = (id) => `approve ${words(id.replace(/[_-]approval$/, ""))}`;
+
+/** With a capital, to stand on a button. */
+export const sentence = (text) => text.replace(/^./, (first) => first.toUpperCase());
+
+/** Which item it is: the list mixes every repo's. */
+export const which = ({ repo, id }) => `${repo.split("/").filter(Boolean).at(-1)} · ${id}`;
+
 /** The words at a row's right end. */
 export function label(row, detail) {
   const status = row.display_status;
-  if (status === "running" && row.current_node_id) return row.current_node_id;
+  if (status === "running" && row.current_node_id) return words(row.current_node_id);
   if (status === "taken_over" && row.takeover?.since) return `taken over since ${clock(row.takeover.since)}`;
   if (status === "needs_you") {
     if (reviewed(row, detail)) return "being reviewed";
     const gate = gateOf(row, detail);
-    if (gate) return gate;
+    if (gate) return gateName(gate);
     if (detail && !detail.stop && !detail.slices?.needs_you) return "asking permission";
   }
-  return WORDS[status] ?? (status ?? "unknown").replaceAll("_", " ");
+  return WORDS[status] ?? words(status ?? "unknown");
 }
 
 export const state = (row, detail) =>
@@ -111,9 +122,9 @@ const waiting = (list, details) =>
 
 export const needCount = (list, details) => waiting(list, details).length;
 
-/** Why the open row stopped. A question is given whole: it is what the person answers. */
+/** Why the open row stopped, unless it waits at a gate: its label says that. A question is given whole: it is what the person answers. */
 export function why(detail) {
-  if (detail.pending_gate) return `Waiting for you at ${detail.pending_gate}`;
+  if (detail.pending_gate) return "";
   if (detail.stop?.kind === "question") return (detail.stop_reason ?? "").replace(/^needs_context:\s*/, "").trim();
   return firstLine(detail.stop_reason);
 }
@@ -137,7 +148,7 @@ function mayApprove(detail) {
     && nodes.slice(at + 1).some((node) => node.artifact === "review_brief");
 }
 
-export const approveInConsole = (detail) => detail.actions.includes("approve") && !mayApprove(detail);
+export const approveElsewhere = (detail) => detail.actions.includes("approve") && !mayApprove(detail);
 
 /** Kraft refuses a gate whose work is a document. An item can also be stopped at a gate
  *  that no longer waits: rejected too often, or handed back. Away from a gate, an agent
@@ -154,11 +165,14 @@ function mayTakeOver(detail) {
     && !/(^|\.)(fix_loop\.judge|escalation)(\.|$)|^(auto_review|reply)$/.test(hook_point.slice(node_id.length + 1)));
 }
 
+/** The buttons that only show something. The rest act on the item. */
+export const VIEWS = ["read", "diff", "log", "web"];
+
 /** The open row's buttons, in order. Kraft's `actions` decide what may be asked. */
 export function buttons(detail) {
   const can = (verb) => detail.actions.includes(verb);
   const document = gateDocument(detail);
-  const always = [...(detail.worker_sessions.length ? ["log"] : []), "console"];
+  const always = [...(detail.worker_sessions.length ? ["log"] : []), "web"];
   if (detail.display_status === "taken_over") return ["session", ...always];
   const question = detail.stop?.kind === "question";
   const shown = {
@@ -199,6 +213,20 @@ export function tab(verb, detail) {
     console: { name: "Kraft console", reuse: true, args: ["console"] },
   }[verb];
 }
+
+/** The web UI's address, out of `kraft admin doctor --json`: null when no server answers. */
+export function webAddress(stdout) {
+  try {
+    const { ok, detail } = JSON.parse(stdout).find((check) => check.name === "server");
+    return ok && /^https?:\/\/[^\s/]+$/.test(detail) ? detail : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The item's page there; the final review has one of its own. */
+export const webPath = (detail) =>
+  `/work-items/${encodeURIComponent(detail.id)}${gateDocument(detail) === "review_brief" ? "/review" : ""}`;
 
 /** Runs `kraft` and leaves a shell, so the tab and what `kraft` said stay. */
 export const shellArgv = (args) => ["sh", "-c", 'kraft "$@"; exec "${SHELL:-sh}" -l', "kraft", ...args];
@@ -249,7 +277,7 @@ export function announce(memory, startedAt, list, details) {
     }
     stops[row.id] = stopOf(row, detail);
     if (memory && told[row.id] !== null && told[row.id] !== stops[row.id]) {
-      news.push({ id: row.id, title: row.title, body: gateOf(row, detail) || why(detail) || label(row, detail) });
+      news.push({ id: row.id, title: row.title, body: why(detail) || label(row, detail) });
     }
   }
   const ids = Object.keys(stops);
@@ -311,3 +339,14 @@ export function problem({ result, error }, elapsed) {
   const line = reply(result);
   return line.startsWith("no Kraft server at") ? { title: "Kraft isn't running", detail: line } : { title: line, detail: "" };
 }
+
+/** Kraft says so itself, and only for a server on this machine. */
+export const canStart = ({ detail }) => detail.includes("start one with `kraft`");
+
+/** `kraft admin start` in the person's own shell, as if typed there: the server finds the
+ *  agents through the PATH it starts with, and Herdr's can be shorter. */
+export const START = ["-c", 'exec "${SHELL:-sh}" -ilc "kraft admin start --detach"'];
+
+/** Why it didn't start. The shell may have spoken first. */
+export const notStarted = ({ stderr }) =>
+  stderr.match(/^kraft: (.+)$/m)?.[1] ?? "Kraft didn't start. Run `kraft` in a terminal to see why.";

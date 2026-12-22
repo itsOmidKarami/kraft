@@ -20,9 +20,9 @@ herdr-app do layout.clone '{"name":"main","as":"my-layout"}'
 cp -R plugins/herdr-app/mods/kraft ~/.config/herdr-app/mods/
 ```
 
-Herdr loads it within a second. Copy it again to update, and delete the folder to remove it. The mod runs `kraft`, `osascript` and `test`. It reaches no network and reads no files itself.
+Herdr loads it within a second. Copy it again to update, and delete the folder to remove it. The mod runs `kraft`, `osascript`, `open` and `test`. It reaches no network and reads no files itself.
 
-The [guide](https://kraft-sdlc.dev/guides/day-to-day/herdr-app) covers the buttons, the notifications and when Approve sends you to the console.
+The [guide](https://kraft-sdlc.dev/guides/day-to-day/herdr-app) covers the buttons, the notifications and when Approve sends you to the web UI or the console.
 
 ## Change it
 
