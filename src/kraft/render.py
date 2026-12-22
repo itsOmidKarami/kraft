@@ -796,6 +796,13 @@ def storage_preview(payload: dict) -> str:
 def archive_results(payload: dict) -> str:
     """`POST /work-items/bulk`, one line per id."""
     return "\n".join(
-        f"archived {r['id']}" if r["ok"] else f"not archived {r['id']}: {r['error']}"
+        f"archived {r['id']}"
+        + (
+            ", but its worktree is still on disk (the server log says why)"
+            if r.get("worktree_left")
+            else ""
+        )
+        if r["ok"]
+        else f"not archived {r['id']}: {r['error']}"
         for r in payload["results"]
     )

@@ -44,14 +44,17 @@ async def get_storage(request: Request, refresh: bool = False):
     st = request.app.state
     used = await _measured(request, refresh)
     rows = st.db.read(lambda c: c.execute(_ITEM_COLUMNS).fetchall())
-    return storage.report(st.policy, used, {row["id"]: row for row in rows})
+    left = storage.leftovers(st, used.items)
+    return storage.report(st.policy, used, {row["id"]: row for row in rows}, left)
 
 
-def _preview_one(st, wid: str, row, size: int, members: list[Path]) -> dict:
+def _preview_one(
+    st, wid: str, row, size: int, members: list[Path], *, leftover: bool = False
+) -> dict:
     """One id of the preview, with the check `lifecycle._archive_one` makes
     (`_branches_to_keep`) and a count of what its worktree would lose. Blocking
     git calls: run it in a thread."""
-    why = storage.refusal(row)
+    why = storage.refusal(row, leftover=leftover)
     item = {
         "id": wid,
         "title": row["title"] if row is not None else None,
@@ -85,7 +88,8 @@ async def preview_storage_cleanup(body: StoragePreview, request: Request):
     size of its worktree and step outputs, the uncommitted files that would be lost, the
     commits only its branch holds and whether the branch stays; and in total
     the bytes freed and the usage and state they would leave. An id that is
-    unknown, not completed or abandoned, or already archived is answered with
+    unknown, not completed or abandoned, or already archived (unless its
+    worktree could not be deleted then) is answered with
     `archivable: false` and the reason, and frees nothing. An id given twice
     counts once. An id may be the start of one: it is answered under the
     whole id, and a start of several is refused by name. The bytes freed
@@ -104,11 +108,12 @@ async def preview_storage_cleanup(body: StoragePreview, request: Request):
             for wid in ids
         }
     )
+    left = storage.leftovers(st, ids)
     # On the loop, as `_archive_one` does: it reads the launch cache.
     members = {
         wid: lifecycle._connected_members(st, row)
         for wid, row in rows.items()
-        if storage.reclaimable(row)
+        if storage.reclaimable(row, leftover=wid in left)
     }
     items = await asyncio.to_thread(
         lambda: [
@@ -120,6 +125,7 @@ async def preview_storage_cleanup(body: StoragePreview, request: Request):
                 rows[wid],
                 used.items.get(wid, 0) + used.outputs.get(wid, 0),
                 members.get(wid, []),
+                leftover=wid in left,
             )
             for wid in ids
         ]

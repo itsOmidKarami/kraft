@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -566,6 +567,32 @@ def _rescue_detached_head(repo: Path, worktree: Path, wid: str) -> dict:
     }
 
 
+def _git_holds(repo: Path, worktree: Path) -> bool:
+    """Whether `repo` still lists `worktree` as one of its worktrees. True when
+    git cannot say, so a caller never deletes on a guess."""
+    listed = git_read(repo, "worktree", "list", "--porcelain", "-z")
+    if listed is None:
+        return True
+    real = os.path.realpath(worktree)
+    return any(
+        os.path.realpath(line.removeprefix("worktree ")) == real
+        for line in listed.split("\0")
+        if line.startswith("worktree ")
+    )
+
+
+def _remove_leftover(repo: Path, worktree: Path) -> bool:
+    """Finish a `git worktree remove` that failed partway. Git drops its entry
+    for the worktree even when it could not delete every file, as in a folder
+    its owner cannot write (a dev Kraft's add-on store, a Go module cache); what
+    is left is then no worktree, and nothing in git reclaims it. One git still
+    holds, such as a locked worktree, is left alone. True when it is gone."""
+    if worktree.is_dir() and not _git_holds(repo, worktree):
+        item_paths.remove_tree(worktree)
+        return not worktree.exists()
+    return False
+
+
 async def _remove_worktree(
     repo: Path,
     worktree: Path,
@@ -610,7 +637,7 @@ async def _remove_worktree(
             repo,
         )
         existed = worktree.exists()
-        await asyncio.to_thread(shutil.rmtree, worktree, ignore_errors=True)
+        await asyncio.to_thread(item_paths.remove_tree, worktree)
         await _remove_members(members, branch, keep_branch_in)
         return {
             "worktree_removed": existed and not worktree.exists(),
@@ -637,6 +664,8 @@ async def _remove_worktree(
             ok = False
             continue
         if done.returncode != 0:
+            if args[2] == "remove" and await asyncio.to_thread(_remove_leftover, repo, worktree):
+                continue
             logger.warning("abandon %s: %s failed: %s", branch, args[1], done.stderr.strip())
             ok = False
     await _remove_members(members, branch, keep_branch_in)
@@ -792,6 +821,10 @@ async def _archive_one(app, row, by: str, *, reason: str | None = None) -> dict:
     branch of their own (`_rescue_detached_head`), and the attachment copies
     stay too, which "Duplicate as new item" re-snapshots from. Uncommitted
     changes in the worktree go with it.
+
+    An archived item whose worktree could not be deleted (`storage.leftovers`)
+    goes through the same steps again, with no second write to its row or its
+    events.
     """
     st = app.state
     wid = row["id"]
@@ -802,7 +835,9 @@ async def _archive_one(app, row, by: str, *, reason: str | None = None) -> dict:
                 "SELECT archived_at, archived_by FROM work_items WHERE id = ?", (wid,)
             ).fetchone()
         )
-        if current is None or current["archived_at"]:
+        worktree = st.run_dirs.worktrees / wid
+        again = current is not None and current["archived_at"] is not None
+        if current is None or (again and not storage.leftovers(st, [wid])):
             # `archived_by` so the route answers who did archive it, not "you".
             return {"worktree_removed": False, "archived_by": current and current["archived_by"]}
         # Sessions a restart adopted, still leaving: not into what goes.
@@ -811,7 +846,6 @@ async def _archive_one(app, row, by: str, *, reason: str | None = None) -> dict:
         repo, branch = Path(row["repo"]), store.branch_for(row)
         members = _connected_members(st, row)
         in_place = inplace.is_in_place(row)
-        worktree = st.run_dirs.worktrees / wid
         kept = await asyncio.to_thread(_branches_to_keep, repo, branch, members)
         extra = {"kept_branch": branch, "unpushed_commits": sum(kept.values())} if kept else {}
         if in_place:  # before the write, so the event says whether the branch stayed
@@ -822,7 +856,8 @@ async def _archive_one(app, row, by: str, *, reason: str | None = None) -> dict:
                 extra["branch_kept"] = dropped["branch_kept"]
         else:  # an in-place checkout's HEAD is the person's, not the item's
             extra |= await asyncio.to_thread(_rescue_detached_head, repo, worktree, wid)
-        await st.db.write(lambda c: store.archive_work_item(c, wid, by, reason=reason, **extra))
+        if not again:
+            await st.db.write(lambda c: store.archive_work_item(c, wid, by, reason=reason, **extra))
         # Archiving keeps an item's logs, results and documents, but not its step outputs: a
         # task wrote them for a reader that will not run again. Ahead of the early returns
         # below, so an in-place item's and one whose worktree stayed are freed too.
@@ -849,6 +884,8 @@ async def _archive_one(app, row, by: str, *, reason: str | None = None) -> dict:
         # worktree went but deleting its branch or a ref failed (`_remove_worktree`).
         if not worktree.exists():
             storage.forget(st, wid)
+            if again:  # the first archive may have deleted the branch already
+                removed["worktree_removed"] = True
         return {**removed, **extra}
 
 
@@ -858,22 +895,20 @@ async def archive_work_item(wid: str, request: Request):
     """Archive a completed/abandoned item: "Ended as" keeps
     reading completed/abandoned -- only `archived_at`/`archived_by` change.
     The answer carries `kept_branch` and `unpushed_commits` when the branch
-    stayed because it holds commits nothing else does."""
+    stayed because it holds commits nothing else does. On an archived item
+    whose worktree could not be deleted, it tries to remove that again."""
     st = request.app.state
     row = deps._work_item_row(st, wid)
     if row["status"] not in admitting(Verb.ARCHIVE):
         raise HTTPException(409, "only a completed or abandoned item can be archived")
-    refuse_alone(row, "archived")
-    if row["archived_at"]:
-        # Archived alone (the auto-archive poller's) before its slices were:
-        # they still go with it.
-        result = {"worktree_removed": False}
-        by = row["archived_by"]
-    else:
-        result = await _archive_one(request.app, row, "you")
-        by = "you"
+    if not row["archived_at"]:  # an archived slice's leftover worktree may go alone
+        refuse_alone(row, "archived")
+    # Archived alone (the auto-archive poller's) before its slices were: they
+    # still go with it.
+    result = await _archive_one(request.app, row, "you")
+    by = row["archived_by"] or "you"
     for child in st.db.read(lambda c: store.children_of(c, wid, every_generation=True)):
-        if not child["archived_at"] and child["status"] in admitting(Verb.ARCHIVE):
+        if child["status"] in admitting(Verb.ARCHIVE):
             await _archive_one(request.app, child, "you")
     return {"id": wid, "archived_by": by, **result}
 
@@ -953,7 +988,12 @@ async def _bulk_one(request: Request, wid: str, action: str, reason: str | None)
     row = st.db.read(
         lambda c: c.execute("SELECT status FROM work_items WHERE id = ?", (wid,)).fetchone()
     )
-    return {"id": wid, "ok": True, "status": row["status"] if row is not None else None}
+    done = {"id": wid, "ok": True, "status": row["status"] if row is not None else None}
+    if action == "archive":
+        family = st.db.read(lambda c: store.children_of(c, wid, every_generation=True))
+        if any((st.run_dirs.worktrees / i).is_dir() for i in [wid, *(k["id"] for k in family)]):
+            done["worktree_left"] = True  # archived, but its folder, or a slice's, is still there
+    return done
 
 
 #: What `pause` answers while the start queue is starting the item.

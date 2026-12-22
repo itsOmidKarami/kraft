@@ -228,6 +228,85 @@ def test_archive_keeps_the_worktree_when_the_rescue_fails(client, repo):
     payload = next(e["payload"] for e in events if e["type"] == "work_item_archived")
     assert payload["worktree_kept"] == r.json()["worktree_kept"]
 
+    # Kept on purpose, so never offered for a clean-up, nor deleted by a second
+    # archive, even with the repository moved, when no rescue can run.
+    repo.rename(repo.with_name("moved"))
+    items = client.get("/api/storage?refresh=true").json()["items"]
+    assert [i["reclaimable"] for i in items if i["id"] == wid] == [False]
+    preview = client.post("/api/storage/preview", json={"ids": [wid]}).json()
+    assert preview["items"][0]["refusal"] == "already archived"
+    assert client.post(f"/api/work-items/{wid}/archive").status_code == 200
+    assert worktree.is_dir()
+
+
+def _with_a_read_only_folder(worktree: Path) -> None:
+    """What a dev Kraft run inside a worktree leaves: a folder its owner
+    cannot write, so git cannot delete what is in it."""
+    store = worktree / ".dev" / "store"
+    store.mkdir(parents=True)
+    (store / "chain.yaml").write_text("x")
+    store.chmod(0o555)
+
+
+@pytest.mark.parametrize("action", ["archive", "abandon"])
+def test_a_read_only_folder_does_not_keep_the_worktree(client, repo, action):
+    wid = _post_default(client, repo)
+    _poll_events(client, wid, "gate_requested")
+    worktree = Path(os.environ["KRAFT_RUN_DIR"]) / "worktrees" / wid
+    _with_a_read_only_folder(worktree)
+    client.post(f"/api/work-items/{wid}/cancel", json={"reason": "later"})
+
+    body = {"reason": "later"} if action == "abandon" else None
+    r = client.post(f"/api/work-items/{wid}/{action}", json=body)
+
+    assert r.status_code == 200, r.text
+    assert not worktree.exists()
+    assert r.json()["worktree_removed"] is True
+
+
+def test_a_leftover_stays_when_git_cannot_list_its_worktrees(repo, tmp_path, monkeypatch):
+    leftover = tmp_path / "wt"
+    leftover.mkdir()
+    monkeypatch.setattr(lifecycle, "git_read", lambda *a, **k: None)
+
+    assert lifecycle._remove_leftover(repo, leftover) is False
+    assert leftover.is_dir()
+
+
+def test_archiving_again_removes_a_worktree_git_refused_to(client, repo):
+    """A worktree git still holds (locked here) is left whole, not deleted
+    behind git's back. The item stays on the Storage page as reclaimable, and
+    archiving it again, once git lets go, frees it without a second event."""
+    wid = _post_default(client, repo)
+    _poll_events(client, wid, "gate_requested")
+    worktree = Path(os.environ["KRAFT_RUN_DIR"]) / "worktrees" / wid
+    (worktree / "kept.txt").write_text("x")
+    git(repo, "worktree", "lock", str(worktree))
+    _set_status(wid, "completed")
+
+    def stored():
+        items = client.get("/api/storage?refresh=true").json()["items"]
+        return [(i["archived"], i["reclaimable"]) for i in items if i["id"] == wid and i["bytes"]]
+
+    bulk = client.post("/api/work-items/bulk", json={"action": "archive", "ids": [wid]}).json()
+    assert bulk["results"] == [
+        {"id": wid, "ok": True, "status": "completed", "worktree_left": True}
+    ]
+    assert (worktree / "kept.txt").is_file()
+    assert stored() == [(True, True)]
+    preview = client.post("/api/storage/preview", json={"ids": [wid]}).json()
+    assert preview["items"][0]["archivable"] is True
+
+    git(repo, "worktree", "unlock", str(worktree))
+    r = client.post(f"/api/work-items/{wid}/archive")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["worktree_removed"] is True
+    assert not worktree.exists()
+    assert stored() == []
+    events = client.get(f"/api/work-items/{wid}/events").json()
+    assert [e["type"] for e in events].count("work_item_archived") == 1
+
 
 @pytest.mark.parametrize("action", ["archive", "abandon"])
 def test_a_moved_repository_still_lets_the_worktree_go(client, repo, action):
@@ -239,6 +318,7 @@ def test_a_moved_repository_still_lets_the_worktree_go(client, repo, action):
     _poll_events(client, wid, "gate_requested")
     branch = client.get(f"/api/work-items/{wid}").json()["branch"]
     worktree = Path(os.environ["KRAFT_RUN_DIR"]) / "worktrees" / wid
+    _with_a_read_only_folder(worktree)
     client.post(f"/api/work-items/{wid}/cancel", json={"reason": "later"})
     moved = repo.rename(repo.with_name("moved"))
 

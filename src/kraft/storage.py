@@ -22,7 +22,7 @@ from pathlib import Path
 from kraft import item_paths, render, store
 from kraft.item_paths import ITEMS
 from kraft.store import _now
-from kraft.vocab import Verb, admitting
+from kraft.vocab import Verb, WorkItemEvent, admitting
 from kraft.vocab.sql import in_list
 from kraft.worker import tree_walk
 
@@ -563,29 +563,57 @@ def stop(st) -> None:
         event.set()
 
 
-def refusal(row) -> str | None:
+def leftovers(st, ids) -> set[str]:
+    """Which of `ids` are archived with a worktree still on disk that archiving
+    again may remove: one that could not be deleted. A worktree archive kept on
+    purpose (`worktree_kept`: a failed rescue, so it may hold the only copy of
+    its commits) is never one."""
+    found = {wid for wid in ids if (st.run_dirs.worktrees / wid).is_dir()}
+    if not found:
+        return found
+    marks = ", ".join("?" * len(found))
+
+    def read(c):
+        archived = c.execute(
+            f"SELECT id FROM work_items WHERE archived_at IS NOT NULL AND id IN ({marks})",
+            tuple(found),
+        ).fetchall()
+        kept = c.execute(
+            "SELECT DISTINCT work_item_id FROM events WHERE type = ? "
+            "AND json_extract(payload, '$.worktree_kept') IS NOT NULL "
+            f"AND work_item_id IN ({marks})",
+            (WorkItemEvent.ARCHIVED, *found),
+        ).fetchall()
+        return {r[0] for r in archived} - {r[0] for r in kept}
+
+    return st.db.read(read)
+
+
+def refusal(row, *, leftover: bool = False) -> str | None:
     """Why `row` cannot be archived, or None: the archive route's own two checks
     (`lifecycle.archive_work_item`), asked without archiving. `row` is None for
-    an id that names no work item."""
+    an id that names no work item. `leftover` says it is one of
+    `leftovers`: archived, with a worktree to try again."""
     if row is None:
         return "unknown work item"
-    if row["archived_at"]:
+    if row["archived_at"] and not leftover:
         return "already archived"
     if row["status"] not in admitting(Verb.ARCHIVE):
         return "only a completed or abandoned item can be archived"
     return None
 
 
-def reclaimable(row) -> bool:
+def reclaimable(row, *, leftover: bool = False) -> bool:
     """Whether archiving `row` would free its worktree: completed or abandoned,
-    and not archived yet."""
-    return refusal(row) is None
+    and not archived yet, or one of `leftovers`."""
+    return refusal(row, leftover=leftover) is None
 
 
-def report(policy, used: Usage, rows: dict) -> dict:
+def report(policy, used: Usage, rows: dict, left: set[str] | frozenset[str] = frozenset()) -> dict:
     """`GET /storage`'s answer: the cached measurement joined to the work item
-    `rows` (by id). An id with a row is an item, largest first; an id without
-    one is an orphan, which the page lists read-only."""
+    `rows` (by id). An id with a row is an item, largest first; `left` is
+    `leftovers`' answer for them. An id without a row is an orphan, which the page
+    lists read-only."""
     measured = dict.fromkeys([*used.items, *used.documents, *used.outputs])
     items = [
         {
@@ -597,7 +625,7 @@ def report(policy, used: Usage, rows: dict) -> dict:
             "documents_bytes": used.documents.get(wid, 0),
             "outputs_bytes": used.outputs.get(wid, 0),
             "updated_at": row["updated_at"],
-            "reclaimable": reclaimable(row) and wid in used.items,
+            "reclaimable": wid in used.items and reclaimable(row, leftover=wid in left),
         }
         for wid in measured
         # An in-place item's folder is the person's checkout: not listed.
