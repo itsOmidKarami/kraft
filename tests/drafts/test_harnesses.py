@@ -324,8 +324,9 @@ def test_a_fallback_lists_its_task_under_the_harness_it_lands_on(client, templat
         h["id"]: h
         for h in resolved(client, *access({"codex": "override"}))["resolved"]["harnesses"]
     }
-    assert [(t["path"], t["fallback"]) for t in view["codex"]["tasks"]] == [
-        ("spec.main.author", True)
+    assert [(t["chain"], t["path"], t["fallback"]) for t in view["codex"]["tasks"]] == [
+        ("default", "spec.main.author", True),
+        ("hands-off", "spec.main.author", True),
     ]
     assert view["claude"]["tasks"][0]["fallback"] is False
 

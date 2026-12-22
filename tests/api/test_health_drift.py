@@ -14,15 +14,15 @@ from kraft import config, notify
 from kraft.addons import builtin, drift
 
 
-def _extend_both(templates_dir):
-    """The fake home ships full copies of both built-in chains; thin ones are clean."""
-    for chain in ("default", "quick-task"):
+def _extend_all(templates_dir):
+    """The fake home ships full copies of the built-in chains; thin ones are clean."""
+    for chain in ("default", "hands-off", "quick-task"):
         body = {"id": chain, "extends": f"kraft-default:{chain}"}
         (templates_dir / "chains" / f"{chain}.yaml").write_text(yaml.safe_dump(body))
 
 
 def _one_full_copy(templates_dir):
-    _extend_both(templates_dir)
+    _extend_all(templates_dir)
     (templates_dir / "chains" / "default.yaml").write_bytes(
         builtin.extracted().files["chains/default.yaml"][1]
     )
@@ -40,7 +40,7 @@ def test_a_full_copy_shows_on_health_and_the_route(client):
     assert got["signature"] == health["kraft_default"]["signature"]
 
 
-@pytest.mark.api_client(edit_templates=_extend_both)
+@pytest.mark.api_client(edit_templates=_extend_all)
 def test_a_clean_home_has_none(client):
     assert client.get("/api/health").json()["kraft_default"] == {"signature": None, "count": 0}
     assert client.get("/api/kraft-default").json() == {"lines": [], "signature": None}

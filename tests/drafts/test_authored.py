@@ -231,7 +231,10 @@ def test_every_canonical_task_path_addresses_its_authored_task(library):
     assert authored.at(model, "a.escalation.other") is None
 
 
-@pytest.mark.parametrize("file", CHAINS, ids=lambda p: p.name)
+# Not a chain that extends another: it holds overrides, with no node to write into.
+@pytest.mark.parametrize(
+    "file", [p for p in CHAINS if "nodes:" in p.read_text()], ids=lambda p: p.name
+)
 def test_writing_at_every_task_path_owns_what_it_inherits_and_resolves_the_same(library, file):
     lib = authored.load((TEMPLATES / LIBRARY_FILE).read_text())
     model = authored.load(file.read_text())
