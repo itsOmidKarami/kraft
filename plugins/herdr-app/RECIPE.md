@@ -25,7 +25,7 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 - `mods/kraft/board.js`: every rule, with no Herdr calls. `mods/kraft/main.js`: one `View`.
 - `kraft view list --all --json` every 10 s, or 30 s while hidden, and `kraft view show ID --json` for the open row and each new stop.
 - `kraft item approve`, `reject`, `resume` and `retry` for actions. `osascript` for notifications, `test -d` for a tab's folder.
-- From `herdr`: `exec`, `run` (`tab.new`, `tab.select`, `layout.resize`), `spaces`, `panes`, `layout`, `props`, `nextCommand`, `shared`, `setShared`, `setBadge`, `notify`, `window`, `theme`, `home`, `checking`; `systemNotify` and `nextSystemNotificationClick` when they exist.
+- From `herdr`: `exec`, `run` (`tab.new`, `tab.select`, `layout.resize`), `spaces`, `panes`, `layout`, `props`, `nextCommand`, `shared`, `setShared`, `setBadge`, `notify`, `window`, `theme`, `home`, `settings`, `checking`; `systemNotify` and `nextSystemNotificationClick` when they exist.
 
 ## Watch out
 

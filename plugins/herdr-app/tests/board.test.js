@@ -190,6 +190,7 @@ cases("Take over", [
   ["a plan gate", at("plan_approval"), false],
   ["a step's own agent ran", stopped("implementation", "failed", [ran("implementation")]), true],
   ["only the repair agent ran", stopped("implementation", "cap", [ran("implementation", { hook_point: "implementation.fix_loop.repair.fix" })]), true],
+  ["a repair named like the judge ran", stopped("implementation", "cap", [ran("implementation", { hook_point: "implementation.fix_loop.judge-notes.fix" })]), true],
   ["only the fix loop's judge ran", stopped("implementation", "cap", [ran("implementation", { hook_point: "implementation.fix_loop.judge" })]), false],
   ["only the judge of a node in the group ran", stopped("implementation", "cap", [ran("implementation", { hook_point: "implementation.build.fix_loop.judge" })]), false],
   ["only the helper of a node in the group ran", stopped("implementation", "failed", [ran("implementation", { hook_point: "implementation.build.escalation.help" })]), false],
