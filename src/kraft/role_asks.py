@@ -465,18 +465,22 @@ _opening: set[asyncio.Task] = set()
 
 
 def holds_page(st, ev: dict) -> bool:
-    """Whether a `gate_requested` or question-stop page waits: Kraft's own
-    reviewer is about to decide the gate, and `_sweep_held` sends the page if
-    it doesn't; or an agent listening with a grant for it will be asked, and a
-    hand-back is subscribed, so the person still hears if the agent lets it go."""
+    """Whether a `gate_requested` or question-stop page waits: an agent
+    listening with a grant for it will be asked, and a hand-back is
+    subscribed, so the person still hears if the agent lets it go; or no such
+    agent listens and Kraft's own reviewer is about to decide the gate, and
+    `_sweep_held` sends the page if it doesn't."""
     if ev["type"] not in (GateEvent.REQUESTED, WorkItemEvent.NEEDS_HUMAN):
         return False
-    if ev["type"] == GateEvent.REQUESTED and _reviewer_decides(st, ev):
-        return True
-    if AgentEvent.ROLE_ASK_HANDED_TO_PERSON not in (st.notifier.config.get("events") or []):
-        return False
+    hands_back = AgentEvent.ROLE_ASK_HANDED_TO_PERSON in (st.notifier.config.get("events") or [])
     if ev["type"] == WorkItemEvent.NEEDS_HUMAN:
-        return _holds_question(st, ev)
+        return hands_back and _holds_question(st, ev)
+    # The ask goes before Kraft's reviewer (`gates.review_gates`), so it decides here too.
+    return hands_back if _will_be_asked(st, ev) else _reviewer_decides(st, ev)
+
+
+def _will_be_asked(st, ev: dict) -> bool:
+    """Whether an agent listening with a grant for the gate `ev` asked for gets it."""
     listening = getattr(st, "listening", None)
     gate = ev["payload"].get("gate")
     if listening is None or not gate:
@@ -860,6 +864,8 @@ def _sweep_held(st, now: float) -> None:
             st.db.read(lambda c, ev=ev: events.read_after(c, ev["seq"], ev["work_item_id"])), ev
         ) or (
             now - _epoch(ev["created_at"]) >= HELD_GRACE_S
+            # The item's own task applies the verdict after the session ends.
+            and ev["work_item_id"] not in getattr(st, "tasks", {})
             and not st.db.read(lambda c, ev=ev: _reviewing(c, ev))
         ):
             notifier.release(seq)

@@ -249,10 +249,12 @@ async def test_a_page_waits_for_a_reviewer_that_decides(
 @pytest.mark.parametrize(
     ("ended", "running", "released"),
     [
-        pytest.param(None, True, False, id="still-reviewing"),
-        pytest.param({"reason": "undecided"}, False, True, id="undecided"),
-        pytest.param({"reason": "budget"}, False, True, id="over-budget"),
-        pytest.param(None, False, True, id="no-reviewer-running"),
+        pytest.param(None, "session", False, id="still-reviewing"),
+        # Its session is over and the approval isn't written yet.
+        pytest.param(None, "task", False, id="applying-its-verdict"),
+        pytest.param({"reason": "undecided"}, "task", True, id="undecided"),
+        pytest.param({"reason": "budget"}, None, True, id="over-budget"),
+        pytest.param(None, None, True, id="no-reviewer-running"),
     ],
 )
 async def test_a_page_held_for_a_reviewer_goes_out_when_the_gate_is_left_to_the_person(
@@ -265,7 +267,7 @@ async def test_a_page_held_for_a_reviewer_goes_out_when_the_gate_is_left_to_the_
 
     def reviewed(c):
         events.append(c, "w1", "gate_auto_review_started", {"gate": GATE})
-        if running:
+        if running == "session":
             store.create_session(
                 c, id="rev", work_item_id="w1", node_id=GATE, hook_point="r",
                 log_path="l", result_path="r",
@@ -275,6 +277,7 @@ async def test_a_page_held_for_a_reviewer_goes_out_when_the_gate_is_left_to_the_
 
     await database.write(reviewed)
     st = SimpleNamespace(db=database, listening=Listening(), notifier=Notifier(), policy=POLICY)
+    st.tasks = {"w1": object()} if running == "task" else {}
     st.notifier.held = {ev["seq"]: ev}
     # At once when it ended; with no word from it, once the grace is up.
     await role_asks.tick(st, role_asks._epoch(ev["created_at"]) + (1 if ended else 3600))

@@ -600,6 +600,8 @@ async def test_the_reviewer_runs_where_its_gate_is_placed(item_on, tmp_path, mon
     _, _, launched = await _review_spec_gate(it, monkeypatch)
 
     assert [kw["runner"] for kw in launched] == ["gpu"]
+    # And as the gate's own session: `role_asks._reviewing` holds its page by it.
+    assert [kw["node_id"] for kw in launched] == ["spec_approval"]
 
 
 async def test_a_gate_review_starts_no_reviewer_on_a_gate_a_release_closed(item_on, monkeypatch):
