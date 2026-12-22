@@ -22,7 +22,7 @@ cp -R plugins/herdr-app/mods/kraft ~/.config/herdr-app/mods/
 
 Herdr loads it within a second. Copy it again to update, and delete the folder to remove it. The mod runs `kraft`, `osascript`, `open`, `test` and, to start Kraft, your login shell. It shows only a Kraft on this Mac. It reaches no network and reads no files itself.
 
-The [guide](https://kraft-sdlc.dev/guides/day-to-day/herdr-app) covers the buttons, the notifications and when Approve sends you to the web UI or the console.
+The [guide](https://kraft-sdlc.dev/next/guides/day-to-day/herdr-app) covers the buttons, the notifications and when Approve sends you to the web UI or the console.
 
 ## Change it
 
