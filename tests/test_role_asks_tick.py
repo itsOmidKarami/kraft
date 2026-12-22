@@ -3,9 +3,11 @@ the test passes."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from support.gate_review import POLICY
 from support.role_asks import GATE, HOLDER, Clock, fixture_open_ask
 
 from kraft import events, role_asks, store
@@ -197,6 +199,88 @@ async def test_held_without_an_ask_is_released(database, run_dirs):
     assert st.notifier.released == []
     await role_asks.tick(st, created + 60)
     assert (st.notifier.released, st.notifier.held) == ([ev["seq"]], {})
+
+
+@pytest.mark.parametrize(
+    ("mode", "auto_gate", "delay", "held"),
+    [
+        pytest.param("decides", True, 0, True, id="it-decides"),
+        pytest.param("checks_first", True, 0, False, id="it-checks-first"),
+        pytest.param("decides", False, 0, False, id="auto-gate-off"),
+        pytest.param("decides", True, 600, False, id="the-person-goes-first"),
+    ],
+)
+async def test_a_page_waits_for_a_reviewer_that_decides(
+    database, run_dirs, mode, auto_gate, delay, held
+):
+    """The person was paged at every gate a reviewer then cleared."""
+    from support.role_asks import seed_gate
+
+    await seed_gate(database, run_dirs, auto_review=True, auto_review_mode=mode)
+    await database.write(
+        lambda c: c.execute("UPDATE work_items SET auto_gate = ?", (int(auto_gate),))
+    )
+    # Long ago, so the delay is over: the person was told at the request.
+    await database.write(lambda c: c.execute("UPDATE events SET created_at = '2020-01-01T00:00Z'"))
+    ev = _requested(database)
+    st = SimpleNamespace(
+        db=database,
+        listening=Listening(),
+        policy=replace(POLICY, auto_escalate_delay_s=delay),
+        # A list of its own: the reviewer's hold needs no other subscription.
+        notifier=SimpleNamespace(config={"events": ["gate_requested"]}),
+    )
+
+    assert role_asks.holds_page(st, ev) is held
+    # After a restart, which forgets what was held, with the review under way.
+    await database.write(
+        lambda c: events.append(c, "w1", "gate_auto_review_started", {"gate": GATE})
+    )
+    assert role_asks.pages_under_review(st) == ({ev["seq"]: ev} if held else {})
+    # And once it has left the gate to the person, who was told then.
+    await database.write(
+        lambda c: events.append(
+            c, "w1", "gate_auto_review_skipped", {"gate": GATE, "reason": "undecided"}
+        )
+    )
+    assert role_asks.pages_under_review(st) == {}
+
+
+@pytest.mark.parametrize(
+    ("ended", "running", "released"),
+    [
+        pytest.param(None, True, False, id="still-reviewing"),
+        pytest.param({"reason": "undecided"}, False, True, id="undecided"),
+        pytest.param({"reason": "budget"}, False, True, id="over-budget"),
+        pytest.param(None, False, True, id="no-reviewer-running"),
+    ],
+)
+async def test_a_page_held_for_a_reviewer_goes_out_when_the_gate_is_left_to_the_person(
+    database, run_dirs, ended, running, released
+):
+    from support.role_asks import seed_gate
+
+    await seed_gate(database, run_dirs, auto_review=True)
+    ev = _requested(database)
+
+    def reviewed(c):
+        events.append(c, "w1", "gate_auto_review_started", {"gate": GATE})
+        if running:
+            store.create_session(
+                c, id="rev", work_item_id="w1", node_id=GATE, hook_point="r",
+                log_path="l", result_path="r",
+            )  # fmt: skip
+        if ended:
+            events.append(c, "w1", "gate_auto_review_skipped", {"gate": GATE, **ended})
+
+    await database.write(reviewed)
+    st = SimpleNamespace(db=database, listening=Listening(), notifier=Notifier(), policy=POLICY)
+    st.notifier.held = {ev["seq"]: ev}
+    # At once when it ended; with no word from it, once the grace is up.
+    await role_asks.tick(st, role_asks._epoch(ev["created_at"]) + (1 if ended else 3600))
+
+    assert st.notifier.released == ([ev["seq"]] if released else [])
+    assert (ev["seq"] in st.notifier.held) is not released
 
 
 @pytest.mark.parametrize("then", ["ask-opened", "person-decided"])

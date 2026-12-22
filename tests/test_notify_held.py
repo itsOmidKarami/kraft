@@ -85,7 +85,8 @@ async def test_a_held_page_takes_no_coalescing_window(tmp_path, database, monkey
     assert [(b["type"], b["gate"]) for _, b in sends] == [(then, "plan_approval")]
 
 
-async def test_a_released_page_is_sent(tmp_path, database):
+@pytest.mark.parametrize("still_on", [True, False], ids=["sent", "turned-off-meanwhile"])
+async def test_a_released_page_is_sent(tmp_path, database, still_on):
     await _seed_item(database)
     sends: list = []
     n = _notifier(tmp_path, database, sends)
@@ -93,10 +94,11 @@ async def test_a_released_page_is_sent(tmp_path, database):
     await n.start()
     seq = await database.write(_gate_requested)
     await _drain(database, n)
+    n._config["enabled"] = still_on
     n.release(seq)
     await _drain(database, n)
     await n.stop()
-    assert ([b["type"] for _, b in sends], n.held) == (["gate_requested"], {})
+    assert ([b["type"] for _, b in sends], n.held) == (["gate_requested"] * still_on, {})
 
 
 def test_the_default_subscriptions_include_the_hand_back():

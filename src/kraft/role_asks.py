@@ -31,8 +31,9 @@ from typing import NamedTuple, NoReturn
 from kraft import events, item_paths, store
 from kraft.identity import AgentIdentity
 from kraft.templates.models import GateNode
-from kraft.vocab import AgentEvent, GateEvent, WorkItemEvent
+from kraft.vocab import ENDED, UNFINISHED, AgentEvent, GateEvent, WorkItemEvent
 from kraft.vocab.events import RUN_BOUNDARY
+from kraft.vocab.sql import in_list
 from kraft.worker.worktree_read import read_worktree_file
 
 #: A session is listening this long after any call carrying its identity.
@@ -464,11 +465,14 @@ _opening: set[asyncio.Task] = set()
 
 
 def holds_page(st, ev: dict) -> bool:
-    """Whether a `gate_requested` or question-stop page waits: an agent
-    listening with a grant for it will be asked, and a hand-back is
-    subscribed, so the person still hears if the agent lets it go."""
+    """Whether a `gate_requested` or question-stop page waits: Kraft's own
+    reviewer is about to decide the gate, and `_sweep_held` sends the page if
+    it doesn't; or an agent listening with a grant for it will be asked, and a
+    hand-back is subscribed, so the person still hears if the agent lets it go."""
     if ev["type"] not in (GateEvent.REQUESTED, WorkItemEvent.NEEDS_HUMAN):
         return False
+    if ev["type"] == GateEvent.REQUESTED and _reviewer_decides(st, ev):
+        return True
     if AgentEvent.ROLE_ASK_HANDED_TO_PERSON not in (st.notifier.config.get("events") or []):
         return False
     if ev["type"] == WorkItemEvent.NEEDS_HUMAN:
@@ -488,6 +492,70 @@ def holds_page(st, ev: dict) -> bool:
         return match(c, row, kind="gate_review", gate=gate, listening=listening) is not None
 
     return st.db.read(matched)
+
+
+def _reviewer_decides(st, ev: dict) -> bool:
+    """Whether the request `ev` starts a review that may clear its gate. Not
+    with an `auto_escalate_delay`, whose point is to let the person go first."""
+    from kraft import gate_review  # local, as below: both import this module
+    from kraft.executor import gates
+
+    gate = ev["payload"].get("gate")
+    row = st.db.read(lambda c: _row(c, ev["work_item_id"]))
+    node = _gate_node(row, gate) if row is not None else None
+    if node is None or node.auto_review_mode == gate_review.CHECKS_FIRST:
+        return False
+    policy = getattr(st, "policy", None)
+    if store.effective_auto_escalate_delay_s(row, policy.auto_escalate_delay_s if policy else 0):
+        return False
+    evts = st.db.read(lambda c: events.read_after(c, 0, ev["work_item_id"]))
+    # As they stood at the request: the review may have started since.
+    return gates.auto_check_due(row, gate, [e for e in evts if e["seq"] <= ev["seq"]], policy)
+
+
+def pages_under_review(st) -> dict[int, dict]:
+    """The pages held for a reviewer when the server stopped, by seq: what it
+    held was in memory, and a review that ends undecided would tell nobody."""
+    held = {}
+    ids = st.db.read(
+        lambda c: c.execute(
+            f"SELECT id FROM work_items WHERE auto_gate = 1 AND status NOT IN ({in_list(ENDED)})"
+        ).fetchall()
+    )
+    for wid in (r["id"] for r in ids):
+        try:
+            if st.db.read(lambda c, wid=wid: store.gate_waiting(c, wid)) is None:
+                continue
+            evts = st.db.read(lambda c, wid=wid: events.read_after(c, 0, wid))
+            ev = next(e for e in reversed(evts) if e["type"] == GateEvent.REQUESTED)
+            if not _review_ended(evts, ev) and _reviewer_decides(st, ev):
+                held[ev["seq"]] = ev
+        except Exception:  # noqa: BLE001 -- one item Kraft can't read must not stop the server
+            logger.exception("could not tell whether %s's gate is under review", wid)
+    return held
+
+
+def _review_ended(evts: list[dict], ev: dict) -> bool:
+    """Whether Kraft's review of the request `ev` ended with the gate left to
+    the person."""
+    return any(
+        e["seq"] > ev["seq"]
+        and e["type"] in (GateEvent.AUTO_REVIEW_SKIPPED, GateEvent.AUTO_REVIEW_DISCARDED)
+        and e["payload"].get("gate") == ev["payload"].get("gate")
+        for e in evts
+    )
+
+
+def _reviewing(conn, ev: dict) -> bool:
+    """Whether a reviewer's session is running on the gate `ev` asked for."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM worker_sessions WHERE work_item_id = ? AND node_id = ? "
+            f"AND status IN ({in_list(UNFINISHED)}) LIMIT 1",
+            (ev["work_item_id"], ev["payload"].get("gate")),
+        ).fetchone()
+        is not None
+    )
 
 
 def _holds_question(st, ev: dict) -> bool:
@@ -780,15 +848,20 @@ def _held_settled(conn, ev: dict) -> bool:
 
 def _sweep_held(st, now: float) -> None:
     """A held page whose gate went to an agent, or closed, is dropped: the
-    hand-back pages instead. One whose ask never opened goes out after
-    `HELD_GRACE_S`."""
+    hand-back pages instead. One Kraft's reviewer left to the person goes out,
+    and so does one nobody took up, after `HELD_GRACE_S`."""
     notifier = getattr(st, "notifier", None)
     if notifier is None:
         return
     for seq, ev in list(notifier.held.items()):
         if st.db.read(lambda c, ev=ev: _held_settled(c, ev)):
             notifier.held.pop(seq, None)
-        elif now - _epoch(ev["created_at"]) >= HELD_GRACE_S:
+        elif _review_ended(
+            st.db.read(lambda c, ev=ev: events.read_after(c, ev["seq"], ev["work_item_id"])), ev
+        ) or (
+            now - _epoch(ev["created_at"]) >= HELD_GRACE_S
+            and not st.db.read(lambda c, ev=ev: _reviewing(c, ev))
+        ):
             notifier.release(seq)
 
 
