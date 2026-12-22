@@ -1,0 +1,258 @@
+// What the panel shows and does, as plain functions: no Herdr calls, so
+// `node --test` covers them. A "row" is an item from `kraft view list`; a
+// "detail" is the same item from `kraft view show`.
+
+/** What Kraft's display statuses mean in Herdr's colours. Blocked: a person is needed. */
+export const STATES = {
+  needs_you: "blocked",
+  failed: "blocked",
+  running: "working",
+  escalated: "working",
+  taken_over: "working",
+  paused: "idle",
+  waiting: "idle",
+  queued: "idle",
+  blocked: "idle",
+  done: "idle",
+  cancelled: "idle",
+  archived: "idle",
+};
+
+const FINISHED = ["done", "cancelled", "archived"];
+const GROUPS = [["needs_you", "failed"], ["taken_over", "paused"], ["running", "escalated"]];
+const WORDS = { blocked: "after another item", escalated: "helper agent" };
+
+/** `kraft` calls that only read are given up after this long. */
+export const READ_TIMEOUT = 15_000;
+
+const group = (item) => {
+  const at = GROUPS.findIndex((statuses) => statuses.includes(item.display_status));
+  return at < 0 ? GROUPS.length : at;
+};
+const firstLine = (text) => (text ?? "").trim().split("\n")[0].trim();
+
+export const needsPerson = (item) => GROUPS[0].includes(item.display_status);
+
+/** The live items in drawing order. A slice that needs a person gets a row under
+ *  its parent, which then isn't counted: Kraft marks both. */
+export function rows(items) {
+  return items
+    .filter((item) => !FINISHED.includes(item.display_status))
+    .sort((a, b) => group(a) - group(b))
+    .flatMap((item) => {
+      const slices = (item.children ?? []).filter(needsPerson);
+      return [
+        { ...item, parentId: null, countable: slices.length === 0 },
+        ...slices.map((slice) => ({ ...slice, repo: item.repo, parentId: item.id, countable: true })),
+      ];
+    });
+}
+
+/** The gate a row waits at. A slice's list row doesn't carry one; its detail does. */
+const gateOf = (row, detail) => ("pending_gate" in row ? row.pending_gate : detail?.pending_gate) ?? null;
+
+/** The detail, unless it is of an earlier gate than the row's. */
+const current = (row, detail) => (detail && gateOf(row, detail) === detail.pending_gate ? detail : null);
+
+/** Kraft's own reviewer, or an agent given the gate, is still deciding it. */
+export function underReview(detail) {
+  if (!detail.pending_gate) return false;
+  return Boolean(detail.with_agent) || detail.worker_sessions.some((session) =>
+    session.node_id === detail.pending_gate
+    && ["pending", "running"].includes(session.status)
+    && session.hook_point !== "escalation");
+}
+
+const reviewed = (row, detail) => {
+  const now = current(row, detail);
+  return needsPerson(row) && now !== null && underReview(now);
+};
+
+const time = (iso) => {
+  const at = new Date(iso);
+  return [at.getHours(), at.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+};
+
+/** The words at a row's right end. */
+export function label(row, detail) {
+  const status = row.display_status;
+  if (status === "running" && row.current_node_id) return row.current_node_id;
+  if (status === "taken_over" && row.takeover?.since) return `taken over since ${time(row.takeover.since)}`;
+  if (status === "needs_you") {
+    if (reviewed(row, detail)) return "being reviewed";
+    const gate = gateOf(row, detail);
+    if (gate) return gate;
+    if (detail && !detail.stop && !detail.slices?.needs_you) return "asking permission";
+  }
+  return WORDS[status] ?? status.replaceAll("_", " ");
+}
+
+export const state = (row, detail) =>
+  reviewed(row, detail) ? "working" : STATES[row.display_status] ?? "unknown";
+
+const waiting = (list, details) =>
+  list.filter((row) => row.countable && needsPerson(row) && !reviewed(row, details[row.id]));
+
+export const needCount = (list, details) => waiting(list, details).length;
+
+/** Why the open row stopped. A question is given whole: it is what the person answers. */
+export function why(detail) {
+  if (detail.pending_gate) return `Waiting for you at ${detail.pending_gate}`;
+  if (detail.stop?.kind === "question") return (detail.stop_reason ?? "").replace(/^needs_context:\s*/, "").trim();
+  return firstLine(detail.stop_reason);
+}
+
+const nodesOf = (detail) =>
+  (detail.chain_definition?.nodes ?? []).flatMap((node) => [node, ...(node.nodes ?? [])]);
+
+/** The kind of document the pending gate decides: `spec`, `plan`, `work_brief`, … */
+export const gateDocument = (detail) =>
+  (detail.pending_gate && nodesOf(detail).find((node) => node.id === detail.pending_gate)?.artifact) || null;
+
+/** Approving here must never be the last say before a merge, so a later gate has
+ *  to show the final review's document. Kraft doesn't say which gate is final. */
+function mayApprove(detail) {
+  const nodes = nodesOf(detail);
+  const at = nodes.findIndex((node) => node.id === detail.pending_gate);
+  return detail.actions.includes("approve")
+    && ["spec", "plan", "work_brief"].includes(gateDocument(detail))
+    && Boolean(detail.gate_artifact)
+    && !detail.review_head
+    && nodes.slice(at + 1).some((node) => node.artifact === "review_brief");
+}
+
+export const approveInConsole = (detail) => detail.actions.includes("approve") && !mayApprove(detail);
+
+/** The open row's buttons, in order. Kraft's `actions` decide what may be asked. */
+export function buttons(detail) {
+  const can = (verb) => detail.actions.includes(verb);
+  const document = gateDocument(detail);
+  const always = [...(detail.worker_sessions.length ? ["log"] : []), "console"];
+  if (detail.display_status === "taken_over") return ["session", ...always];
+  const question = detail.stop?.kind === "question";
+  const shown = {
+    read: Boolean(detail.gate_artifact),
+    diff: ["work_brief", "review_brief"].includes(document),
+    approve: mayApprove(detail),
+    reject: can("reject"),
+    answer: can("resume") && question,
+    resume: can("resume") && !question,
+    retry: can("retry") && !detail.pending_gate,
+    // Kraft refuses these three: their work is a document, not code.
+    takeover: ["paused", "needs_human"].includes(detail.status)
+      && !["spec", "plan", "chain_revision"].includes(document),
+  };
+  return [...Object.keys(shown).filter((verb) => shown[verb]), ...always];
+}
+
+/** The `kraft` arguments of an action. `--note=TEXT`, so text that starts with a dash stays text. */
+export function command(verb, detail, text) {
+  const { id, pending_gate: gate } = detail;
+  return {
+    approve: () => ["item", "approve", id, "--gate", gate],
+    reject: () => ["item", "reject", id, "--gate", gate, `--note=${text}`],
+    answer: () => ["item", "resume", id, `--steer=${text}`],
+    resume: () => ["item", "resume", id],
+    retry: () => ["item", "retry", id],
+  }[verb]();
+}
+
+/** The tab a button opens. `reuse`: show an open tab of that name instead. Read and
+ *  Diff never do: after a rework the old tab still holds the old text. */
+export function tab(verb, detail) {
+  const { id, title, pending_gate: gate } = detail;
+  return {
+    read: { name: `${id} ${gate}`, reuse: false, args: ["view", "artifact", id] },
+    diff: { name: `${id} diff`, reuse: false, args: ["view", "diff", id] },
+    takeover: { name: `${id} ${title}`, reuse: false, args: ["item", "takeover", id] },
+    session: { name: `${id} ${title}`, reuse: true, args: null },
+    log: { name: `${id} log`, reuse: true, args: ["view", "logs", id, "-f"] },
+    console: { name: "Kraft console", reuse: true, args: ["console"] },
+  }[verb];
+}
+
+/** Runs `kraft` and leaves a shell, so the tab and what `kraft` said stay. */
+export const shellArgv = (args) => ["sh", "-c", 'kraft "$@"; exec "${SHELL:-sh}" -l', "kraft", ...args];
+
+export const canSend = (text) => text.trim() !== "";
+
+/** Whether the item still stands where it was drawn, for the second click on Approve. */
+export const sameGate = (drawn, fresh) =>
+  drawn.pending_gate === fresh.pending_gate && drawn.updated_at === fresh.updated_at;
+
+const stopOf = (row, detail) => `${row.display_status} ${gateOf(row, detail) ?? ""}`;
+
+/** The rows to run `view show` for: the open one, and each that needs a person and is
+ *  new, moved, still under review or not read yet. A slice's gate is only in its detail. */
+export function needsDetail(memory, list, details, openId) {
+  return list.filter((row) => {
+    if (row.id === openId) return true;
+    if (!row.countable || !needsPerson(row)) return false;
+    const detail = details[row.id];
+    return !detail || row.parentId !== null || underReview(detail)
+      || memory?.stops[row.id] !== stopOf(row, detail);
+  }).map((row) => row.id);
+}
+
+/** What to tell the person, and what is now told. `memory` is null on the very first
+ *  run, which tells nothing. A stop recorded as null was there on that run but could
+ *  not be read yet. Returns the same `memory` object when nothing changed. */
+export function announce(memory, startedAt, list, details) {
+  if (memory && startedAt < memory.startedAt) return { memory, news: [] };
+  const told = memory?.stops ?? {};
+  const stops = {};
+  const news = [];
+  for (const row of waiting(list, details)) {
+    const detail = current(row, details[row.id]);
+    const known = row.id in told;
+    if (!detail) {
+      if (known || !memory) stops[row.id] = known ? told[row.id] : null;
+      continue;
+    }
+    stops[row.id] = stopOf(row, detail);
+    if (memory && told[row.id] !== null && told[row.id] !== stops[row.id]) {
+      news.push({ id: row.id, title: row.title, body: gateOf(row, detail) || why(detail) || label(row, detail) });
+    }
+  }
+  const ids = Object.keys(stops);
+  const same = memory && ids.length === Object.keys(told).length && ids.every((id) => told[id] === stops[id]);
+  return {
+    memory: same ? memory : { startedAt, stops },
+    news: news.length > 3 ? [{ id: null, title: `${news.length} items need you`, body: "Kraft" }] : news,
+  };
+}
+
+/** Inside Herdr while its window is in front, else a macOS notification:
+ *  Herdr's own where it has them (after 0.1.21), `osascript` where it doesn't. */
+export const channel = (active, hasSystemNotify) =>
+  active ? "herdr" : hasSystemNotify ? "system" : "osascript";
+
+/** Title and body go in as arguments of a fixed script, so quotes in them do nothing. */
+export const osascriptArgs = (title, body) => [
+  "-e", "on run argv",
+  "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+  "-e", "end run",
+  "--", title, body,
+];
+
+export const interval = (visible) => (visible ? 10_000 : 30_000);
+
+const said = (text) => firstLine(text).replace(/^kraft: /, "");
+
+/** Kraft's own sentence about an action, done or refused. */
+export const reply = (result) =>
+  said(result.code ? result.stderr || result.stdout : result.stdout || result.stderr)
+  || `kraft ended with code ${result.code}`;
+
+/** Why the board couldn't be read. `exec` rejects alike for a missing program and for
+ *  a timeout; only the time tells them apart. */
+export function problem({ result, error }, elapsed) {
+  if (error) {
+    return elapsed >= READ_TIMEOUT
+      ? { title: "Kraft didn't answer", detail: "The panel keeps trying." }
+      : { title: "Can't find the `kraft` command", detail: "Put it on your login shell's PATH." };
+  }
+  if (!result.code) return { title: "Unexpected answer from kraft", detail: "Update Kraft, then try again." };
+  const line = reply(result);
+  return line.startsWith("no Kraft server at") ? { title: "Kraft isn't running", detail: line } : { title: line, detail: "" };
+}
