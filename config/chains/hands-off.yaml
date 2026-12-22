@@ -1,0 +1,13 @@
+# chains/hands-off.yaml
+id: hands-off
+extends: default
+description: The default chain, with a reviewer agent deciding every gate before the final review.
+
+# `decides` lets the gate's reviewer approve, reject or fix. A reviewer that
+# can't decide, or finds only a person can, still passes the gate to one.
+# `final_review` is not here on purpose: approving it merges.
+overrides:
+  spec_approval: {auto_review_mode: decides}
+  plan_approval: {auto_review_mode: decides}
+  chain_revision_approval: {auto_review_mode: decides}
+  local_review: {auto_review_mode: decides}

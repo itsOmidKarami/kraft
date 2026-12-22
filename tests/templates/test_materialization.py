@@ -86,6 +86,7 @@ def test_the_seed_is_a_library_file_and_one_chain_per_file():
     assert (SEEDED / LIBRARY_FILE).is_file()
     assert [p.name for p in sorted((SEEDED / CHAINS_DIR).glob("*.yaml"))] == [
         "default.yaml",
+        "hands-off.yaml",
         "quick-task.yaml",
     ]
 

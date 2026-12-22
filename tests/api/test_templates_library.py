@@ -71,10 +71,11 @@ def test_the_library_lists_every_component_with_the_chains_that_use_it(client, t
     # As written: no defaults filled in, no `id` injected.
     assert implementer["definition"] == shipped["tasks"]["implementer"]
     # `default` reaches it through its `implementation` node, `quick-task` directly.
-    assert implementer["used_by"] == ["default", "quick-task"]
-    assert components["nodes.verification"]["used_by"] == ["default"]
-    # Selected by name from `spec_author`, which only `default` uses.
-    assert components["steering.project-standards"]["used_by"] == ["default"]
+    assert implementer["used_by"] == ["default", "hands-off", "quick-task"]
+    # `hands-off` extends `default`, so it reaches whatever that does.
+    assert components["nodes.verification"]["used_by"] == ["default", "hands-off"]
+    # Selected by name from `spec_author`, which `quick-task` does not use.
+    assert components["steering.project-standards"]["used_by"] == ["default", "hands-off"]
     assert all(c["issues"] == [] for c in components.values())
 
 
@@ -93,10 +94,12 @@ def test_used_by_paths_name_each_using_component_and_the_node_it_comes_through(c
         # Reached through the library's `implementation` node, which `default` extends.
         {"chain": "default", "path": "implementation.main.implement", "overrides": False,
          "via": "implementation"},
+        {"chain": "hands-off", "path": "implementation.main.implement", "overrides": False,
+         "via": "implementation"},
         {"chain": "own", "path": "run.main.t", "overrides": True},
         {"chain": "quick-task", "path": "implementation.main.implement", "overrides": False},
     ]  # fmt: skip
-    assert implementer["used_by"] == ["default", "own", "quick-task"]
+    assert implementer["used_by"] == ["default", "hands-off", "own", "quick-task"]
 
 
 @pytest.mark.api_client(edit_templates=_with_extras)
@@ -122,7 +125,7 @@ def test_one_component_by_id(client, ref):
     response = client.get(f"/api/templates/library/{ref}")
     assert response.status_code == 200
     assert response.json()["id"] == "tasks.implementer"
-    assert response.json()["used_by"] == ["default", "quick-task"]
+    assert response.json()["used_by"] == ["default", "hands-off", "quick-task"]
 
 
 @pytest.mark.api_client(edit_templates=_with_extras)
