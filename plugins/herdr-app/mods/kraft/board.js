@@ -48,6 +48,20 @@ export function rows(items) {
     });
 }
 
+/** The new rows, with the open one where it was `before`: a list that sorts itself
+ *  would pull it, and Kraft's reply, from under the pointer. */
+export function hold(next, before, open) {
+  const top = (row) => row.parentId ?? row.id;
+  const held = before.find((row) => row.id === open);
+  const inBlock = (row) => held !== undefined && top(row) === top(held);
+  const block = next.filter(inBlock);
+  if (!block.length) return next;
+  const rest = next.filter((row) => !inBlock(row));
+  let at = Math.min(before.findIndex(inBlock), rest.length);
+  while (rest[at]?.parentId) at += 1; // not between a parent and its slices
+  return [...rest.slice(0, at), ...block, ...rest.slice(at)];
+}
+
 /** The gate a row waits at. A slice's list row doesn't carry one; its detail does. */
 const gateOf = (row, detail) => ("pending_gate" in row ? row.pending_gate : detail?.pending_gate) ?? null;
 
@@ -139,9 +153,11 @@ export function buttons(detail) {
     answer: can("resume") && question,
     resume: can("resume") && !question,
     retry: can("retry") && !detail.pending_gate,
-    // Kraft refuses these three: their work is a document, not code.
+    // Kraft refuses a gate whose work is a document, and a step nothing has run on.
     takeover: ["paused", "needs_human"].includes(detail.status)
-      && !["spec", "plan", "chain_revision"].includes(document),
+      && (detail.pending_gate
+        ? !["spec", "plan", "chain_revision"].includes(document)
+        : detail.worker_sessions.some((session) => session.node_id === detail.current_node_id)),
   };
   return [...Object.keys(shown).filter((verb) => shown[verb]), ...always];
 }
@@ -158,8 +174,8 @@ export function command(verb, detail, text) {
   }[verb]();
 }
 
-/** The tab a button opens. `reuse`: show an open tab of that name instead. Read and
- *  Diff never do: after a rework the old tab still holds the old text. */
+/** The tab a button opens. `reuse`: show an open tab of that name instead. The rest
+ *  open a new one: the old tab still holds the old text, log or finished session. */
 export function tab(verb, detail) {
   const { id, title, pending_gate: gate } = detail;
   return {
@@ -167,7 +183,7 @@ export function tab(verb, detail) {
     diff: { name: `${id} diff`, reuse: false, args: ["view", "diff", id] },
     takeover: { name: `${id} ${title}`, reuse: false, args: ["item", "takeover", id] },
     session: { name: `${id} ${title}`, reuse: true, args: null },
-    log: { name: `${id} log`, reuse: true, args: ["view", "logs", id, "-f"] },
+    log: { name: `${id} log`, reuse: false, args: ["view", "logs", id, "-f"] },
     console: { name: "Kraft console", reuse: true, args: ["console"] },
   }[verb];
 }

@@ -84,6 +84,19 @@ test("neither a slice under review nor its parent is counted", () => {
   assert.equal(board.needCount(rows, { kid: at("spec_approval", { id: "kid", worker_sessions: [reviewer()] }) }), 0);
 });
 
+const under = (id, parentId) => ({ id, parentId });
+const plain = (...names) => names.map((id) => ({ id, parentId: null }));
+cases("the open row keeps its place", [
+  ["it dropped", plain("b", "c", "a"), plain("a", "b", "c"), "a", ["a", "b", "c"]],
+  ["it rose", plain("c", "a", "b"), plain("a", "b", "c"), "c", ["a", "b", "c"]],
+  ["another one came first", plain("new", "a", "b"), plain("a", "b"), "b", ["new", "b", "a"]],
+  ["the list got shorter", plain("a"), plain("x", "y", "a"), "a", ["a"]],
+  ["its slices stay with it", [...plain("b", "p"), under("k", "p")], [...plain("p"), under("k", "p"), ...plain("b")], "k", ["p", "k", "b"]],
+  ["it never splits a parent from its slices", [...plain("p"), under("k", "p"), ...plain("a")], plain("x", "a"), "a", ["p", "k", "a"]],
+  ["it is gone", plain("b", "c"), plain("a", "b", "c"), "a", ["b", "c"]],
+  ["nothing is open", plain("b", "a"), plain("a", "b"), null, ["b", "a"]],
+], (next, before, open, expected) => assert.deepEqual(ids(board.hold(next, before, open)), expected));
+
 // --- labels
 
 cases("label and state", [
@@ -154,7 +167,8 @@ cases("buttons", [
   ["paused", detail({ status: "paused", display_status: "paused", actions: ["resume"] }), ["resume", "takeover", "log", "console"]],
   ["failed", detail({ status: "needs_human", display_status: "failed", actions: ["retry"] }), ["retry", "takeover", "log", "console"]],
   ["running", detail({ actions: ["pause"] }), ["log", "console"]],
-  ["not started", detail({ worker_sessions: [] }), ["console"]],
+  ["filed paused", detail({ status: "paused", display_status: "paused", current_node_id: null, worker_sessions: [], actions: ["resume"] }), ["resume", "console"]],
+  ["paused before its step ran", detail({ status: "paused", display_status: "paused", current_node_id: "verification", actions: ["resume"] }), ["resume", "log", "console"]],
   ["taken over", detail({ status: "paused", display_status: "taken_over", actions: ["resume"] }), ["session", "log", "console"]],
 ], (d, expected) => assert.deepEqual(board.buttons(d), expected));
 
@@ -173,7 +187,7 @@ cases("tab", [
   ["diff", "ab12cd34 diff", false, ["view", "diff", "ab12cd34"]],
   ["takeover", "ab12cd34 Add export", false, ["item", "takeover", "ab12cd34"]],
   ["session", "ab12cd34 Add export", true, null],
-  ["log", "ab12cd34 log", true, ["view", "logs", "ab12cd34", "-f"]],
+  ["log", "ab12cd34 log", false, ["view", "logs", "ab12cd34", "-f"]],
   ["console", "Kraft console", true, ["console"]],
 ].map(([verb, ...rest]) => [verb, verb, ...rest]), (verb, name, reuse, args) =>
   assert.deepEqual(board.tab(verb, at("plan_approval")), { name, reuse, args }));

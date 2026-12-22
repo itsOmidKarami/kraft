@@ -98,6 +98,7 @@ export default class Kraft extends View {
       if (detail) details[id] = detail;
       else delete details[id];
     }
+    rows = board.hold(rows, this.rows, this.open);
     Object.assign(this, { rows, details, error: null, readAt: startedAt });
     this.setBadge(board.needCount(rows, details));
 
