@@ -72,8 +72,36 @@ def _view(*checks: dict, **fields) -> dict:
             "success",
             ("test: SUCCESS", "deploy: SKIPPED"),
         ),
+        # A commit status has a `context` and a `state`, no name and no
+        # conclusion: each read as pending, so a green one held the wait for good.
+        (
+            _view(check_run("build", "SUCCESS"), status_context("ci/x", "SUCCESS")),
+            "success",
+            ("build: SUCCESS", "ci/x: SUCCESS"),
+        ),
+        (
+            _view(status_context("ci/x", "SUCCESS"), status_context("ci/y", "PENDING")),
+            "pending",
+            ("ci/x: SUCCESS", "ci/y: PENDING"),
+        ),
+        # A required status nobody has posted yet.
+        (_view(status_context("ci/x", "EXPECTED")), "pending", ("ci/x: PENDING",)),
+        # GitHub keeps a check run and a status of one name apart.
+        (
+            _view(status_context("ci/x", "FAILURE"), check_run("ci/x", "SUCCESS")),
+            "failed",
+            ("ci/x: SUCCESS", "ci/x: FAILURE"),
+        ),
     ],
-    ids=["any-failed-check-fails", "latest-run-of-a-relabeled-check-wins", "skipped-is-settled"],
+    ids=[
+        "any-failed-check-fails",
+        "latest-run-of-a-relabeled-check-wins",
+        "skipped-is-settled",
+        "a-green-commit-status",
+        "a-commit-status-still-pending",
+        "a-commit-status-still-expected",
+        "a-red-commit-status-beside-a-green-check-of-its-name",
+    ],
 )
 async def test_gh_ci_status_reads_the_check_rollup(cli, tmp_path, view, state, jobs):
     _gh(cli, view)
@@ -81,6 +109,21 @@ async def test_gh_ci_status_reads_the_check_rollup(cli, tmp_path, view, state, j
     status = await forge.GhCli().ci_status(repo=tmp_path, mr=PR)
 
     assert (status.state, status.jobs) == (state, jobs)
+
+
+@pytest.mark.parametrize("state", ["FAILURE", "ERROR"])
+async def test_gh_ci_status_names_a_red_commit_status_and_its_link(cli, tmp_path, state):
+    _gh(cli, _view(status_context("ci/x", state), status_context("ci/y", "SUCCESS")))
+
+    status = await forge.GhCli().ci_status(repo=tmp_path, mr=PR)
+
+    assert status.state == "failed"
+    [failed] = status.failed_jobs
+    assert (failed.name, failed.failure_reason, failed.detail_url) == (
+        "ci/x",
+        "script_failure",
+        "http://example.com/details",
+    )
 
 
 @pytest.mark.parametrize(
@@ -227,17 +270,17 @@ async def test_gh_ci_status_maps_timed_out_to_the_infra_reason(cli, tmp_path):
             _view(check_run("build", "SUCCESS", run=111), check_run("lint", "SUCCESS", run=222)),
             "abc123",
         ),
-        # No Actions run behind the checks (another app's check run) names no sha.
-        (_view(check_run("build", "SUCCESS")), ""),
-        # Nor does a rollup of commit statuses alone, or one with nothing in it.
-        (_view(status_context("ci/x", "SUCCESS")), ""),
+        # Checks with no Actions run behind them: a green of the commit before
+        # the push must not pass the new head.
+        (_view(check_run("build", "SUCCESS"), oid="oldsha"), "oldsha"),
+        (_view(status_context("ci/x", "SUCCESS"), oid="oldsha"), "oldsha"),
         (_view(), ""),
     ],
     ids=[
         "the-checks-sha-not-the-pr-head",
         "several-runs-of-one-sha",
-        "empty-when-it-cannot-be-told",
-        "empty-with-only-commit-statuses",
+        "another-apps-check-run",
+        "only-commit-statuses",
         "empty-without-checks",
     ],
 )

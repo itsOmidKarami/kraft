@@ -2405,6 +2405,15 @@ wait out its timeout; a commit with any run, pending included, SHALL keep
 waiting.
 enforced-by: tests/adapters/forge/test_merge_watch.py::test_a_post_merge_pipeline_that_never_settles_times_out_for_a_human[no-run-past-the-grace], tests/adapters/forge/test_merge_watch.py::test_a_post_merge_pipeline_that_never_settles_times_out_for_a_human[no-run-within-the-grace], tests/adapters/forge/test_merge_watch.py::test_a_post_merge_pipeline_that_never_settles_times_out_for_a_human[a-pending-run-times-out]
 
+## REQ a-github-commit-status-counts-by-its-own-state
+
+A commit status on a GitHub pull request's head SHALL count beside its check
+runs: `SUCCESS` as green, `FAILURE` and `ERROR` as red, and any other state as
+still running. Checks read from another commit than the head Kraft pushed SHALL
+NOT settle its wait, whichever app posted them.
+enforced-by: tests/adapters/forge/test_gh.py::test_gh_ci_status_reads_the_check_rollup[a-green-commit-status], tests/adapters/forge/test_gh.py::test_gh_ci_status_reads_the_check_rollup[a-commit-status-still-pending], tests/adapters/forge/test_gh.py::test_gh_ci_status_reads_the_check_rollup[a-commit-status-still-expected], tests/adapters/forge/test_gh.py::test_gh_ci_status_reads_the_check_rollup[a-red-commit-status-beside-a-green-check-of-its-name], tests/adapters/forge/test_gh.py::test_gh_ci_status_names_a_red_commit_status_and_its_link[FAILURE], tests/adapters/forge/test_gh.py::test_gh_ci_status_names_a_red_commit_status_and_its_link[ERROR], tests/adapters/forge/test_gh.py::test_gh_ci_status_sha_is_the_checks_own[another-apps-check-run], tests/adapters/forge/test_gh.py::test_gh_ci_status_sha_is_the_checks_own[only-commit-statuses]
+origin: src/kraft/adapters/forge/gh.py §ci_status -- a status has no `conclusion`, the only field read, so one green status held an item until its CI wait timed out.
+
 ## REQ merge-request-wait-ends-when-the-repo-has-no-ci
 
 While the forge shows no check at all for a merge request's head, the CI wait
