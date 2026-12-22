@@ -9,6 +9,7 @@
 [![License](https://img.shields.io/github/license/itsOmidKarami/kraft)](https://github.com/itsOmidKarami/kraft/blob/main/LICENSE)
 [![Docs](https://img.shields.io/badge/docs-kraft--sdlc.dev-blue)](https://kraft-sdlc.dev/)
 [![Live demo](https://img.shields.io/badge/demo-try_it_in_your_browser-brightgreen)](https://kraft-sdlc.dev/demo/)
+[![Kraft MCP server on Glama](https://glama.ai/mcp/servers/itsOmidKarami/kraft/badges/score.svg)](https://glama.ai/mcp/servers/itsOmidKarami/kraft)
 
 **A local orchestrator that takes your coding agent from spec to merge request,
 stopping only when a decision is yours.**
