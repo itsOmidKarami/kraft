@@ -6,8 +6,13 @@
     {
       "title": "Kraft: open panel",
       "command": "tab.new",
-      "args": { "mod": "kraft", "name": "Kraft" },
+      "args": { "mod": "kraft", "name": "Kraft", "props": { "tab": true } },
       "words": "work items gates"
+    },
+    {
+      "title": "Kraft: fold panel",
+      "command": "kraft.fold",
+      "words": "collapse hide open sidebar"
     }
   ]
 }

@@ -378,3 +378,28 @@ cases("Kraft's reply", [
   ["refused on stdout", { code: 1, stdout: "kraft: not now\n", stderr: "" }, "not now"],
   ["silent", { code: 2, stdout: "", stderr: "" }, "kraft ended with code 2"],
 ], (result, expected) => assert.equal(board.reply(result), expected));
+
+// --- folding
+
+const panel = (px) => ({ id: "k", type: "block", content: { mod: "kraft" }, size: { px } });
+const main = { id: "main", type: "block", content: { tab: "active" } };
+cases("the panel's place in the layout", [
+  ["beside the tabs", { type: "row", children: [main, panel(320)] }, "k"],
+  ["after another mod", { type: "row", children: [{ ...panel(268), id: "side", content: { mod: "files" } }, panel(320)] }, "k"],
+  ["deeper", { type: "row", children: [main, { type: "row", children: [panel(320)] }] }, "k"],
+  ["under the tabs, where px is a height", { type: "column", children: [main, panel(320)] }, undefined],
+  ["with no width of its own", { type: "row", children: [main, { ...panel(1), size: { weight: 1 } }] }, undefined],
+  ["not in it", { type: "row", children: [main] }, undefined],
+  ["no layout, during a check", null, undefined],
+], (layout, id) => assert.equal(board.dockOf(layout)?.id, id));
+
+cases("folding", [
+  ["open", 320, undefined, false, 44],
+  ["the narrowest open one", 160, undefined, false, 44],
+  ["folded", 44, 400, true, 400],
+  ["folded, no width remembered", 44, undefined, true, 320],
+  ["dragged narrow", 120, 90, true, 320],
+], (px, remembered, folded, next) => {
+  assert.equal(board.folded(panel(px)), folded);
+  assert.equal(board.nextWidth(panel(px), remembered), next);
+});

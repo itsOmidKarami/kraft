@@ -3,13 +3,14 @@
 //
 // Approve, reject and the rest exist only as clicks, never as mod commands: any
 // program can send those (`herdr-app do`), and Kraft records a decision as a person's.
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 // The whole module: naming an export this Herdr lacks stops the mod from loading.
 import * as herdr from "herdr";
 import * as board from "./board.js";
 
 const ANNOUNCED = "kraft.announced";
+const WIDTH = "kraft.width";
 const ACTION_TIMEOUT = 60_000;
 const BUTTONS = {
   read: "Read",
@@ -30,6 +31,7 @@ const FORMS = {
 };
 
 const kraft = (args, timeout = board.READ_TIMEOUT) => herdr.exec("kraft", args, { timeout });
+const foldIcon = () => svg("mods/kraft/fold.svg").size(15);
 const runningTab = (name) => board.runningTab(herdr.spaces().flatMap((space) => space.tabs), herdr.panes(), name);
 
 export default class Kraft extends View {
@@ -47,6 +49,7 @@ export default class Kraft extends View {
     if (herdr.checking()) return;
     cx.spawn((cx) => this.follow(cx));
     cx.spawn((cx) => this.followClicks(cx));
+    if (!herdr.props()?.tab) cx.spawn(() => this.followCommands());
   }
 
   /** The only loop that reads the board. `refresh` cuts its wait short. */
@@ -146,6 +149,25 @@ export default class Kraft extends View {
     }
   }
 
+  /** The panel's one command, for a key or the palette. It decides nothing in Kraft. */
+  async followCommands() {
+    for (;;) if ((await herdr.nextCommand()) === "fold") this.fold();
+  }
+
+  /** The panel's block in the layout; none for a copy in a tab. */
+  dock() {
+    return herdr.props()?.tab ? null : board.dockOf(herdr.layout());
+  }
+
+  /** Folds the panel to a strip, or opens it again. It keeps running either way. */
+  fold() {
+    const dock = this.dock();
+    if (!dock) return;
+    const px = board.nextWidth(dock, herdr.shared(WIDTH));
+    if (!board.folded(dock)) herdr.setShared(WIDTH, dock.size.px);
+    herdr.run("layout.resize", { id: dock.id, px });
+  }
+
   toggle(id, cx) {
     this.open = this.open === id ? null : id;
     this.form = this.confirm = null;
@@ -242,12 +264,17 @@ export default class Kraft extends View {
   render() {
     const t = herdr.theme();
     const count = board.needCount(this.rows, this.details);
+    const dock = this.dock();
+    if (dock && board.folded(dock)) return this.strip(count, t);
     const quiet = (text) => div().text_size(12).text_color(t.dim).child(text);
     const header = h_flex().flex_none().items_center().px(14).pt(12).pb(8)
       .child(div().flex_1().text_size(13).font_semibold().child("Kraft"))
       .when(this.error && this.readAt, (el) => el.child(quiet(`as of ${board.clock(this.readAt)}`)))
       .when(!this.error && count, (el) => el.child(
-        div().text_size(12).text_color(t.blocked).child(`${count} need${count === 1 ? "s" : ""} you`)));
+        div().text_size(12).text_color(t.blocked).child(`${count} need${count === 1 ? "s" : ""} you`)))
+      .when(dock, (el) => el.child(h_flex().id("kraft-fold").size(22).ml(6).flex_none().items_center().justify_center()
+        .rounded(6).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+        .tooltip("Fold the Kraft panel").on_click(() => this.fold()).child(foldIcon())));
     const list = v_flex().id("kraft-rows").flex_1().min_h(0).overflow_y_scrollbar().px(6).pb(10).gap(1)
       .when(this.error && this.rows.length, (el) => el.opacity(0.5))
       .children(this.rows.map((row) => this.row(row, t)))
@@ -260,6 +287,16 @@ export default class Kraft extends View {
           .child(div().text_size(12.5).font_medium().child(this.error.title))
           .when(this.error.detail, (el) => el.child(quiet(this.error.detail)))))
       .child(list);
+  }
+
+  /** The folded panel: how many need you, or "!" when Kraft can't be read. */
+  strip(count, t) {
+    return v_flex().id("kraft-strip").size_full().items_center().pt(12).gap(10).bg(t.chrome).text_color(t.dim)
+      .hover((s) => s.bg(t.hover)).cursor_pointer()
+      .tooltip(this.error ? this.error.title : "Open the Kraft panel").on_click(() => this.fold())
+      .child(foldIcon())
+      .when(this.error || count, (el) => el.child(div().text_size(12).font_semibold()
+        .text_color(this.error ? t.dim : t.blocked).child(this.error ? "!" : String(count))));
   }
 
   row(row, t) {

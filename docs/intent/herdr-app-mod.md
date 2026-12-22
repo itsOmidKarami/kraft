@@ -37,9 +37,15 @@ origin: plugins/herdr-app/mods/kraft/main.js §act
 
 ## REQ herdr-app-acts-only-on-clicks
 
-The panel SHALL NOT offer an action as a mod command or a palette entry: any
+The panel SHALL NOT offer a Kraft action as a mod command or a palette entry: any
 local program can send those, and Kraft would record a person's decision.
 origin: plugins/herdr-app/mods/kraft/main.js
+
+## REQ herdr-app-folds-without-stopping
+
+WHEN the person folds the panel, it SHALL shrink to a strip that shows the count
+rather than hide, and SHALL keep reading Kraft, counting and announcing.
+origin: plugins/herdr-app/mods/kraft/main.js §strip
 
 ## REQ herdr-app-tells-each-stop-once
 

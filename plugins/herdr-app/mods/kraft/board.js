@@ -273,6 +273,25 @@ export const osascriptArgs = (title, body) => [
   "--", title, body,
 ];
 
+/** The layout block that shows the panel, where it has a width to fold. */
+export function dockOf(node) {
+  for (const child of node?.children ?? []) {
+    if (node.type === "row" && child.content?.mod === "kraft" && child.size?.px) return child;
+    const found = dockOf(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+const isOpen = (px) => px >= 160;
+
+/** Goes by the width, so an edge dragged narrow folds the panel too. */
+export const folded = (dock) => !isOpen(dock.size.px);
+
+/** The width that folds an open panel, or opens a folded one as wide as it was. */
+export const nextWidth = (dock, remembered) =>
+  folded(dock) ? (isOpen(remembered) ? remembered : 320) : 44;
+
 export const interval = (visible) => (visible ? 10_000 : 30_000);
 
 const said = (text) => firstLine(text).replace(/^kraft: /, "");
