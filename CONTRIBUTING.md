@@ -143,7 +143,7 @@ fixtures/         the fake agent and the PATH shim `just dev` uses
 docs/             the testing guideline, the intent tree, the templates design draft
 docs/intent/      intended behaviour as pinned requirements, each tied to a test
 docsite/          the published documentation site
-plugins/          the Claude Code plugins: kraft and kraft-lite
+plugins/          the Claude Code plugins, kraft and kraft-lite; herdr for Herdr in the terminal, herdr-app for its desktop app
 vscode/           the VS Code extension
 install.sh        the one-line installer the README points to
 ```

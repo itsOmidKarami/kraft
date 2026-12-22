@@ -21,3 +21,4 @@ _Added in 2.1_
 - [Take over a stopped item](/guides/day-to-day/take-over-an-item): open a stopped item's agent session yourself, in its worktree, and hand the item back when you exit.
 - [Use Kraft from Herdr](/guides/day-to-day/herdr): see every live work item as a tab and a sidebar state in Herdr, and take one over from its tab.
 - [Agents in Kraft](/guides/day-to-day/agents-in-kraft): let an agent you run ask for a role, approve or reject it, and revoke what you granted.
+- [Use Kraft from the Herdr desktop app](/guides/day-to-day/herdr-app): add a panel that lists the items that need you and lets you answer them there.

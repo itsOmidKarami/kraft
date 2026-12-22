@@ -214,7 +214,7 @@ const SKILLS = [
     >
       <p>The Kraft plugin gives Claude Code, Codex, Cursor and Antigravity slash commands and MCP tools. File work and clear gates without leaving the session.</p>
       <p>Ask "what is waiting on me in Kraft?" and the agent answers from the board. Other agents reach the same tools through the MCP server, and <code>kraft admin init</code> sets Kraft up in every agent installed on your machine at once.</p>
-      <p>Running Herdr? Its Kraft plugin shows each live work item as a tab.</p>
+      <p>Running Herdr? In the terminal, a Kraft plugin shows each live work item as a tab. In the desktop app, a Kraft panel lists the items that need you.</p>
       <template #picture>
         <dl class="s-ways">
           <div

@@ -60,7 +60,9 @@ Context Protocol (MCP) tools to file work and clear gates from a session.
 **[Kraft Lite](https://kraft-sdlc.dev/guides/kraft-lite)** runs a chain inside
 one session, with no server. [Add-ons](https://kraft-sdlc.dev/guides/customize/share-chains-with-addons)
 share chains, and the [VS Code extension](https://kraft-sdlc.dev/guides/day-to-day/vscode)
-clears gates beside your code.
+clears gates beside your code. Herdr has a
+[plugin](https://kraft-sdlc.dev/guides/day-to-day/herdr) for the terminal and a
+[panel](https://kraft-sdlc.dev/guides/day-to-day/herdr-app) for its desktop app.
 
 The extension runs in VS Code and editors built on it, such as Cursor and
 VSCodium: install it from the

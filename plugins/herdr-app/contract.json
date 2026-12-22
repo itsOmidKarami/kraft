@@ -1,0 +1,38 @@
+{
+  "statuses": [
+    "archived",
+    "done",
+    "cancelled",
+    "paused",
+    "running",
+    "waiting",
+    "queued",
+    "blocked",
+    "needs_you",
+    "escalated",
+    "failed",
+    "taken_over"
+  ],
+  "list": ["id", "title", "repo", "display_status", "current_node_id", "pending_gate", "takeover"],
+  "children": ["id", "title", "display_status", "current_node_id", "takeover"],
+  "show": [
+    "id",
+    "title",
+    "repo",
+    "status",
+    "display_status",
+    "current_node_id",
+    "pending_gate",
+    "gate_artifact",
+    "review_head",
+    "updated_at",
+    "actions",
+    "stop",
+    "stop_reason",
+    "slices",
+    "takeover",
+    "with_agent",
+    "worker_sessions",
+    "chain_definition"
+  ]
+}
