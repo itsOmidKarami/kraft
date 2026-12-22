@@ -3873,7 +3873,7 @@ async def stop_escalation(wid: str, request: Request):
 # Kraft-xh0q layer 3. The human-gate model: design §6 rule 2.
 @api_router.post("/work-items/{wid}/mr-labels")
 async def set_mr_labels(wid: str, body: MrLabels, request: Request):
-    """Label this item's merge request and re-create its pipeline.
+    """Label this item's merge request; on GitLab, also start a new pipeline.
 
     The mechanism, not the policy: this is the thing an `on_failure` repair
     agent calls once it has read a red `on.ci.poll` and decided which labels

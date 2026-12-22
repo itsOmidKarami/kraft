@@ -245,6 +245,30 @@ def test_every_tool_has_a_description_an_agent_can_act_on():
         assert tool.description and len(tool.description) > 30, tool.name
 
 
+def test_every_shared_parameter_says_what_leaving_it_out_means():
+    """`work_item_id` and a forge read's `repo` default to null, which reads as
+    "none" or "all" unless the schema says which one it is."""
+    for tool in _tools():
+        props = tool.input_schema["properties"]
+        names = {"work_item_id"} | ({"repo"} if tool.name.startswith("forge_") else set())
+        if tool.name == "request_role":  # its item is the role's scope: left out, there is none
+            continue
+        for name in names & set(props):
+            assert "Default: " in props[name].get("description", ""), f"{tool.name}.{name}"
+
+
+def test_only_tools_that_change_nothing_are_marked_read_only():
+    """A client may run a `readOnlyHint` tool without asking. Of the tools role
+    mode lets through, these change something: a role request, an inbox read
+    (marks role decisions shown), `get_ask` (takes the ask), `get_gate_artifact`
+    (records the revision it showed) and `compare_changes` (may close an idle
+    sandboxed agent)."""
+    marked = {t.name for t in _tools() if t.annotations and t.annotations.read_only_hint}
+    changes = {"request_role", "get_role_request", "get_inbox", "wait_for_inbox", "get_ask"}
+    changes |= {"get_gate_artifact", "compare_changes"}
+    assert marked == mcp.ROLE_MODE_TOOLS - changes
+
+
 def test_list_work_items_names_every_status_the_schema_allows():
     """The filter is an exact match, so a status the description leaves out is
     one an agent never asks for, and one it invents always returns []."""

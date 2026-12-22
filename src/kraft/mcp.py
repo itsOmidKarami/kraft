@@ -14,10 +14,12 @@ import functools
 import inspect
 import os
 from collections.abc import Awaitable, Callable
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from kraft import client, identity
 from kraft.client import remote as remote_mod
@@ -277,6 +279,34 @@ class _Server(MCPServer):
 #: two `$ref`s that overlap, with `archived`, which the board never lists.
 StatusFilter = Literal[client.STATUS_FILTERS]
 
+#: The item a tool reads or reports on (`client.context.resolve_work_item`).
+WorkItemId = Annotated[
+    str | None,
+    Field(description="Default: the item whose worktree or Kraft session you are in."),
+]
+
+#: The item a tool acts on (`client.context._forbid_self_action`).
+ActedOnItemId = Annotated[
+    str | None,
+    Field(
+        description="Default: the item whose worktree you are in. A Kraft worker is"
+        " refused its own item."
+    ),
+]
+
+#: The repository a forge read is about.
+ForgeRepo = Annotated[
+    str | None,
+    Field(description="A workspace member's mount path. Default: the root repository."),
+]
+
+#: Tools that change nothing, so a client may run them without asking. Not
+#: `get_gate_artifact`, which records the chain revision it showed, nor
+#: `compare_changes`, which may close an idle sandboxed agent first, nor the
+#: inbox reads, which mark role decisions shown, nor `get_ask`, which takes it.
+READS = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+FORGE_READS = ToolAnnotations(read_only_hint=True, open_world_hint=True)
+
 
 def build(*, remote: bool = False) -> MCPServer:
     """The server, tools registered. Split from `serve_stdio` so a test can list
@@ -284,7 +314,7 @@ def build(*, remote: bool = False) -> MCPServer:
     another machine (`serve_stdio(server=)`)."""
     server = _Server("kraft", version=installed())
 
-    @server.tool()
+    @server.tool(annotations=READS)
     async def list_work_items(status: StatusFilter | None = None) -> list[dict]:
         """List Kraft work items — the board. Optionally filter by one exact
         status: "paused", "active", "queued", "blocked", "waiting", "rate_limited",
@@ -297,36 +327,45 @@ def build(*, remote: bool = False) -> MCPServer:
         gate waiting on a human."""
         return await client.list_work_items(status)
 
-    @server.tool()
-    async def get_work_item(work_item_id: str | None = None) -> dict:
+    @server.tool(annotations=READS)
+    async def get_work_item(work_item_id: WorkItemId = None) -> dict:
         """Get one Kraft work item. With no id, resolves the work item this
         session is standing in — correct when the cwd is a Kraft worktree or the
         session was started by Kraft itself."""
         return await client.get_work_item(work_item_id)
 
     @server.tool()
-    async def get_gate_artifact(work_item_id: str | None = None) -> dict:
-        """The spec or plan the work item's pending gate is a decision about. At
-        the final review it also carries the `head` that approving needs; the
-        document is missing exactly when you skip, so get_work_item's
-        `review_head` is the same value."""
+    async def get_gate_artifact(work_item_id: WorkItemId = None) -> dict:
+        """Get the document a work item's pending gate is about, such as its spec or plan,
+        to review before approve_gate or reject_gate. Returns its `title`, `path`
+        and `content` (Markdown), and `truncated` (true when it was cut). Also
+        returns what an approval must send back: `digest` for a chain revision,
+        `head` at the final review. Errors with 404 when no gate is pending or
+        the gate has no document; the final review's head is then get_work_item's
+        `review_head`. For the spec or plan the item was filed with, use
+        get_attachment."""
         return await client.artifact(work_item_id)
 
-    @server.tool()
-    async def get_attachment(kind: str, work_item_id: str | None = None) -> dict:
-        """The spec or plan (`kind`) attached when the work item was filed, as
-        Kraft stored it then: readable before the item starts, when nothing
-        else holds it. 404 when the item has no such attachment."""
+    @server.tool(annotations=READS)
+    async def get_attachment(kind: str, work_item_id: WorkItemId = None) -> dict:
+        """Get the spec or plan attached when the work item was filed, as Kraft stored it
+        then. `kind` is `spec` or `plan`. Works before the item starts, when
+        nothing else holds the document; for the one a pending gate is about, use
+        get_gate_artifact. Returns its `title`, `path` and `content` (Markdown),
+        and `truncated` (true when it was cut). Errors with 404 when the item has
+        no such attachment."""
         return await client.attachment(kind, work_item_id)
 
-    @server.tool()
+    @server.tool(annotations=READS)
     async def search(q: str, limit: int = 20) -> dict:
-        """Search Kraft's cross-repo index of specs, plans, and session
-        summaries. Use this before writing a spec, to find whether the decision
-        was already made somewhere else."""
+        """Search the specs, plans and session summaries of every repo connected
+        to Kraft. Use this before writing a spec, to find whether the decision was
+        already made somewhere else; to find a work item by its status, use
+        list_work_items. `q` is the text to look for, and `limit` the most
+        results to return (1-100)."""
         return await client.search(q, limit)
 
-    @server.tool()
+    @server.tool(annotations=READS)
     async def list_repos() -> list[dict]:
         """The repos connected to Kraft, by their path on Kraft's own machine:
         what create_work_item's `repo` and ensure_repo's `path` name. From
@@ -607,7 +646,7 @@ def build(*, remote: bool = False) -> MCPServer:
         ask first."""
         return await client.rotate_worker_token(name)
 
-    @server.tool()
+    @server.tool(annotations=READS)
     async def list_workers() -> dict:
         """List the registered machines: mode, online or offline and why,
         slots used, the limit in use and who set it, whether it takes new steps (`enabled`),
@@ -626,7 +665,7 @@ def build(*, remote: bool = False) -> MCPServer:
     @_answers_as_get_work_item_does
     async def approve_gate(
         gate: str | None = None,
-        work_item_id: str | None = None,
+        work_item_id: ActedOnItemId = None,
         digest: str | None = None,
         head: str | None = None,
         ask_id: str | None = None,
@@ -651,54 +690,69 @@ def build(*, remote: bool = False) -> MCPServer:
     async def reject_gate(
         note: str,
         gate: str | None = None,
-        work_item_id: str | None = None,
+        work_item_id: ActedOnItemId = None,
         node: str | None = None,
         ask_id: str | None = None,
     ) -> dict:
-        """Reject the human gate a Kraft work item is waiting on, sending the
-        chain back to the node that can address the note. `note` says what is
-        wrong and is required. `node` overrides where the chain re-enters and
-        must name a node at or before the gate's own; the default is the one
-        the chain declares. With `ask_id`, answers an ask Kraft gave you
-        (get_inbox); without it, only a human should decide this — ask first."""
+        """Reject the human gate a Kraft work item is waiting on, sending the chain back to
+        the node that can address the note. `note` says what is wrong and is
+        required. `node` overrides where the chain re-enters (ignored with
+        `ask_id`) and must name a node at or before the gate's own; the default
+        is the one the chain declares.
+        With `ask_id`, answers an ask Kraft gave you (get_inbox), its item and
+        gate taken from the ask; without it, only a human should decide this —
+        ask first."""
         return await client.reject_gate(note, gate, work_item_id, node, ask_id=ask_id)
 
     @server.tool()
-    async def pause_work_item(work_item_id: str | None = None) -> dict:
-        """Stop a running Kraft work item's current attempt. Pair with
-        resume_work_item to redirect work that is going wrong: there is no way to
-        talk to a running agent, so steering means pausing and resuming.
-        Pausing a queued item takes it out of the queue, back to where it was."""
+    async def pause_work_item(work_item_id: ActedOnItemId = None) -> dict:
+        """Stop a running Kraft work item's current attempt. Pair with resume_work_item to
+        redirect work that is going wrong: there is no way to talk to a running
+        agent, so steering means pausing and resuming. Pausing a queued item
+        takes it out of the queue, back to where it was. Works on an active,
+        waiting, rate_limited, queued or blocked item. One that is needs_human
+        takes retry_work_item instead."""
         return await client.pause(work_item_id)
 
     @server.tool()
     async def unblock_work_item(
-        work_item_id: str | None = None, dependency: str | None = None
+        work_item_id: ActedOnItemId = None, dependency: str | None = None
     ) -> dict:
-        """Drop what a blocked or paused Kraft work item still comes after, or
-        only `dependency`. A blocked item with nothing left to wait for then
-        starts on its own. Only a human should decide this — ask first."""
+        """Remove a blocked or paused Kraft work item's dependencies, the items it waits
+        for, or only the one `dependency` names by id. They cannot be added back.
+        A blocked item with none left then starts on its own; a paused one stays
+        paused until resume_work_item. Refused in any other status: for a
+        needs_human item, use retry_work_item. Returns the ids `dropped` and
+        those it is still `waiting_on`. Only a human should decide this — ask
+        first."""
         return await client.unblock(work_item_id, dependency)
 
     @server.tool()
-    async def report_progress(task: int, work_item_id: str | None = None) -> dict:
-        """Say which task of the plan you are starting while implementing a
-        Kraft work item. `task` is the N of the plan's `## Task N` heading.
-        Defaults to the work item this session is running in."""
+    async def report_progress(task: int, work_item_id: WorkItemId = None) -> dict:
+        """Say which task of the plan you are starting while implementing a Kraft work item,
+        so the board can show "Task N of M". Call it as you begin each task.
+        `task` is the N of the plan's `## Task N` heading. It records progress
+        and nothing else: it completes no task and moves no node. Refused when
+        the item is not running its implementing node, the plan has no such task,
+        or the run is rework after a rejected gate, which follows the note and
+        not the plan."""
         return await client.report_progress(task, work_item_id)
 
     @server.tool()
     async def reply_to_thread(thread_id: str, body: str, claim: str | None = None) -> dict:
-        """Answer a review thread while working a Kraft work item. `claim` is
+        """Answer a review thread while working a Kraft work item. Only that item's own
+        Kraft session may; a reviewer replies with add_review_comment.
+        `thread_id` is an id from list_threads and `body` the reply. `claim` is
         `fixed` (you changed the code), `answered` (a reply, no change) or
-        `should_fix` (you agree it needs a change you were not asked to make)."""
+        `should_fix` (you agree it needs a change you were not asked to make). It
+        does not resolve the thread: that is the reviewer's."""
         return await client.reply_to_thread(thread_id, body, claim)
 
     @server.tool()
     @_answers_as_get_work_item_does
     async def resume_work_item(
         steer: str | None = None,
-        work_item_id: str | None = None,
+        work_item_id: ActedOnItemId = None,
         steers: dict[str, str] | None = None,
     ) -> dict:
         """Start or restart a paused Kraft work item. `steer` reaches every
@@ -714,7 +768,7 @@ def build(*, remote: bool = False) -> MCPServer:
     @_answers_as_get_work_item_does
     async def retry_work_item(
         steer: str | None = None,
-        work_item_id: str | None = None,
+        work_item_id: ActedOnItemId = None,
         path: str | None = None,
         restart: bool = False,
     ) -> dict:
@@ -732,7 +786,7 @@ def build(*, remote: bool = False) -> MCPServer:
 
     @server.tool()
     @_answers_as_get_work_item_does
-    async def raise_budget(budget_usd: float | None, work_item_id: str | None = None) -> dict:
+    async def raise_budget(budget_usd: float | None, work_item_id: ActedOnItemId = None) -> dict:
         """Raise the dollar cap that stopped a Kraft work item and retry it,
         the board's Raise budget button. `budget_usd` is the new cap in
         dollars, or null for no cap. Takes a stop on the item's own cap or on
@@ -747,7 +801,7 @@ def build(*, remote: bool = False) -> MCPServer:
     @_answers_as_get_work_item_does
     async def skip_work_item(
         note: str | None = None,
-        work_item_id: str | None = None,
+        work_item_id: ActedOnItemId = None,
         path: str | None = None,
         head: str | None = None,
     ) -> dict:
@@ -762,7 +816,7 @@ def build(*, remote: bool = False) -> MCPServer:
     @server.tool()
     @_answers_as_get_work_item_does
     async def complete_work_item(
-        reason: str, work_item_id: str | None = None, close_beads: bool = False
+        reason: str, work_item_id: ActedOnItemId = None, close_beads: bool = False
     ) -> dict:
         """Mark a Kraft work item complete by hand, stopping anything running.
         The reason is required and recorded. Its beads stay open unless
@@ -771,31 +825,36 @@ def build(*, remote: bool = False) -> MCPServer:
 
     @server.tool()
     @_answers_as_get_work_item_does
-    async def cancel_work_item(reason: str, work_item_id: str | None = None) -> dict:
+    async def cancel_work_item(reason: str, work_item_id: ActedOnItemId = None) -> dict:
         """Cancel a Kraft work item, stopping anything running; its worktree
         stays. The reason is required and recorded. Only a human should decide
         this — ask first."""
         return await client.cancel(reason, work_item_id)
 
     @server.tool()
-    async def escalate_work_item(message: str, work_item_id: str | None = None) -> dict:
-        """Send a message into a Kraft work item's escalation thread — the
-        door onto a needs_human stop that wants back-and-forth with an agent
-        rather than a one-shot retry. Resumes the same thread on every later
-        call for the same item, so whatever was already tried carries
-        forward."""
+    async def escalate_work_item(message: str, work_item_id: ActedOnItemId = None) -> dict:
+        """Ask an agent to help with a Kraft work item that stopped for a human, by sending
+        `message` into the item's escalation thread. Use it when the stop wants
+        back-and-forth; to rerun a needs_human item once with a note, use
+        retry_work_item, and to restart a paused one, resume_work_item. Every
+        later call for the same item continues the same thread, so whatever was
+        already tried carries forward. The agent works in the background, one
+        turn at a time: a call during a turn is refused. The item must have
+        started and be `needs_human` or `paused`."""
         return await client.escalate(message, work_item_id)
 
     @server.tool()
-    async def set_mr_labels(labels: list[str], work_item_id: str | None = None) -> dict:
-        """Label this Kraft work item's merge request and re-create its
-        pipeline. For an `on_failure` repair task that has read a red
-        `on.ci.poll` and worked out which labels the pipeline wants — this
-        applies that decision, it does not make it."""
+    async def set_mr_labels(labels: list[str], work_item_id: WorkItemId = None) -> dict:
+        """Add `labels` to this Kraft work item's merge request; on GitLab, also start a new
+        pipeline that sees them. A label replaces any other with the same
+        `scope::` prefix, and the rest stay. For an `on_failure` repair task that
+        has read a red `on.ci.poll` and worked out which labels the pipeline
+        wants: this applies that decision, it does not make it. forge_labels
+        lists the labels the project defines; GitHub refuses any other."""
         return await client.mr_labels(labels, work_item_id)
 
     @server.tool()
-    async def rerun_failed_ci(reason: str, work_item_id: str | None = None) -> dict:
+    async def rerun_failed_ci(reason: str, work_item_id: WorkItemId = None) -> dict:
         """Re-run the failed CI jobs of this Kraft work item's merge request,
         from a fix-loop repair that found they died outside the code: a
         download, install or registry step failing with a network or 5xx error,
@@ -813,7 +872,7 @@ def build(*, remote: bool = False) -> MCPServer:
     async def set_chain(
         chain: str | None = None,
         chain_yaml: str | None = None,
-        work_item_id: str | None = None,
+        work_item_id: WorkItemId = None,
     ) -> dict:
         """Switch a not-yet-started Kraft work item onto a different chain.
         Only works before the chain has started (no current node set yet) --
@@ -831,7 +890,7 @@ def build(*, remote: bool = False) -> MCPServer:
         spec: str | None = None,
         plan: str | None = None,
         drop: list[str] | None = None,
-        work_item_id: str | None = None,
+        work_item_id: ActedOnItemId = None,
     ) -> dict:
         """Revise a not-yet-started Kraft work item's attached spec or plan
         instead of filing it again. `spec`/`plan` is a path, re-copied into
@@ -847,17 +906,19 @@ def build(*, remote: bool = False) -> MCPServer:
         effort: str | None = None,
         runner: str | None = None,
         clear: bool = False,
-        work_item_id: str | None = None,
+        work_item_id: ActedOnItemId = None,
     ) -> dict:
-        """Set or clear a Kraft work item's own model/effort/runner override,
-        applied to every agent node in its chain without changing the chain
-        itself. `clear` resets every field, the runner too, back to the template's own
-        binding; naming a field replaces the stored override rather than merging
-        with it, but a call that does not name `runner` keeps the stored one. `runner` is
-        where the steps run: a machine or a group from
-        workers.yaml, `any` or `local`; an in-place item or one with workspace
-        members is refused a remote runner. A remote machine builds the same
-        sandbox for a sandboxed item. It takes effect at the next step launch."""
+        """Set or clear a Kraft work item's own model/effort/runner override, applied to
+        every agent node in its chain without changing the chain itself. For one
+        node only, use set_node_overrides. `escalate_model` is stored but no step
+        uses it yet: set `model`. `clear` resets every field, the runner too,
+        back to the template's own binding; naming a field replaces the stored
+        override rather than merging with it, but a call that does not name
+        `runner` keeps the stored one. `runner` is where the steps run: a machine
+        or a group from workers.yaml, `any` or `local`; an in-place item or one
+        with workspace members is refused a remote runner. A remote machine
+        builds the same sandbox for a sandboxed item. It takes effect at the next
+        step launch."""
         return await client.set_agent_overrides(
             model, escalate_model, effort, runner=runner, clear=clear, work_item_id=work_item_id
         )
@@ -874,7 +935,7 @@ def build(*, remote: bool = False) -> MCPServer:
         extra_prompt: str | None = None,
         reviewers: list[dict] | None = None,
         clear: bool = False,
-        work_item_id: str | None = None,
+        work_item_id: ActedOnItemId = None,
     ) -> dict:
         """Set or clear one node's per-item override on a Kraft work item --
         its auto-escalate settings, the `model`/`effort` its agent tasks launch
@@ -909,7 +970,7 @@ def build(*, remote: bool = False) -> MCPServer:
 
     @server.tool()
     async def set_work_item_policy(
-        policy: dict | None = None, clear: bool = False, work_item_id: str | None = None
+        policy: dict | None = None, clear: bool = False, work_item_id: ActedOnItemId = None
     ) -> dict:
         """Set or clear a Kraft work item's own policy override, for that item
         only -- never its chain or any other item. `policy` holds
@@ -937,68 +998,77 @@ def build(*, remote: bool = False) -> MCPServer:
         observation of a wait."""
         return await client.set_work_item_policy(policy, clear=clear, work_item_id=work_item_id)
 
-    @server.tool()
-    async def list_threads(work_item_id: str | None = None, open_only: bool = False) -> list[dict]:
-        """Review threads on a Kraft work item, drafts included, oldest first.
-        `open_only` drops resolved threads."""
+    @server.tool(annotations=READS)
+    async def list_threads(work_item_id: WorkItemId = None, open_only: bool = False) -> list[dict]:
+        """List the review threads on a Kraft work item, oldest first, each with its
+        comments and state. Drafts not yet submitted are included, marked
+        `draft`. `open_only` leaves out resolved threads. Its ids are what
+        reply_to_thread, resolve_thread and reopen_thread take."""
         return await client.threads(work_item_id, open_only)
 
-    @server.tool()
-    async def forge_mr(work_item_id: str | None = None, repo: str | None = None) -> dict:
-        """The work item's merge request as the forge has it: number, url, state
-        (open|merged|closed), title, body, draft, labels, branches, head_sha.
-        Errors if the item has no merge request yet. `repo` is a workspace
-        member's mount path; left out, the root repository."""
+    @server.tool(annotations=FORGE_READS)
+    async def forge_mr(work_item_id: WorkItemId = None, repo: ForgeRepo = None) -> dict:
+        """Get the work item's merge request as the forge has it now: number, url,
+        state (open|merged|closed), title, body, draft, labels, branches, head_sha.
+        Errors if the item has no merge request yet. For its CI, use
+        forge_pipelines; for review threads in Kraft, list_threads."""
         return await client.forge_mr(work_item_id, repo)
 
-    @server.tool()
+    @server.tool(annotations=FORGE_READS)
     async def forge_pipelines(
-        work_item_id: str | None = None, repo: str | None = None
+        work_item_id: WorkItemId = None, repo: ForgeRepo = None
     ) -> list[dict]:
-        """The work item's pipelines or workflow runs: id, kind (branch|
-        merge_request|train|merge_group), ref, sha, status (the forge's own
-        word), url, created_at. Its ids are what `forge_jobs` takes."""
+        """List the newest pipelines or workflow runs of the work item's merge
+        request and branch: id, kind (branch|merge_request|train|merge_group), ref,
+        sha, status (the forge's own word), url, created_at. Start here to look into
+        CI: pass an id to forge_jobs to see which job failed."""
         return await client.forge_pipelines(work_item_id, repo)
 
-    @server.tool()
+    @server.tool(annotations=FORGE_READS)
     async def forge_jobs(
-        pipeline: str, work_item_id: str | None = None, repo: str | None = None
+        pipeline: str, work_item_id: WorkItemId = None, repo: ForgeRepo = None
     ) -> list[dict]:
-        """The jobs of one of the item's pipelines: id, name, stage, status,
-        failure_reason, url. `pipeline` is an id from `forge_pipelines`; its
-        job ids are what `forge_job_log` takes."""
+        """List the jobs of one of the work item's pipelines: id, name, stage,
+        status, failure_reason, url. Use it to find which job failed, then read why
+        with forge_job_log. `pipeline` is an id from forge_pipelines; one that is
+        not among the item's newest is a 404."""
         return await client.forge_jobs(pipeline, work_item_id, repo)
 
-    @server.tool()
+    @server.tool(annotations=FORGE_READS)
     async def forge_job_log(
         pipeline: str,
         job: str,
-        work_item_id: str | None = None,
+        work_item_id: WorkItemId = None,
         lines: int = 200,
-        repo: str | None = None,
+        repo: ForgeRepo = None,
     ) -> dict:
-        """The last `lines` lines (1-5000) of one job's log, colour codes
-        removed: `{"log": str, "truncated": bool}`. `pipeline` is an id from
-        `forge_pipelines` and `job` one from `forge_jobs`."""
+        """Get the end of one CI job's log, to see why the job failed:
+        `{"log": str, "truncated": bool}`, colour codes removed. `lines` is how many
+        lines to return, counted from the end (1-5000); raise it when `truncated`
+        is true and the cause is not in view. `pipeline` is an id from
+        forge_pipelines and `job` one from forge_jobs."""
         return await client.forge_job_log(pipeline, job, work_item_id, lines, repo)
 
-    @server.tool()
+    @server.tool(annotations=FORGE_READS)
     async def forge_merged_mrs(
-        work_item_id: str | None = None, limit: int = 20, repo: str | None = None
+        work_item_id: WorkItemId = None, limit: int = 20, repo: ForgeRepo = None
     ) -> list[dict]:
-        """The latest `limit` (1-100) merge requests merged into the item's base
-        branch: number, title, labels, url, merged_at. Shows how this project
-        titles and labels its merges."""
+        """List the merge requests last merged into the work item's base branch:
+        number, title, labels, url, merged_at. Use it to see how this project titles
+        and labels its merges before writing your own; for the item's own merge
+        request, use forge_mr. `limit` is the most to return (1-100)."""
         return await client.forge_merged_mrs(work_item_id, limit, repo)
 
-    @server.tool()
-    async def forge_labels(work_item_id: str | None = None, repo: str | None = None) -> list[dict]:
-        """The labels the item's project defines: name, description, color."""
+    @server.tool(annotations=FORGE_READS)
+    async def forge_labels(work_item_id: WorkItemId = None, repo: ForgeRepo = None) -> list[dict]:
+        """List every label the work item's project defines on its forge: name,
+        description, color. Use it to pick valid names for set_mr_labels. The labels
+        already on the item's merge request are in forge_mr."""
         return await client.forge_labels(work_item_id, repo)
 
     @server.tool()
     async def compare_changes(
-        work_item_id: str | None = None,
+        work_item_id: WorkItemId = None,
         from_: str = "base",
         to: str = "latest",
         nodes: str | None = None,
@@ -1013,7 +1083,7 @@ def build(*, remote: bool = False) -> MCPServer:
     @server.tool()
     async def add_review_comment(
         body: str,
-        work_item_id: str | None = None,
+        work_item_id: ActedOnItemId = None,
         thread_id: str | None = None,
         file_path: str | None = None,
         start_line: int | None = None,
@@ -1049,18 +1119,26 @@ def build(*, remote: bool = False) -> MCPServer:
 
     @server.tool()
     async def resolve_thread(thread_id: str) -> dict:
-        """Mark a Kraft review thread resolved."""
+        """Mark a review thread resolved, once its point is settled. `thread_id` is
+        an id from list_threads. The thread and its comments are kept, and
+        reopen_thread undoes this. An unresolved `must_fix` thread blocks approving
+        the gate. Refused for a draft thread, and from a Kraft worker, which answers
+        with reply_to_thread instead."""
         return await client.resolve_thread(thread_id)
 
     @server.tool()
     async def reopen_thread(thread_id: str) -> dict:
-        """Reopen a resolved Kraft review thread."""
+        """Reopen a review thread that is resolved, or that a worker claimed to have dealt
+        with, when its point still needs work. `thread_id` is an id from
+        list_threads. To add a comment saying why, use add_review_comment with
+        the same `thread_id`. Refused for a draft thread, and from a Kraft
+        worker."""
         return await client.reopen_thread(thread_id)
 
     @server.tool()
     async def submit_review(
         outcome: str,
-        work_item_id: str | None = None,
+        work_item_id: ActedOnItemId = None,
         summary: str | None = None,
         node: str | None = None,
         head: str | None = None,
