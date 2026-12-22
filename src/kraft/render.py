@@ -798,7 +798,7 @@ def archive_results(payload: dict) -> str:
     return "\n".join(
         f"archived {r['id']}"
         + (
-            ", but its worktree is still on disk (the server log says why)"
+            ", but its worktree is still on disk (see the server log)"
             if r.get("worktree_left")
             else ""
         )

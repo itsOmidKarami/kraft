@@ -168,6 +168,7 @@ def test_an_archived_slices_leftover_worktree_can_be_removed(client, repo, door)
     r = client.post(f"/api/work-items/{kids[0] if door == 'slice' else parent}/archive")
 
     assert r.status_code == 200, r.text
+    assert r.json()["worktree_removed"] is (door == "slice")  # the answer is about the id asked
     assert not left.exists()
 
 

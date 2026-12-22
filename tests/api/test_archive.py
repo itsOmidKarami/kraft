@@ -248,6 +248,7 @@ def _with_a_read_only_folder(worktree: Path) -> None:
     store.chmod(0o555)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a mode-0555 directory")
 @pytest.mark.parametrize("action", ["archive", "abandon"])
 def test_a_read_only_folder_does_not_keep_the_worktree(client, repo, action):
     wid = _post_default(client, repo)
@@ -271,6 +272,24 @@ def test_a_leftover_stays_when_git_cannot_list_its_worktrees(repo, tmp_path, mon
 
     assert lifecycle._remove_leftover(repo, leftover) is False
     assert leftover.is_dir()
+
+
+def test_a_worktree_git_holds_stays_when_reached_through_a_link(repo, tmp_path):
+    """Git lists the real path; a linked run dir names the same folder otherwise."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    git(repo, "worktree", "add", "--detach", str(tmp_path / "real" / "wt"))
+
+    assert lifecycle._remove_leftover(repo, tmp_path / "link" / "wt") is False
+    assert (tmp_path / "real" / "wt" / ".git").exists()
+
+
+def test_a_folder_that_cannot_be_deleted_is_reported(repo, tmp_path, monkeypatch, caplog):
+    stuck = write(tmp_path, "wt/stuck.txt", "x")
+    monkeypatch.setattr(lifecycle.item_paths, "remove_tree", lambda path: None)
+
+    assert lifecycle._remove_leftover(repo, stuck.parent) is False
+    assert str(stuck) in caplog.text
 
 
 def test_archiving_again_removes_a_worktree_git_refused_to(client, repo):

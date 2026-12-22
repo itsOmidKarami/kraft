@@ -570,15 +570,27 @@ def _rescue_detached_head(repo: Path, worktree: Path, wid: str) -> dict:
 def _git_holds(repo: Path, worktree: Path) -> bool:
     """Whether `repo` still lists `worktree` as one of its worktrees. True when
     git cannot say, so a caller never deletes on a guess."""
-    listed = git_read(repo, "worktree", "list", "--porcelain", "-z")
+    # Not `-z`: git older than 2.36 refuses it, and this would then always say True.
+    listed = git_read(repo, "worktree", "list", "--porcelain")
     if listed is None:
         return True
     real = os.path.realpath(worktree)
     return any(
         os.path.realpath(line.removeprefix("worktree ")) == real
-        for line in listed.split("\0")
+        for line in listed.splitlines()
         if line.startswith("worktree ")
     )
+
+
+def _delete_folder(worktree: Path) -> bool:
+    """Delete `worktree` without git. True when it is gone; if not, the log names
+    something still in it, as `remove_tree` itself never says."""
+    item_paths.remove_tree(worktree)
+    if not worktree.exists():
+        return True
+    files = (os.path.join(at, name) for at, _, names in os.walk(worktree) for name in names)
+    logger.warning("could not delete all of %s: %s is still there", worktree, next(files, worktree))
+    return False
 
 
 def _remove_leftover(repo: Path, worktree: Path) -> bool:
@@ -588,8 +600,7 @@ def _remove_leftover(repo: Path, worktree: Path) -> bool:
     is left is then no worktree, and nothing in git reclaims it. One git still
     holds, such as a locked worktree, is left alone. True when it is gone."""
     if worktree.is_dir() and not _git_holds(repo, worktree):
-        item_paths.remove_tree(worktree)
-        return not worktree.exists()
+        return _delete_folder(worktree)
     return False
 
 
@@ -637,10 +648,10 @@ async def _remove_worktree(
             repo,
         )
         existed = worktree.exists()
-        await asyncio.to_thread(item_paths.remove_tree, worktree)
+        gone = await asyncio.to_thread(_delete_folder, worktree)
         await _remove_members(members, branch, keep_branch_in)
         return {
-            "worktree_removed": existed and not worktree.exists(),
+            "worktree_removed": existed and gone,
             "repo_missing": str(repo),
         }
     ok = True

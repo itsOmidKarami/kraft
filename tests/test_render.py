@@ -511,7 +511,7 @@ def test_archive_results_has_one_line_per_id():
     assert render.archive_results(payload).splitlines() == [
         "archived w1",
         "not archived w2: not found",
-        "archived w3, but its worktree is still on disk (the server log says why)",
+        "archived w3, but its worktree is still on disk (see the server log)",
     ]
 
 
