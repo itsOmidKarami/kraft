@@ -191,11 +191,12 @@ class Herdr:
     def open_bridge_tab(self, workspace: str) -> dict:
         return self.open_tab(workspace, "bridge")
 
-    def rename(self, pane: dict, label: str) -> None:
+    def rename(self, pane: dict, label: str, *, tab: bool = True) -> None:
         """Name the pane, which is how it is found again, and its tab, which is
         what Herdr's tab bar and sidebar show."""
         self.run("pane", "rename", pane["pane_id"], label)
-        self.run("tab", "rename", pane["tab_id"], label)
+        if tab:
+            self.run("tab", "rename", pane["tab_id"], label)
 
     def close(self, pane: str) -> None:
         self.run("pane", "close", pane)
@@ -329,19 +330,26 @@ class Bridge:
     @staticmethod
     def _recorded(record: dict, panes: list[dict]) -> dict | None:
         """The pane a record names, while it is still that pane. Herdr's ids start
-        over when its saved session is lost, and then name a person's own panes."""
+        over when its saved session is lost, and then name a person's own panes. The
+        agent is what tells a pane of ours that a person has renamed."""
         for pane in panes:
             if pane["pane_id"] == record.get("pane"):
-                ours = pane.get("label") in (record.get("label"), ITEM_TITLE)
-                return pane if ours else None
-        return None
+                named = pane.get("label") in {record.get("label"), ITEM_TITLE} - {None}
+                return pane if named or pane.get("agent") == AGENT else None
+        # Moved to another workspace, which changes its id, under a name of its own.
+        if record.get("label") in (None, ITEM_TITLE):
+            return None
+        named = (p for p in panes if p.get("label") == record["label"])
+        return next((p for p in named if p.get("agent") == AGENT), None)
 
     @staticmethod
     def _workspace(panes: list[dict]) -> str:
-        """Items open beside the bridge, wherever a person has moved it."""
+        """Items open beside the bridge, wherever a person has moved it: a move to
+        another workspace changes its pane's id, so then its name finds it."""
         here = os.environ.get("HERDR_PANE_ID")
-        found = (p.get("workspace_id") for p in panes if p["pane_id"] == here)
-        return next(found, None) or os.environ.get("HERDR_WORKSPACE_ID", "")
+        found = [p for p in panes if p["pane_id"] == here]
+        found += [p for p in panes if p.get("label") == BRIDGE_LABEL]
+        return found[0]["workspace_id"] if found else os.environ.get("HERDR_WORKSPACE_ID", "")
 
     def _finish(self, record: dict, status: str, panes: list[dict]) -> None:
         """Say a tab's item has ended, once. A tab someone closed has nothing to say."""
@@ -364,17 +372,28 @@ class Bridge:
         pane = pane or self._recorded(record, panes)  # the title changed: same tab, new name
         if pane is None:
             pane = self.herdr.open_item_tab(self._workspace(panes), item["id"])
-            # Written down before the rename: a rename that fails must not leave
-            # a tab the next pass cannot find and so opens a second of.
-            record.update(pane=pane["pane_id"], named=None)
-        if record.get("named") != label:  # once, so a person's own name for the tab stays
-            self.herdr.rename(pane, label)
-            record["named"] = label
+        # Written down before anything can fail: the next pass must find this tab,
+        # not open a second. An id is one item's, whatever an older record says.
+        for other in records.values():
+            if other.get("pane") == pane["pane_id"]:
+                other["pane"] = None
+        record["pane"] = pane["pane_id"]
+        called = pane.get("label")  # what the pane goes by, which a person may choose
+        name = [pane["tab_id"], label]
+        if record.get("named") != name:  # once a tab, so a person's own name for it stays
+            # A tab with other panes in it may be a person's, unless we named it before.
+            shared = sum(p.get("tab_id") == pane["tab_id"] for p in panes) > 1
+            tab = not shared or pane["tab_id"] in (record.get("named") or [])
+            try:
+                self.herdr.rename(pane, label, tab=tab)
+                record["named"], called = name, label
+            except CommandFailed as exc:  # the next pass tries again
+                log(f"{item['id'][:8]}: {exc}")
         state, text = state_for(item)
         resume = resume_command(item["id"], self.kraft)
         self.herdr.report(pane["pane_id"], state, text, resume=resume)
         before = record.get("status")
-        record.update(pane=pane["pane_id"], label=label, status=status, finished=False)
+        record.update(label=called, status=status, finished=False)
         if self.notify and before and before != status and status in NEEDS_A_PERSON:
             reason = self._stop_reason(item["id"], text)
             self.herdr.notify(item.get("title") or item["id"], reason)
@@ -547,7 +566,7 @@ def start(herdr: Herdr, *, state_dir: Path | None = None) -> int:
     panes = herdr.panes()
     store = Bridge(herdr, "kraft", state_dir)
     data = store._load()
-    ours = {BRIDGE_LABEL, *(record.get("label") for record in data["items"].values())}
+    ours = {BRIDGE_LABEL, *(record.get("label") for record in data["items"].values())} - {None}
     workspace, starter = data.get("workspace"), None
     if not any(p.get("workspace_id") == workspace and p.get("label") in ours for p in panes):
         workspace, starter = herdr.make_workspace(WORKSPACE)
@@ -609,7 +628,10 @@ def load_config(config_dir: Path) -> dict:
         data = json.loads((config_dir / "config.json").read_text())
     except (OSError, ValueError):
         return dict(DEFAULT_CONFIG)
-    return {**DEFAULT_CONFIG, **{k: v for k, v in data.items() if k in DEFAULT_CONFIG}}
+    return {
+        **DEFAULT_CONFIG,
+        **{k: v for k, v in data.items() if k in DEFAULT_CONFIG and v is not None},
+    }
 
 
 def _dir(name: str) -> Path:

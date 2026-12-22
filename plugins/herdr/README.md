@@ -23,7 +23,7 @@ It is for Herdr in the terminal, not the Herdr desktop app.
 ## What it does
 
 - A `Kraft` workspace holds one tab per live work item. Each tab follows the item's newest worker session's log.
-- Herdr's sidebar shows each item as an agent named `kraft`. The state follows the item's status: `running` is working, `needs_you` and `failed` are blocked, and everything else is idle.
+- Herdr's sidebar shows each item as an agent named `kraft`. The state follows the item's status: `running`, `escalated` and `taken_over` are working, `needs_you` and `failed` are blocked, and everything else is idle.
 - The **Take over this Kraft item** action (`kraft.takeover`) opens `kraft item takeover` for the focused item tab. Bind it to a key: the guide shows how.
 - It talks to Kraft only through the `kraft` command and to Herdr only through the `herdr` command.
 

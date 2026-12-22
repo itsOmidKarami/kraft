@@ -40,7 +40,7 @@ without tags.
 `just herdr-screenshots` needs the same filled dev instance, and `herdr` on the
 `PATH`. It runs this checkout's plugin in a real Herdr with a temporary home, so
 your own Herdr is neither read nor changed, and draws the terminal's screen as a
-PNG. The board shows five items, one per state, and the takeover's agent is a
+PNG. The board shows five items, one per status, and the takeover's agent is a
 stand-in that prints one line.
 
 `just readme-gif` records `run.gif` and `run.mp4` from a fresh dev instance:

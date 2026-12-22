@@ -40,7 +40,7 @@ origin: plugins/herdr/kraft_herdr.py §Bridge.reconcile
 WHEN the plugin starts its bridge, it SHALL open it in a workspace it made
 itself, and SHALL NOT use one found by its name. Item tabs SHALL open in the
 bridge's workspace.
-enforced-by: plugins/herdr/tests/test_entrypoints.py::test_start_uses_only_a_workspace_it_made[first-start], plugins/herdr/tests/test_entrypoints.py::test_start_uses_only_a_workspace_it_made[id-now-a-persons-own], plugins/herdr/tests/test_entrypoints.py::test_start_uses_only_a_workspace_it_made[never-recorded], plugins/herdr/tests/test_bridge.py::test_items_open_where_the_bridge_is[listed], plugins/herdr/tests/test_bridge.py::test_items_open_where_the_bridge_is[not-listed]
+enforced-by: plugins/herdr/tests/test_entrypoints.py::test_start_uses_only_a_workspace_it_made[first-start], plugins/herdr/tests/test_entrypoints.py::test_start_uses_only_a_workspace_it_made[id-now-a-persons-own], plugins/herdr/tests/test_entrypoints.py::test_start_uses_only_a_workspace_it_made[never-recorded], plugins/herdr/tests/test_bridge.py::test_items_open_where_the_bridge_is[listed], plugins/herdr/tests/test_bridge.py::test_items_open_where_the_bridge_is[moved], plugins/herdr/tests/test_bridge.py::test_items_open_where_the_bridge_is[not-listed]
 origin: plugins/herdr/kraft_herdr.py §start
 
 ## REQ herdr-bridge-reports-a-departed-item-finished-once

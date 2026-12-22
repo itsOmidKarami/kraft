@@ -103,6 +103,7 @@ def test_start_opens_the_bridge_once(fakes, tmp_path, present, running, close_fa
         pytest.param("w2", None, "w7", id="workspace-closed"),
         # Herdr's saved session was lost and its ids start over.
         pytest.param("w2", "notes", "w7", id="id-now-a-persons-own"),
+        pytest.param("w2", "", "w7", id="id-now-an-unnamed-pane"),
         # A bridge tab an older plugin put in a person's own workspace.
         pytest.param(None, "kraft bridge", "w7", id="never-recorded"),
     ],
@@ -110,8 +111,11 @@ def test_start_opens_the_bridge_once(fakes, tmp_path, present, running, close_fa
 def test_start_uses_only_a_workspace_it_made(fakes, tmp_path, recorded, label, want):
     state = tmp_path / "state"
     state.mkdir()
-    (state / "panes.json").write_text(json.dumps({"items": ITEMS, "workspace": recorded}))
-    panes = [{"pane_id": "w2:p1", "label": label, "workspace_id": "w2"}] if label else []
+    items = {**ITEMS, "bbbbbbbb1": {"pane": "w2:p9"}}  # one whose naming failed has no label
+    (state / "panes.json").write_text(json.dumps({"items": items, "workspace": recorded}))
+    panes = [] if label is None else [{"pane_id": "w2:p1", "workspace_id": "w2"}]
+    if label:
+        panes[0]["label"] = label
     fakes.reply("herdr", "pane list", result(panes=panes))
     assert kraft_herdr.start(kraft_herdr.Herdr(), state_dir=state) == 0
     (call,) = fakes.calls("herdr", "plugin pane open")
@@ -121,7 +125,7 @@ def test_start_uses_only_a_workspace_it_made(fakes, tmp_path, recorded, label, w
     assert (["pane", "close", "w7:p1"] in fakes.calls("herdr")) is made
     assert len(fakes.calls("herdr", "workspace create")) == made
     saved = json.loads((state / "panes.json").read_text())
-    assert saved == {"items": ITEMS, "workspace": want}
+    assert saved == {"items": items, "workspace": want}
 
 
 def test_a_bridge_that_does_not_open_leaves_no_workspace_behind(fakes, tmp_path):
@@ -172,6 +176,8 @@ def test_load_config_defaults(tmp_path):
     assert kraft_herdr.load_config(tmp_path) == {"notify": False, "kraft": "kraft"}
     (tmp_path / "config.json").write_text("not json")
     assert kraft_herdr.load_config(tmp_path) == {"notify": False, "kraft": "kraft"}
+    (tmp_path / "config.json").write_text('{"kraft": null}')
+    assert kraft_herdr.load_config(tmp_path) == {"notify": False, "kraft": "kraft"}
     (tmp_path / "config.json").write_text('{"notify": true, "kraft": "/opt/kraft", "other": 1}')
     assert kraft_herdr.load_config(tmp_path) == {"notify": True, "kraft": "/opt/kraft"}
 
@@ -180,9 +186,8 @@ def test_the_manifest_declares_every_entry_point_the_script_has():
     tomllib = pytest.importorskip("tomllib")  # 3.11+; the 3.9 floor skips it
     manifest = tomllib.loads((Path(kraft_herdr.__file__).parent / "herdr-plugin.toml").read_text())
     assert manifest["min_herdr_version"] == "0.9.2"
-    assert {p["id"] for p in manifest["panes"]} == {"bridge", "item"}
+    assert [p["id"] for p in manifest["panes"]] == ["bridge", "item"]
     assert [a["id"] for a in manifest["actions"]] == ["start", "takeover"]
-    commands = [manifest["startup"][0]["command"]]
-    commands += [entry["command"] for entry in manifest["panes"] + manifest["actions"]]
-    assert {c[-1] for c in commands} == {"start", "bridge", "item", "takeover"}
-    assert all(c[:2] == ["python3", "kraft_herdr.py"] for c in commands)
+    assert manifest["startup"][0]["command"] == ["python3", "kraft_herdr.py", "start"]
+    for entry in manifest["panes"] + manifest["actions"]:
+        assert entry["command"] == ["python3", "kraft_herdr.py", entry["id"]]
