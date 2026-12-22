@@ -43,6 +43,11 @@ your own Herdr is neither read nor changed, and draws the terminal's screen as a
 PNG. The board shows five items, one per status, and the takeover's agent is a
 stand-in that prints one line.
 
+`herdr-app.png` has no recipe, because Herdr's desktop app draws it. With the
+panel open against a filled dev instance, `herdr-app shot FILE` saves Herdr's
+window; crop it to the panel. Save it as `plugins/herdr-app/preview.png`, which
+Herdr's mod page shows, and copy it here.
+
 `just readme-gif` records `run.gif` and `run.mp4` from a fresh dev instance:
 `just dev-reset`, `just dev` in one terminal, then the recipe. It files one item
 in the composer, approves its spec, plan and local review gates and ends at the
@@ -84,6 +89,7 @@ at its size on screen, so text reads at its real size.
 | `console.png` | 1482×880 | `kraft console` on the board, its peek on a gate | console reference |
 | `herdr-workspace.png` | 1137×604 | the Kraft workspace in Herdr: item tabs, one item's log, an agent per state in the sidebar | Kraft in Herdr |
 | `herdr-takeover.png` | 1137×604 | the same, with a takeover's pane beside its item's log | Kraft in Herdr |
+| `herdr-app.png` | 650×935 | the Kraft panel in Herdr's desktop app, one row open at its spec gate; a copy of `plugins/herdr-app/preview.png` | Kraft in the Herdr desktop app |
 | `vscode-*.png` | various | copies of `vscode/media/screenshot-*.png` | Kraft for VS Code |
 
 The docs home crops `board`, `item`, `review` and `mobile` in CSS
