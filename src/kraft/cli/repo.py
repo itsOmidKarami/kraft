@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import getpass
 import os
+import shlex
 import sys
 
 from kraft import client, detect, render
@@ -214,10 +215,11 @@ def _say_connected(result: dict) -> None:
     if result.get("held"):
         _print(result["held"])
     elif result.get("enabled") is False:
+        again = f"kraft repo connect {shlex.quote(result['path'])}"
         _print(
-            "saved disabled: no test command found in its task runners, toolchain files or CI; "
-            "pass --test-command (--no-tests for a repo with none) or set "
-            "`test_command` in its repos.yaml entry, then `enabled: true`"
+            "saved disabled: no test command found in its task runners, toolchain files or CI. "
+            f"To enable it, run `{again} --test-command 'YOUR TEST COMMAND'`, "
+            f"or `{again} --no-tests` if it has none"
         )
 
 
