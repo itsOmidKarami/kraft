@@ -574,10 +574,19 @@ def _git_holds(repo: Path, worktree: Path) -> bool:
     listed = git_read(repo, "worktree", "list", "--porcelain")
     if listed is None:
         return True
-    real = os.path.realpath(worktree)
+
+    def same(listed_path: str) -> bool:
+        # The folder itself, not its name: a link, or macOS's two spellings of
+        # an accented letter, names one folder in two ways.
+        try:
+            return os.path.samefile(listed_path, worktree)
+        except OSError:  # an entry whose folder is gone
+            return False
+
+    # Not `splitlines`, which also splits at characters a path may hold.
     return any(
-        os.path.realpath(line.removeprefix("worktree ")) == real
-        for line in listed.splitlines()
+        same(line.removeprefix("worktree "))
+        for line in listed.split("\n")
         if line.startswith("worktree ")
     )
 

@@ -274,14 +274,18 @@ def test_a_leftover_stays_when_git_cannot_list_its_worktrees(repo, tmp_path, mon
     assert leftover.is_dir()
 
 
-def test_a_worktree_git_holds_stays_when_reached_through_a_link(repo, tmp_path):
-    """Git lists the real path; a linked run dir names the same folder otherwise."""
-    (tmp_path / "real").mkdir()
-    (tmp_path / "link").symlink_to(tmp_path / "real")
-    git(repo, "worktree", "add", "--detach", str(tmp_path / "real" / "wt"))
+@pytest.mark.parametrize(
+    "name", ["real", "cafe\u0301", "a\u2028b"], ids=["plain", "decomposed", "line-separator"]
+)
+def test_a_worktree_git_holds_stays_when_reached_through_a_link(repo, tmp_path, name):
+    """Git lists its own spelling of the path; a linked run dir, or an accented
+    letter on macOS, names the same folder otherwise."""
+    (tmp_path / name).mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / name)
+    git(repo, "worktree", "add", "--detach", str(tmp_path / name / "wt"))
 
     assert lifecycle._remove_leftover(repo, tmp_path / "link" / "wt") is False
-    assert (tmp_path / "real" / "wt" / ".git").exists()
+    assert (tmp_path / name / "wt" / ".git").exists()
 
 
 def test_a_folder_that_cannot_be_deleted_is_reported(repo, tmp_path, monkeypatch, caplog):
