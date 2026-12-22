@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_e76ffebab55e5b0a_workers_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-20 18:53 +0000
+            created at 2026-12-22 16:54 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -715,7 +715,7 @@
     <p class="pln"><span class="n"><a id="t633" href="#t633">633</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t634" href="#t634">634</a></span><span class="t">    <span class="com"># Present only when there is one: a null field on every successful create is</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t635" href="#t635">635</a></span><span class="t">    <span class="com"># noise in `kraft item create`&#x27;s kv block and in the API.</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t636" href="#t636">636</a></span><span class="t">    <span class="nam">warning</span> <span class="op">=</span> <span class="nam">deps</span><span class="op">.</span><span class="nam">_bead_warning</span><span class="op">(</span><span class="nam">st</span><span class="op">,</span> <span class="nam">wid</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t636" href="#t636">636</a></span><span class="t">    <span class="nam">warning</span> <span class="op">=</span> <span class="nam">deps</span><span class="op">.</span><span class="nam">_bead_warning</span><span class="op">(</span><span class="nam">st</span><span class="op">,</span> <span class="nam">wid</span><span class="op">,</span> <span class="nam">named</span><span class="op">=</span><span class="nam">bool</span><span class="op">(</span><span class="nam">body</span><span class="op">.</span><span class="nam">implements_beads</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t637" href="#t637">637</a></span><span class="t">    <span class="nam">extra</span> <span class="op">=</span> <span class="op">{</span><span class="str">&quot;bead_warning&quot;</span><span class="op">:</span> <span class="nam">warning</span><span class="op">}</span> <span class="key">if</span> <span class="nam">warning</span> <span class="key">else</span> <span class="op">{</span><span class="op">}</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t638" href="#t638">638</a></span><span class="t">    <span class="key">if</span> <span class="nam">duplicates</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t639" href="#t639">639</a></span><span class="t">        <span class="nam">extra</span><span class="op">[</span><span class="str">&quot;duplicate_warning&quot;</span><span class="op">]</span> <span class="op">=</span> <span class="op">(</span>&nbsp;</span><span class="r"></span></p>
@@ -972,7 +972,7 @@
     <p class="run run2"><span class="n"><a id="t890" href="#t890">890</a></span><span class="t">            <span class="nam">repository_steering</span><span class="op">=</span><span class="nam">repo_steering</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t891" href="#t891">891</a></span><span class="t">            <span class="nam">attachments</span><span class="op">=</span><span class="nam">attachments</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t892" href="#t892">892</a></span><span class="t">            <span class="nam">status</span><span class="op">=</span><span class="nam">WorkItemStatus</span><span class="op">.</span><span class="nam">PAUSED</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t893" href="#t893">893</a></span><span class="t">            <span class="nam">auto_gate</span><span class="op">=</span><span class="key">True</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t893" href="#t893">893</a></span><span class="t">            <span class="nam">auto_gate</span><span class="op">=</span><span class="nam">bool</span><span class="op">(</span><span class="nam">row</span><span class="op">[</span><span class="str">&quot;auto_gate&quot;</span><span class="op">]</span><span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t894" href="#t894">894</a></span><span class="t">            <span class="nam">policy_override</span><span class="op">=</span><span class="nam">item_policy</span><span class="op">.</span><span class="nam">model_dump</span><span class="op">(</span><span class="nam">exclude_none</span><span class="op">=</span><span class="key">True</span><span class="op">,</span> <span class="nam">exclude_defaults</span><span class="op">=</span><span class="key">True</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t895" href="#t895">895</a></span><span class="t">            <span class="key">if</span> <span class="nam">item_policy</span> <span class="key">is</span> <span class="key">not</span> <span class="key">None</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t896" href="#t896">896</a></span><span class="t">            <span class="key">else</span> <span class="key">None</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
@@ -1667,7 +1667,7 @@
             <a class="nav" href="z_e76ffebab55e5b0a_workers_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-20 18:53 +0000
+            created at 2026-12-22 16:54 +0000
         </p>
     </div>
 </footer>
