@@ -79,6 +79,16 @@ def test_gate_review_guidance_covers_a_chain_revision_gate():
     assert "**A gate about a chain revision**" in guidance
 
 
+def test_gate_review_guidance_checks_a_plan_against_the_code_and_not_only_its_spec():
+    """A plan that matches its spec can still name code that isn't there."""
+    guidance = " ".join((SKILLS / "gate-review" / "SKILL.md").read_text().split())
+    plan = guidance.split("**A gate about a plan**", 1)[1].split("- **A gate", 1)[0]
+
+    assert "Open what each step relies on" in plan
+    assert "A claim the code contradicts is a reject: name the file and line" in plan
+    assert "Code the plan itself is about to add isn't a false claim" in plan
+
+
 def test_gate_review_guidance_has_a_checks_first_section_that_passes_and_never_edits():
     """It must agree with `gate_review._CHECKS_FIRST_PROMPT`: reject or `pass`,
     `pass` when unsure, and no edit. Mutate: drop the section, and this fails.

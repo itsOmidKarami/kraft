@@ -448,7 +448,7 @@ class CIStatus:
     #: on their way, but on a pull request that conflicts with its base they
     #: never come (Kraft-09ze6, gh's `ci_status` only), and neither do they on
     #: a branch whose CI does not run on a push (Kraft-rbjo3, both backends'
-    #: `branch_ci_status`).
+    #: `branch_ci_status`) or in a repo with no CI (`run._no_ci`).
     no_checks: bool = False
     #: The pipeline settled without running anything: skipped, neutral, stale,
     #: or zero jobs (`pipeline_status`). Not `no_checks`, which is "nothing is

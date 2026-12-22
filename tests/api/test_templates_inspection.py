@@ -354,7 +354,7 @@ def test_a_registry_beside_the_library_configures_no_task(tmp_path, monkeypatch)
 
     assert health["status"] == "ok", health
     assert health["invalid_templates"] == {}
-    assert [c for c in listed if ":" not in c] == ["default", "quick-task"]
+    assert [c for c in listed if ":" not in c] == ["default", "hands-off", "quick-task"]
     implement = resolved["chain"]["nodes"][0]["tasks"][0]
     assert implement["kind"] == "agent"
     assert implement["harness"] == "claude"

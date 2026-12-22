@@ -732,7 +732,7 @@ def test_report_joins_the_measurement_to_the_work_items():
         "kept": _row("completed", "2026-01-02T00:00:00+00:00"),
     }
 
-    got = storage.report(_policy(150, 120), used, rows)
+    got = storage.report(_policy(150, 120), used, rows, {"old"})
 
     assert [
         (i["id"], i["bytes"], i["documents_bytes"], i["reclaimable"], i["archived"])
@@ -741,7 +741,7 @@ def test_report_joins_the_measurement_to_the_work_items():
         ("live", 50, 0, False, False),
         ("kept", 0, 40, False, True),
         ("done", 30, 4, True, False),
-        ("old", 5, 0, False, True),
+        ("old", 5, 0, True, True),
     ]
     assert got["items"][2] == {
         "id": "done",
@@ -755,7 +755,8 @@ def test_report_joins_the_measurement_to_the_work_items():
         "reclaimable": True,
     }
     assert got["orphans"] == [{"name": "ghost", "bytes": 70}]
-    assert got["reclaimable_bytes"] == 30
+    # An archived item whose worktree is still on disk can be cleaned up again.
+    assert got["reclaimable_bytes"] == 30 + 5
     assert got["categories"] == used.categories
     assert (got["measured_at"], got["state"], got["used_bytes"]) == (
         "2026-01-01T00:00:00+00:00",

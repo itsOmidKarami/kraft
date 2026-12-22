@@ -59,9 +59,17 @@ couldn't read.
 - **A gate about a spec** — does the spec solve the problem in the brief, and is
   it a design a person would recognise as theirs? A spec that solves a
   *different* problem, however well, is a reject.
-- **A gate about a plan** — do the plan's steps produce the spec's design?
+- **A gate about a plan** — do the plan's steps produce the spec's design, and
+  is what the plan says about the code true? A plan can match its spec and still
+  rest on code that doesn't exist, and comparing the two documents never shows
+  it. Open what each step relies on: the files, functions, columns, commands and
+  behaviour it names, and the callers of what it changes. A claim the code
+  contradicts is a reject: name the file and line, and say what is true there.
+  Code the plan itself is about to add isn't a false claim, and neither is a line
+  number that is a little off. Then ask whether the plan's own tests would fail if a step were built wrong.
   Missing test steps and hand-wavy steps ("handle errors appropriately") are
-  rejects.
+  rejects. Unless you reject, name in `concerns` the claims you checked, and any
+  you couldn't.
 - **A gate about a chain revision** — the change set a chain-review agent
   proposed for the nodes still to run, shown with each change's evidence and the
   diff it makes. Does each change follow from the line of the spec or plan it

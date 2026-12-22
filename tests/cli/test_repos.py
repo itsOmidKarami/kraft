@@ -6,6 +6,8 @@ import asyncio
 import fnmatch
 import json
 import os
+import re
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -98,6 +100,24 @@ def test_connect_says_when_it_saved_the_repo_disabled(app, capsys, repo):
     out = capsys.readouterr().out
     assert "saved disabled: no test command found" in out
     assert "setup command: none found" in out
+
+
+@pytest.mark.parametrize(
+    ("said", "saved"),
+    [("--test-command", "pytest -q"), ("--no-tests", "")],
+    ids=["a-command", "no-tests"],
+)
+def test_what_connect_says_to_run_enables_the_repo(app, capsys, tmp_path, said, saved):
+    """The line a repo saved disabled ends with holds a command that works as
+    it is printed, its test command filled in, not an edit of repos.yaml."""
+    repo = make_repo(tmp_path, "my repo")
+    cli.main(["repo", "connect", str(repo)])
+    printed = re.findall(r"`(kraft repo connect [^`]*)`", capsys.readouterr().out)
+    [command] = [c for c in printed if said in c]
+
+    cli.main(shlex.split(command.replace("YOUR TEST COMMAND", "pytest -q"))[1:])
+    [entry] = asyncio.run(client.repos())
+    assert (entry["test_command"], entry["enabled"]) == (saved, True)
 
 
 def test_connect_says_when_it_found_no_setup_command(app, capsys, repo):

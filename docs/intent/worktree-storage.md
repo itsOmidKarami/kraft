@@ -144,6 +144,23 @@ reclaimable.
 enforced-by: frontend/src/ng/settings/StoragePage.test.tsx::Settings › Storage worktrees
 origin: frontend/src/ng/settings/StoragePage.tsx
 
+## REQ a-read-only-folder-does-not-keep-an-archived-worktree
+
+WHEN archive or abandon removes a worktree and git drops it but cannot delete
+every file in it, the system SHALL delete what is left, folders its owner
+cannot write included, and SHALL leave a worktree git still lists.
+enforced-by: tests/api/test_archive.py::test_a_read_only_folder_does_not_keep_the_worktree[archive], tests/api/test_archive.py::test_a_read_only_folder_does_not_keep_the_worktree[abandon], tests/api/test_archive.py::test_archiving_again_removes_a_worktree_git_refused_to
+origin: src/kraft/api/routes/lifecycle.py §_remove_leftover -- three archived items kept 3.3 GB for weeks
+
+## REQ an-archived-items-leftover-worktree-stays-reclaimable
+
+WHILE an archived item's worktree is on disk because it could not be deleted,
+the system SHALL mark the item reclaimable, and archiving it again SHALL try to
+remove the worktree without recording a second archive. The system SHALL NOT do
+either for a worktree archive kept because a rescue failed.
+enforced-by: tests/api/test_archive.py::test_archive_keeps_the_worktree_when_the_rescue_fails, tests/api/test_lifecycle_slices.py::test_an_archived_slices_leftover_worktree_can_be_removed[slice], tests/api/test_lifecycle_slices.py::test_an_archived_slices_leftover_worktree_can_be_removed[parent], tests/api/test_archive.py::test_archiving_again_removes_a_worktree_git_refused_to, tests/test_storage.py::test_report_joins_the_measurement_to_the_work_items
+origin: src/kraft/storage.py §leftovers
+
 ## REQ in-place-items-are-never-held-for-storage
 
 The system SHALL NOT hold, measure, or auto-archive an in-place item for

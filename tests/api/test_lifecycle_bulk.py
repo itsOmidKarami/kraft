@@ -163,6 +163,7 @@ def test_bulk_archive_takes_only_ended_items(client, repo, typed):
     _set_status(active, "active")
 
     done = _post_default(client, repo)
+    _poll_events(client, done, "gate_requested")  # its worktree is made
     _set_status(done, "completed")
 
     r = client.post(

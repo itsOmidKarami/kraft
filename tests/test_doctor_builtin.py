@@ -149,6 +149,7 @@ _OVERRIDE = "after accepting, fix the override it names"
         ({"files": {"default": "nodes: []\n"}}, [_COPY]),
         ({"files": {"mine": "id: default\nnodes: []\n"}}, ["chains/mine.yaml is a full copy"]),
         ({"chains": {"default": _THIN}}, []),
+        ({"files": {"hands-off": "id: hands-off\nextends: default\n"}}, []),
         ({"stub": True}, ["kraft-default@acme: Kraft now ships kraft-default itself"]),
         (
             {"harnesses": {"harnesses": {"codex": {"provider": "codex"}}}},
@@ -194,6 +195,7 @@ _OVERRIDE = "after accepting, fix the override it names"
         "full-copy-without-an-id",
         "full-copy-under-another-name",
         "thin-is-quiet",
+        "over-a-chain-of-their-own-is-quiet",
         "github-copy",
         "fallback",
         "repo-id",

@@ -162,8 +162,8 @@ defaults in the repo's `config/` on first run and never overwritten after. Only
 `library.yaml` and `chains/` are templates; the rest is configuration. Kraft's
 own chains and library aren't copied there: they are the built-in add-on
 `kraft-default@kraft`, read from the installed Kraft (a source checkout reads
-the repo's `config/`), so a seeded home holds only thin `default` and
-`quick-task` chains that `extends: kraft-default:<id>` and an empty
+the repo's `config/`), so a seeded home holds only thin `default`,
+`hands-off` and `quick-task` chains that `extends: kraft-default:<id>` and an empty
 `library.yaml`. Override on those chains; a bare `default` stays the local chain.
 
 ## Architecture Overview

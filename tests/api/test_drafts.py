@@ -188,7 +188,7 @@ def test_a_library_draft_reports_the_chains_it_breaks_and_publishes(client, temp
     problems = client.put(
         "/api/drafts/library/library/files/library.yaml", json={"text": broken}
     ).json()["result"]["problems"]
-    assert {p["file"] for p in problems} == {"chains/default.yaml"}
+    assert {p["file"] for p in problems} == {"chains/default.yaml", "chains/hands-off.yaml"}
 
     edited = shipped.replace("steering:\n", "steering:\n  terse: {instructions: Be brief.}\n", 1)
     client.put("/api/drafts/library/library/files/library.yaml", json={"text": edited})
@@ -366,7 +366,8 @@ def test_a_move_to_library_publishes_the_chain_and_the_library_together(client, 
     chain = yaml.safe_load((templates_dir / "chains" / "default.yaml").read_text())
     assert chain["nodes"][0] == {"id": "spec", "extends": "spec_node"}
     # Reloaded: the running library has the node and the chain uses it.
-    assert client.get("/api/templates/library/nodes.spec_node").json()["used_by"] == ["default"]
+    used_by = client.get("/api/templates/library/nodes.spec_node").json()["used_by"]
+    assert used_by == ["default", "hands-off"]  # which extends `default`
 
 
 def test_a_library_rename_joins_the_chains_it_rewrites_to_the_draft(client, templates_dir):

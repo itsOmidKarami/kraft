@@ -29,7 +29,15 @@ from types import SimpleNamespace
 import pytest
 from support import worktree as wtree
 from support.addons import drop_store, install_release, pinned_chain
-from support.executor_gates import _no_review, _requested, _resolved, _review, _reviewed
+from support.executor_gates import (
+    _cap,
+    _exec,
+    _no_review,
+    _requested,
+    _resolved,
+    _review,
+    _reviewed,
+)
 from support.harness import (
     commit_all,
     entry_of,
@@ -531,6 +539,55 @@ async def test_an_agents_approval_of_the_final_gate_pins_the_head(
     }
 
 
+@pytest.mark.parametrize(
+    ("verdict", "edits", "goes_to"),
+    [
+        ("approve", False, ["push"]),
+        ("approve", True, []),
+        ("fixed", False, ["work_brief"]),
+        ("fixed", True, ["implementation"]),
+    ],
+    ids=["approves", "approves-its-own-edit", "fixed-a-document", "fixed-the-code"],
+)
+async def test_code_a_reviewer_changes_goes_back_through_its_checks(
+    item_on, repo, monkeypatch, verdict, edits, goes_to
+):
+    """At a gate before the final one, no head is pinned and `fixed` re-ran only
+    the node before the gate, which writes the brief: the reviewer's own code
+    reached the merge request with no test run on it and no review of it."""
+    build, brief = _exec("implementation", "write"), _exec("work_brief", "write")
+    gate = _reviewed()[1] | {"id": "local_review", "reject_to": "implementation"}
+    it = await item_on([build, brief, gate, _exec("push", "write")], auto_gate=True)
+    await wtree.ensure(it.database, it.run_dirs, repo)
+
+    async def _reviewer(*_a, **_kw):
+        if edits:
+            (it.worktree / "reviewer.txt").write_text("the reviewer's own edit\n")
+        return verdict, "looked at it"
+
+    async def _on_approve(row, gate, **_kw):
+        return it.chain.chain.nodes, None
+
+    walked = []
+
+    async def _run_once(*_a, start_index, **_kw):
+        walked.append(it.chain.chain.nodes[start_index].id)
+        return "awaiting_gate"
+
+    monkeypatch.setattr(gates_module.gate_review, "review", _reviewer)
+    monkeypatch.setattr("kraft.executor.walk.run_once", _run_once)
+    await _requested(it, "local_review")
+    await _review(it, on_approve=_on_approve, policy=_cap(2))
+
+    assert walked == goes_to
+    skipped = [e["payload"] for e in it.events("gate_auto_review_skipped")]
+    if goes_to:
+        assert skipped == []
+        return
+    assert [p["reason"] for p in skipped] == ["undecided"]
+    assert "no reviewer approves its own edit" in skipped[0]["note"]
+
+
 async def test_the_reviewer_runs_where_its_gate_is_placed(item_on, tmp_path, monkeypatch):
     nodes = _spec_gate_chain(_profile_reviewer("deep"))
     nodes[1]["runner"] = "gpu"  # the gate
@@ -543,6 +600,8 @@ async def test_the_reviewer_runs_where_its_gate_is_placed(item_on, tmp_path, mon
     _, _, launched = await _review_spec_gate(it, monkeypatch)
 
     assert [kw["runner"] for kw in launched] == ["gpu"]
+    # And as the gate's own session: `role_asks._reviewing` holds its page by it.
+    assert [kw["node_id"] for kw in launched] == ["spec_approval"]
 
 
 async def test_a_gate_review_starts_no_reviewer_on_a_gate_a_release_closed(item_on, monkeypatch):

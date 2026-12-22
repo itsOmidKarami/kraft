@@ -108,7 +108,11 @@ async def test_impact_counts_running_items_and_the_repos_that_default_to_the_cha
         "repos:\n  - {path: /a, default_chain_template: quick-task}\n  - {path: /b}\n"
     )
     assert resolve._impact(st, "quick-task") == {"running": 1, "repos": ["/a"], "extended_by": []}
-    assert resolve._impact(st, "default") == {"running": 1, "repos": ["/b"], "extended_by": []}
+    assert resolve._impact(st, "default") == {
+        "running": 1,
+        "repos": ["/b"],
+        "extended_by": ["hands-off"],
+    }
 
 
 @pytest.mark.parametrize(
@@ -275,7 +279,9 @@ def library(st, *replacements):
 
 
 async def test_a_library_edit_that_breaks_a_chain_names_it_its_path_and_the_component(st):
-    [p] = library(st, ("skill: kraft:code-review", "skill: kraft:no-such"))["problems"]
+    problems = library(st, ("skill: kraft:code-review", "skill: kraft:no-such"))["problems"]
+    p, inherited = problems
+    assert inherited["chain"] == "hands-off"  # which extends `default`
     assert (p["chain"], p["repo"], p["path"], p["component"], p["file"]) == (
         "default",
         None,
@@ -313,14 +319,14 @@ async def test_library_changes_carry_the_chains_each_reaches(st):
         ("  describe_mr:", "  describe:"),
     )
     assert [(c["path"], c["reaches"]) for c in result["changes"]] == [
-        ("steering.project-standards", ["default"]),
-        ("tasks.implementer", ["default", "quick-task"]),
+        ("steering.project-standards", ["default", "hands-off"]),
+        ("tasks.implementer", ["default", "hands-off", "quick-task"]),
         ("tasks.describe", []),
-        ("nodes.verification.review.code_review", ["default"]),
+        ("nodes.verification.review.code_review", ["default", "hands-off"]),
         # What the published library reached.
-        ("tasks.describe_mr", ["default"]),
+        ("tasks.describe_mr", ["default", "hands-off"]),
     ]
-    assert result["impact"] == {"chains": ["default", "quick-task"], "repos": ["/a"]}
+    assert result["impact"] == {"chains": ["default", "hands-off", "quick-task"], "repos": ["/a"]}
 
 
 @pytest.mark.parametrize("case", ["delete", "rename", "edit-breaks-a-child"])
@@ -344,7 +350,7 @@ async def test_a_chain_others_extend_reports_them(st, templates_dir, case):
 
     messages = [p["message"] for p in result["problems"]]
     assert any("chain team extends it" in m for m in messages), messages
-    assert result["impact"]["extended_by"] == ["team"]
+    assert result["impact"]["extended_by"] == ["hands-off", "team"]
 
 
 IMPLEMENT = "implementation.main.implement"

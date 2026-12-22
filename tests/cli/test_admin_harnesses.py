@@ -19,7 +19,7 @@ def test_the_table_lists_each_profile_its_provider_and_the_tasks_using_it(app, c
     assert lines[0].split() == ["ID", "PROVIDER", "ENABLED", "CHAINS", "USED", "BY"]
     rows = {line.split()[0]: line.split() for line in lines[1:]}
     assert rows["codex"][1:] == ["fake", "yes", "-", "-"]
-    assert rows["claude"][1:5] == ["fake", "yes", "default,", "quick-task"]
+    assert rows["claude"][1:6] == ["fake", "yes", "default,", "hands-off,", "quick-task"]
     assert "tasks.implementer," in rows["claude"]
 
 
@@ -89,7 +89,7 @@ def test_one_profile_prints_its_settings_and_users(app, capsys):
     out = capsys.readouterr().out
     assert "provider    fake" in out
     assert "model=sonnet" in out
-    assert "chains      default, quick-task" in out
+    assert "chains      default, hands-off, quick-task" in out
     assert "tasks.implementer" in out
 
 

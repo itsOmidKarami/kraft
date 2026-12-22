@@ -419,6 +419,20 @@ def _newest_at(items: object) -> str:
     return str(_newest_node(items).get("createdAt") or "")
 
 
+#: A commit status's `state` as the check conclusion it amounts to; `PENDING`
+#: and `EXPECTED` (required, not posted yet) have none.
+_GH_STATUS_CONCLUSION = {"SUCCESS": "SUCCESS", "FAILURE": "FAILURE", "ERROR": "FAILURE"}
+
+
+def _status_as_check(row: dict) -> dict:
+    """A rollup's commit status in the fields its check runs use."""
+    return {
+        "name": row.get("context"),
+        "conclusion": _GH_STATUS_CONCLUSION.get(str(row.get("state") or "")),
+        "detailsUrl": row.get("targetUrl"),
+    }
+
+
 def _red_jobs(rows: list[dict], *, url: str) -> tuple[FailedJob, ...]:
     """A `FailedJob` for every red row of `rows` (check or workflow-job rows
     alike): its `conclusion` coarsened by `_GH_FAILURE_REASON`, and the link
@@ -669,19 +683,20 @@ class GhCli(mr_ops.CliWaits):
         detail = "/".join(s for s in states if s)
         # Not `headRefOid`: that is the PR's own head, the very value render_ci's
         # freshness guard compares against, so it could never disagree. The sha
-        # is the head commit the rollup was read from, once an Actions run is in
-        # it, else "" (a rollup of commit statuses alone names no run).
+        # is the head commit the rollup was read from, whoever posted its checks.
         rollup = data.get("statusCheckRollup") or []
-        sha = (
-            str(data.get("headCommitOid") or "")
-            if any(c.get("workflowRunId") for c in rollup)
-            else ""
-        )
+        sha = str(data.get("headCommitOid") or "") if rollup else ""
         # gh's "no checks yet" (empty statusCheckRollup) stays "pending",
         # unchanged -- that is a precursor state (checks not yet registered),
         # not GitLab's *settled*-red-with-zero-jobs case Kraft-ddxn is about,
         # so it is not treated as infra here.
-        checks = _latest_by_name(rollup, name="name", started="startedAt")
+        # Statuses apart: GitHub keeps one a context, and one may share a check's name.
+        statuses = [c for c in rollup if c.get("__typename") == "StatusContext"]
+        runs = [c for c in rollup if c.get("__typename") != "StatusContext"]
+        checks = [
+            *_latest_by_name(runs, name="name", started="startedAt"),
+            *map(_status_as_check, statuses),
+        ]
         if not checks:
             return CIStatus(
                 state="pending",

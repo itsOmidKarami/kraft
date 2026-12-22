@@ -298,6 +298,23 @@ def test_intake_skip_nodes_removes_them_from_the_materialized_chain(client, repo
     assert "plan" in node_ids  # a gated node may be skipped without dragging its neighbors
 
 
+def test_hands_off_cannot_leave_its_final_review_out(client, repo):
+    """Approving it merges, and it is the one gate no agent decides there."""
+    r = client.post(
+        "/api/work-items",
+        json={
+            "title": "t",
+            "repo": str(repo),
+            "chain_template": "hands-off",
+            "skip_nodes": ["final_review"],
+            "autostart": False,
+        },
+    )
+    assert r.status_code == 422, r.text
+    assert "'final_review' does not allow skipping" in r.text
+    assert client.get("/api/work-items").json()["items"] == []
+
+
 def test_intake_skip_nodes_rejects_an_unknown_node(client, repo):
     r = client.post(
         "/api/work-items",

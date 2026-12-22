@@ -226,6 +226,14 @@ console-screenshot *args: _dev-home
     cd frontend && npx playwright install chromium
     {{dev_env}} uv run python dev/console_screenshot.py {{args}}
 
+# Retake .github/assets/herdr-*.png: this checkout's plugin in a real Herdr with a home of its
+# own, against the dev instance, which `just api` and `just dev-seed --rich` must have filled
+[doc("Docs: retake the Herdr screenshots from the seeded dev instance")]
+herdr-screenshots *args: _dev-home
+    cd frontend && [ -d node_modules ] || npm ci
+    cd frontend && npx playwright install chromium
+    {{dev_env}} uv run --with pyte python dev/herdr_screenshots.py {{args}}
+
 # Re-record the README's loop (.github/assets/run.gif and run.mp4) in the web UI of a fresh
 # `just dev` (`just dev-reset` first); CHROMIUM=PATH uses a browser of your own
 [doc("Docs: re-record the README's GIF of one work item, filed to final review")]

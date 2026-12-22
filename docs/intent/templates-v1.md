@@ -1337,6 +1337,15 @@ on the *forge's* merge-request review, which is a different subject entirely.
 enforced-by: tests/executor/test_gates.py::test_auto_review_runs_only_with_work_item_opt_in, tests/executor/test_gates.py::test_auto_review_waits_out_its_effective_delay, tests/executor/test_gates.py::test_auto_review_stops_at_its_effective_attempt_limit, tests/executor/test_gates.py::test_auto_review_reports_a_verdict_and_cannot_clear_its_own_gate, tests/executor/test_gates.py::test_a_node_override_permits_or_suppresses_the_declared_auto_review, tests/executor/test_gates.py::test_an_override_cannot_switch_on_a_gate_that_declares_no_auto_review, tests/executor/test_gates.py::test_a_gate_cannot_declare_a_reviewer_that_cannot_report_a_verdict, tests/executor/test_gates.py::test_an_unpaired_skip_counts_as_its_own_attempt, tests/executor/test_gates.py::test_an_override_that_cannot_do_anything_is_refused_at_the_door
 origin: src/kraft/templates/models.py §GateNode -- "declare" is one field, `auto_review: AnyTask | None`, not a boolean plus a name: a bare `auto_escalate: true` could only mean "Kraft's own default reviewer", which is the name indirection V1 deletes. "Effective" is policy vocabulary and stays policy-owned -- the delay is `policy.auto_escalate_delay_s` folded through `store.effective_auto_escalate_delay_s`, the attempt bound is `policy.auto_review_attempts` -- so neither is duplicated onto the node. The per-item override keeps its persisted, publicly exposed key name `auto_escalate` (`db.py`'s `work_items.node_overrides`, `set_node_overrides`) and can only *suppress*: it names no task, so it cannot arm a gate that declares none. "SHALL NOT itself approve or reject" is enforced by dispatching the reviewer as a worker (`run_agent_task`'s `identify_as_worker` default, which sets `KRAFT_WORK_ITEM_ID` and therefore `client.context._forbid_self_action`); the pinned test asserts nothing overrides that default rather than re-testing the client guard.
 
+## REQ a-reviewer-never-approves-its-own-edit
+
+IF the item's checkout changed while a reviewer that may decide a gate before the
+final one worked, THEN its `approve` SHALL leave the gate to a person, and its
+`fixed` SHALL send the item back to the gate's `reject_to` rather than to the
+node before the gate. The final gate is held by the head it pins.
+enforced-by: tests/executor/test_gates_autoreview.py::test_code_a_reviewer_changes_goes_back_through_its_checks[approves-its-own-edit], tests/executor/test_gates_autoreview.py::test_code_a_reviewer_changes_goes_back_through_its_checks[fixed-the-code], tests/executor/test_gates_autoreview.py::test_code_a_reviewer_changes_goes_back_through_its_checks[fixed-a-document]
+origin: src/kraft/executor/gates.py §review_gates -- the node before `local_review` writes the work brief, so a reviewer's own code reached the merge request with no test run on it and no review of it.
+
 ## REQ checks-first-reviewer-never-clears-a-gate
 
 A gate whose `auto_review_mode` is `checks_first` SHALL NOT be approved by its
@@ -2395,6 +2404,28 @@ post-merge CI wait SHALL end, recording that nothing was checked, and SHALL NOT
 wait out its timeout; a commit with any run, pending included, SHALL keep
 waiting.
 enforced-by: tests/adapters/forge/test_merge_watch.py::test_a_post_merge_pipeline_that_never_settles_times_out_for_a_human[no-run-past-the-grace], tests/adapters/forge/test_merge_watch.py::test_a_post_merge_pipeline_that_never_settles_times_out_for_a_human[no-run-within-the-grace], tests/adapters/forge/test_merge_watch.py::test_a_post_merge_pipeline_that_never_settles_times_out_for_a_human[a-pending-run-times-out]
+
+## REQ a-github-commit-status-counts-by-its-own-state
+
+A commit status on a GitHub pull request's head SHALL count beside its check
+runs: `SUCCESS` as green, `FAILURE` and `ERROR` as red, and any other state as
+still running. Checks read from another commit than the head Kraft pushed SHALL
+NOT settle its wait, whichever app posted them.
+enforced-by: tests/adapters/forge/test_gh.py::test_gh_ci_status_reads_the_check_rollup[a-green-commit-status], tests/adapters/forge/test_gh.py::test_gh_ci_status_reads_the_check_rollup[a-commit-status-still-pending], tests/adapters/forge/test_gh.py::test_gh_ci_status_reads_the_check_rollup[a-commit-status-still-expected], tests/adapters/forge/test_gh.py::test_gh_ci_status_reads_the_check_rollup[a-red-commit-status-beside-a-green-check-of-its-name], tests/adapters/forge/test_gh.py::test_gh_ci_status_names_a_red_commit_status_and_its_link[FAILURE], tests/adapters/forge/test_gh.py::test_gh_ci_status_names_a_red_commit_status_and_its_link[ERROR], tests/adapters/forge/test_gh.py::test_gh_ci_status_sha_is_the_checks_own[another-apps-check-run], tests/adapters/forge/test_gh.py::test_gh_ci_status_sha_is_the_checks_own[only-commit-statuses]
+origin: src/kraft/adapters/forge/gh.py §ci_status -- a status has no `conclusion`, the only field read, so one green status held an item until its CI wait timed out.
+
+## REQ merge-request-wait-ends-when-the-repo-has-no-ci
+
+While the forge shows no check at all for a merge request's head, the CI wait
+before the merge and the merge itself SHALL stop waiting for one, recording
+`ci_not_configured` once per push, when the repository sets `ci_checks: false`,
+or when neither the item's branch nor its base holds a CI file once a short grace
+is up, counted from the later of the wait's start and that head's push; one
+registered check, or a CI file with the setting on, SHALL keep them waiting. A
+workspace root's `ci_checks: false` SHALL NOT let a member merge with its own CI
+late.
+enforced-by: tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[a-ci-file-on-the-base-only-ci_poll], tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[a-ci-file-kraft-reads-no-commands-from-ci_poll], tests/adapters/forge/test_waits.py::test_a_new_head_gets_its_own_grace_for_a_first_check[ci_poll], tests/adapters/forge/test_waits.py::test_a_new_head_gets_its_own_grace_for_a_first_check[merge], tests/adapters/forge/test_waits.py::test_a_merge_waiting_for_approval_records_once_that_there_is_no_ci, tests/adapters/forge/test_run_chain.py::test_a_root_without_ci_checks_does_not_merge_a_member_whose_ci_is_late, tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[past-the-grace-ci_poll], tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[past-the-grace-merge], tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[within-the-grace-ci_poll], tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[a-ci-file-ci_poll], tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[a-registered-check-ci_poll], tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[a-registered-check-merge], tests/adapters/forge/test_waits.py::test_merge_honours_ci_checks_false_only_where_no_check_is_registered[no-checks], tests/adapters/forge/test_waits.py::test_merge_honours_ci_checks_false_only_where_no_check_is_registered[a-pending-check], tests/adapters/forge/test_waits.py::test_merge_honours_ci_checks_false_only_where_no_check_is_registered[a-red-check], tests/adapters/forge/test_glab.py::test_glab_ci_status_says_when_a_merge_request_has_no_pipeline[draft_status-True]
+origin: src/kraft/adapters/forge/run.py §_no_ci -- a forge reads a merge request with no checks as pending for ever, so a repo with no CI waited 90 minutes and then stopped. A CI file with no check past the grace stays a wait, because its workflow may be late or broken, and a person decides that.
 
 ## REQ post-merge-wait-watches-the-merge-commit
 

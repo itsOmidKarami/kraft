@@ -631,6 +631,24 @@ def test_a_revision_cannot_skip_a_step_of_the_default_chains_merge_request(node)
         )
 
 
+@pytest.mark.parametrize("chain_id", ["default", "hands-off"])
+def test_a_revision_cannot_skip_the_verification_of_a_shipped_chain(chain_id):
+    """On `hands-off` one agent proposes the change set and another approves it."""
+    library = TemplateLibrary.from_yaml_dir(SHIPPED)
+    chain = library.resolve_chain(chain_id).materialize(
+        target=WorkItemTarget.for_repository("target"),
+        effective_policy=InstancePolicy.from_input(InstancePolicyInput.model_validate({})),
+    )
+
+    with pytest.raises(revision.RevisionError, match="restart_from 'verification'"):
+        revision.revise(
+            chain,
+            _changes(skip=[_skip("verification")]),
+            at="chain_revision_approval",
+            library=library,
+        )
+
+
 @pytest.mark.parametrize(
     "task",
     [

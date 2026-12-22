@@ -52,7 +52,7 @@ def library(tmp_path_factory):
     return TemplateLibrary.from_yaml_dir(config, addons=load.installed(config, run_dir / "addons"))
 
 
-@pytest.mark.parametrize("chain", ["default", "quick-task"])
+@pytest.mark.parametrize("chain", ["default", "hands-off", "quick-task"])
 @pytest.mark.parametrize("child", CHILDREN)
 def test_a_child_chain_keeps_its_implementing_node(library, child, chain):
     """A method set as `skill:` would make the implementer a judging task, and

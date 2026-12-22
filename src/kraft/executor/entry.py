@@ -347,7 +347,7 @@ async def intake(
             bead_id = await beads.intake(title, description=description, cwd=cwd)
         except OSError as exc:
             # bd is not on PATH, or `cwd` no longer exists.
-            bead_warning = f"bd is not installed: {exc}"
+            bead_warning = f"{beads.NOT_INSTALLED}: {exc}"
         except Exception as exc:  # noqa: BLE001 -- any bd failure degrades
             # Deliberately "any bd failure", not "the two we can name":
             # separating "no workspace" from "dolt is wedged" means

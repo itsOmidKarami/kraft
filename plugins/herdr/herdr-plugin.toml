@@ -27,6 +27,14 @@ command = ["python3", "kraft_herdr.py", "item"]
 [[startup]]
 command = ["python3", "kraft_herdr.py", "start"]
 
+# The same, by hand: after installing the plugin into a running Herdr, or after
+# closing the bridge's tab to have it read its options again.
+[[actions]]
+id = "start"
+title = "Start the Kraft bridge"
+contexts = ["workspace"]
+command = ["python3", "kraft_herdr.py", "start"]
+
 # Opens `kraft item takeover` for the Kraft item tab that has focus.
 [[actions]]
 id = "takeover"

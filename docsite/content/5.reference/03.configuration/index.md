@@ -13,7 +13,7 @@ Kraft's configuration is a set of YAML files under `$KRAFT_HOME/config/` (defaul
 |---|---|---|---|
 | `repos.yaml` | Connected repos: setup command, env, steering, workspaces and the `sandbox` field ([Sandboxed workers](/reference/configuration/sandbox)). | Seeded, empty | [repos.yaml](/reference/configuration/repos) |
 | `policy.yaml` | Caps, budget, concurrency, archiving, defaults and maxima. | Seeded | [policy.yaml](/reference/configuration/policy) |
-| `library.yaml` and `chains/*.yaml` | The templates: reusable components and the chains built from them, copied onto each [work item](/concepts/vocabulary#work-item) at intake. | Seeded: the `default` and `quick-task` chains | [Library and chains](/reference/configuration/library-and-chains) |
+| `library.yaml` and `chains/*.yaml` | The templates: reusable components and the chains built from them, copied onto each [work item](/concepts/vocabulary#work-item) at intake. | Seeded: the `default`, `hands-off` and `quick-task` chains | [Library and chains](/reference/configuration/library-and-chains) |
 | `harnesses.yaml` | [Harness profiles](/concepts/vocabulary#harness-profile) and [agent profiles](/concepts/vocabulary#agent-profile). | Seeded | [Harness profiles](/reference/harnesses/harness-files#harness-profiles) and [Agent profiles](/reference/harnesses/agent-profiles) |
 | `access.yaml` | Bind address, password, remote access. | The first save in Settings | [access.yaml](/reference/configuration/access) |
 | `intake.yaml` | Autonomous pickup of issues, and schedules. | Seeded | [intake.yaml](/reference/configuration/intake) |
@@ -32,7 +32,7 @@ Kraft's configuration is a set of YAML files under `$KRAFT_HOME/config/` (defaul
 
 ## How Kraft treats the directory
 
-- **Seeding.** Kraft copies the shipped defaults into `config/` on first run and never overwrites it afterwards, so an upgrade can't clobber an edited policy. Kraft's own chains and library are the built-in add-on `kraft-default`, not seeded files: a new home's `default` and `quick-task` extend it. [Move onto kraft-default](/guides/run/upgrade-your-configuration) moves an older home's copies onto it. The files marked "You", "`kraft admin addon`" or "The first save in Settings" are never seeded.
+- **Seeding.** Kraft copies the shipped defaults into `config/` on first run and never overwrites it afterwards, so an upgrade can't clobber an edited policy. Kraft's own chains and library are the built-in add-on `kraft-default`, not seeded files: a new home's `default`, `hands-off` and `quick-task` extend it. [Move onto kraft-default](/guides/run/upgrade-your-configuration) moves an older home's copies onto it. The files marked "You", "`kraft admin addon`" or "The first save in Settings" are never seeded.
 - **Editing.** The **Templates** screens edit `library.yaml` and `chains/`. **Settings** edits the rest, except `sandbox.yaml`, `detectors.yaml`, `harnesses/` and the add-on files and locks, which no screen edits. Editing any file by hand is equally supported.
 - **Moving it.** `KRAFT_HOME` and `KRAFT_CONFIG_DIR` move the directory; see [Environment variables](/reference/configuration/environment-variables).
 - **Validation.** Kraft validates each file when it loads it, and reports a file that fails with the offending key named. Chain rules such as `extends` and `reject_to` are in [Chain file keys](/reference/chain-nodes).
