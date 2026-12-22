@@ -15,7 +15,7 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 
 - Order: `needs_you` and `failed`; `taken_over` and `paused`; `running` and `escalated`; the rest. `done`, `cancelled` and `archived` are left out.
 - Dots: `blocked` for `needs_you` and `failed`, `working` for `running`, `escalated`, `taken_over` and a gate under review, `idle` for the rest, `unknown` for a status it doesn't know.
-- One row is open at a time, and it keeps its place while the list re-sorts around it. Approve takes a second click that names the gate, and reads the item again before it sends.
+- One row is open at a time, and it keeps its place while the list re-sorts around it. Approve takes a second click that names the gate. Every action reads the item again first, and sends nothing if it changed; a note stays in its field.
 - A stop is told once: `notify` while the window is active, otherwise a macOS notification. The Dock badge shows the count.
 
 ## Built from
@@ -23,7 +23,7 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 - `mods/kraft/board.js`: every rule, with no Herdr calls. `mods/kraft/main.js`: one `View`.
 - `kraft view list --all --json` every 10 s, or 30 s while hidden, and `kraft view show ID --json` for the open row and each new stop.
 - `kraft item approve`, `reject`, `resume` and `retry` for actions. `osascript` for notifications, `test -d` for a tab's folder.
-- From `herdr`: `exec`, `run` (`tab.new`, `tab.select`), `spaces`, `shared`, `setShared`, `setBadge`, `notify`, `window`, `theme`, `home`, `checking`; `systemNotify` and `nextSystemNotificationClick` when they exist.
+- From `herdr`: `exec`, `run` (`tab.new`, `tab.select`), `spaces`, `panes`, `shared`, `setShared`, `setBadge`, `notify`, `window`, `theme`, `home`, `checking`; `systemNotify` and `nextSystemNotificationClick` when they exist.
 
 ## Watch out
 
@@ -39,5 +39,5 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 - `node --test plugins/herdr-app/tests/board.test.js` and `herdr-app check` pass.
 - An item reaching a gate shows a red dot, raises the count and is announced once, also after a reload.
 - A rejection's note reaches Kraft as typed, with quotes and a leading dash.
-- An item that changes between the two Approve clicks isn't approved.
+- An item that changes before Approve's second click, or while a note is written, gets nothing sent.
 - With Kraft stopped, the panel says so, and recovers by itself when it's back.

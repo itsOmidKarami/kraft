@@ -10,7 +10,7 @@ import pytest
 from support.api import _in_state, _seed_session
 
 from kraft.client.reads import trim_work_items
-from kraft.vocab import DisplayStatus
+from kraft.vocab import DisplayStatus, StopKind
 
 CONTRACT = json.loads(
     (Path(__file__).resolve().parents[2] / "plugins" / "herdr-app" / "contract.json").read_text()
@@ -26,6 +26,7 @@ def _row(client, wid: str) -> dict:
 
 def test_the_panel_knows_every_status_kraft_can_show():
     assert sorted(CONTRACT["statuses"]) == sorted(DisplayStatus)
+    assert {"cap", "takeover", "question"} <= set(StopKind)
 
 
 @pytest.mark.parametrize(
@@ -60,15 +61,20 @@ def test_a_gates_detail_says_what_it_decides_and_who_is_on_it(client, repo):
     detail = client.get(f"/api/work-items/{wid}").json()
     assert set(CONTRACT["show"]) <= set(detail), sorted(set(CONTRACT["show"]) - set(detail))
     assert {"approve", "reject"} <= set(detail["actions"])
-    gates = {n["id"]: n["artifact"] for n in detail["chain_definition"]["nodes"]}
-    assert gates["spec_approval"] == "spec"
-    assert gates["final_review"] == "review_brief"
+    nodes = {n["id"]: n for n in detail["chain_definition"]["nodes"]}
+    assert [nodes[g]["artifact"] for g in ("spec_approval", "final_review")] == [
+        "spec",
+        "review_brief",
+    ]
+    assert [nodes[n]["kind"] for n in ("spec_approval", "spec")] == ["gate", "exec"]
+    assert nodes["spec"]["tasks"] == ["spec.main.author"]
     session = next(s for s in detail["worker_sessions"] if s["id"] == "reviewer")
     assert (session["node_id"], session["hook_point"]) == (
         "spec_approval",
         "spec_approval.auto_review",
     )
     assert session["status"] in ("pending", "running")
+    assert "harness" in session
 
 
 def test_a_question_reaches_the_panel_whole(client, repo):

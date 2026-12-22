@@ -30,7 +30,7 @@ const FORMS = {
 };
 
 const kraft = (args, timeout = board.READ_TIMEOUT) => herdr.exec("kraft", args, { timeout });
-const openTab = (name) => herdr.spaces().flatMap((space) => space.tabs).find((tab) => tab.named && tab.name === name);
+const runningTab = (name) => board.runningTab(herdr.spaces().flatMap((space) => space.tabs), herdr.panes(), name);
 
 export default class Kraft extends View {
   init(_props, cx) {
@@ -43,7 +43,7 @@ export default class Kraft extends View {
     this.said = null; // { id, text }: how the last action went
     this.error = null; // why the board couldn't be read
     this.readAt = null; // when it last could
-    this.badge = null;
+    this.badge = undefined; // not set yet: another copy may have left a number
     if (herdr.checking()) return;
     cx.spawn((cx) => this.follow(cx));
     cx.spawn((cx) => this.followClicks(cx));
@@ -156,6 +156,7 @@ export default class Kraft extends View {
 
   click(verb, row, detail, cx) {
     if (this.busy) return;
+    if (this.form?.verb === verb && this.form.detail.id === detail.id) return this.form.input.focus();
     this.said = null;
     if (verb === "approve") {
       this.confirm = detail;
@@ -168,10 +169,10 @@ export default class Kraft extends View {
       this.confirm = null;
       input.focus();
     } else if (verb === "resume" || verb === "retry") {
-      this.act(detail.id, () => board.command(verb, detail), cx);
+      this.act(verb, detail, undefined, cx);
     } else {
       cx.spawn(async (cx) => {
-        await this.openTab(board.tab(verb, detail), row);
+        await this.openTab(verb, detail, row);
         cx.notify();
       });
     }
@@ -183,38 +184,28 @@ export default class Kraft extends View {
     if (!this.form) return;
     const { verb, detail, input } = this.form;
     const text = input.value();
-    if (board.canSend(text)) this.act(detail.id, () => board.command(verb, detail, text), cx);
+    if (board.canSend(text)) this.act(verb, detail, text, cx);
   }
 
-  /** The second click on Approve: only for the item as it was drawn at the first. */
-  approve(cx) {
-    const drawn = this.confirm;
-    this.act(drawn.id, async () => {
-      const fresh = await this.show(drawn.id);
-      if (fresh && board.sameGate(drawn, fresh) && board.buttons(fresh).includes("approve")) {
-        return board.command("approve", drawn);
-      }
-      if (fresh) this.details[drawn.id] = fresh;
-      this.said = {
-        id: drawn.id,
-        text: fresh ? "This item just changed. Look again before you approve." : "Kraft didn't answer. Nothing was approved.",
-      };
-      return null;
-    }, cx);
-  }
-
-  /** Runs one action at a time and shows Kraft's own sentence about it. `prepare`
-   *  gives the arguments, or null to send nothing. */
-  act(id, prepare, cx) {
+  /** Runs one action at a time and shows Kraft's own sentence about it. Only for the item
+   *  as it was `drawn`: Kraft can't tell an answer to one question from the next. */
+  act(verb, drawn, text, cx) {
     if (this.busy) return;
     this.busy = true;
     cx.notify();
     cx.spawn(async (cx) => {
+      const { id } = drawn;
       const startedAt = Date.now();
       try {
-        const args = await prepare();
-        if (args) {
-          const result = await kraft(args, ACTION_TIMEOUT);
+        const fresh = await this.show(id);
+        if (!fresh) {
+          this.said = { id, text: "Kraft didn't answer. Nothing was sent." };
+        } else if (!board.sameGate(drawn, fresh) || !board.buttons(fresh).includes(verb)) {
+          this.details[id] = fresh;
+          if (this.form) this.form.detail = fresh; // the text stays, to send after a look
+          this.said = { id, text: "This item just changed, so nothing was sent. Look again." };
+        } else {
+          const result = await kraft(board.command(verb, drawn, text), ACTION_TIMEOUT);
           this.said = { id, text: board.reply(result) };
           if (result.code === 0) this.form = null; // a refused note stays, to send again
         }
@@ -229,15 +220,17 @@ export default class Kraft extends View {
     });
   }
 
-  async openTab({ name, reuse, args }, row) {
-    const open = reuse && openTab(name);
+  async openTab(verb, detail, row) {
+    const { name, reuse, args } = board.tab(verb, detail);
+    const open = reuse && runningTab(name);
     if (open) return herdr.run("tab.select", { id: open.id });
     if (!args) return;
     // `kraft` runs here, so the tab must not land in a space on another machine.
     const here = herdr.spaces().filter((space) => !space.machine);
     const space = here.find((space) => space.active) ?? here[0];
     // Herdr fails a tab whose folder doesn't exist: the repo may be on another machine.
-    const found = await herdr.exec("test", ["-d", row.repo]).then((result) => result.code === 0, () => false);
+    // The console shows only the repo it starts in, and its one tab serves every item.
+    const found = verb !== "console" && await herdr.exec("test", ["-d", row.repo]).then((result) => result.code === 0, () => false);
     herdr.run("tab.new", {
       name,
       folder: found ? row.repo : herdr.home(),
@@ -297,7 +290,7 @@ export default class Kraft extends View {
     const line = (...buttons) => h_flex().flex_wrap().gap(6).children(buttons);
     const why = board.why(detail);
     const verbs = board.buttons(detail)
-      .filter((verb) => verb !== "session" || openTab(board.tab(verb, detail).name));
+      .filter((verb) => verb !== "session" || runningTab(board.tab(verb, detail).name));
     const form = this.form?.detail.id === row.id ? this.form : null;
     const confirm = this.confirm?.id === row.id && board.sameGate(this.confirm, detail);
     return body
@@ -305,7 +298,7 @@ export default class Kraft extends View {
       .child(line(...verbs.map((verb) => button(verb, BUTTONS[verb], (_e, cx) => this.click(verb, row, detail, cx)))))
       .when(board.approveInConsole(detail), (el) => el.child(text("Approve this one in the console.", t.dim)))
       .when(confirm, (el) => el.child(line(
-        button("confirm", `Approve ${detail.pending_gate}`, (_e, cx) => this.approve(cx), true),
+        button("confirm", `Approve ${detail.pending_gate}`, (_e, cx) => this.act("approve", this.confirm, undefined, cx), true),
         button("cancel", "Cancel", (_e, cx) => this.dismiss(cx)))))
       .when(form, (el) => el
         .child(Input.new(form.input).h(32).px(9).rounded(8).border_1().border_color(t.input).bg(t.background)

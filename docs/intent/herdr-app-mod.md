@@ -28,12 +28,12 @@ whose document can be opened, and only when a later gate in the chain shows the
 `review_brief`. It SHALL NOT pass `--head` or `--digest`.
 origin: plugins/herdr-app/mods/kraft/board.js §mayApprove
 
-## REQ herdr-app-approves-what-was-drawn
+## REQ herdr-app-acts-on-what-was-drawn
 
-WHEN the person confirms an approval, the panel SHALL read the item again, and
+WHEN the person sends an action, the panel SHALL read the item again, and
 IF its gate or `updated_at` changed since it was drawn, THEN it SHALL send
 nothing and ask the person to look again.
-origin: plugins/herdr-app/mods/kraft/main.js §approve
+origin: plugins/herdr-app/mods/kraft/main.js §act
 
 ## REQ herdr-app-acts-only-on-clicks
 

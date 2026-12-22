@@ -10,7 +10,7 @@ import * as board from "../mods/kraft/board.js";
 const contract = JSON.parse(readFileSync(new URL("../contract.json", import.meta.url), "utf8"));
 
 const gate = (id, artifact = null) => ({ id, kind: "gate", artifact, nodes: null });
-const work = (id) => ({ id, kind: "exec", artifact: null, nodes: null });
+const work = (id) => ({ id, kind: "exec", artifact: null, nodes: null, tasks: [`${id}.main.build`] });
 const CHAIN = [
   work("spec"), gate("spec_approval", "spec"),
   work("plan"), gate("plan_approval", "plan"),
@@ -20,13 +20,15 @@ const CHAIN = [
   work("merge"),
 ];
 
+/** A finished session of a node's own agent task. */
+const ran = (node_id, over = {}) => ({ node_id, status: "done", hook_point: `${node_id}.main.build`, harness: "claude", ...over });
 /** An item as `view show` gives it, running unless `over` says otherwise. */
 const detail = (over = {}) => ({
   id: "ab12cd34", title: "Add export", repo: "/code/app",
   status: "active", display_status: "running", current_node_id: "implementation",
   pending_gate: null, gate_artifact: null, review_head: null, updated_at: "2026-12-22T10:00:00Z",
   actions: [], stop: null, stop_reason: null, slices: null, takeover: null, with_agent: null,
-  worker_sessions: [{ node_id: "implementation", status: "done", hook_point: "implementation.main.build" }],
+  worker_sessions: [ran("implementation")],
   chain_definition: { nodes: CHAIN },
   ...over,
 });
@@ -79,6 +81,11 @@ test("a slice that needs a person has a row under its parent, and only it counts
   assert.equal(board.needCount(rows, {}), 2);
 });
 
+test("a parent isn't counted while a helper agent works on its slice", () => {
+  const rows = board.rows([row("parent", "needs_you", { slices: { needs_you: 1 }, children: [child("kid", "escalated")] })]);
+  assert.deepEqual([ids(rows), board.needCount(rows, {})], [["parent"], 0]);
+});
+
 test("neither a slice under review nor its parent is counted", () => {
   const rows = board.rows([row("parent", "needs_you", { slices: { needs_you: 1 }, children: [child("kid", "needs_you")] })]);
   assert.equal(board.needCount(rows, { kid: at("spec_approval", { id: "kid", worker_sessions: [reviewer()] }) }), 0);
@@ -114,6 +121,8 @@ cases("label and state", [
   ["failed", row("a", "failed"), null, "failed", "blocked"],
   ["blocked by another item", row("a", "blocked"), null, "after another item", "idle"],
   ["a status this mod doesn't know", row("a", "brand_new"), null, "brand new", "unknown"],
+  ["no status, from an older Kraft", row("a", null), null, "unknown", "unknown"],
+  ["queued at a gate, its detail still under review", row("a", "queued", { pending_gate: "spec_approval" }), at("spec_approval", { worker_sessions: [reviewer()] }), "queued", "idle"],
 ], (item, d, label, state) => {
   assert.equal(board.label(item, d), label);
   assert.equal(board.state(item, d), state);
@@ -133,6 +142,7 @@ cases("why", [
   ["a gate", at("plan_approval"), "Waiting for you at plan_approval"],
   ["a stop", detail({ stop_reason: "tests failed\nlong trace" }), "tests failed"],
   ["a question, whole", detail({ stop: { kind: "question" }, stop_reason: "needs_context: Keep the header?\nOr drop it?" }), "Keep the header?\nOr drop it?"],
+  ["a question's blank ends", detail({ stop: { kind: "question" }, stop_reason: "needs_context: Which one? \n" }), "Which one?"],
   ["nothing to explain", detail(), ""],
 ], (d, expected) => assert.equal(board.why(d), expected));
 
@@ -149,6 +159,7 @@ cases("Approve", [
   ["a gate with no document", at("extra", { chain_definition: { nodes: [gate("extra"), ...CHAIN] } }), false, true],
   ["a chain with no final review", at("plan_approval", { chain_definition: { nodes: without("final_review") } }), false, true],
   ["a final review that comes first", at("plan_approval", { chain_definition: { nodes: [gate("final_review", "review_brief"), ...without("final_review")] } }), false, true],
+  ["a gate inside a group", at("inner", { chain_definition: { nodes: [{ ...work("group"), nodes: [gate("inner", "plan")] }, ...CHAIN] } }), true, false],
   ["a head to name", at("local_review", { review_head: "abc" }), false, true],
   ["a document that isn't there", at("spec_approval", { gate_artifact: null }), false, true],
   ["not offered by Kraft", at("spec_approval", { actions: ["reject"] }), false, false],
@@ -163,7 +174,7 @@ cases("buttons", [
   ["the final review", at("final_review"), ["read", "diff", "reject", "takeover", "log", "console"]],
   ["a chain revision", at("chain_revision_approval"), ["read", "reject", "log", "console"]],
   ["retry at a gate", at("final_review", { actions: ["reject", "retry"] }), ["read", "diff", "reject", "takeover", "log", "console"]],
-  ["a question", detail({ status: "needs_human", display_status: "needs_you", stop: { kind: "question" }, actions: ["resume"] }), ["answer", "takeover", "log", "console"]],
+  ["a question", detail({ status: "needs_human", display_status: "needs_you", stop: { kind: "question" }, actions: ["resume", "retry"] }), ["answer", "retry", "takeover", "log", "console"]],
   ["paused", detail({ status: "paused", display_status: "paused", actions: ["resume"] }), ["resume", "takeover", "log", "console"]],
   ["failed", detail({ status: "needs_human", display_status: "failed", actions: ["retry"] }), ["retry", "takeover", "log", "console"]],
   ["running", detail({ actions: ["pause"] }), ["log", "console"]],
@@ -171,6 +182,21 @@ cases("buttons", [
   ["paused before its step ran", detail({ status: "paused", display_status: "paused", current_node_id: "verification", actions: ["resume"] }), ["resume", "log", "console"]],
   ["taken over", detail({ status: "paused", display_status: "taken_over", actions: ["resume"] }), ["session", "log", "console"]],
 ], (d, expected) => assert.deepEqual(board.buttons(d), expected));
+
+/** Stopped at `id`, away from a waiting gate. */
+const stopped = (id, kind, sessions) =>
+  detail({ status: "needs_human", display_status: "failed", current_node_id: id, stop: { kind }, worker_sessions: sessions });
+cases("Take over", [
+  ["a plan gate", at("plan_approval"), false],
+  ["a step's own agent ran", stopped("implementation", "failed", [ran("implementation")]), true],
+  ["only a command ran", stopped("merge", "failed", [ran("merge", { harness: null })]), false],
+  ["only a helper agent ran", stopped("implementation", "failed", [ran("implementation", { hook_point: "escalation" })]), false],
+  ["rejected too often at a spec", stopped("spec_approval", "cap", [ran("spec"), reviewer()]), false],
+  ["rejected too often at the local review", stopped("local_review", "cap", [ran("implementation")]), true],
+  ["handed back at the local review", stopped("local_review", "takeover", [ran("implementation")]), true],
+  ["a cap away from a gate", stopped("merge", "cap", [ran("implementation")]), false],
+  ["failed at a gate", stopped("local_review", "failed", [ran("implementation")]), false],
+], (d, expected) => assert.equal(board.buttons(d).includes("takeover"), expected));
 
 // --- commands and tabs
 
@@ -197,11 +223,22 @@ test("a tab keeps a shell open after kraft ends, and its arguments stay argument
     ["sh", "-c", 'kraft "$@"; exec "${SHELL:-sh}" -l', "kraft", "view", "diff", "a; rm b"]);
 });
 
+const tabOf = (id, name, named = true) => ({ id, name, named });
+const pane = (tab, shell) => ({ tab, program: { shell } });
+cases("the tab that still runs a command", [
+  ["running", [tabOf("t1", "Kraft console")], [pane("t1", false)], "t1"],
+  ["quit, only its shell is left", [tabOf("t1", "Kraft console")], [pane("t1", true)], undefined],
+  ["quit, and opened again", [tabOf("t1", "Kraft console"), tabOf("t2", "Kraft console")], [pane("t1", true), pane("t2", false)], "t2"],
+  ["another tab", [tabOf("t1", "notes")], [pane("t1", false)], undefined],
+  ["a name nobody gave", [tabOf("t1", "Kraft console", false)], [pane("t1", false)], undefined],
+  ["beside a mod's pane", [tabOf("t1", "Kraft console")], [{ tab: "t1", mod: "files" }, pane("t1", true)], undefined],
+], (tabs, panes, id) => assert.equal(board.runningTab(tabs, panes, "Kraft console")?.id, id));
+
 test("a note needs text", () => {
   assert.deepEqual(["", " \n", "no"].map(board.canSend), [false, false, true]);
 });
 
-cases("the second click on Approve", [
+cases("an item that is still as it was drawn", [
   ["nothing moved", {}, true],
   ["another gate", { pending_gate: "local_review" }, false],
   ["the same gate, reworked", { updated_at: "2026-12-22T10:01:00Z" }, false],
@@ -210,11 +247,11 @@ cases("the second click on Approve", [
 // --- announcements
 
 /** Polls in turn as the panel does: which details are read, then what is news. */
-const poll = (steps, memory = { startedAt: 0, stops: {} }) => {
+const poll = (steps, memory = { startedAt: 0, stops: {} }, open = "a") => {
   const details = {};
   return steps.map(([items, answers = {}], i) => {
     const rows = board.rows(items);
-    for (const id of board.needsDetail(memory, rows, details, null)) {
+    for (const id of board.needsDetail(memory, rows, details, open)) {
       if (answers[id]) details[id] = answers[id]; else delete details[id];
     }
     const told = board.announce(memory, i + 1, rows, details);
@@ -225,12 +262,14 @@ const poll = (steps, memory = { startedAt: 0, stops: {} }) => {
 const spec = [[row("a", "needs_you", { pending_gate: "spec_approval" })], { a: at("spec_approval", { id: "a" }) }];
 const planned = [[row("a", "needs_you", { pending_gate: "plan_approval" })], { a: at("plan_approval", { id: "a" }) }];
 const reviewing = [spec[0], { a: at("spec_approval", { id: "a", worker_sessions: [reviewer()] }) }];
+const planReviewed = [planned[0], { a: at("plan_approval", { id: "a", with_agent: { kind: "gate_review" } }) }];
 const running = [[row("a", "running")]];
 const unread = [spec[0], {}];
 const slice = [
   [row("p", "needs_you", { slices: { needs_you: 1 }, children: [child("kid", "needs_you")] })],
   { kid: at("spec_approval", { id: "kid" }) },
 ];
+const sliceReviewed = [slice[0], { kid: at("spec_approval", { id: "kid", worker_sessions: [reviewer()] }) }];
 const sliceMoved = [slice[0], { kid: at("plan_approval", { id: "kid" }) }];
 
 cases("news", [
@@ -238,6 +277,9 @@ cases("news", [
   ["from gate to gate", [spec, planned], [["a: spec_approval"], ["a: plan_approval"]]],
   ["stopped again after running", [spec, running, spec], [["a: spec_approval"], [], ["a: spec_approval"]]],
   ["after the reviewer leaves", [reviewing, reviewing, spec], [[], [], ["a: spec_approval"]]],
+  ["a reviewer that starts late", [spec, reviewing, spec], [["a: spec_approval"], [], []]],
+  ["the next gate, first seen under review", [spec, planReviewed, planned], [["a: spec_approval"], [], ["a: plan_approval"]]],
+  ["a slice's reviewer that starts late", [slice, sliceReviewed, slice], [["kid: spec_approval"], [], []]],
   ["a detail that can't be read waits", [unread, spec], [[], ["a: spec_approval"]]],
   ["a slice, under its own name", [slice, slice], [["kid: spec_approval"], []]],
   ["a slice from gate to gate", [slice, sliceMoved], [["kid: spec_approval"], ["kid: plan_approval"]]],
@@ -259,6 +301,12 @@ test("a failed item's news is its stop reason", () => {
   const told = board.announce({ startedAt: 0, stops: {} }, 1, board.rows(items),
     { a: detail({ id: "a", display_status: "failed", stop_reason: "tests failed\ntrace" }) });
   assert.deepEqual(told.news, [{ id: "a", title: "Item a", body: "tests failed" }]);
+});
+
+test("an item that gives no reason is told by its label", () => {
+  const told = board.announce({ startedAt: 0, stops: {} }, 1, board.rows([row("a", "failed")]),
+    { a: detail({ id: "a", display_status: "failed" }) });
+  assert.equal(told.news[0].body, "failed");
 });
 
 cases("many at once", [["three", 3, 3], ["four", 4, 1]], (count, news) => {
@@ -321,5 +369,6 @@ cases("problem", [
 cases("Kraft's reply", [
   ["done", { code: 0, stdout: "approved plan_approval on a; the item is now running\n", stderr: "a warning" }, "approved plan_approval on a; the item is now running"],
   ["refused", { code: 1, stdout: "", stderr: "kraft: no gate is pending\n" }, "no gate is pending"],
+  ["refused on stdout", { code: 1, stdout: "kraft: not now\n", stderr: "" }, "not now"],
   ["silent", { code: 2, stdout: "", stderr: "" }, "kraft ended with code 2"],
 ], (result, expected) => assert.equal(board.reply(result), expected));

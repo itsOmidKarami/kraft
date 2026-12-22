@@ -33,8 +33,9 @@ const firstLine = (text) => (text ?? "").trim().split("\n")[0].trim();
 
 export const needsPerson = (item) => GROUPS[0].includes(item.display_status);
 
-/** The live items in drawing order. A slice that needs a person gets a row under
- *  its parent, which then isn't counted: Kraft marks both. */
+/** The live items in drawing order. A slice that needs a person gets a row under its
+ *  parent. Kraft marks the parent too, also while a helper agent works on the slice,
+ *  so such a parent isn't counted. */
 export function rows(items) {
   return items
     .filter((item) => !FINISHED.includes(item.display_status))
@@ -42,7 +43,7 @@ export function rows(items) {
     .flatMap((item) => {
       const slices = (item.children ?? []).filter(needsPerson);
       return [
-        { ...item, parentId: null, countable: slices.length === 0 },
+        { ...item, parentId: null, countable: !slices.length && !item.slices?.needs_you },
         ...slices.map((slice) => ({ ...slice, repo: item.repo, parentId: item.id, countable: true })),
       ];
     });
@@ -57,7 +58,7 @@ export function hold(next, before, open) {
   const block = next.filter(inBlock);
   if (!block.length) return next;
   const rest = next.filter((row) => !inBlock(row));
-  let at = Math.min(before.findIndex(inBlock), rest.length);
+  let at = before.findIndex(inBlock);
   while (rest[at]?.parentId) at += 1; // not between a parent and its slices
   return [...rest.slice(0, at), ...block, ...rest.slice(at)];
 }
@@ -99,7 +100,7 @@ export function label(row, detail) {
     if (gate) return gate;
     if (detail && !detail.stop && !detail.slices?.needs_you) return "asking permission";
   }
-  return WORDS[status] ?? status.replaceAll("_", " ");
+  return WORDS[status] ?? (status ?? "unknown").replaceAll("_", " ");
 }
 
 export const state = (row, detail) =>
@@ -138,6 +139,19 @@ function mayApprove(detail) {
 
 export const approveInConsole = (detail) => detail.actions.includes("approve") && !mayApprove(detail);
 
+/** Kraft refuses a gate whose work is a document. An item can also be stopped at a gate
+ *  that no longer waits: rejected too often, or handed back. Away from a gate, one of
+ *  the step's own agents must have run. */
+function mayTakeOver(detail) {
+  if (!["paused", "needs_human"].includes(detail.status)) return false;
+  const node = nodesOf(detail).find(({ id }) => id === (detail.pending_gate ?? detail.current_node_id));
+  if (detail.pending_gate || (node?.kind === "gate" && ["cap", "takeover"].includes(detail.stop?.kind))) {
+    return !["spec", "plan", "chain_revision"].includes(node?.artifact);
+  }
+  return detail.worker_sessions.some((session) =>
+    session.harness && session.node_id === node?.id && node.tasks?.includes(session.hook_point));
+}
+
 /** The open row's buttons, in order. Kraft's `actions` decide what may be asked. */
 export function buttons(detail) {
   const can = (verb) => detail.actions.includes(verb);
@@ -153,11 +167,7 @@ export function buttons(detail) {
     answer: can("resume") && question,
     resume: can("resume") && !question,
     retry: can("retry") && !detail.pending_gate,
-    // Kraft refuses a gate whose work is a document, and a step nothing has run on.
-    takeover: ["paused", "needs_human"].includes(detail.status)
-      && (detail.pending_gate
-        ? !["spec", "plan", "chain_revision"].includes(document)
-        : detail.worker_sessions.some((session) => session.node_id === detail.current_node_id)),
+    takeover: mayTakeOver(detail),
   };
   return [...Object.keys(shown).filter((verb) => shown[verb]), ...always];
 }
@@ -174,7 +184,7 @@ export function command(verb, detail, text) {
   }[verb]();
 }
 
-/** The tab a button opens. `reuse`: show an open tab of that name instead. The rest
+/** The tab a button opens. `reuse`: show that tab instead while it still runs. The rest
  *  open a new one: the old tab still holds the old text, log or finished session. */
 export function tab(verb, detail) {
   const { id, title, pending_gate: gate } = detail;
@@ -191,9 +201,13 @@ export function tab(verb, detail) {
 /** Runs `kraft` and leaves a shell, so the tab and what `kraft` said stay. */
 export const shellArgv = (args) => ["sh", "-c", 'kraft "$@"; exec "${SHELL:-sh}" -l', "kraft", ...args];
 
+/** The open tab of that name whose program still runs: once it ends, a shell is left. */
+export const runningTab = (tabs, panes, name) => tabs.find((tab) =>
+  tab.named && tab.name === name && panes.some((pane) => pane.tab === tab.id && pane.program?.shell === false));
+
 export const canSend = (text) => text.trim() !== "";
 
-/** Whether the item still stands where it was drawn, for the second click on Approve. */
+/** Whether the item still stands where it was drawn. */
 export const sameGate = (drawn, fresh) =>
   drawn.pending_gate === fresh.pending_gate && drawn.updated_at === fresh.updated_at;
 
@@ -219,6 +233,11 @@ export function announce(memory, startedAt, list, details) {
   const told = memory?.stops ?? {};
   const stops = {};
   const news = [];
+  for (const row of list) {
+    // A reviewer took a gate that was told already: not news again when it leaves.
+    const stop = stopOf(row, details[row.id]);
+    if (reviewed(row, details[row.id]) && told[row.id] === stop) stops[row.id] = stop;
+  }
   for (const row of waiting(list, details)) {
     const detail = current(row, details[row.id]);
     const known = row.id in told;
