@@ -10,6 +10,9 @@ import subprocess
 #: subprocess round trip to learn a constant.
 MAX_TITLE = 500
 
+#: How intake starts its reason when there was no `bd` to run.
+NOT_INSTALLED = "bd is not installed"
+
 
 async def intake(title: str, *, description: str | None = None, cwd: str | None = None) -> str:
     proc = await asyncio.to_thread(

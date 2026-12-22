@@ -109,18 +109,41 @@ def test_a_repo_with_no_beads_workspace_still_files_a_work_item(client, repo):
 
 
 @pytest.mark.beads_adapter
-def test_no_bd_on_path_still_files_a_work_item(client, tmp_path, monkeypatch, repo):
+@pytest.mark.parametrize(
+    ("tracked", "implements", "warned"),
+    [(False, [], False), (True, [], True), (False, ["bd-1"], True)],
+    ids=["beads-unused", "repo-has-a-tracker", "a-bead-is-named"],
+)
+def test_no_bd_on_path_still_files_a_work_item(
+    client, tmp_path, monkeypatch, repo, tracked, implements, warned
+):
     """Kraft-7gy: bd is a tracker a newcomer has never heard of. Not having it
-    installed is not an intake failure."""
+    installed is not an intake failure, nor worth a warning to someone who uses
+    no beads. The timeline records it either way."""
+    if tracked:
+        (repo / ".beads").mkdir()
     # After the fixtures, which need the real bd to build their workspaces.
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     connect_repo(repo)
     resp = client.post(
-        "/api/work-items", json={"title": "no bd at all", "repo": str(repo), "autostart": False}
+        "/api/work-items",
+        json={
+            "title": "no bd at all",
+            "repo": str(repo),
+            "autostart": False,
+            "implements_beads": implements,
+        },
     )
     assert resp.status_code == 201, resp.text
-    assert "not installed" in resp.json()["bead_warning"]
-    assert client.get(f"/api/work-items/{resp.json()['id']}").json()["bead_id"] is None
+    assert ("not installed" in resp.json().get("bead_warning", "")) is warned
+    wid = resp.json()["id"]
+    assert client.get(f"/api/work-items/{wid}").json()["bead_id"] is None
+    [event] = [
+        e
+        for e in client.get(f"/api/work-items/{wid}/events").json()
+        if e["type"] == "bead_not_filed"
+    ]
+    assert "not installed" in event["payload"]["reason"]
 
 
 async def test_a_bead_less_item_completes_without_calling_bd(

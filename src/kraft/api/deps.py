@@ -31,6 +31,7 @@ from kraft import archive, executor, identity, ids, open_agents, storage, store,
 from kraft import builtins as builtins_mod
 from kraft import config as config_mod
 from kraft import forges as forges_mod
+from kraft.adapters import beads
 from kraft.adapters import subprocess as _subprocess
 from kraft.adapters.forge import git as forge_git
 from kraft.adapters.forge import git_auth
@@ -114,16 +115,26 @@ def bd_cwd() -> str | None:
     return os.environ.get("KRAFT_BD_CWD") or None
 
 
-def _bead_warning(st, wid: str) -> str | None:
+def _bead_warning(st, wid: str, *, named: bool) -> str | None:
     """Why intake filed no bead, or None — read back from the event
-    `executor.intake` wrote in the same transaction as the row (Kraft-7gy)."""
+    `executor.intake` wrote in the same transaction as the row (Kraft-7gy).
+
+    None too when `bd` is not installed and nobody expects a bead: no `.beads`
+    where it would have filed, and no bead `named` by the caller. Beads is
+    optional, and this was the first thing a newcomer's first item said."""
     row = st.db.read(
         lambda c: c.execute(
             "SELECT payload FROM events WHERE work_item_id = ? AND type = ?",
             (wid, ChainEvent.BEAD_NOT_FILED),
         ).fetchone()
     )
-    return json.loads(row["payload"])["reason"] if row else None
+    if row is None:
+        return None
+    payload = json.loads(row["payload"])
+    missing = payload["reason"].startswith(beads.NOT_INSTALLED)
+    if missing and not named and not (Path(payload["cwd"]) / ".beads").is_dir():
+        return None
+    return payload["reason"]
 
 
 def task_is_live(app: FastAPI, wid: str) -> bool:
