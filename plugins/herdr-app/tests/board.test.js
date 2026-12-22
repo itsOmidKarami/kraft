@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import * as board from "../mods/kraft/board.js";
@@ -230,9 +230,31 @@ cases("tab", [
 ].map(([verb, ...rest]) => [verb, verb, ...rest]), (verb, name, reuse, args) =>
   assert.deepEqual(board.tab(verb, at("plan_approval")), { name, reuse, args }));
 
-test("a tab keeps a shell open after kraft ends, and its arguments stay arguments", () => {
-  assert.deepEqual(board.shellArgv(["view", "diff", "a; rm b"]),
-    ["sh", "-c", 'kraft "$@"; exec "${SHELL:-sh}" -l', "kraft", "view", "diff", "a; rm b"]);
+/** A program in a folder of its own, for a test that runs one. */
+const program = (name, script) => {
+  const path = join(mkdtempSync(join(tmpdir(), "kraft-panel-")), name);
+  writeFileSync(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  return path;
+};
+
+cases("a tab keeps a shell open after kraft ends, and its arguments stay arguments", [
+  ["no settings", [], "|view|a; rm b|\nshell -l\n"],
+  ["a setting", ["KRAFT_HOME=/my kraft"], "/my kraft|view|a; rm b|\nshell -l\n"],
+], (env, printed) => {
+  const kraft = program("kraft", 'printf "%s|" "$KRAFT_HOME" "$@"; echo');
+  const [sh, ...args] = board.shellArgv(env, ["view", "a; rm b"]);
+  const { KRAFT_HOME: _, ...rest } = process.env;
+  assert.equal(execFileSync(sh, args, {
+    env: { ...rest, PATH: `${dirname(kraft)}:${process.env.PATH}`, SHELL: program("shell", 'echo "shell $@"') },
+    encoding: "utf8",
+  }), printed);
+});
+
+test("which Kraft comes from the person's own login shell, whatever else it prints", () => {
+  const shell = program("shell", 'echo "Welcome KRAFT_HOME=/no"; KRAFT_PORT=9000 KRAFT_HOME="/my kraft" KRAFT_X=1 KRAFT_HOST= sh -c "$2"');
+  const { KRAFT_HOME: _, KRAFT_PORT: __, ...env } = process.env;
+  const printed = execFileSync("sh", board.SETTINGS, { env: { ...env, SHELL: shell }, encoding: "utf8" });
+  assert.deepEqual(board.settings(printed).sort(), ["KRAFT_HOME=/my kraft", "KRAFT_PORT=9000"]);
 });
 
 const tabOf = (id, name, named = true) => ({ id, name, named });
@@ -263,7 +285,7 @@ const poll = (steps, memory = { startedAt: 0, stops: {} }, open = "a") => {
   const details = {};
   return steps.map(([items, answers = {}], i) => {
     const rows = board.rows(items);
-    for (const id of board.needsDetail(memory, rows, details, open)) {
+    for (const id of board.needsDetail(memory, rows, details, open, i)) {
       if (answers[id]) details[id] = answers[id]; else delete details[id];
     }
     const told = board.announce(memory, i + 1, rows, details);
@@ -343,10 +365,18 @@ test("details are read only where they can change something", () => {
   const known = { startedAt: 1, stops: { a: "needs_you spec_approval", b: "failed " } };
   const rows = board.rows([spec[0][0], row("b", "failed"), row("c", "running"), slice[0][0]]);
   const details = { a: spec[1].a, b: detail({ id: "b", display_status: "failed" }), kid: slice[1].kid };
-  assert.deepEqual(board.needsDetail(known, rows, details, null), ["kid"]);
-  assert.deepEqual(board.needsDetail(known, rows, details, "c"), ["kid", "c"]);
-  assert.deepEqual(board.needsDetail(known, rows, {}, null), ["a", "b", "kid"]);
-  assert.deepEqual(board.needsDetail(known, rows, { ...details, a: reviewing[1].a }, null), ["a", "kid"]);
+  assert.deepEqual(board.needsDetail(known, rows, details, "a", 0), ["a", "kid"]);
+  assert.deepEqual(board.needsDetail(known, rows, details, "c", 0), ["kid", "c", "a"]);
+  assert.deepEqual(board.needsDetail(known, rows, {}, null, 0), ["a", "b", "kid"]);
+  assert.deepEqual(board.needsDetail(known, rows, { ...details, a: reviewing[1].a }, null, 0), ["a", "kid"]);
+});
+
+test("gates told already are read again one a poll, in turn", () => {
+  const gates = ["a", "b", "c"].map((id) => row(id, "needs_you", { pending_gate: "spec_approval" }));
+  const known = { startedAt: 1, stops: Object.fromEntries(gates.map(({ id }) => [id, "needs_you spec_approval"])) };
+  const details = Object.fromEntries(gates.map(({ id }) => [id, at("spec_approval", { id })]));
+  const read = (turn) => board.needsDetail(known, board.rows(gates), details, null, turn);
+  assert.deepEqual([0, 1, 2, 3].map(read), [["a"], ["b"], ["c"], ["a"]]);
 });
 
 // --- telling, asking and failing
@@ -373,6 +403,7 @@ const NO_SERVER = "kraft: no Kraft server at http://127.0.0.1:8765 — start one
 cases("problem", [
   ["no server", { result: { code: 1, stdout: "", stderr: NO_SERVER } }, 300, "Kraft isn't running", NO_SERVER.slice(7)],
   ["no command", { error: new Error("no such file") }, 5, "Can't find the `kraft` command", "Put it on your login shell's PATH."],
+  ["no command, said by env", { result: { code: 127, stdout: "", stderr: "env: kraft: No such file or directory" } }, 5, "Can't find the `kraft` command", "Put it on your login shell's PATH."],
   ["no answer", { error: new Error("timed out") }, 15_000, "Kraft didn't answer", "The panel keeps trying."],
   ["another error", { result: { code: 1, stdout: "", stderr: "kraft: sign in first\nmore" } }, 300, "sign in first", ""],
   ["not JSON", { result: { code: 0, stdout: "hello", stderr: "" } }, 300, "Unexpected answer from kraft", "Update Kraft, then try again."],
@@ -463,8 +494,7 @@ cases("the Kraft this person's agents use, when it's another machine's", [
 ], (stdout, address) => assert.equal(board.elsewhere(stdout), address));
 
 test("Kraft starts in the person's own login shell", () => {
-  const shell = join(mkdtempSync(join(tmpdir(), "kraft-panel-")), "shell");
-  writeFileSync(shell, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  const shell = program("shell", 'printf "%s\\n" "$@"');
   const ran = execFileSync("sh", board.START, { env: { ...process.env, SHELL: shell }, encoding: "utf8" });
   assert.deepEqual(ran.trim().split("\n"), ["-ilc", "kraft admin start --detach"]);
 });

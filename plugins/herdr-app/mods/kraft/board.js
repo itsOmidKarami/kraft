@@ -228,8 +228,19 @@ export function webAddress(stdout) {
 export const webPath = (detail) =>
   `/work-items/${encodeURIComponent(detail.id)}${gateDocument(detail) === "review_brief" ? "/review" : ""}`;
 
+/** Prints the settings that say which Kraft is this person's, as their own shell has them.
+ *  Herdr opened from the Dock has only that shell's PATH. */
+export const SETTINGS = ["-c", 'exec "${SHELL:-sh}" -ilc env'];
+
+/** Those settings, as `NAME=value`, out of what `SETTINGS` printed. */
+export const settings = (stdout) =>
+  stdout.split("\n").filter((line) => /^KRAFT_(HOME|RUN_DIR|CONFIG_DIR|TEMPLATES_DIR|HOST|PORT)=./.test(line));
+
+/** The program and arguments that run `kraft` with those settings. */
+export const kraftArgv = (env, args) => (env.length ? ["env", ...env, "kraft", ...args] : ["kraft", ...args]);
+
 /** Runs `kraft` and leaves a shell, so the tab and what `kraft` said stay. */
-export const shellArgv = (args) => ["sh", "-c", 'kraft "$@"; exec "${SHELL:-sh}" -l', "kraft", ...args];
+export const shellArgv = (env, args) => ["sh", "-c", '"$@"; exec "${SHELL:-sh}" -l', "kraft", ...kraftArgv(env, args)];
 
 /** The open tab of that name whose program still runs: once it ends, a shell is left. */
 export const runningTab = (tabs, panes, name) => tabs.find((tab) =>
@@ -244,15 +255,21 @@ export const sameGate = (drawn, fresh) =>
 const stopOf = (row, detail) => `${row.display_status} ${gateOf(row, detail) ?? ""}`;
 
 /** The rows to run `view show` for: the open one, and each that needs a person and is
- *  new, moved, still under review or not read yet. A slice's gate is only in its detail. */
-export function needsDetail(memory, list, details, openId) {
-  return list.filter((row) => {
+ *  new, moved, still under review or not read yet. A slice's gate is only in its detail.
+ *  Of the gates told already, one a `turn`: a reviewer can still take one, and each
+ *  read costs a process. */
+export function needsDetail(memory, list, details, openId, turn) {
+  const settled = [];
+  const due = list.filter((row) => {
     if (row.id === openId) return true;
     if (!row.countable || !needsPerson(row)) return false;
     const detail = details[row.id];
-    return !detail || row.parentId !== null || underReview(detail)
-      || memory?.stops[row.id] !== stopOf(row, detail);
-  }).map((row) => row.id);
+    if (!detail || row.parentId !== null || underReview(detail)
+      || memory?.stops[row.id] !== stopOf(row, detail)) return true;
+    if (detail.pending_gate) settled.push(row);
+    return false;
+  });
+  return [...due, ...(settled.length ? [settled[turn % settled.length]] : [])].map((row) => row.id);
 }
 
 /** What to tell the person, and what is now told. `memory` is null on the very first
@@ -328,12 +345,11 @@ export const reply = (result) =>
   || `kraft ended with code ${result.code}`;
 
 /** Why the board couldn't be read. `exec` rejects alike for a missing program and for
- *  a timeout; only the time tells them apart. */
+ *  a timeout; only the time tells them apart. 127 is how `env` says it is missing. */
 export function problem({ result, error }, elapsed) {
-  if (error) {
-    return elapsed >= READ_TIMEOUT
-      ? { title: "Kraft didn't answer", detail: "The panel keeps trying." }
-      : { title: "Can't find the `kraft` command", detail: "Put it on your login shell's PATH." };
+  if (error && elapsed >= READ_TIMEOUT) return { title: "Kraft didn't answer", detail: "The panel keeps trying." };
+  if (error || result.code === 127) {
+    return { title: "Can't find the `kraft` command", detail: "Put it on your login shell's PATH." };
   }
   if (!result.code) return { title: "Unexpected answer from kraft", detail: "Update Kraft, then try again." };
   const line = reply(result);

@@ -30,7 +30,18 @@ const FORMS = {
   answer: { hint: "Your answer", send: "Send answer" },
 };
 
-const kraft = (args, timeout = board.READ_TIMEOUT) => herdr.exec("kraft", args, { timeout });
+// Read once, before the first `kraft`: which Kraft the person's shell points at.
+let settings;
+const readSettings = () => (settings ??= herdr.exec("sh", board.SETTINGS, { timeout: board.READ_TIMEOUT })
+  .then(({ stdout }) => board.settings(stdout))
+  .catch((error) => {
+    console.error("kraft panel:", error); // a shell that hangs: the default Kraft
+    return [];
+  }));
+const kraft = async (args, timeout = board.READ_TIMEOUT) => {
+  const [program, ...rest] = board.kraftArgv(await readSettings(), args);
+  return herdr.exec(program, rest, { timeout });
+};
 const icon = (name) => svg(`mods/kraft/${name}.svg`).size(15).flex_none();
 const text = (words, color = herdr.theme().muted) => div().text_size(12).line_height("18px").text_color(color).child(words);
 const runningTab = (name) => board.runningTab(herdr.spaces().flatMap((space) => space.tabs), herdr.panes(), name);
@@ -51,6 +62,7 @@ export default class Kraft extends View {
     this.trouble = null; // why starting Kraft or opening its web UI failed
     this.error = null; // why the board couldn't be read
     this.readAt = null; // when it last could
+    this.turn = 0; // which settled gate the next poll reads again
     this.badge = undefined; // not set yet: another copy may have left a number
     if (herdr.checking()) return;
     cx.spawn((cx) => this.follow(cx));
@@ -84,6 +96,7 @@ export default class Kraft extends View {
   }
 
   async poll() {
+    await readSettings(); // not part of the time `kraft` takes
     const startedAt = Date.now();
     const outcome = {};
     let rows;
@@ -104,7 +117,7 @@ export default class Kraft extends View {
     }
     const details = {};
     for (const { id } of rows) if (this.details[id]) details[id] = this.details[id];
-    for (const id of board.needsDetail(herdr.shared(ANNOUNCED), rows, details, this.open)) {
+    for (const id of board.needsDetail(herdr.shared(ANNOUNCED), rows, details, this.open, this.turn++)) {
       const detail = await this.show(id);
       if (detail) details[id] = detail;
       else delete details[id];
@@ -323,7 +336,7 @@ export default class Kraft extends View {
     herdr.run("tab.new", {
       name,
       folder: found ? row.repo : herdr.home(),
-      argv: board.shellArgv(args),
+      argv: board.shellArgv(await readSettings(), args),
       ...(space && { space: space.id }),
     });
   }
