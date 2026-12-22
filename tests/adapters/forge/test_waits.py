@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
-from support.harness import git, own_files, write
+from support.harness import commit_all, git, own_files, write
 
 from kraft import events, inplace, waits
 from kraft.adapters import forge
@@ -218,29 +218,66 @@ async def test_merge_hands_a_pending_pipeline_back_to_the_scheduler(
     ]
 
 
+async def _pushed(run_forge, at: str) -> None:
+    """Every push so far happened `at`: events carry the real clock."""
+    await run_forge.database.write(
+        lambda c: c.execute("UPDATE events SET created_at = ? WHERE type = 'branch_pushed'", (at,))
+    )
+
+
+def _item_branch(repo, *, base: str | None = None, branch: str | None = None) -> None:
+    """`kraft/w1` cut from `origin/main`, each holding the CI file it is given,
+    and the checkout left on `main` with neither."""
+    git(repo, "checkout", "-q", "-b", "upstream")
+    if base:
+        write(repo, base, "on: pull_request\n")
+        commit_all(repo, "ci")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "checkout", "-q", "-b", "kraft/w1")
+    if base:
+        git(repo, "rm", "-q", base)
+    if branch:
+        write(repo, branch, "on: pull_request\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "work")
+    git(repo, "checkout", "-q", "main")
+
+
 @pytest.mark.parametrize("handler", ["ci_poll", "merge"])
 @pytest.mark.parametrize(
-    ("ci_file", "no_checks", "minutes", "expected"),
+    ("files", "no_checks", "minutes", "expected"),
     [
-        (None, True, 4, "waiting"),
-        (None, True, 5, "done"),
+        ({}, True, 4, "waiting"),
+        ({}, True, 5, "done"),
         # Its checks may be late, or their workflow broken: that is for a person.
-        (".github/workflows/ci.yml", True, 5, "waiting"),
+        ({"branch": ".github/workflows/ci.yml"}, True, 5, "waiting"),
+        ({"branch": "Jenkinsfile"}, True, 5, "waiting"),
+        # The change deletes the only workflow.
+        ({"base": ".github/workflows/ci.yml"}, True, 5, "waiting"),
         # An app posts checks with no file in the repo.
-        (None, False, 5, "waiting"),
+        ({}, False, 5, "waiting"),
     ],
-    ids=["within-the-grace", "past-the-grace", "a-ci-file", "a-registered-check"],
+    ids=[
+        "within-the-grace",
+        "past-the-grace",
+        "a-ci-file",
+        "a-ci-file-kraft-reads-no-commands-from",
+        "a-ci-file-on-the-base-only",
+        "a-registered-check",
+    ],
 )
 async def test_a_repo_with_no_ci_is_not_waited_for(
-    run_forge, repo, wait_clock, handler, ci_file, no_checks, minutes, expected
+    run_forge, repo, wait_clock, handler, files, no_checks, minutes, expected
 ):
     """A forge reads a merge request with no checks as pending for ever, so a
-    repo with no CI sat out the wait's whole 90 minutes, then stopped."""
-    if ci_file:
-        write(repo, ci_file, "on: pull_request\n")
+    repo with no CI sat out the wait's whole 90 minutes, then stopped. Whether
+    it has any is read from the item's branch and its base: another branch is
+    checked out here, as in an in-place item's repository."""
+    _item_branch(repo, **files)
     fake = await _opened(forge.FakeForge(ci_states=["pending"], ci_no_checks=no_checks), repo)
 
     assert (await run_forge(fake, handler, "s1", repo=repo))[0] == "waiting"
+    await _pushed(run_forge, wait_clock.at(0))
     wait_clock.advance(minutes * 60)
     assert (await run_forge(fake, handler, "s2", repo=repo))[0] == expected
 
@@ -248,6 +285,36 @@ async def test_a_repo_with_no_ci_is_not_waited_for(
     assert len(run_forge.events("ci_not_configured")) == passed
     assert ("no check started in 5 minutes" in run_forge.log("s1")) is passed
     assert bool(fake.merged) is (passed and handler == "merge")
+
+
+@pytest.mark.parametrize("handler", ["ci_poll", "merge"])
+async def test_a_new_head_gets_its_own_grace_for_a_first_check(
+    run_forge, repo, wait_clock, handler
+):
+    """A rebase inside a long merge wait pushes a head whose checks have not
+    had time to register."""
+    _item_branch(repo)
+    fake = await _opened(forge.FakeForge(ci_states=["pending"], ci_no_checks=True), repo)
+    assert (await run_forge(fake, handler, "s1", repo=repo))[0] == "waiting"
+    await _pushed(run_forge, wait_clock.at(9 * 60))
+    wait_clock.advance(10 * 60)
+
+    assert (await run_forge(fake, handler, "s2", repo=repo))[0] == "waiting"
+    wait_clock.advance(4 * 60)
+    assert (await run_forge(fake, handler, "s3", repo=repo))[0] == "done"
+
+
+async def test_a_merge_waiting_for_approval_records_once_that_there_is_no_ci(run_forge, repo):
+    fake = forge.FakeForge(ci_states=["pending"], ci_no_checks=True, block_reason="not_approved")
+    await _opened(fake, repo)
+
+    looks = [
+        (await run_forge(fake, "merge", look, repo=repo, ci_checks=False))[0]
+        for look in ("m1", "m2", "m3")
+    ]
+
+    assert looks == ["waiting"] * 3
+    assert len(run_forge.events("ci_not_configured")) == 1
 
 
 @pytest.mark.parametrize(

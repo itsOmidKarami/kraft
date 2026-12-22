@@ -55,7 +55,7 @@ from kraft.config import ConfigError, load_repos
 from kraft.paths import config_dir
 from kraft.templates.environment import RootPointerPolicy
 from kraft.templates.models import DEFAULT_GRACE, DEFAULT_WAIT, WaitBounds, pipeline_variable
-from kraft.vocab import RUNNING, ChainEvent, ForgeEvent
+from kraft.vocab import RESTARTS_RUN, RUNNING, ChainEvent, ForgeEvent
 from kraft.vocab.events.limit import LimitEvent
 from kraft.vocab.sql import in_list
 
@@ -1092,15 +1092,23 @@ async def _skip_ci(
 ):
     """A CI wait that ends because the repo has no CI, before or after the
     merge: `ci_checks: false` says so (Kraft-9efnk.12), or, with the setting
-    on, `_no_ci` found none. Passes, and records why."""
-    await db.write(
-        lambda c: events.append(
-            c,
-            work_item_id,
-            ForgeEvent.CI_NOT_CONFIGURED,
-            {"node_id": node_id, "task": hook_point, "repo": str(orig_repo)},
-        )
-    )
+    on, `_no_ci` found none. Passes, and records why, once for each push and
+    run: the merge asks again on every look while an approval is awaited."""
+    payload = {"node_id": node_id, "task": hook_point, "repo": str(orig_repo)}
+
+    def _record(c) -> None:
+        since = (ForgeEvent.BRANCH_PUSHED, *RESTARTS_RUN)
+        newest = c.execute(
+            "SELECT type FROM events WHERE work_item_id = ? AND ("
+            "(type = ? AND json_extract(payload, '$.task') = ? "
+            "AND json_extract(payload, '$.repo') = ?) "
+            f"OR type IN ({', '.join('?' * len(since))})) ORDER BY seq DESC LIMIT 1",
+            (work_item_id, ForgeEvent.CI_NOT_CONFIGURED, hook_point, str(orig_repo), *since),
+        ).fetchone()
+        if newest is None or newest["type"] != ForgeEvent.CI_NOT_CONFIGURED:
+            events.append(c, work_item_id, ForgeEvent.CI_NOT_CONFIGURED, payload)
+
+    await db.write(_record)
     why = (
         f"it has no CI file and no check started in {_GRACE_MINUTES} minutes"
         if ci_checks
@@ -1118,16 +1126,52 @@ NO_POST_MERGE_CI_GRACE = timedelta(minutes=5)
 _GRACE_MINUTES = int(NO_POST_MERGE_CI_GRACE.total_seconds() // 60)
 
 
-def _no_ci(
-    db, work_item_id: str, task: str, repo: Path, read: CIStatus, *, ci_checks: bool
+async def _no_ci(
+    db,
+    work_item_id: str,
+    task: str,
+    read: CIStatus,
+    *,
+    repo: Path,
+    orig_repo: Path,
+    branch: str,
+    base: str,
+    head_sha: str,
+    ci_checks: bool,
 ) -> bool:
     """Whether to stop waiting, before the merge, for CI that is not coming:
     the forge shows no check at all for the head, and either the repo says it
-    has no CI (`ci_checks: false`) or its checkout holds no CI file and the
-    grace is up. One registered check, from an app included, keeps the wait."""
-    return read.no_checks and (
-        not ci_checks or (not detect.has_ci(repo) and _no_run_past_grace(db, work_item_id, task))
-    )
+    has no CI (`ci_checks: false`), or the grace is up, since the push of this
+    head too, and neither the item's branch nor its base holds a CI file. One
+    registered check, from an app included, keeps the wait."""
+    if not read.no_checks:
+        return False
+    if not ci_checks:
+        return True
+    if not _no_run_past_grace(db, work_item_id, task):
+        return False
+    pushed = db.read(lambda c: waits.pushed_at(c, work_item_id, repo=str(orig_repo), sha=head_sha))
+    if pushed is not None and waits.now() - pushed < NO_POST_MERGE_CI_GRACE:
+        return False
+    return not await _has_ci(repo, branch, f"origin/{base}")
+
+
+async def _has_ci(repo: Path, *refs: str) -> bool:
+    """Whether a commit in `refs` holds a CI file. Read from git, not the
+    checkout, which an in-place item shares with whatever branch the person has
+    out. The base counts too: a change that deletes the only workflow is no
+    repo without CI. A ref git can't list counts as holding one, since waiting
+    for a person is the safe mistake."""
+    for ref in refs:
+        try:
+            listed = await git.run_git(
+                repo, ["git", "ls-tree", "-r", "-z", "--name-only", "--full-tree", ref]
+            )
+        except ForgeError:
+            return True
+        if detect.has_ci(listed.split("\0")):
+            return True
+    return False
 
 
 def _no_run_past_grace(db, work_item_id: str, task: str) -> bool:
@@ -1883,8 +1927,17 @@ async def _run_one(
             log, status = await ci.render_ci(
                 ci_status, forge=forge, repo=repo, branch=branch, head_sha=head_sha
             )
-            if status == "waiting" and _no_ci(
-                db, work_item_id, hook_point, repo, ci_status, ci_checks=ci_checks
+            if status == "waiting" and await _no_ci(
+                db,
+                work_item_id,
+                hook_point,
+                ci_status,
+                repo=repo,
+                orig_repo=orig_repo,
+                branch=branch,
+                base=base,
+                head_sha=head_sha,
+                ci_checks=ci_checks,
             ):
                 return (
                     *await _skip_ci(
@@ -2316,8 +2369,17 @@ async def _run_one(
                 log, gate_status = await ci.render_ci(
                     ci_status, forge=forge, repo=repo, branch=branch, head_sha=head_sha
                 )
-                if gate_status == "waiting" and _no_ci(
-                    db, work_item_id, hook_point, repo, ci_status, ci_checks=ci_checks
+                if gate_status == "waiting" and await _no_ci(
+                    db,
+                    work_item_id,
+                    hook_point,
+                    ci_status,
+                    repo=repo,
+                    orig_repo=orig_repo,
+                    branch=branch,
+                    base=base,
+                    head_sha=head_sha,
+                    ci_checks=ci_checks,
                 ):
                     # What the CI wait passed on is no reason to hold the merge.
                     skipped, gate_status, _ = await _skip_ci(
@@ -3279,7 +3341,9 @@ async def run_task(
                     brief=(item["description"] or "") if item is not None else "",
                     has_rebase_bounce=has_rebase_bounce,
                     reviewers=reviewers,
-                    ci_checks=ci_checks,
+                    # The root's setting says nothing of a member's CI, and
+                    # `mr.ci` skipped the member on it: its merge looks.
+                    ci_checks=ci_checks or (member and handler == "merge"),
                     post_merge_publish_jobs=post_merge_publish_jobs,
                     merge_requested=requested,
                     check_clean=check_clean,

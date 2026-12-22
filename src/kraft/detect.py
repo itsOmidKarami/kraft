@@ -842,9 +842,36 @@ _CI_FILES = (
 )
 
 
-def has_ci(root: Path) -> bool:
-    """Whether the checkout at `root` holds a CI file (`_CI_FILES`)."""
-    return any(any(root.glob(pattern)) for pattern in _CI_FILES)
+#: CI files `_ci_candidates` proposes no command from: they only say there is CI.
+_OTHER_CI_FILES = (
+    "Jenkinsfile*",
+    ".appveyor.yml",
+    ".azure-pipelines/*",
+    ".buildkite/*",
+    ".circleci/*",
+    ".cirrus.*",
+    ".drone.*",
+    ".forgejo/workflows/*",
+    ".gitea/workflows/*",
+    ".gitlab-ci*",
+    ".gitlab/*ci*.yml",
+    ".semaphore/*",
+    ".teamcity/*",
+    ".tekton/*",
+    ".woodpecker*",
+    "appveyor.yml",
+    "azure-pipelines*",
+    "bitrise.yml",
+    "buildspec.y*ml",
+    "cloudbuild.y*ml",
+    "codemagic.yaml",
+)
+
+
+def has_ci(files: Iterable[str]) -> bool:
+    """Whether `files`, a repository's paths from its root, hold a CI file."""
+    patterns = (*_CI_FILES, *_OTHER_CI_FILES)
+    return any(fnmatch.fnmatchcase(file, p) for file in files for p in patterns)
 
 
 _CI_COMMAND_KEYS = {"run", "script", "commands", "command", "bash", "pwsh", "powershell"}
