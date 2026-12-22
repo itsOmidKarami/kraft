@@ -357,11 +357,14 @@ export function elsewhere(stdout) {
  *  agents through the PATH it starts with, and Herdr's can be shorter. */
 export const START = ["-c", 'exec "${SHELL:-sh}" -ilc "kraft admin start --detach"'];
 
-/** Why it didn't start. The shell, and a note about an old pidfile, may come first. */
-export const notStarted = ({ stderr }) =>
-  stderr.match(/^kraft: ((?!removed a stale pidfile|the whole log is).*[^:\n])$/m)?.[1]
-  ?? stderr.match(/^refusing to bind .+$/m)?.[0]
-  ?? "Kraft didn't start. Run `kraft` in a terminal to see why.";
+/** Why it didn't start. The shell, and a note about an old pidfile, may come first. With no
+ *  reason to give, Kraft prints the end of its log instead, which holds lines of its own. */
+export function notStarted({ stderr }) {
+  const [said] = stderr.split(/^kraft: detached start failed:$/m);
+  return said.match(/^kraft: ((?!removed a stale pidfile).+)$/m)?.[1]
+    ?? said.match(/^refusing to bind .+$/m)?.[0]
+    ?? "Kraft didn't start. Run `kraft` in a terminal to see why.";
+}
 
 /** Whether a second click is a choice of its own: the list can move between the two clicks
  *  of a double click, and put the button that approves under the pointer. */

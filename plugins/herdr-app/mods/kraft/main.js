@@ -459,7 +459,8 @@ export default class Kraft extends View {
 
   dismiss(cx) {
     if (this.busy) return;
-    this.form = this.confirm = null;
+    this.confirm = null;
+    if (this.form?.detail.id === this.open) this.form = null; // not another row's note
     cx.notify();
   }
 }

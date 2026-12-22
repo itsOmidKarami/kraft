@@ -481,6 +481,6 @@ cases("why Kraft didn't start", [
   ["Kraft's own words, after the shell's", { code: 1, stdout: "", stderr: "bash: no job control in this shell\nkraft: detached start failed: port 8765 is taken\n" }, "detached start failed: port 8765 is taken"],
   ["after a note about an old pidfile", { code: 1, stdout: "", stderr: "kraft: removed a stale pidfile: pid 12 is gone\nkraft: refusing to start - port taken\n" }, "refusing to start - port taken"],
   ["a refusal without Kraft's name", { code: 1, stdout: "", stderr: "refusing to bind 0.0.0.0: no password is set.\n" }, "refusing to bind 0.0.0.0: no password is set."],
-  ["a failure with no reason", { code: 1, stdout: "", stderr: "kraft: detached start failed:\nsome output\nkraft: the whole log is /x/server.log\n" }, "Kraft didn't start. Run `kraft` in a terminal to see why."],
+  ["a failure with no reason", { code: 1, stdout: "", stderr: "kraft: detached start failed:\nkraft: http://127.0.0.1:8765\n[Errno 48] address already in use\nkraft: the whole log is /x/server.log\n" }, "Kraft didn't start. Run `kraft` in a terminal to see why."],
   ["only the shell spoke", { code: 127, stdout: "", stderr: "zsh: command not found: kraft\n" }, "Kraft didn't start. Run `kraft` in a terminal to see why."],
 ], (result, text) => assert.equal(board.notStarted(result), text));
