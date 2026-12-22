@@ -216,6 +216,18 @@ def test_a_tab_whose_first_report_failed_is_found_again(fakes, state_dir):
     assert len(fakes.calls("herdr", "plugin pane open")) == 1
 
 
+def test_a_retitle_after_a_failed_report_keeps_the_tab(fakes, state_dir):
+    """The name the pane got is written down even though its state never went in."""
+    fakes.reply("herdr", "pane report-agent", {"exit": 1, "stderr": "no"})
+    pane = {"pane_id": "w1:p9", "tab_id": "w1:t9", "label": "aaaaaaaa a title"}
+    fakes.reply("herdr", "pane list", [result(panes=[]), result(panes=[pane])])
+    b = bridge(state_dir)
+    for title in ("a title", "new"):
+        board(fakes, row("aaaaaaaa1", "running", title=title))
+        b.reconcile()
+    assert len(fakes.calls("herdr", "plugin pane open")) == 1
+
+
 def test_an_item_pane_a_person_renamed_keeps_its_tab(fakes, state_dir):
     state_dir.mkdir()
     (state_dir / "panes.json").write_text(
@@ -275,22 +287,45 @@ def test_an_unnamed_pane_is_not_another_items(fakes, state_dir, label):
 
 
 @pytest.mark.parametrize(
-    ("named", "renames"),
+    ("tab", "renames"),
     [
-        pytest.param(["w1:t5", "aaaaaaaa a title"], [], id="moved-into-a-persons-tab"),
+        pytest.param("w1:t5", [], id="moved-into-a-persons-tab"),
         # Its own tab, with a takeover's pane beside it.
-        pytest.param(["w3:t1", "aaaaaaaa old"], [["w3:t1", "aaaaaaaa a title"]], id="split"),
+        pytest.param(
+            "w3:t1", [["w3:t1", "aaaaaaaa a title"], ["w3:t1", "aaaaaaaa new"]], id="split"
+        ),
     ],
 )
-def test_a_shared_tab_is_renamed_only_if_it_was_the_items(fakes, state_dir, named, renames):
+def test_a_shared_tab_is_renamed_only_if_it_was_the_items(fakes, state_dir, tab, renames):
+    """Also when the item is retitled later: only the pane follows in a person's tab."""
     state_dir.mkdir()
-    record = {"pane": "w3:p2", "label": named[1], "named": named}
+    old = "aaaaaaaa old"
+    record = {"pane": "w3:p2", "label": old, "named": [tab, old], "tab": tab}
     (state_dir / "panes.json").write_text(json.dumps({"items": {"aaaaaaaa1": record}}))
-    item = {"pane_id": "w3:p2", "tab_id": "w3:t1", "label": named[1], "agent": "kraft"}
+    item = {"pane_id": "w3:p2", "tab_id": "w3:t1", "label": old, "agent": "kraft"}
     fakes.reply("herdr", "pane list", result(panes=[{"pane_id": "w3:p1", "tab_id": "w3:t1"}, item]))
+    b = bridge(state_dir)
+    for title in ("a title", "new"):
+        board(fakes, row("aaaaaaaa1", "running", title=title))
+        b.reconcile()
+    assert [a[3] for a in fakes.calls("herdr", "pane rename")] == [
+        "aaaaaaaa a title",
+        "aaaaaaaa new",
+    ]
+    assert [a[2:] for a in fakes.calls("herdr", "tab rename")] == renames
+
+
+def test_a_new_tab_is_named_even_under_an_old_tabs_id(fakes, state_dir):
+    """Herdr's ids start over when its saved session is lost, so the tab just opened
+    can have the id of the one already named."""
+    state_dir.mkdir()
+    label = "aaaaaaaa a title"
+    record = {"pane": "w1:p9", "label": label, "named": ["w1:t9", label], "tab": "w1:t9"}
+    (state_dir / "panes.json").write_text(json.dumps({"items": {"aaaaaaaa1": record}}))
     board(fakes, row("aaaaaaaa1", "running"))
     bridge(state_dir).reconcile()
-    assert [a[2:] for a in fakes.calls("herdr", "tab rename")] == renames
+    assert len(fakes.calls("herdr", "plugin pane open")) == 1
+    assert [a[2:] for a in fakes.calls("herdr", "tab rename")] == [["w1:t9", label]]
 
 
 def test_a_pane_belongs_to_one_item(fakes, state_dir):

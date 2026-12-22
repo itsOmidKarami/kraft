@@ -372,6 +372,7 @@ class Bridge:
         pane = pane or self._recorded(record, panes)  # the title changed: same tab, new name
         if pane is None:
             pane = self.herdr.open_item_tab(self._workspace(panes), item["id"])
+            record.update(named=None, tab=None)  # a new tab can have an old one's id
         # Written down before anything can fail: the next pass must find this tab,
         # not open a second. An id is one item's, whatever an older record says.
         for other in records.values():
@@ -383,17 +384,19 @@ class Bridge:
         if record.get("named") != name:  # once a tab, so a person's own name for it stays
             # A tab with other panes in it may be a person's, unless we named it before.
             shared = sum(p.get("tab_id") == pane["tab_id"] for p in panes) > 1
-            tab = not shared or pane["tab_id"] in (record.get("named") or [])
+            tab = not shared or pane["tab_id"] == record.get("tab")
             try:
                 self.herdr.rename(pane, label, tab=tab)
-                record["named"], called = name, label
+                record.update(named=name, tab=pane["tab_id"] if tab else None)
+                called = label
             except CommandFailed as exc:  # the next pass tries again
                 log(f"{item['id'][:8]}: {exc}")
+        record["label"] = called
         state, text = state_for(item)
         resume = resume_command(item["id"], self.kraft)
         self.herdr.report(pane["pane_id"], state, text, resume=resume)
         before = record.get("status")
-        record.update(label=called, status=status, finished=False)
+        record.update(status=status, finished=False)
         if self.notify and before and before != status and status in NEEDS_A_PERSON:
             reason = self._stop_reason(item["id"], text)
             self.herdr.notify(item.get("title") or item["id"], reason)
