@@ -340,7 +340,7 @@ async def test_delete_chain_is_a_problem_only_while_a_repo_defaults_to_it(st):
     (st.templates_dir / "repos.yaml").write_text("repos:\n  - {path: /b}\n")
     r = apply(st, ("delete_chain", {}))
     assert r.text is None
-    assert (None, None, "repo /b defaults to it") in r.problems
+    assert [m for *_, m in r.problems] == ["repo /b defaults to it", "chain hands-off extends it"]
     assert apply(st, ("delete_chain", {}), key="quick-task").problems == []
 
 
@@ -528,7 +528,7 @@ async def test_renaming_the_chain_moves_its_file(st):
     assert r.files["chains/default.yaml"] is None
     assert r.files["chains/renamed.yaml"].startswith("id: renamed\n")
     assert "spec.main.author" in r.paths
-    assert (None, None, "repo /b defaults to it") in r.problems
+    assert [m for *_, m in r.problems] == ["repo /b defaults to it", "chain hands-off extends it"]
     assert "already exists" in refused(st, ("rename", {"path": "", "id": "quick-task"}))
     back = apply(st, *[("rename", {"path": "", "id": id}) for id in ("renamed", "default")])
     assert back.files["chains/renamed.yaml"] is None
@@ -749,9 +749,7 @@ async def test_removing_a_library_component_leaves_its_uses_as_problems(st):
     ]
     assert "implementer" not in r.model["library.yaml"]["tasks"]
     assert sorted(r.files) == ["library.yaml"]
-    # `default` through its library node, `hands-off` through `default`, and
-    # `quick-task` in its own file.
-    assert r.problems == [
+    assert r.problems == [  # through its library node, through `default`, in its own file
         ("default", "implementation", "nodes.implementation"),
         ("hands-off", None, None),
         ("quick-task", "implementation", None),
