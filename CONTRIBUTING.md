@@ -164,6 +164,7 @@ just ui-contract # the SPA's behaviours and icon-only audit in a browser on a mo
 just demo-smoke # the dashboard demo boots, and every things-to-try Show me finds its target (frontend/DEMO.md)
 just test-ui    # frontend typecheck and unit tests (see frontend/README.md for when the browser suites are required too)
 just test-vscode # VS Code extension: schemas current, typecheck, unit tests
+just test-herdr-app # the rules of the Kraft panel for the Herdr desktop app
 just intent     # check that every enforced-by pin in docs/intent/ still resolves
 just lint       # ruff check + format check
 just fix        # autofix
