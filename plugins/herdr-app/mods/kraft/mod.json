@@ -1,0 +1,13 @@
+{
+  "title": "Kraft",
+  "place": "right",
+  "size": 320,
+  "palette": [
+    {
+      "title": "Kraft: open panel",
+      "command": "tab.new",
+      "args": { "mod": "kraft", "name": "Kraft" },
+      "words": "work items gates"
+    }
+  ]
+}

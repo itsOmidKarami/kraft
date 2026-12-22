@@ -1,0 +1,324 @@
+// The Kraft panel: draws the board, runs `kraft` and tells the person about new
+// stops. What to show and when lives in board.js.
+//
+// Approve, reject and the rest exist only as clicks, never as mod commands: any
+// program can send those (`herdr-app do`), and Kraft records a decision as a person's.
+import { View, div } from "gpui-kit";
+import { h_flex, v_flex, Input, InputState } from "gpui-base";
+// The whole module: naming an export this Herdr lacks stops the mod from loading.
+import * as herdr from "herdr";
+import * as board from "./board.js";
+
+const ANNOUNCED = "kraft.announced";
+const ACTION_TIMEOUT = 60_000;
+const BUTTONS = {
+  read: "Read",
+  diff: "Diff",
+  approve: "Approve",
+  reject: "Reject…",
+  answer: "Answer…",
+  resume: "Resume",
+  retry: "Retry",
+  takeover: "Take over",
+  session: "Go to session",
+  log: "Log",
+  console: "Console",
+};
+const FORMS = {
+  reject: { hint: "What should change?", send: "Reject" },
+  answer: { hint: "Your answer", send: "Send answer" },
+};
+
+const kraft = (args, timeout = board.READ_TIMEOUT) => herdr.exec("kraft", args, { timeout });
+const openTab = (name) => herdr.spaces().flatMap((space) => space.tabs).find((tab) => tab.named && tab.name === name);
+
+export default class Kraft extends View {
+  init(_props, cx) {
+    this.rows = [];
+    this.details = {}; // item id -> its `view show`
+    this.open = null; // the open row's item id
+    this.form = null; // { verb, detail, input }: a note being written
+    this.confirm = null; // the detail whose Approve was clicked once
+    this.busy = false; // an action is running
+    this.said = null; // { id, text }: how the last action went
+    this.error = null; // why the board couldn't be read
+    this.readAt = null; // when it last could
+    this.badge = null;
+    if (herdr.checking()) return;
+    cx.spawn((cx) => this.follow(cx));
+    cx.spawn((cx) => this.followClicks(cx));
+  }
+
+  /** The only loop that reads the board. `refresh` cuts its wait short. */
+  async follow(cx) {
+    for (;;) {
+      this.again = false;
+      try {
+        await this.poll();
+      } catch (error) {
+        console.error("kraft panel:", error);
+      }
+      cx.notify();
+      if (this.again) continue;
+      await new Promise((resolve) => {
+        this.wake = resolve;
+        cx.timer.after(board.interval(Boolean(herdr.window()?.visible)), resolve);
+      });
+    }
+  }
+
+  refresh() {
+    this.again = true;
+    this.wake?.();
+  }
+
+  async poll() {
+    const startedAt = Date.now();
+    const outcome = {};
+    let rows;
+    try {
+      outcome.result = await kraft(["view", "list", "--all", "--json"]);
+    } catch (error) {
+      outcome.error = error;
+    }
+    try {
+      if (outcome.result?.code === 0) rows = board.rows(JSON.parse(outcome.result.stdout));
+    } catch {
+      // Not a board: `problem` says so.
+    }
+    if (!rows) {
+      this.error = board.problem(outcome, Date.now() - startedAt);
+      this.setBadge(0); // the old number would be a guess
+      return;
+    }
+    const details = {};
+    for (const { id } of rows) if (this.details[id]) details[id] = this.details[id];
+    for (const id of board.needsDetail(herdr.shared(ANNOUNCED), rows, details, this.open)) {
+      const detail = await this.show(id);
+      if (detail) details[id] = detail;
+      else delete details[id];
+    }
+    Object.assign(this, { rows, details, error: null, readAt: startedAt });
+    this.setBadge(board.needCount(rows, details));
+
+    // Read and written with no await between, so two copies of the panel can't both tell.
+    const before = herdr.shared(ANNOUNCED) ?? null;
+    const { memory, news } = board.announce(before, startedAt, rows, details);
+    if (memory !== before) herdr.setShared(ANNOUNCED, memory); // redraws every mod
+    for (const item of news) this.tell(item);
+  }
+
+  /** The item in full, or null when Kraft can't give it now. */
+  async show(id) {
+    try {
+      const result = await kraft(["view", "show", id, "--json"]);
+      return result.code === 0 ? JSON.parse(result.stdout) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  setBadge(count) {
+    const badge = count ? String(count) : null;
+    if (badge === this.badge) return;
+    this.badge = badge;
+    herdr.setBadge(badge);
+  }
+
+  tell({ id, title, body }) {
+    const ways = {
+      herdr: () => herdr.notify({ title, body, level: "warning" }),
+      system: () => herdr.systemNotify({ tag: id ?? "kraft", title, body }),
+      osascript: () => herdr.exec("osascript", board.osascriptArgs(title, body)),
+    };
+    const way = board.channel(Boolean(herdr.window()?.active), typeof herdr.systemNotify === "function");
+    // Not tried again: the badge and the row still show the stop.
+    (async () => ways[way]())().catch((error) => console.error("kraft panel:", error));
+  }
+
+  /** A click on a macOS notification opens its row, in a Herdr that has them. */
+  async followClicks(cx) {
+    if (typeof herdr.nextSystemNotificationClick !== "function") return;
+    for (;;) {
+      const { tag } = await herdr.nextSystemNotificationClick();
+      if (this.open !== tag && this.rows.some((row) => row.id === tag)) this.toggle(tag, cx);
+    }
+  }
+
+  toggle(id, cx) {
+    this.open = this.open === id ? null : id;
+    this.form = this.confirm = null;
+    if (this.said?.id !== id) this.said = null;
+    if (this.open) this.refresh();
+    cx.notify();
+  }
+
+  click(verb, row, detail, cx) {
+    if (this.busy) return;
+    this.said = null;
+    if (verb === "approve") {
+      this.confirm = detail;
+      this.form = null;
+    } else if (FORMS[verb]) {
+      const input = InputState.new({ placeholder: FORMS[verb].hint });
+      input.on("change", (_e, cx) => cx.notify());
+      input.on("submit", (_e, cx) => this.send(cx));
+      this.form = { verb, detail, input };
+      this.confirm = null;
+      input.focus();
+    } else if (verb === "resume" || verb === "retry") {
+      this.act(detail.id, () => board.command(verb, detail), cx);
+    } else {
+      cx.spawn(async (cx) => {
+        await this.openTab(board.tab(verb, detail), row);
+        cx.notify();
+      });
+    }
+    cx.notify();
+  }
+
+  /** Sends the note being written. */
+  send(cx) {
+    if (!this.form) return;
+    const { verb, detail, input } = this.form;
+    const text = input.value();
+    if (board.canSend(text)) this.act(detail.id, () => board.command(verb, detail, text), cx);
+  }
+
+  /** The second click on Approve: only for the item as it was drawn at the first. */
+  approve(cx) {
+    const drawn = this.confirm;
+    this.act(drawn.id, async () => {
+      const fresh = await this.show(drawn.id);
+      if (fresh && board.sameGate(drawn, fresh) && board.buttons(fresh).includes("approve")) {
+        return board.command("approve", drawn);
+      }
+      if (fresh) this.details[drawn.id] = fresh;
+      this.said = {
+        id: drawn.id,
+        text: fresh ? "This item just changed. Look again before you approve." : "Kraft didn't answer. Nothing was approved.",
+      };
+      return null;
+    }, cx);
+  }
+
+  /** Runs one action at a time and shows Kraft's own sentence about it. `prepare`
+   *  gives the arguments, or null to send nothing. */
+  act(id, prepare, cx) {
+    if (this.busy) return;
+    this.busy = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const startedAt = Date.now();
+      try {
+        const args = await prepare();
+        if (args) {
+          const result = await kraft(args, ACTION_TIMEOUT);
+          this.said = { id, text: board.reply(result) };
+          if (result.code === 0) this.form = null; // a refused note stays, to send again
+        }
+      } catch (error) {
+        const { title } = board.problem({ error }, Date.now() - startedAt);
+        this.said = { id, text: `${title}. Check the item before you try again.` };
+      }
+      this.confirm = null;
+      this.busy = false;
+      this.refresh();
+      cx.notify();
+    });
+  }
+
+  async openTab({ name, reuse, args }, row) {
+    const open = reuse && openTab(name);
+    if (open) return herdr.run("tab.select", { id: open.id });
+    if (!args) return;
+    // `kraft` runs here, so the tab must not land in a space on another machine.
+    const here = herdr.spaces().filter((space) => !space.machine);
+    const space = here.find((space) => space.active) ?? here[0];
+    // Herdr fails a tab whose folder doesn't exist: the repo may be on another machine.
+    const found = await herdr.exec("test", ["-d", row.repo]).then((result) => result.code === 0, () => false);
+    herdr.run("tab.new", {
+      name,
+      folder: found ? row.repo : herdr.home(),
+      argv: board.shellArgv(args),
+      ...(space && { space: space.id }),
+    });
+  }
+
+  render() {
+    const t = herdr.theme();
+    const count = board.needCount(this.rows, this.details);
+    const quiet = (text) => div().text_size(12).text_color(t.dim).child(text);
+    const header = h_flex().flex_none().items_center().px(14).pt(12).pb(8)
+      .child(div().flex_1().text_size(13).font_semibold().child("Kraft"))
+      .when(this.error && this.readAt, (el) => el.child(quiet(`as of ${board.clock(this.readAt)}`)))
+      .when(!this.error && count, (el) => el.child(
+        div().text_size(12).text_color(t.blocked).child(`${count} need${count === 1 ? "s" : ""} you`)));
+    const list = v_flex().id("kraft-rows").flex_1().min_h(0).overflow_y_scrollbar().px(6).pb(10).gap(1)
+      .when(this.error && this.rows.length, (el) => el.opacity(0.5))
+      .children(this.rows.map((row) => this.row(row, t)))
+      .when(!this.rows.length && !this.error, (el) => el.child(
+        div().px(8).child(quiet(this.readAt ? "No live work items." : "Reading the board…"))));
+    return v_flex().size_full().bg(t.chrome).text_color(t.foreground)
+      .child(header)
+      .when(this.error, (el) => el.child(
+        v_flex().flex_none().mx(10).mb(8).p(10).gap(3).rounded(8).bg(t.surface)
+          .child(div().text_size(12.5).font_medium().child(this.error.title))
+          .when(this.error.detail, (el) => el.child(quiet(this.error.detail)))))
+      .child(list);
+  }
+
+  row(row, t) {
+    const detail = this.details[row.id];
+    const open = this.open === row.id;
+    const state = board.state(row, detail);
+    return v_flex().id(`row-${row.id}`).flex_none().rounded(8).when(open, (el) => el.bg(t.surface))
+      .child(h_flex().id(`head-${row.id}`).h(32).px(8).gap(8).items_center().rounded(8).cursor_pointer()
+        .when(row.parentId, (el) => el.pl(24))
+        .hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.toggle(row.id, cx))
+        .child(div().size(8).rounded(4).flex_none().bg(t[state]))
+        .child(div().flex_1().min_w(0).truncate().text_size(13).child(row.title))
+        .child(div().flex_none().max_w(150).truncate().text_size(11.5)
+          .text_color(state === "blocked" ? t.blocked : t.dim).child(board.label(row, detail))))
+      .when(open, (el) => el.child(this.body(row, detail, t)));
+  }
+
+  body(row, detail, t) {
+    const text = (words, color) => div().text_size(12).text_color(color).child(words);
+    const body = v_flex().px(8).pb(10).gap(8).pl(row.parentId ? 40 : 24);
+    if (!detail) return body.child(text("Reading…", t.dim));
+    const button = (id, words, action, primary = false) => h_flex().id(`${id}-${row.id}`).h(26).px(10)
+      .items_center().rounded(7).text_size(12).cursor_pointer()
+      .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
+      .when(this.busy, (el) => el.opacity(0.5))
+      .hover((s) => s.opacity(0.85)).on_click(action).child(words);
+    const line = (...buttons) => h_flex().flex_wrap().gap(6).children(buttons);
+    const why = board.why(detail);
+    const verbs = board.buttons(detail)
+      .filter((verb) => verb !== "session" || openTab(board.tab(verb, detail).name));
+    const form = this.form?.detail.id === row.id ? this.form : null;
+    const confirm = this.confirm?.id === row.id && board.sameGate(this.confirm, detail);
+    return body
+      .when(why, (el) => el.child(text(why, t.muted)))
+      .child(line(...verbs.map((verb) => button(verb, BUTTONS[verb], (_e, cx) => this.click(verb, row, detail, cx)))))
+      .when(board.approveInConsole(detail), (el) => el.child(text("Approve this one in the console.", t.dim)))
+      .when(confirm, (el) => el.child(line(
+        button("confirm", `Approve ${detail.pending_gate}`, (_e, cx) => this.approve(cx), true),
+        button("cancel", "Cancel", (_e, cx) => this.dismiss(cx)))))
+      .when(form, (el) => el
+        .child(Input.new(form.input).h(32).px(9).rounded(8).border_1().border_color(t.input).bg(t.background)
+          .text_size(12.5).text_color(t.foreground))
+        .child(line(
+          button("send", FORMS[form.verb].send, (_e, cx) => this.send(cx), true)
+            .when(!board.canSend(form.input.value()), (el) => el.opacity(0.5)),
+          button("cancel", "Cancel", (_e, cx) => this.dismiss(cx)))))
+      .when(this.said?.id === row.id, (el) => el.child(text(this.said.text, t.accent)));
+  }
+
+  dismiss(cx) {
+    if (this.busy) return;
+    this.form = this.confirm = null;
+    cx.notify();
+  }
+}

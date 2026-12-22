@@ -68,7 +68,8 @@ const reviewed = (row, detail) => {
   return needsPerson(row) && now !== null && underReview(now);
 };
 
-const time = (iso) => {
+/** HH:MM, here. Takes what `Date` takes. */
+export const clock = (iso) => {
   const at = new Date(iso);
   return [at.getHours(), at.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
 };
@@ -77,7 +78,7 @@ const time = (iso) => {
 export function label(row, detail) {
   const status = row.display_status;
   if (status === "running" && row.current_node_id) return row.current_node_id;
-  if (status === "taken_over" && row.takeover?.since) return `taken over since ${time(row.takeover.since)}`;
+  if (status === "taken_over" && row.takeover?.since) return `taken over since ${clock(row.takeover.since)}`;
   if (status === "needs_you") {
     if (reviewed(row, detail)) return "being reviewed";
     const gate = gateOf(row, detail);
