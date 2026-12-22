@@ -151,8 +151,8 @@ A screen change updates the pages that show or name it:
   under `docsite/content/`.
 
 If the screen is in a README or docs screenshot (`.github/assets/*.png`),
-retake it with `just docs-screenshots` (the web UI), `just console-screenshot`
-or `just vscode-screenshots`.
+retake it with `just docs-screenshots` (the web UI), `just console-screenshot`,
+`just vscode-screenshots` or `just herdr-screenshots`.
 [`frontend/SCREENSHOTS.md`](../frontend/SCREENSHOTS.md#retaking-the-screenshots-in-githubassets)
 has the details.
 

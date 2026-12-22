@@ -18,14 +18,19 @@ def row(item_id, status, title="a title", **extra):
     return {"id": item_id, "title": title, "display_status": status, **extra}
 
 
+def opened(pane_id):
+    """What `herdr plugin pane open` answers; pane `w1:p9` is in tab `w1:t9`."""
+    return result(plugin_pane={"pane": {"pane_id": pane_id, "tab_id": pane_id.replace("p", "t")}})
+
+
 @pytest.fixture
 def fakes(tmp_path, monkeypatch):
     f = Fakes(tmp_path / "fakes").install(monkeypatch)
-    f.reply(
-        "herdr", "workspace list", result(workspaces=[{"label": "Kraft", "workspace_id": "w1"}])
-    )
+    # What Herdr tells the bridge's own pane about itself.
+    monkeypatch.setenv("HERDR_PANE_ID", "w1:p0")
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", "w1")
     f.reply("herdr", "pane list", result(panes=[]))
-    f.reply("herdr", "plugin pane open", result(plugin_pane={"pane": {"pane_id": "w1:p9"}}))
+    f.reply("herdr", "plugin pane open", opened("w1:p9"))
     f.reply("kraft", EVENTS, {"stdout": ""})
     return f
 
@@ -64,7 +69,13 @@ def test_reconcile_opens_a_tab_per_live_item_and_reports_states(fakes, state_dir
     are opened, and the finished one is told so."""
     state_dir.mkdir()
     (state_dir / "panes.json").write_text(
-        json.dumps({"items": {"cccccccc1": {"pane": "w1:p3", "status": "running"}}})
+        json.dumps(
+            {
+                "items": {
+                    "cccccccc1": {"pane": "w1:p3", "label": "cccccccc old", "status": "running"}
+                }
+            }
+        )
     )
     fakes.reply(
         "herdr",
@@ -75,8 +86,8 @@ def test_reconcile_opens_a_tab_per_live_item_and_reports_states(fakes, state_dir
         "herdr",
         "plugin pane open",
         [
-            result(plugin_pane={"pane": {"pane_id": "w1:p1"}}),
-            result(plugin_pane={"pane": {"pane_id": "w1:p2"}}),
+            opened("w1:p1"),
+            opened("w1:p2"),
         ],
     )
     board(
@@ -87,13 +98,13 @@ def test_reconcile_opens_a_tab_per_live_item_and_reports_states(fakes, state_dir
     )
     bridge(state_dir).reconcile()
 
-    opened = fakes.calls("herdr", "plugin pane open")
-    assert len(opened) == 2
-    assert {a[a.index("--env") + 1] for a in opened} == {
+    opens = fakes.calls("herdr", "plugin pane open")
+    assert len(opens) == 2
+    assert {a[a.index("--env") + 1] for a in opens} == {
         "KRAFT_ITEM=aaaaaaaa1",
         "KRAFT_ITEM=bbbbbbbb1",
     }
-    assert all("--no-focus" in a and a[a.index("--placement") + 1] == "tab" for a in opened)
+    assert all("--no-focus" in a and a[a.index("--placement") + 1] == "tab" for a in opens)
     assert ("w1:p1", "working", "implementation") in reports(fakes)
     assert ("w1:p2", "blocked", "plan_review") in reports(fakes)
     assert reports(fakes).count(("w1:p3", "idle", "merged")) == 1
@@ -101,8 +112,9 @@ def test_reconcile_opens_a_tab_per_live_item_and_reports_states(fakes, state_dir
     assert ("w1:p1", ["working=implementation"]) in labels(fakes)
     assert ("w1:p2", ["blocked=plan_review"]) in labels(fakes)
     assert ("w1:p3", ["idle=merged", "done=merged"]) in labels(fakes)
-    renames = {tuple(a[2:]) for a in fakes.calls("herdr", "pane rename")}
-    assert ("w1:p1", "aaaaaaaa a title") in renames
+    # Both: the tab bar shows the tab's name, and the pane's is how it is found again.
+    assert fakes.calls("herdr", "pane rename")[0][2:] == ["w1:p1", "aaaaaaaa a title"]
+    assert fakes.calls("herdr", "tab rename")[0][2:] == ["w1:t1", "aaaaaaaa a title"]
 
 
 def test_every_report_carries_the_source_agent_and_an_increasing_seq(fakes, state_dir):
@@ -116,59 +128,103 @@ def test_every_report_carries_the_source_agent_and_an_increasing_seq(fakes, stat
     # Herdr restarts the tab's process itself from the command reported after `--`,
     # and refuses one that starts with a path.
     assert all(a[a.index("--") + 1] == "python3" for a in calls)
-    assert all(a[a.index("--") + 3 :] == ["item", "aaaaaaaa1"] for a in calls)
+    assert all(a[a.index("--") + 3 :] == ["item", "aaaaaaaa1", "kraft"] for a in calls)
     seqs = [int(a[a.index("--seq") + 1]) for a in calls]
     assert seqs == sorted(seqs) and seqs[0] > 1_700_000_000_000  # milliseconds, not seconds
 
 
-def test_reconcile_readopts_tabs_by_label_after_restart(fakes, state_dir):
+@pytest.mark.parametrize("workspace", ["w1", "w2"], ids=["beside-the-bridge", "elsewhere"])
+def test_reconcile_readopts_tabs_by_label_after_restart(fakes, state_dir, workspace):
     """Herdr restarted: the panes are there under their labels, and panes.json
-    names stale ids. No second set of tabs may open."""
+    names stale ids. No second set of tabs may open, whichever workspace they are in."""
     state_dir.mkdir()
     (state_dir / "panes.json").write_text(
         json.dumps({"items": {"aaaaaaaa1": {"pane": "w9:p9", "status": "running"}}})
     )
-    fakes.reply(
-        "herdr", "pane list", result(panes=[{"pane_id": "w1:p5", "label": "aaaaaaaa a title"}])
-    )
+    pane = {"pane_id": f"{workspace}:p5", "tab_id": f"{workspace}:t5", "label": "aaaaaaaa a title"}
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
+    here = [pane] if workspace == "w1" else []
+    fakes.reply("herdr", "pane list --workspace w1", result(panes=here))
     board(fakes, row("aaaaaaaa1", "running"))
     bridge(state_dir).reconcile()
 
     assert fakes.calls("herdr", "plugin pane open") == []
-    assert reports(fakes)[0][0] == "w1:p5"
-    assert (
-        json.loads((state_dir / "panes.json").read_text())["items"]["aaaaaaaa1"]["pane"] == "w1:p5"
-    )
+    assert reports(fakes)[0][0] == pane["pane_id"]
+    saved = json.loads((state_dir / "panes.json").read_text())
+    assert saved["items"]["aaaaaaaa1"]["pane"] == pane["pane_id"]
 
 
 def test_a_retitled_item_keeps_its_tab(fakes, state_dir):
     state_dir.mkdir()
-    (state_dir / "panes.json").write_text(json.dumps({"items": {"aaaaaaaa1": {"pane": "w1:p5"}}}))
-    fakes.reply("herdr", "pane list", result(panes=[{"pane_id": "w1:p5", "label": "aaaaaaaa old"}]))
+    (state_dir / "panes.json").write_text(
+        json.dumps({"items": {"aaaaaaaa1": {"pane": "w1:p5", "label": "aaaaaaaa old"}}})
+    )
+    pane = {"pane_id": "w1:p5", "tab_id": "w1:t5", "label": "aaaaaaaa old"}
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
     board(fakes, row("aaaaaaaa1", "running", title="new"))
     bridge(state_dir).reconcile()
     assert fakes.calls("herdr", "plugin pane open") == []
-    assert [tuple(a[2:]) for a in fakes.calls("herdr", "pane rename")] == [
-        ("w1:p5", "aaaaaaaa new")
-    ]
+    assert [a[2:] for a in fakes.calls("herdr", "pane rename")] == [["w1:p5", "aaaaaaaa new"]]
+    assert [a[2:] for a in fakes.calls("herdr", "tab rename")] == [["w1:t5", "aaaaaaaa new"]]
 
 
-def test_the_workspace_is_made_when_there_is_none(fakes, state_dir):
-    fakes.reply("herdr", "workspace list", result(workspaces=[]))
-    fakes.reply("herdr", "workspace create", result(workspace={"workspace_id": "w7"}))
-    board(fakes)
+def test_a_tab_is_named_once(fakes, state_dir):
+    """A tab from a plugin that named only panes gets its name on the first pass.
+    After that a person's own name for the tab stays."""
+    state_dir.mkdir()
+    (state_dir / "panes.json").write_text(
+        json.dumps({"items": {"aaaaaaaa1": {"pane": "w1:p5", "label": "aaaaaaaa a title"}}})
+    )
+    pane = {"pane_id": "w1:p5", "tab_id": "w1:t5", "label": "aaaaaaaa a title"}
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
+    board(fakes, row("aaaaaaaa1", "running"))
+    b = bridge(state_dir)
+    b.reconcile()
+    b.reconcile()
+    assert [a[2:] for a in fakes.calls("herdr", "tab rename")] == [["w1:t5", "aaaaaaaa a title"]]
+
+
+@pytest.mark.parametrize("status", ["running", "done"])
+def test_a_pane_id_that_now_names_another_pane_is_left_alone(fakes, state_dir, status):
+    """Herdr's saved session was lost and its ids start over: the recorded pane is
+    now a person's own."""
+    state_dir.mkdir()
+    (state_dir / "panes.json").write_text(
+        json.dumps({"items": {"aaaaaaaa1": {"pane": "w1:p5", "label": "aaaaaaaa a title"}}})
+    )
+    fakes.reply("herdr", "pane list", result(panes=[{"pane_id": "w1:p5", "label": "notes"}]))
+    board(fakes, row("aaaaaaaa1", status))
     bridge(state_dir).reconcile()
-    (create,) = fakes.calls("herdr", "workspace create")
-    assert create[create.index("--label") + 1] == "Kraft" and "--no-focus" in create
+    assert "w1:p5" not in [a[2] for a in fakes.calls("herdr", "pane rename")]
+    assert "w1:p5" not in [r[0] for r in reports(fakes)]
+
+
+@pytest.mark.parametrize(
+    ("panes", "want"),
+    [
+        pytest.param([{"pane_id": "w1:p0", "workspace_id": "w5"}], "w5", id="listed"),
+        pytest.param([], "w1", id="not-listed"),
+    ],
+)
+def test_items_open_where_the_bridge_is(fakes, state_dir, panes, want):
+    """Never in a workspace found by name: Herdr names one after its folder, so a
+    person's own can be called Kraft too."""
+    kraft = {"label": "Kraft", "workspace_id": "w3"}
+    fakes.reply("herdr", "workspace list", result(workspaces=[kraft]))
+    fakes.reply("herdr", "pane list", result(panes=panes))
+    board(fakes, row("aaaaaaaa1", "running"))
+    bridge(state_dir).reconcile()
+    (call,) = fakes.calls("herdr", "plugin pane open")
+    assert call[call.index("--workspace") + 1] == want
+    assert fakes.calls("herdr", "workspace create") == []
 
 
 def test_missing_item_is_reported_finished_once(fakes, state_dir):
     """Archived or abandoned, it drops out of the list: told once, never reopened."""
     fakes.reply("herdr", "pane list", result(panes=[]))
     board(fakes, row("aaaaaaaa1", "running"))
-    fakes.reply(
-        "herdr", "pane list", result(panes=[{"pane_id": "w1:p9", "label": "aaaaaaaa a title"}])
-    )
+    pane = {"pane_id": "w1:p9", "tab_id": "w1:t9", "label": "aaaaaaaa a title"}
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
     b = bridge(state_dir)
     b.reconcile()
     board(fakes)
@@ -193,7 +249,7 @@ def test_a_failing_item_does_not_stop_the_others(fakes, state_dir):
     fakes.reply(
         "herdr",
         "plugin pane open",
-        [{"exit": 1, "stderr": "no"}, result(plugin_pane={"pane": {"pane_id": "w1:p2"}})],
+        [{"exit": 1, "stderr": "no"}, opened("w1:p2")],
     )
     board(fakes, row("aaaaaaaa1", "running"), row("bbbbbbbb1", "running"))
     bridge(state_dir).reconcile()
@@ -263,11 +319,12 @@ def test_events_trigger_a_reconcile_without_waiting_a_minute(fakes, state_dir, m
 def test_notify_on_needs_you_only_when_enabled(fakes, state_dir, notify):
     state_dir.mkdir()
     (state_dir / "panes.json").write_text(
-        json.dumps({"items": {"aaaaaaaa1": {"pane": "w1:p9", "status": "running"}}})
+        json.dumps(
+            {"items": {"aaaaaaaa1": {"pane": "w1:p9", "label": "aaaaaaaa t", "status": "running"}}}
+        )
     )
-    fakes.reply(
-        "herdr", "pane list", result(panes=[{"pane_id": "w1:p9", "label": "aaaaaaaa " + "t" * 100}])
-    )
+    pane = {"pane_id": "w1:p9", "tab_id": "w1:t9", "label": "aaaaaaaa t"}
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
     fakes.reply("kraft", "view show", {"stdout": {"stop_reason": "r" * 400}})
     board(fakes, row("aaaaaaaa1", "needs_you", title="t" * 100))
     bridge(state_dir, notify=notify).reconcile()
