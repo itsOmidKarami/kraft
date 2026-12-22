@@ -301,7 +301,7 @@ def _project_lite(chain: dict) -> list:
     return out
 
 
-@pytest.mark.parametrize("chain", ["default", "quick-task", "ship", "ship-fast"])
+@pytest.mark.parametrize("chain", ["default", "hands-off", "quick-task", "ship", "ship-fast"])
 def test_resolution_matches_kraft(kl_modules, tmp_path, monkeypatch, chain):
     _, kl_chains = kl_modules
     library = tmp_path / "config"
@@ -310,7 +310,11 @@ def test_resolution_matches_kraft(kl_modules, tmp_path, monkeypatch, chain):
         (library / "chains" / f"{name}.yaml").write_text(textwrap.dedent(text))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
     # The packaged chains through the bundled copy itself; the fixtures as a user library.
-    env = {} if chain in ("default", "quick-task") else {"KRAFT_CONFIG_DIR": str(library)}
+    env = (
+        {}
+        if chain in ("default", "hands-off", "quick-task")
+        else {"KRAFT_CONFIG_DIR": str(library)}
+    )
 
     kraft = _project_kraft(TemplateLibrary.from_yaml_dir(library).resolve_chain(chain))
     lite = kl_chains.resolve(tmp_path, env, chain)
@@ -357,7 +361,7 @@ OVER_THE_BUILTIN = """\
     """
 
 
-@pytest.mark.parametrize("chain", ["default", "quick-task", "ship"])
+@pytest.mark.parametrize("chain", ["default", "hands-off", "quick-task", "ship"])
 def test_a_seeded_home_resolves_as_kraft_resolves_it(kl_modules, tmp_path, monkeypatch, chain):
     """A home Kraft seeds today is thin chains over its built-in add-on, which
     is the library Lite bundles: Lite reads it, as the README says it reads the

@@ -24,8 +24,10 @@ NOTIFIED = "drift-notified.json"
 
 
 def _full_copies(templates: Path) -> list[str]:
-    """Local chains that share an id with a `kraft-default` chain and do not
-    extend it: they hide the built-in's, so releases never reach them."""
+    """Local chains that share an id with a `kraft-default` chain and extend
+    nothing: they hide the built-in's, so releases never reach them. One that
+    extends another chain is its owner's choice (a `hands-off` over their own
+    `default`), not a copy."""
     from kraft.addons import builtin
 
     ids = {
@@ -41,7 +43,7 @@ def _full_copies(templates: Path) -> list[str]:
             continue
         # A chain with no `id:` is named by its file, as the library reads it.
         chain_id = data.get("id") or path.stem if isinstance(data, dict) else None
-        if chain_id in ids and data.get("extends") != f"{builtin.NAMESPACE}:{chain_id}":
+        if chain_id in ids and not data.get("extends"):
             out.append(
                 f"chains/{path.name} is a full copy and hides {builtin.NAMESPACE}:{chain_id}; "
                 "see Move onto kraft-default"
