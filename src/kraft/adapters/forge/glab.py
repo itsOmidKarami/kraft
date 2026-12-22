@@ -614,14 +614,17 @@ class GlabCli(mr_ops.CliWaits):
         block_reason = mr_ops.classify_block_reason(detail)
         expected_sha = await git._head_sha(repo, branch)
         pipeline = await self._pipeline_on_ref(repo, branch, pipeline_id, expected_sha, view)
-        # `no_checks=False`: before the merge a missing pipeline stays a plain
-        # wait; only `branch_ci_status` reports it (Kraft-rbjo3).
+        # Another head's pipeline shows the project has CI, so this head's is late.
+        # Nor on an unmergeable read: `render_ci` takes "no checks" there for a
+        # conflict, and GitLab reports a head pushed seconds ago as unmergeable
+        # for a moment, before its pipeline exists.
+        seen = pipeline.sha or view.get("head_pipeline")
         return replace(
             pipeline,
             mergeable=mergeable,
             merge_detail=detail,
             block_reason=block_reason,
-            no_checks=False,
+            no_checks=pipeline.no_checks and not seen and mergeable is not False,
         )
 
     async def branch_ci_status(

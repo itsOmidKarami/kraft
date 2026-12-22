@@ -840,6 +840,13 @@ _CI_FILES = (
     ".woodpecker/*.yml",
     ".travis.yml",
 )
+
+
+def has_ci(root: Path) -> bool:
+    """Whether the checkout at `root` holds a CI file (`_CI_FILES`)."""
+    return any(any(root.glob(pattern)) for pattern in _CI_FILES)
+
+
 _CI_COMMAND_KEYS = {"run", "script", "commands", "command", "bash", "pwsh", "powershell"}
 _CI_DIR_KEYS = ("working-directory", "working_directory", "workingDirectory")
 #: Programs that run a project's tests through its own toolchain or scripts. A

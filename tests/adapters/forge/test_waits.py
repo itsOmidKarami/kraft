@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
-from support.harness import git, own_files
+from support.harness import git, own_files, write
 
 from kraft import events, inplace, waits
 from kraft.adapters import forge
@@ -216,6 +216,54 @@ async def test_merge_hands_a_pending_pipeline_back_to_the_scheduler(
         ("external_wait_started", None, None),
         ("external_wait_observed", "pending", "ci"),
     ]
+
+
+@pytest.mark.parametrize("handler", ["ci_poll", "merge"])
+@pytest.mark.parametrize(
+    ("ci_file", "no_checks", "minutes", "expected"),
+    [
+        (None, True, 4, "waiting"),
+        (None, True, 5, "done"),
+        # Its checks may be late, or their workflow broken: that is for a person.
+        (".github/workflows/ci.yml", True, 5, "waiting"),
+        # An app posts checks with no file in the repo.
+        (None, False, 5, "waiting"),
+    ],
+    ids=["within-the-grace", "past-the-grace", "a-ci-file", "a-registered-check"],
+)
+async def test_a_repo_with_no_ci_is_not_waited_for(
+    run_forge, repo, wait_clock, handler, ci_file, no_checks, minutes, expected
+):
+    """A forge reads a merge request with no checks as pending for ever, so a
+    repo with no CI sat out the wait's whole 90 minutes, then stopped."""
+    if ci_file:
+        write(repo, ci_file, "on: pull_request\n")
+    fake = await _opened(forge.FakeForge(ci_states=["pending"], ci_no_checks=no_checks), repo)
+
+    assert (await run_forge(fake, handler, "s1", repo=repo))[0] == "waiting"
+    wait_clock.advance(minutes * 60)
+    assert (await run_forge(fake, handler, "s2", repo=repo))[0] == expected
+
+    passed = expected == "done"
+    assert len(run_forge.events("ci_not_configured")) == passed
+    assert ("no check started in 5 minutes" in run_forge.log("s1")) is passed
+    assert bool(fake.merged) is (passed and handler == "merge")
+
+
+@pytest.mark.parametrize(
+    ("state", "no_checks", "expected"),
+    [("pending", True, "done"), ("pending", False, "waiting"), ("failed", False, "failed")],
+    ids=["no-checks", "a-pending-check", "a-red-check"],
+)
+async def test_merge_honours_ci_checks_false_only_where_no_check_is_registered(
+    run_forge, repo, state, no_checks, expected
+):
+    """`ci_checks: false` passed the CI wait, then the merge waited for the same
+    checks. One that is there still holds it."""
+    fake = await _opened(forge.FakeForge(ci_states=[state], ci_no_checks=no_checks), repo)
+
+    assert (await run_forge(fake, "merge", "m1", repo=repo, ci_checks=False))[0] == expected
+    assert bool(fake.merged) is (expected == "done")
 
 
 @pytest.mark.parametrize(

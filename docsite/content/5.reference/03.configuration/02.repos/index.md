@@ -93,7 +93,7 @@ No key on an entry passes silently. A key within two edits of a field below (`au
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `automated_review` | `{bot: LOGIN, replies, resolve_fixed}` or `{check: NAME}`, or a list of them | unset | The automated reviewers a chain's `mr.automated_review` task waits for. A list names several; `[]` names none. Unset: the task expects none. See [Automated review](#automated-review). `replies` and `resolve_fixed` are _Added in 2.7_ |
-| `ci_checks` | boolean | `true` | Set `false` on a repo with no CI, so both CI waits pass at once instead of waiting on checks that never come. See [`ci_checks`](#ci_checks). |
+| `ci_checks` | boolean | `true` | Set `false` on a repo whose CI doesn't run on merge requests, so both CI waits pass at once instead of waiting on checks that never come. A repo with no CI file needs nothing. See [`ci_checks`](#ci_checks). |
 | `post_merge_publish_jobs` | list of globs | `[]` | Failed-job names that count as publish jobs, such as a deploy to Pages. A red post-merge pipeline whose every failed job matches still files the follow-up bead but pauses no item. See [`post_merge_publish_jobs`](#post_merge_publish_jobs). _Added in 2.6_ |
 | `library_auto_update` | boolean | `false` | Take text-only changes to this repo's accepted [repo library](/reference/configuration/repo-libraries#automatic-updates) without a person. |
 
@@ -254,7 +254,7 @@ How the wait treats what a reviewer said, and when it ends, is in [How review an
 
 ### `ci_checks`
 
-The two waits are a chain's `mr.ci` task before the merge and its `mr.post_merge_ci` task after it. Each records `ci_not_configured` when it passes at once because `ci_checks` is `false`. It doesn't touch `mr.automated_review` or `mr.external_approval`, nor `ci.pipeline`, which waits for the pipeline you named. With `ci_checks` left on, a post-merge commit with no CI run can still pass early: see [How review and CI waits settle](/concepts/how-review-and-ci-waits-settle#the-post-merge-ci-wait).
+The two waits are a chain's `mr.ci` task before the merge and its `mr.post_merge_ci` task after it. Each records `ci_not_configured` when it passes at once because `ci_checks` is `false`. The merge then doesn't wait for checks either, unless the forge shows one. It doesn't touch `mr.automated_review` or `mr.external_approval`, nor `ci.pipeline`, which waits for the pipeline you named. With `ci_checks` left on, [a repo with no CI](/concepts/how-review-and-ci-waits-settle#a-repo-with-no-ci) and [a post-merge commit with no CI run](/concepts/how-review-and-ci-waits-settle#the-post-merge-ci-wait) can still pass early.
 
 ### `post_merge_publish_jobs`
 

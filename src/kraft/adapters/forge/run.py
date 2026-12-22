@@ -17,6 +17,7 @@ from pathlib import Path
 from kraft import builtins as _builtins
 from kraft import (
     config,
+    detect,
     events,
     inplace,
     item_paths,
@@ -1080,9 +1081,18 @@ async def _merge_dropped(
     return log, "merge_rejected", findings
 
 
-async def _skip_ci(db, work_item_id: str, node_id: str, hook_point: str, orig_repo: Path):
-    """A CI wait on a repo with `ci_checks: false` (Kraft-9efnk.12): passes at
-    once, before or after the merge, and records why."""
+async def _skip_ci(
+    db,
+    work_item_id: str,
+    node_id: str,
+    hook_point: str,
+    orig_repo: Path,
+    *,
+    ci_checks: bool = False,
+):
+    """A CI wait that ends because the repo has no CI, before or after the
+    merge: `ci_checks: false` says so (Kraft-9efnk.12), or, with the setting
+    on, `_no_ci` found none. Passes, and records why."""
     await db.write(
         lambda c: events.append(
             c,
@@ -1091,14 +1101,33 @@ async def _skip_ci(db, work_item_id: str, node_id: str, hook_point: str, orig_re
             {"node_id": node_id, "task": hook_point, "repo": str(orig_repo)},
         )
     )
-    return "no CI configured for this repo (ci_checks: false); not waiting\n", "done", None
+    why = (
+        f"it has no CI file and no check started in {_GRACE_MINUTES} minutes"
+        if ci_checks
+        else "ci_checks: false"
+    )
+    return f"no CI configured for this repo ({why}); not waiting\n", "done", None
 
 
-#: How long the merge commit may have no CI run at all before `merge_watch`
-#: takes it that its branch runs none (Kraft-rbjo3): a forge registers a
-#: push's runs within seconds, so minutes of nothing means none are coming --
-#: a workflow on `pull_request` only, say, merged into a non-default branch.
+#: How long a commit may have no CI run at all before a wait takes it that none
+#: is coming (Kraft-rbjo3): a forge registers a push's runs within seconds, so
+#: minutes of nothing means none are on the way. After the merge that is enough
+#: on its own, such as a workflow on `pull_request` only, merged into a
+#: non-default branch. Before it, `_no_ci` asks for more.
 NO_POST_MERGE_CI_GRACE = timedelta(minutes=5)
+_GRACE_MINUTES = int(NO_POST_MERGE_CI_GRACE.total_seconds() // 60)
+
+
+def _no_ci(
+    db, work_item_id: str, task: str, repo: Path, read: CIStatus, *, ci_checks: bool
+) -> bool:
+    """Whether to stop waiting, before the merge, for CI that is not coming:
+    the forge shows no check at all for the head, and either the repo says it
+    has no CI (`ci_checks: false`) or its checkout holds no CI file and the
+    grace is up. One registered check, from an app included, keeps the wait."""
+    return read.no_checks and (
+        not ci_checks or (not detect.has_ci(repo) and _no_run_past_grace(db, work_item_id, task))
+    )
 
 
 def _no_run_past_grace(db, work_item_id: str, task: str) -> bool:
@@ -1165,9 +1194,8 @@ async def _no_post_merge_ci(
     await db.write(
         lambda c: events.append(c, work_item_id, ForgeEvent.POST_MERGE_CI_ABSENT, payload)
     )
-    minutes = int(NO_POST_MERGE_CI_GRACE.total_seconds() // 60)
     return (
-        f"no post-merge CI on {base}: no run started for {sha[:7]} in {minutes} minutes; "
+        f"no post-merge CI on {base}: no run started for {sha[:7]} in {_GRACE_MINUTES} minutes; "
         "not waiting, and nothing was checked\n",
         "done",
         None,
@@ -1855,6 +1883,15 @@ async def _run_one(
             log, status = await ci.render_ci(
                 ci_status, forge=forge, repo=repo, branch=branch, head_sha=head_sha
             )
+            if status == "waiting" and _no_ci(
+                db, work_item_id, hook_point, repo, ci_status, ci_checks=ci_checks
+            ):
+                return (
+                    *await _skip_ci(
+                        db, work_item_id, node_id, hook_point, orig_repo, ci_checks=ci_checks
+                    ),
+                    None,
+                )
             if status == "abandoned":
                 status = await _stop_for_abandoned_run(db, work_item_id, node_id, log)
             if status == "infra":
@@ -2279,6 +2316,14 @@ async def _run_one(
                 log, gate_status = await ci.render_ci(
                     ci_status, forge=forge, repo=repo, branch=branch, head_sha=head_sha
                 )
+                if gate_status == "waiting" and _no_ci(
+                    db, work_item_id, hook_point, repo, ci_status, ci_checks=ci_checks
+                ):
+                    # What the CI wait passed on is no reason to hold the merge.
+                    skipped, gate_status, _ = await _skip_ci(
+                        db, work_item_id, node_id, hook_point, orig_repo, ci_checks=ci_checks
+                    )
+                    log += skipped
                 rebased = False
                 if gate_status == "conflict":
                     # A conflict only merge ever sees gets the same rebase

@@ -2396,6 +2396,16 @@ wait out its timeout; a commit with any run, pending included, SHALL keep
 waiting.
 enforced-by: tests/adapters/forge/test_merge_watch.py::test_a_post_merge_pipeline_that_never_settles_times_out_for_a_human[no-run-past-the-grace], tests/adapters/forge/test_merge_watch.py::test_a_post_merge_pipeline_that_never_settles_times_out_for_a_human[no-run-within-the-grace], tests/adapters/forge/test_merge_watch.py::test_a_post_merge_pipeline_that_never_settles_times_out_for_a_human[a-pending-run-times-out]
 
+## REQ merge-request-wait-ends-when-the-repo-has-no-ci
+
+While the forge shows no check at all for a merge request's head, the CI wait
+before the merge and the merge itself SHALL stop waiting for one, recording
+`ci_not_configured`, when the repository sets `ci_checks: false`, or when its
+checkout holds no CI file once a short grace is up; one registered check, or a
+CI file with the setting on, SHALL keep them waiting.
+enforced-by: tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[past-the-grace-ci_poll], tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[past-the-grace-merge], tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[within-the-grace-ci_poll], tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[a-ci-file-ci_poll], tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[a-registered-check-ci_poll], tests/adapters/forge/test_waits.py::test_a_repo_with_no_ci_is_not_waited_for[a-registered-check-merge], tests/adapters/forge/test_waits.py::test_merge_honours_ci_checks_false_only_where_no_check_is_registered[no-checks], tests/adapters/forge/test_waits.py::test_merge_honours_ci_checks_false_only_where_no_check_is_registered[a-pending-check], tests/adapters/forge/test_waits.py::test_merge_honours_ci_checks_false_only_where_no_check_is_registered[a-red-check], tests/adapters/forge/test_glab.py::test_glab_ci_status_says_when_a_merge_request_has_no_pipeline[draft_status-True]
+origin: src/kraft/adapters/forge/run.py §_no_ci -- a forge reads a merge request with no checks as pending for ever, so a repo with no CI waited 90 minutes and then stopped. A CI file with no check past the grace stays a wait, because its workflow may be late or broken, and a person decides that.
+
 ## REQ post-merge-wait-watches-the-merge-commit
 
 The post-merge CI wait SHALL read the CI of the commit the item merged, kept
