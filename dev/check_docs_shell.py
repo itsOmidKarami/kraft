@@ -34,6 +34,7 @@ READMES = [
         "plugins/kraft/README.md",
         "plugins/kraft-lite/README.md",
         "plugins/herdr/README.md",
+        "plugins/herdr-app/README.md",
         "addons/kraft-superpowers/README.md",
     )
 ]

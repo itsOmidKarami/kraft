@@ -30,7 +30,7 @@ verification runs it.
 | `e2e (real CLIs)` *(python)* | the e2e tier against real `bd`, bubblewrap, Docker and podman | `just test -m e2e --no-testmon`; a test whose CLI is missing skips |
 | `kraft-lite on python 3.10 / 3.14` | `plugins/kraft-lite/tests` with nothing installed but pytest | `uv run --python 3.10 --no-project --with pytest pytest plugins/kraft-lite/tests -q` (or `3.14`) |
 | `herdr plugin on python 3.9 / 3.14` | `plugins/herdr/tests` with nothing installed but pytest | `uv run --python 3.9 --no-project --with pytest pytest plugins/herdr/tests -q --confcutdir plugins/herdr` (or `3.14`) |
-| `frontend` *(code)* | `npm ci`, `npm run build` (which typechecks), `npm test` | `just test-ui` |
+| `frontend` *(code)* | `npm ci`, `npm run build` (which typechecks), `npm test`; then the rules of the Kraft panel for the Herdr desktop app, `plugins/herdr-app/tests` | `just test-ui`, then `just test-herdr-app` |
 | `vscode` *(code)* | typecheck, unit tests, integration tests | `just test-vscode`, then `npm run test:integration` in `vscode/` |
 | `playwright` *(code)* | the browser e2e suite against a fixture server | `just e2e-ci` |
 | `ui contract` *(code)* | the UI contract and icon-only audit: the built SPA in a browser on a mocked API, no Kraft server (`frontend/e2e/contract/`); then the dashboard demo's smoke suite (`frontend/e2e/demo/`) | `just ui-contract`, then `just demo-smoke` |

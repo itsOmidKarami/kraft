@@ -68,6 +68,8 @@ BLIND: tuple[tuple[str, bool], ...] = (
     # kraft-lite's skills, methods, evals, bundled config and manifests are read
     # by its own tests; its `.py` is imported in-process, which testmon traces.
     ("plugins/kraft-lite", True),
+    # A mod for the Herdr desktop app: JavaScript, and the contract a test reads.
+    ("plugins/herdr-app", False),
 )
 
 #: A blind file whose readers are known, so an edit to it adds them rather than
@@ -95,6 +97,8 @@ EDIT_TESTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # config and methods; `conftest.texts` globs every skill), and the whole plugin
     # suite plus the parity file runs in seconds, so the whole directory is named.
     ("plugins/kraft-lite", ("plugins/kraft-lite/tests", "tests/plugins/test_kraft_lite_parity.py")),
+    # The Herdr desktop app's panel: its own tests run on Node, in CI's `frontend` job.
+    ("plugins/herdr-app", ("tests/api/test_herdr_app_contract.py", "tests/test_licensing.py")),
     # Kraft's own skills: read for their wording and examples, and as the
     # method of every agent launch. That reaches nearly every test that walks a
     # chain, but only the fake agents read it there, and they skip a method

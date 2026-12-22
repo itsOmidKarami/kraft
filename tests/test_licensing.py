@@ -1,4 +1,4 @@
-"""All three LICENSE files carry the same Apache-2.0 text.
+"""All four LICENSE files carry the same Apache-2.0 text.
 
 A relicense that misses a copy is how a repository ends up claiming two
 licenses at once, and nothing else in the suite would notice.
@@ -13,6 +13,7 @@ LICENSES = (
     ROOT / "LICENSE",
     ROOT / "plugins" / "kraft" / "LICENSE",
     ROOT / "plugins" / "kraft-lite" / "LICENSE",
+    ROOT / "plugins" / "herdr-app" / "LICENSE",
 )
 
 
