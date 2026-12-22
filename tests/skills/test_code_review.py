@@ -66,7 +66,11 @@ def test_it_walks_the_spec_and_leaves_out_what_was_built_elsewhere(text):
 
     assert "Go through the spec's requirements one at a time" in intent
     assert "One the code doesn't meet is `critical`" in intent
-    assert "`[DONE]`, those were built elsewhere" in intent
+    assert "with nothing built it needs no `file`" in intent
+    assert "a step done another way is no finding while the requirement holds" in intent
+    assert "Leave out what the spec puts out of scope" in intent
+    assert "Tasks it tags `[DONE]`, and tasks your instructions give to another slice" in intent
+    assert "findings from an earlier round, don't walk the whole spec again" in intent
 
 
 def test_the_seeded_code_review_task_selects_this_skill():

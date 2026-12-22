@@ -40,11 +40,16 @@ Look for, in rough order of what actually bites:
   Go through the spec's requirements one at a time and find the code that meets
   each, in the diff or already there. The diff shows only what was built, so a
   requirement nobody built is found no other way. One the code doesn't meet is
-  `critical`; its `message` quotes the requirement. The plan is how someone meant
-  to get there: a step done another way is no finding while the requirement
-  holds. Leave out what the spec puts out of scope. When the plan tags tasks
-  `[DONE]`, those were built elsewhere, so only what its other tasks deliver is
-  yours to look for.
+  `critical`; its `message` quotes the requirement, and with nothing built it
+  needs no `file`. The plan is how someone meant to get there: a step done
+  another way is no finding while the requirement holds. Leave out what the spec
+  puts out of scope.
+
+  You may be reviewing part of the plan. Tasks it tags `[DONE]`, and tasks your
+  instructions give to another slice or a later step, are built elsewhere: only
+  what the other tasks deliver is yours to look for. When your instructions list
+  findings from an earlier round, don't walk the whole spec again: check the
+  requirements that round reported, and those the new commits touch.
 - **Error and edge paths.** What happens on empty, on missing, on a failed
   call, on a concurrent second caller. Tests written alongside a change tend to
   cover the path the author had in mind.

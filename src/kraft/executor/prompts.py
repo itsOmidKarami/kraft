@@ -736,6 +736,23 @@ def slice_skips_note(task: AgentTask, work_item_row, db) -> str:
     )
 
 
+def groundwork_note(task: AgentTask, work_item_row, db) -> str:
+    """For a task with a method of its own, a review above all, while a sliced
+    plan's shared tasks run in the parent: the plan it reads still lists every
+    slice's tasks, and only the implementer is told which to build
+    (`slices.prelude_note`). Without this it reports the slices' work as missing."""
+    if task.skill is None:
+        return ""
+    state = db.read(lambda c: _store.group_state(c, work_item_row["id"]))
+    if state is None or state.phase != "prelude" or state.prelude_done:
+        return ""
+    return (
+        "\n\nOnly the groundwork of this plan is being built now: the tasks its `## Slices` "
+        "section gives to no slice. The slices are built after this step, so what only their "
+        "tasks deliver isn't missing."
+    )
+
+
 #: A slice's child builds its own tasks only (`slices_docs`: the plan it reads
 #: has every other task tagged `[DONE]`).
 _SLICE_CHILD_NOTE = (

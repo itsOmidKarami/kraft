@@ -86,6 +86,7 @@ def test_gate_review_guidance_checks_a_plan_against_the_code_and_not_only_its_sp
 
     assert "Open what each step relies on" in plan
     assert "A claim the code contradicts is a reject: name the file and line" in plan
+    assert "Code the plan itself is about to add isn't a false claim" in plan
 
 
 def test_gate_review_guidance_has_a_checks_first_section_that_passes_and_never_edits():

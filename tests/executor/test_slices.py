@@ -173,6 +173,36 @@ async def test_re_entering_a_forked_group_files_no_children_again(item_on, plann
     assert len([e for e in it.events() if e["type"] == "slices_forked"]) == 1
 
 
+@pytest.mark.parametrize(
+    ("phase", "done", "skill", "told"),
+    [
+        ("prelude", False, "kraft:code-review", True),
+        ("prelude", False, None, False),
+        ("prelude", True, "kraft:code-review", False),
+        ("joined", True, "kraft:code-review", False),
+    ],
+    ids=["its-review", "its-implementer", "groundwork-passed", "joined"],
+)
+async def test_a_review_of_the_groundwork_is_told_the_slices_come_later(
+    item_on, phase, done, skill, told
+):
+    """The parent's plan lists every slice's tasks: the review that walks the
+    spec would report them all as missing. The implementer has its own note."""
+    from kraft.executor import prompts
+    from kraft.templates.models import AgentTask
+
+    it = await item_on([_body("implementation")])
+    state = store.GroupState(group="slices", phase=phase, generation=1, prelude_done=done)
+    await it.database.write(lambda c: store.set_group_state(c, it.id, state))
+    task = AgentTask.model_validate(
+        {"id": "r", "kind": "agent", "harness": "claude", "prompt": "p", "skill": skill}
+    )
+
+    note = prompts.groundwork_note(task, it.row(), it.database)
+
+    assert ("Only the groundwork of this plan is being built now" in note) is told
+
+
 async def test_a_prelude_runs_in_the_parent_before_the_fork(item_on, planned):
     write(planned, "plan.md", PLAN.replace("Task 3.", "Task 3.\n").replace("Tasks 1-2.", "Task 1."))
     commit_all(planned, "plan with groundwork")

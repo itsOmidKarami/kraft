@@ -65,9 +65,11 @@ couldn't read.
   it. Open what each step relies on: the files, functions, columns, commands and
   behaviour it names, and the callers of what it changes. A claim the code
   contradicts is a reject: name the file and line, and say what is true there.
-  Then ask whether the plan's own tests would fail if a step were built wrong.
+  Code the plan itself is about to add isn't a false claim, and neither is a line
+  number that is a little off. Then ask whether the plan's own tests would fail if a step were built wrong.
   Missing test steps and hand-wavy steps ("handle errors appropriately") are
-  rejects. In `concerns`, name the claims you checked, and any you couldn't.
+  rejects. Unless you reject, name in `concerns` the claims you checked, and any
+  you couldn't.
 - **A gate about a chain revision** — the change set a chain-review agent
   proposed for the nodes still to run, shown with each change's evidence and the
   diff it makes. Does each change follow from the line of the spec or plan it
