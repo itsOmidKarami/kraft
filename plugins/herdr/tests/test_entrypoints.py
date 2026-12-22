@@ -14,10 +14,25 @@ import kraft_herdr
 @pytest.fixture
 def fakes(tmp_path, monkeypatch):
     f = Fakes(tmp_path / "fakes").install(monkeypatch)
+    # A person's own workspace: Herdr names one after its folder.
     f.reply(
         "herdr", "workspace list", result(workspaces=[{"label": "Kraft", "workspace_id": "w1"}])
     )
+    f.reply(
+        "herdr",
+        "workspace create",
+        result(workspace={"workspace_id": "w7"}, root_pane={"pane_id": "w7:p1"}),
+    )
+    f.reply("herdr", "pane list", result(panes=[]))
+    f.reply(
+        "herdr",
+        "plugin pane open",
+        result(plugin_pane={"pane": {"pane_id": "w1:p4", "tab_id": "w1:t4"}}),
+    )
     return f
+
+
+ITEMS = {"aaaaaaaa1": {"pane": "w1:p2", "label": "aaaaaaaa a title"}}
 
 
 @pytest.mark.parametrize(
@@ -35,9 +50,12 @@ def fakes(tmp_path, monkeypatch):
 )
 def test_start_opens_the_bridge_once(fakes, tmp_path, present, running, close_fails):
     state = tmp_path / "state"
-    panes = [{"pane_id": "w1:p1", "label": "kraft bridge"}] if present else []
+    state.mkdir()
+    (state / "panes.json").write_text(json.dumps({"items": ITEMS, "workspace": "w1"}))
+    panes = [{"pane_id": "w1:p2", "label": "aaaaaaaa a title", "workspace_id": "w1"}]
+    if present:
+        panes.append({"pane_id": "w1:p1", "label": "kraft bridge", "workspace_id": "w1"})
     fakes.reply("herdr", "pane list", result(panes=panes))
-    fakes.reply("herdr", "plugin pane open", result(plugin_pane={"pane": {"pane_id": "w1:p4"}}))
     if close_fails:
         fakes.reply("herdr", "pane close", {"exit": 1, "stderr": "pane_not_found"})
     herdr, lock_free = kraft_herdr.Herdr(), []
@@ -73,6 +91,48 @@ def test_start_opens_the_bridge_once(fakes, tmp_path, present, running, close_fa
     assert call[call.index("--placement") + 1] == "tab" and "--no-focus" in call
     # named, so the next start (a live handoff runs it again) finds it
     assert [a[2:] for a in fakes.calls("herdr", "pane rename")] == [["w1:p4", "kraft bridge"]]
+    assert [a[2:] for a in fakes.calls("herdr", "tab rename")] == [["w1:t4", "kraft bridge"]]
+
+
+@pytest.mark.parametrize(
+    ("recorded", "label", "want"),
+    [
+        pytest.param(None, None, "w7", id="first-start"),
+        pytest.param("w2", "kraft bridge", "w2", id="bridge-tab-restored"),
+        pytest.param("w2", "aaaaaaaa a title", "w2", id="only-item-tabs-left"),
+        pytest.param("w2", None, "w7", id="workspace-closed"),
+        # Herdr's saved session was lost and its ids start over.
+        pytest.param("w2", "notes", "w7", id="id-now-a-persons-own"),
+        pytest.param("w2", "", "w7", id="id-now-an-unnamed-pane"),
+        # A bridge tab an older plugin put in a person's own workspace.
+        pytest.param(None, "kraft bridge", "w7", id="never-recorded"),
+    ],
+)
+def test_start_uses_only_a_workspace_it_made(fakes, tmp_path, recorded, label, want):
+    state = tmp_path / "state"
+    state.mkdir()
+    items = {**ITEMS, "bbbbbbbb1": {"pane": "w2:p9"}}  # one whose naming failed has no label
+    (state / "panes.json").write_text(json.dumps({"items": items, "workspace": recorded}))
+    panes = [] if label is None else [{"pane_id": "w2:p1", "workspace_id": "w2"}]
+    if label:
+        panes[0]["label"] = label
+    fakes.reply("herdr", "pane list", result(panes=panes))
+    assert kraft_herdr.start(kraft_herdr.Herdr(), state_dir=state) == 0
+    (call,) = fakes.calls("herdr", "plugin pane open")
+    assert call[call.index("--workspace") + 1] == want
+    # The shell Herdr starts a workspace with goes, once the bridge is in.
+    made = want == "w7"
+    assert (["pane", "close", "w7:p1"] in fakes.calls("herdr")) is made
+    assert len(fakes.calls("herdr", "workspace create")) == made
+    saved = json.loads((state / "panes.json").read_text())
+    assert saved == {"items": items, "workspace": want}
+
+
+def test_a_bridge_that_does_not_open_leaves_no_workspace_behind(fakes, tmp_path):
+    fakes.reply("herdr", "plugin pane open", {"exit": 1, "stderr": "no"})
+    with pytest.raises(kraft_herdr.CommandFailed):
+        kraft_herdr.start(kraft_herdr.Herdr(), state_dir=tmp_path / "state")
+    assert fakes.calls("herdr", "pane close") == [["pane", "close", "w7:p1"]]
 
 
 @pytest.fixture
@@ -101,6 +161,9 @@ def test_takeover_refuses_a_non_kraft_pane(fakes, state_dir, capsys):
     )
     assert code == 1
     assert "not a Kraft item tab" in capsys.readouterr().err
+    # stderr ends in Herdr's plugin log, which nobody is looking at.
+    (shown,) = fakes.calls("herdr", "notification show")
+    assert "not a Kraft item tab" in shown[shown.index("--body") + 1]
     assert fakes.calls("herdr", "pane split") == [] and fakes.calls("herdr", "pane run") == []
 
 
@@ -113,6 +176,8 @@ def test_load_config_defaults(tmp_path):
     assert kraft_herdr.load_config(tmp_path) == {"notify": False, "kraft": "kraft"}
     (tmp_path / "config.json").write_text("not json")
     assert kraft_herdr.load_config(tmp_path) == {"notify": False, "kraft": "kraft"}
+    (tmp_path / "config.json").write_text('{"kraft": null}')
+    assert kraft_herdr.load_config(tmp_path) == {"notify": False, "kraft": "kraft"}
     (tmp_path / "config.json").write_text('{"notify": true, "kraft": "/opt/kraft", "other": 1}')
     assert kraft_herdr.load_config(tmp_path) == {"notify": True, "kraft": "/opt/kraft"}
 
@@ -121,9 +186,8 @@ def test_the_manifest_declares_every_entry_point_the_script_has():
     tomllib = pytest.importorskip("tomllib")  # 3.11+; the 3.9 floor skips it
     manifest = tomllib.loads((Path(kraft_herdr.__file__).parent / "herdr-plugin.toml").read_text())
     assert manifest["min_herdr_version"] == "0.9.2"
-    assert {p["id"] for p in manifest["panes"]} == {"bridge", "item"}
-    assert [a["id"] for a in manifest["actions"]] == ["takeover"]
-    commands = [manifest["startup"][0]["command"]]
-    commands += [p["command"] for p in manifest["panes"]] + [manifest["actions"][0]["command"]]
-    assert {c[-1] for c in commands} == {"start", "bridge", "item", "takeover"}
-    assert all(c[:2] == ["python3", "kraft_herdr.py"] for c in commands)
+    assert [p["id"] for p in manifest["panes"]] == ["bridge", "item"]
+    assert [a["id"] for a in manifest["actions"]] == ["start", "takeover"]
+    assert manifest["startup"][0]["command"] == ["python3", "kraft_herdr.py", "start"]
+    for entry in manifest["panes"] + manifest["actions"]:
+        assert entry["command"] == ["python3", "kraft_herdr.py", entry["id"]]

@@ -13,6 +13,7 @@ just docs-screenshots              # the web UI, from the dashboard demo
 just docs-screenshots -g storage   # one picture, by its test name
 just vscode-screenshots            # the VS Code extension (vscode/media/, copied here)
 just console-screenshot            # the console, from a seeded dev instance (below)
+just herdr-screenshots             # Kraft in Herdr, from a seeded dev instance (below)
 just readme-gif                    # the README's loop, from a fresh dev instance (below)
 ```
 
@@ -35,6 +36,12 @@ selects *Design the caching layer* so the peek shows its spec (writing a real
 one over the fake agent's `fake spec body`), and renders Textual's SVG to a
 PNG. The top line names the newest release tag; pass `--version` in a clone
 without tags.
+
+`just herdr-screenshots` needs the same filled dev instance, and `herdr` on the
+`PATH`. It runs this checkout's plugin in a real Herdr with a temporary home, so
+your own Herdr is neither read nor changed, and draws the terminal's screen as a
+PNG. The board shows five items, one per status, and the takeover's agent is a
+stand-in that prints one line.
 
 `just readme-gif` records `run.gif` and `run.mp4` from a fresh dev instance:
 `just dev-reset`, `just dev` in one terminal, then the recipe. It files one item
@@ -75,6 +82,8 @@ at its size on screen, so text reads at its real size.
 | `access.png` | 1230×700 | Settings › Access | web UI › Templates and Settings, remote access |
 | `appearance.png` | 1230×700 | Settings › Appearance on the default look | web UI › Templates and Settings |
 | `console.png` | 1482×880 | `kraft console` on the board, its peek on a gate | console reference |
+| `herdr-workspace.png` | 1137×604 | the Kraft workspace in Herdr: item tabs, one item's log, an agent per state in the sidebar | Kraft in Herdr |
+| `herdr-takeover.png` | 1137×604 | the same, with a takeover's pane beside its item's log | Kraft in Herdr |
 | `vscode-*.png` | various | copies of `vscode/media/screenshot-*.png` | Kraft for VS Code |
 
 The docs home crops `board`, `item`, `review` and `mobile` in CSS
