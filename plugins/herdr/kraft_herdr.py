@@ -255,14 +255,15 @@ class Herdr:
         return panes
 
     def shows_item(self, pane: dict, item_id: str) -> bool:
-        """Whether a pane runs that item's tab. After a restart Herdr lists a tab
-        nobody has opened yet but runs nothing in it. Then its saved session is back,
-        so its ids still mean what they did when they were written down."""
+        """Whether a pane runs that item's tab. After a restart Herdr holds back a tab
+        with an agent until someone opens it, and runs nothing there. It names a
+        built-in agent there, as in a person's own tab that has the id by now, but
+        not any other, like ours, until that is reported again."""
         try:
             info = self.run("pane", "process-info", "--pane", pane["pane_id"])
         except CommandFailed as exc:
             if "pane_not_found" in str(exc):
-                return True
+                return pane.get("agent") in (None, AGENT)
             raise
         for process in _dig(info, "process_info", "foreground_processes"):
             argv = process.get("argv") or []

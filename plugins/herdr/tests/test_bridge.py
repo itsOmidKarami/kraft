@@ -269,24 +269,29 @@ SCRIPT = "/plugins/herdr/kraft_herdr.py"
 
 
 @pytest.mark.parametrize(
-    ("record", "running"),
+    ("record", "running", "agent"),
     [
-        pytest.param({"terminal": "term-1"}, None, id="renamed"),
+        pytest.param({"terminal": "term-1"}, None, None, id="renamed"),
         # Herdr restarted before the bridge saw the new name: another terminal.
-        pytest.param({"terminal": "term-0"}, NOT_STARTED, id="restarted-not-opened-yet"),
+        # Herdr forgets our agent then, until the bridge reports it.
+        pytest.param({"terminal": "term-0"}, NOT_STARTED, None, id="restarted-not-opened-yet"),
+        pytest.param({"terminal": "term-0"}, NOT_STARTED, "kraft", id="restarted-and-reported"),
         pytest.param(
-            {"terminal": "term-0"}, runs(SCRIPT, "item", "aaaaaaaa1", "kraft"), id="restarted"
+            {"terminal": "term-0"},
+            runs(SCRIPT, "item", "aaaaaaaa1", "kraft"),
+            None,
+            id="restarted",
         ),
         # A record from before terminals were kept.
-        pytest.param({}, runs("kraft_herdr.py", "item"), id="updated"),
+        pytest.param({}, runs("kraft_herdr.py", "item"), None, id="updated"),
     ],
 )
-def test_an_item_pane_a_person_renamed_keeps_its_tab(fakes, state_dir, record, running):
+def test_an_item_pane_a_person_renamed_keeps_its_tab(fakes, state_dir, record, running, agent):
     """And its name: the bridge gives each title once."""
     named = {"pane": "w1:p5", "label": TITLE, "named": ["w1:t5", TITLE]}
     save(state_dir, aaaaaaaa1={**named, **record})
     pane = {"pane_id": "w1:p5", "tab_id": "w1:t5", "terminal_id": "term-1", "label": "my notes"}
-    fakes.reply("herdr", "pane list", result(panes=[pane]))
+    fakes.reply("herdr", "pane list", result(panes=[{**pane, "agent": agent}]))
     if running:
         fakes.reply("herdr", "pane process-info", running)
     board(fakes, row("aaaaaaaa1", "running"))
@@ -417,16 +422,18 @@ def test_a_pane_belongs_to_one_item(fakes, state_dir):
 
 @pytest.mark.parametrize("status", ["running", "done"])
 @pytest.mark.parametrize(
-    ("recorded", "now", "argv"),
+    ("recorded", "now", "running"),
     [
-        pytest.param(TITLE, "notes", [], id="renamed"),
-        pytest.param(None, None, [], id="neither-has-a-name"),
-        pytest.param("notes", "notes", [], id="a-name-a-person-gave-both"),
-        pytest.param(TITLE, "wip", [SCRIPT, "item", "bbbbbbbb1", "kraft"], id="another-items"),
+        pytest.param(TITLE, "notes", runs(), id="renamed"),
+        pytest.param(None, None, runs(), id="neither-has-a-name"),
+        pytest.param("notes", "notes", runs(), id="a-name-a-person-gave-both"),
+        pytest.param(TITLE, "wip", runs(SCRIPT, "item", "bbbbbbbb1", "kraft"), id="another-items"),
+        # Herdr restarted once more: it holds back a tab with an agent until it is opened.
+        pytest.param(TITLE, None, NOT_STARTED, id="a-persons-agent-not-opened-yet"),
     ],
 )
 def test_a_pane_id_that_now_names_another_pane_is_left_alone(
-    fakes, state_dir, status, recorded, now, argv
+    fakes, state_dir, status, recorded, now, running
 ):
     """Herdr's saved session was lost and its ids start over: the recorded pane is
     now a person's own."""
@@ -434,9 +441,9 @@ def test_a_pane_id_that_now_names_another_pane_is_left_alone(
     (state_dir / "panes.json").write_text(
         json.dumps({"items": {"aaaaaaaa1": {"pane": "w1:p5", "label": recorded}}})
     )
-    pane = {"pane_id": "w1:p5", "tab_id": "w1:t5", "label": now}
+    pane = {"pane_id": "w1:p5", "tab_id": "w1:t5", "label": now, "agent": "claude"}
     fakes.reply("herdr", "pane list", result(panes=[pane]))
-    fakes.reply("herdr", "pane process-info", runs(*argv))
+    fakes.reply("herdr", "pane process-info", running)
     board(fakes, row("aaaaaaaa1", status))
     bridge(state_dir).reconcile()
     assert "w1:p5" not in [a[2] for a in fakes.calls("herdr", "pane rename")]
