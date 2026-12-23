@@ -55,8 +55,8 @@
         </aside>
         <h2>
             <span class="text">346 statements &nbsp;</span>
-            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">330<span class="text"> run</span></button>
-            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">16<span class="text"> missing</span></button>
+            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">329<span class="text"> run</span></button>
+            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">17<span class="text"> missing</span></button>
             <button type="button" class="exc show_exc button_toggle_exc" value="exc" data-shortcut="x" title="Toggle lines excluded">4<span class="text"> excluded</span></button>
         </h2>
         <p class="text">
@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_323e79e8bb4dca6e_takeover_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-23 18:08 +0000
+            created at 2026-12-23 18:25 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -491,8 +491,8 @@
     <p class="run"><span class="n"><a id="t409" href="#t409">409</a></span><span class="t">            <span class="key">if</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">idle_s</span> <span class="key">is</span> <span class="key">not</span> <span class="key">None</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t410" href="#t410">410</a></span><span class="t">                <span class="key">try</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t411" href="#t411">411</a></span><span class="t">                    <span class="nam">size</span> <span class="op">=</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">log</span><span class="op">.</span><span class="nam">stat</span><span class="op">(</span><span class="op">)</span><span class="op">.</span><span class="nam">st_size</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t412" href="#t412">412</a></span><span class="t">                <span class="key">except</span> <span class="nam">OSError</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t413" href="#t413">413</a></span><span class="t">                    <span class="nam">size</span> <span class="op">=</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">last_size</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t412" href="#t412">412</a></span><span class="t">                <span class="key">except</span> <span class="nam">OSError</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t413" href="#t413">413</a></span><span class="t">                    <span class="nam">size</span> <span class="op">=</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">last_size</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t414" href="#t414">414</a></span><span class="t">                <span class="key">if</span> <span class="nam">size</span> <span class="op">&gt;</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">last_size</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t415" href="#t415">415</a></span><span class="t">                    <span class="nam">turn</span><span class="op">.</span><span class="nam">last_size</span><span class="op">,</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">active_at</span> <span class="op">=</span> <span class="nam">size</span><span class="op">,</span> <span class="nam">caps</span><span class="op">.</span><span class="nam">monotonic</span><span class="op">(</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t416" href="#t416">416</a></span><span class="t">                <span class="key">elif</span> <span class="nam">caps</span><span class="op">.</span><span class="nam">monotonic</span><span class="op">(</span><span class="op">)</span> <span class="op">-</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">active_at</span> <span class="op">&gt;=</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">idle_s</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
@@ -511,9 +511,9 @@
     <p class="run run2"><span class="n"><a id="t429" href="#t429">429</a></span><span class="t">                <span class="nam">turn</span><span class="op">.</span><span class="nam">log</span><span class="op">,</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">usage_offset</span><span class="op">,</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">seen</span><span class="op">,</span> <span class="nam">self</span><span class="op">.</span><span class="nam">launch</span><span class="op">.</span><span class="nam">reader</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t430" href="#t430">430</a></span><span class="t">            <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t431" href="#t431">431</a></span><span class="t">            <span class="key">if</span> <span class="nam">live</span> <span class="key">is</span> <span class="key">not</span> <span class="key">None</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t432" href="#t432">432</a></span><span class="t">                <span class="key">await</span> <span class="nam">self</span><span class="op">.</span><span class="nam">db</span><span class="op">.</span><span class="nam">write</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis mis2 show_mis"><span class="n"><a id="t433" href="#t433">433</a></span><span class="t">                    <span class="key">lambda</span> <span class="nam">c</span><span class="op">:</span> <span class="nam">store</span><span class="op">.</span><span class="nam">session_progress</span><span class="op">(</span><span class="nam">c</span><span class="op">,</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">sid</span><span class="op">,</span> <span class="nam">live</span><span class="op">,</span> <span class="nam">work_item_id</span><span class="op">=</span><span class="nam">self</span><span class="op">.</span><span class="nam">wid</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis mis2 show_mis"><span class="n"><a id="t434" href="#t434">434</a></span><span class="t">                <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t432" href="#t432">432</a></span><span class="t">                <span class="key">await</span> <span class="nam">self</span><span class="op">.</span><span class="nam">db</span><span class="op">.</span><span class="nam">write</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t433" href="#t433">433</a></span><span class="t">                    <span class="key">lambda</span> <span class="nam">c</span><span class="op">:</span> <span class="nam">store</span><span class="op">.</span><span class="nam">session_progress</span><span class="op">(</span><span class="nam">c</span><span class="op">,</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">sid</span><span class="op">,</span> <span class="nam">live</span><span class="op">,</span> <span class="nam">work_item_id</span><span class="op">=</span><span class="nam">self</span><span class="op">.</span><span class="nam">wid</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t434" href="#t434">434</a></span><span class="t">                <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t435" href="#t435">435</a></span><span class="t">        <span class="key">except</span> <span class="nam">Exception</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t436" href="#t436">436</a></span><span class="t">            <span class="nam">logger</span><span class="op">.</span><span class="nam">exception</span><span class="op">(</span><span class="str">&quot;open agent %s: usage progress tick failed for %s&quot;</span><span class="op">,</span> <span class="nam">self</span><span class="op">.</span><span class="nam">wid</span><span class="op">,</span> <span class="nam">turn</span><span class="op">.</span><span class="nam">sid</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t437" href="#t437">437</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -664,7 +664,7 @@
             <a class="nav" href="z_323e79e8bb4dca6e_takeover_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-23 18:08 +0000
+            created at 2026-12-23 18:25 +0000
         </p>
     </div>
 </footer>
