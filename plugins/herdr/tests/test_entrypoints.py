@@ -103,6 +103,7 @@ def test_start_opens_the_bridge_once(fakes, tmp_path, present, running, close_fa
         pytest.param("w2", None, "w7", id="workspace-closed"),
         # Herdr's saved session was lost and its ids start over.
         pytest.param("w2", "notes", "w7", id="id-now-a-persons-own"),
+        pytest.param("w2", "wip", "w7", id="a-name-a-person-gave-an-item"),
         pytest.param("w2", "", "w7", id="id-now-an-unnamed-pane"),
         # A bridge tab an older plugin put in a person's own workspace.
         pytest.param(None, "kraft bridge", "w7", id="never-recorded"),
@@ -111,7 +112,8 @@ def test_start_opens_the_bridge_once(fakes, tmp_path, present, running, close_fa
 def test_start_uses_only_a_workspace_it_made(fakes, tmp_path, recorded, label, want):
     state = tmp_path / "state"
     state.mkdir()
-    items = {**ITEMS, "bbbbbbbb1": {"pane": "w2:p9"}}  # one whose naming failed has no label
+    # One whose naming failed has no label, and an older bridge kept a person's.
+    items = {**ITEMS, "bbbbbbbb1": {"pane": "w2:p9"}, "cccccccc1": {"label": "wip"}}
     (state / "panes.json").write_text(json.dumps({"items": items, "workspace": recorded}))
     panes = [] if label is None else [{"pane_id": "w2:p1", "workspace_id": "w2"}]
     if label:
@@ -125,7 +127,18 @@ def test_start_uses_only_a_workspace_it_made(fakes, tmp_path, recorded, label, w
     assert (["pane", "close", "w7:p1"] in fakes.calls("herdr")) is made
     assert len(fakes.calls("herdr", "workspace create")) == made
     saved = json.loads((state / "panes.json").read_text())
-    assert saved == {"items": items, "workspace": want}
+    assert saved["workspace"] == want and saved["items"].keys() == items.keys()
+
+
+def test_start_knows_an_item_pane_a_person_renamed(fakes, tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    items = {"aaaaaaaa1": {"pane": "w2:p1", "terminal": "term-1"}}
+    (state / "panes.json").write_text(json.dumps({"items": items, "workspace": "w2"}))
+    pane = {"pane_id": "w2:p1", "workspace_id": "w2", "terminal_id": "term-1", "label": "wip"}
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
+    assert kraft_herdr.start(kraft_herdr.Herdr(), state_dir=state) == 0
+    assert fakes.calls("herdr", "workspace create") == []
 
 
 def test_a_bridge_that_does_not_open_leaves_no_workspace_behind(fakes, tmp_path):
@@ -139,25 +152,33 @@ def test_a_bridge_that_does_not_open_leaves_no_workspace_behind(fakes, tmp_path)
 def state_dir(tmp_path):
     directory = tmp_path / "state"
     directory.mkdir()
-    (directory / "panes.json").write_text(json.dumps({"items": {"aaaaaaaa1": {"pane": "w1:p3"}}}))
+    record = {"pane": "w1:p3", "terminal": "term-3"}
+    (directory / "panes.json").write_text(json.dumps({"items": {"aaaaaaaa1": record}}))
     return directory
 
 
-def test_takeover_runs_kraft_item_takeover_for_the_focused_item(fakes, state_dir):
+@pytest.mark.parametrize("focused", ["w1:p3", "w5:p1"], ids=["in-place", "just-moved"])
+def test_takeover_runs_kraft_item_takeover_for_the_focused_item(fakes, state_dir, focused):
+    fakes.reply("herdr", "pane list", result(panes=[{"pane_id": focused, "terminal_id": "term-3"}]))
     fakes.reply("herdr", "pane split", result(pane={"pane_id": "w1:p8"}))
     code = kraft_herdr.takeover(
-        kraft_herdr.Herdr(), {"focused_pane_id": "w1:p3"}, state_dir=state_dir
+        kraft_herdr.Herdr(), {"focused_pane_id": focused}, state_dir=state_dir
     )
     assert code == 0
     (split,) = fakes.calls("herdr", "pane split")
-    assert split[2] == "w1:p3"  # beside the item's tab
+    assert split[2] == focused  # beside the item's tab
     (run,) = fakes.calls("herdr", "pane run")
     assert run[2:] == ["w1:p8", "kraft item takeover aaaaaaaa1"]
 
 
-def test_takeover_refuses_a_non_kraft_pane(fakes, state_dir, capsys):
+# Herdr's ids start over when its saved session is lost, so the recorded one can be a person's.
+@pytest.mark.parametrize("focused", ["w1:p99", "w1:p3"], ids=["another-id", "a-recorded-id"])
+def test_takeover_refuses_a_non_kraft_pane(fakes, state_dir, capsys, focused):
+    pane = {"pane_id": focused, "terminal_id": "term-9"}
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
+    fakes.reply("herdr", "pane process-info", result(process_info={"foreground_processes": []}))
     code = kraft_herdr.takeover(
-        kraft_herdr.Herdr(), {"focused_pane_id": "w1:p99"}, state_dir=state_dir
+        kraft_herdr.Herdr(), {"focused_pane_id": focused}, state_dir=state_dir
     )
     assert code == 1
     assert "not a Kraft item tab" in capsys.readouterr().err

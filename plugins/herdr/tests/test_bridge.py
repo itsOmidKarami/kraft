@@ -20,7 +20,29 @@ def row(item_id, status, title="a title", **extra):
 
 def opened(pane_id):
     """What `herdr plugin pane open` answers; pane `w1:p9` is in tab `w1:t9`."""
-    return result(plugin_pane={"pane": {"pane_id": pane_id, "tab_id": pane_id.replace("p", "t")}})
+    tab = pane_id.replace("p", "t")
+    return result(
+        plugin_pane={"pane": {"pane_id": pane_id, "tab_id": tab, "terminal_id": f"term {pane_id}"}}
+    )
+
+
+def runs(*argv):
+    """What `herdr pane process-info` answers for a pane running that."""
+    processes = [{"argv": ["/bin/python3", *argv]}]
+    return result(process_info={"foreground_processes": processes})
+
+
+#: The same for a tab Herdr brought back that nobody has opened yet.
+NOT_STARTED = {"exit": 1, "stderr": '{"error":{"code":"pane_not_found"}}'}
+
+
+def save(state_dir, **records):
+    state_dir.mkdir(exist_ok=True)
+    (state_dir / "panes.json").write_text(json.dumps({"items": records}))
+
+
+def saved(state_dir):
+    return json.loads((state_dir / "panes.json").read_text())["items"]
 
 
 @pytest.fixture
@@ -31,6 +53,7 @@ def fakes(tmp_path, monkeypatch):
     monkeypatch.setenv("HERDR_WORKSPACE_ID", "w1")
     f.reply("herdr", "pane list", result(panes=[]))
     f.reply("herdr", "plugin pane open", opened("w1:p9"))
+    f.reply("herdr", "pane process-info", runs())
     f.reply("kraft", EVENTS, {"stdout": ""})
     return f
 
@@ -193,7 +216,7 @@ def test_a_refused_name_is_tried_again(fakes, state_dir, refused):
     """The item's state goes in all the same, and the next pass finds the tab it
     opened, still under the title it opens with."""
     fakes.reply("herdr", refused, [{"exit": 1, "stderr": "no"}, result()])
-    pane = {"pane_id": "w1:p9", "tab_id": "w1:t9", "label": "Kraft item"}
+    pane = {**opened("w1:p9")["stdout"]["result"]["plugin_pane"]["pane"], "label": "Kraft item"}
     fakes.reply("herdr", "pane list", [result(panes=[]), result(panes=[pane])])
     board(fakes, row("aaaaaaaa1", "running"))
     b = bridge(state_dir)
@@ -204,10 +227,23 @@ def test_a_refused_name_is_tried_again(fakes, state_dir, refused):
     assert fakes.calls("herdr", refused)[1][-1] == "aaaaaaaa a title"
 
 
+def test_a_tab_name_herdr_always_refuses_leaves_a_persons_pane_name(fakes, state_dir):
+    save(state_dir, aaaaaaaa1={"pane": "w1:p5", "terminal": "term-5", "label": "aaaaaaaa a title"})
+    pane = {"pane_id": "w1:p5", "tab_id": "w1:t5", "terminal_id": "term-5", "label": "my notes"}
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
+    fakes.reply("herdr", "tab rename", {"exit": 1, "stderr": "no"})
+    board(fakes, row("aaaaaaaa1", "running"))
+    b = bridge(state_dir)
+    b.reconcile()
+    b.reconcile()
+    assert fakes.calls("herdr", "pane rename") == []
+    assert len(fakes.calls("herdr", "tab rename")) == 2
+
+
 def test_a_tab_whose_first_report_failed_is_found_again(fakes, state_dir):
     fakes.reply("herdr", "pane rename", {"exit": 1, "stderr": "no"})
     fakes.reply("herdr", "pane report-agent", {"exit": 1, "stderr": "no"})
-    pane = {"pane_id": "w1:p9", "tab_id": "w1:t9", "label": "Kraft item"}
+    pane = {**opened("w1:p9")["stdout"]["result"]["plugin_pane"]["pane"], "label": "Kraft item"}
     fakes.reply("herdr", "pane list", [result(panes=[]), result(panes=[pane])])
     board(fakes, row("aaaaaaaa1", "running"))
     b = bridge(state_dir)
@@ -228,26 +264,31 @@ def test_a_retitle_after_a_failed_report_keeps_the_tab(fakes, state_dir):
     assert len(fakes.calls("herdr", "plugin pane open")) == 1
 
 
-def test_an_item_pane_a_person_renamed_keeps_its_tab(fakes, state_dir):
-    state_dir.mkdir()
-    (state_dir / "panes.json").write_text(
-        json.dumps(
-            {
-                "items": {
-                    "aaaaaaaa1": {
-                        "pane": "w1:p5",
-                        "label": "aaaaaaaa a title",
-                        "named": ["w1:t5", "aaaaaaaa a title"],
-                    }
-                }
-            }
-        )
-    )
-    pane = {"pane_id": "w1:p5", "tab_id": "w1:t5", "label": "my notes", "agent": "kraft"}
-    # After a restart of Herdr its panes have no agent until each is opened.
-    fakes.reply(
-        "herdr", "pane list", [result(panes=[pane]), result(panes=[{**pane, "agent": None}])]
-    )
+TITLE = "aaaaaaaa a title"
+SCRIPT = "/plugins/herdr/kraft_herdr.py"
+
+
+@pytest.mark.parametrize(
+    ("record", "running"),
+    [
+        pytest.param({"terminal": "term-1"}, None, id="renamed"),
+        # Herdr restarted before the bridge saw the new name: another terminal.
+        pytest.param({"terminal": "term-0"}, NOT_STARTED, id="restarted-not-opened-yet"),
+        pytest.param(
+            {"terminal": "term-0"}, runs(SCRIPT, "item", "aaaaaaaa1", "kraft"), id="restarted"
+        ),
+        # A record from before terminals were kept.
+        pytest.param({}, runs("kraft_herdr.py", "item"), id="updated"),
+    ],
+)
+def test_an_item_pane_a_person_renamed_keeps_its_tab(fakes, state_dir, record, running):
+    """And its name: the bridge gives each title once."""
+    named = {"pane": "w1:p5", "label": TITLE, "named": ["w1:t5", TITLE]}
+    save(state_dir, aaaaaaaa1={**named, **record})
+    pane = {"pane_id": "w1:p5", "tab_id": "w1:t5", "terminal_id": "term-1", "label": "my notes"}
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
+    if running:
+        fakes.reply("herdr", "pane process-info", running)
     board(fakes, row("aaaaaaaa1", "running"))
     b = bridge(state_dir)
     b.reconcile()
@@ -260,17 +301,47 @@ def test_an_item_pane_a_person_renamed_keeps_its_tab(fakes, state_dir):
 def test_a_pane_moved_under_another_name_is_found(fakes, state_dir, name):
     """Moved to another workspace, so its id is new, and not called what the item
     is called now. A person's own pane of the same name isn't it."""
-    state_dir.mkdir()
-    (state_dir / "panes.json").write_text(
-        json.dumps({"items": {"aaaaaaaa1": {"pane": "w1:p5", "label": name}}})
-    )
-    own = {"pane_id": "w1:p1", "tab_id": "w1:t1", "label": name}
-    moved = {"pane_id": "w5:p1", "tab_id": "w5:t1", "label": name, "agent": "kraft"}
+    save(state_dir, aaaaaaaa1={"pane": "w1:p5", "terminal": "term-5"})
+    own = {"pane_id": "w1:p1", "tab_id": "w1:t1", "label": name, "terminal_id": "term-1"}
+    moved = {"pane_id": "w5:p1", "tab_id": "w5:t1", "label": name, "terminal_id": "term-5"}
     fakes.reply("herdr", "pane list", result(panes=[own, moved]))
     board(fakes, row("aaaaaaaa1", "running"))
     bridge(state_dir).reconcile()
     assert fakes.calls("herdr", "plugin pane open") == []
     assert [r[0] for r in reports(fakes)] == ["w5:p1"]
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param({"pane": "w1:p5", "terminal": "term-5"}, id="closed"),
+        # Herdr's ids started over, and the other item's tab got this one's.
+        pytest.param({"pane": "w1:p6", "terminal": "term-0"}, id="same-id"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("label", "name"),
+    [("wip", "wip"), (None, "wip"), (TITLE, TITLE)],
+    ids=["name-in-the-record", "no-name", "the-other-items-title"],
+)
+def test_a_name_two_panes_share_is_not_an_items(fakes, state_dir, record, label, name):
+    """A person called both items' panes `wip` and closed one: a takeover there
+    must not reach the other item."""
+    save(
+        state_dir,
+        aaaaaaaa1={**record, "label": label},
+        bbbbbbbb1={"pane": "w1:p6", "terminal": "term-6", "label": label},
+    )
+    other = {"pane_id": "w1:p6", "tab_id": "w1:t6", "terminal_id": "term-6", "label": name}
+    fakes.reply("herdr", "pane list", result(panes=[{**other, "agent": "kraft"}]))
+    fakes.reply("herdr", "pane process-info", runs("kraft_herdr.py", "item"))
+    board(fakes, row("aaaaaaaa1", "running"), row("bbbbbbbb1", "running"))
+    bridge(state_dir).reconcile()
+    assert [r[0] for r in reports(fakes)] == ["w1:p9", "w1:p6"]
+    assert {i: r["pane"] for i, r in saved(state_dir).items()} == {
+        "aaaaaaaa1": "w1:p9",
+        "bbbbbbbb1": "w1:p6",
+    }
 
 
 @pytest.mark.parametrize("label", [None, "Kraft item"])
@@ -300,9 +371,9 @@ def test_a_shared_tab_is_renamed_only_if_it_was_the_items(fakes, state_dir, tab,
     """Also when the item is retitled later: only the pane follows in a person's tab."""
     state_dir.mkdir()
     old = "aaaaaaaa old"
-    record = {"pane": "w3:p2", "label": old, "named": [tab, old], "tab": tab}
+    record = {"pane": "w3:p2", "label": old, "named": [tab, old], "tab": tab, "terminal": "t2"}
     (state_dir / "panes.json").write_text(json.dumps({"items": {"aaaaaaaa1": record}}))
-    item = {"pane_id": "w3:p2", "tab_id": "w3:t1", "label": old, "agent": "kraft"}
+    item = {"pane_id": "w3:p2", "tab_id": "w3:t1", "label": old, "terminal_id": "t2"}
     fakes.reply("herdr", "pane list", result(panes=[{"pane_id": "w3:p1", "tab_id": "w3:t1"}, item]))
     b = bridge(state_dir)
     for title in ("a title", "new"):
@@ -326,6 +397,7 @@ def test_a_new_tab_is_named_even_under_an_old_tabs_id(fakes, state_dir):
     bridge(state_dir).reconcile()
     assert len(fakes.calls("herdr", "plugin pane open")) == 1
     assert [a[2:] for a in fakes.calls("herdr", "tab rename")] == [["w1:t9", label]]
+    assert [a[2:] for a in fakes.calls("herdr", "pane rename")] == [["w1:p9", label]]
 
 
 def test_a_pane_belongs_to_one_item(fakes, state_dir):
@@ -345,12 +417,16 @@ def test_a_pane_belongs_to_one_item(fakes, state_dir):
 
 @pytest.mark.parametrize("status", ["running", "done"])
 @pytest.mark.parametrize(
-    ("recorded", "now"),
-    [("aaaaaaaa a title", "notes"), (None, None)],
-    ids=["renamed", "neither-has-a-name"],
+    ("recorded", "now", "argv"),
+    [
+        pytest.param(TITLE, "notes", [], id="renamed"),
+        pytest.param(None, None, [], id="neither-has-a-name"),
+        pytest.param("notes", "notes", [], id="a-name-a-person-gave-both"),
+        pytest.param(TITLE, "wip", [SCRIPT, "item", "bbbbbbbb1", "kraft"], id="another-items"),
+    ],
 )
 def test_a_pane_id_that_now_names_another_pane_is_left_alone(
-    fakes, state_dir, status, recorded, now
+    fakes, state_dir, status, recorded, now, argv
 ):
     """Herdr's saved session was lost and its ids start over: the recorded pane is
     now a person's own."""
@@ -360,6 +436,7 @@ def test_a_pane_id_that_now_names_another_pane_is_left_alone(
     )
     pane = {"pane_id": "w1:p5", "tab_id": "w1:t5", "label": now}
     fakes.reply("herdr", "pane list", result(panes=[pane]))
+    fakes.reply("herdr", "pane process-info", runs(*argv))
     board(fakes, row("aaaaaaaa1", status))
     bridge(state_dir).reconcile()
     assert "w1:p5" not in [a[2] for a in fakes.calls("herdr", "pane rename")]
@@ -373,6 +450,14 @@ def test_a_pane_id_that_now_names_another_pane_is_left_alone(
         # Moving a pane to another workspace gives it a new id.
         pytest.param(
             [{"pane_id": "w5:p1", "workspace_id": "w5", "label": "kraft bridge"}], "w5", id="moved"
+        ),
+        pytest.param(
+            [
+                {"pane_id": "w5:p1", "workspace_id": "w5", "label": "kraft bridge"},
+                {"pane_id": "w1:p0", "workspace_id": "w1"},
+            ],
+            "w1",
+            id="its-id-before-its-name",
         ),
         pytest.param([], "w1", id="not-listed"),
     ],
@@ -425,6 +510,70 @@ def test_a_failing_item_does_not_stop_the_others(fakes, state_dir):
     board(fakes, row("aaaaaaaa1", "running"), row("bbbbbbbb1", "running"))
     bridge(state_dir).reconcile()
     assert [r[0] for r in reports(fakes)] == ["w1:p2"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param({"stdout": "opened!"}, id="not-json"),
+        pytest.param(result(pane={"id": 1}), id="another-shape"),
+        pytest.param({"sleep": 30}, id="no-answer"),
+    ],
+)
+def test_a_tab_herdr_does_not_name_is_opened_once(fakes, state_dir, monkeypatch, answer):
+    """It may well be open: asking again on every pass would fill the workspace.
+    The other items still get theirs, and are remembered."""
+    monkeypatch.setattr(kraft_herdr, "HERDR_TIMEOUT", 1.0)
+    fakes.reply("herdr", "plugin pane open", [answer, opened("w1:p2")])
+    board(fakes, row("aaaaaaaa1", "running"), row("bbbbbbbb1", "running"))
+    b = bridge(state_dir)
+    started = time.monotonic()
+    b.reconcile()
+    assert time.monotonic() - started < 15
+    pane = opened("w1:p2")["stdout"]["result"]["plugin_pane"]["pane"]
+    fakes.reply("herdr", "pane list", result(panes=[pane]))
+    b.reconcile()
+    assert len(fakes.calls("herdr", "plugin pane open")) == 2
+    assert [r[0] for r in reports(fakes)] == ["w1:p2", "w1:p2"]
+
+
+@pytest.mark.parametrize(
+    "answer", [{"stdout": "panes!"}, result(), result(panes=[{"id": "w1:p5"}])]
+)
+def test_a_pane_list_that_cannot_be_read_is_not_an_empty_one(fakes, state_dir, answer):
+    fakes.reply("herdr", "pane list", answer)
+    board(fakes, row("aaaaaaaa1", "running"))
+    with pytest.raises(kraft_herdr.CommandFailed):
+        bridge(state_dir).reconcile()
+    assert fakes.calls("herdr", "plugin pane open") == []
+
+
+@pytest.mark.parametrize("record", [None, "w1:p5"])
+def test_a_broken_record_is_an_item_without_one(fakes, state_dir, record):
+    """And costs no other item its own."""
+    other = {"pane": None, "status": "archived", "finished": True}
+    save(state_dir, aaaaaaaa1=record, bbbbbbbb1=other)
+    board(fakes, row("aaaaaaaa1", "running"))
+    bridge(state_dir).reconcile()
+    assert [r[0] for r in reports(fakes)] == ["w1:p9"]
+    assert saved(state_dir)["bbbbbbbb1"]["finished"]
+
+
+def test_a_kraft_that_hangs_is_given_up(fakes, state_dir, monkeypatch):
+    monkeypatch.setattr(kraft_herdr, "KRAFT_TIMEOUT", 0.5)
+    fakes.reply("kraft", LIST, {"sleep": 30})
+    started = time.monotonic()
+    with pytest.raises(kraft_herdr.CommandFailed, match="no answer"):
+        bridge(state_dir).reconcile()
+    assert time.monotonic() - started < 10
+
+
+def test_a_board_row_it_cannot_read_loses_no_tab(fakes, state_dir):
+    """The tabs this pass opened are written down, or the next one opens them again."""
+    board(fakes, row("aaaaaaaa1", "running"), {"title": "no id"})
+    with pytest.raises(KeyError):
+        bridge(state_dir).reconcile()
+    assert saved(state_dir)["aaaaaaaa1"]["pane"] == "w1:p9"
 
 
 def test_a_refused_label_still_records_the_item(fakes, state_dir):

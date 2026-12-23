@@ -24,7 +24,7 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 ## Built from
 
 - `mods/kraft/board.js`: every rule, with no Herdr calls. `mods/kraft/main.js`: one `View`.
-- `kraft view list --all --json` every 10 s, or 30 s while hidden, and `kraft view show ID --json` for the open row and each new stop.
+- `kraft view list --all --json` every 10 s, or 30 s while hidden, and `kraft view show ID --json` for the open row and each new stop, plus one gate told already, in turn: a reviewer can take it late.
 - `kraft item approve`, `reject`, `resume` and `retry` for actions. `osascript` for notifications, `test -d` for a tab's folder.
 - `kraft admin doctor --json` for the web UI's address, then `open`. `kraft admin start --detach` through the login shell for Start Kraft.
 - From `herdr`: `exec`, `run` (`tab.new`, `tab.select`, `layout.resize`), `spaces`, `panes`, `layout`, `props`, `nextCommand`, `shared`, `setShared`, `setBadge`, `notify`, `window`, `theme`, `home`, `settings`, `checking`; `systemNotify` and `nextSystemNotificationClick` when they exist.
@@ -35,6 +35,7 @@ A column on the right of Herdr's window that lists Kraft's live work items, the 
 - `setShared` redraws every mod, so write only what changed. It is also what stops a second copy of the panel from telling twice.
 - `exec` rejects for a missing program and for a timeout alike. Only the time tells them apart.
 - The panel reads only the Kraft on this machine: `kraft view` never follows `kraft admin init --server`. So Start Kraft looks at `kraft admin doctor` first and refuses when that is set.
+- An app opened from the Dock has none of the shell's variables but `PATH`, so the panel reads `KRAFT_HOME`, `KRAFT_PORT` and the like from `$SHELL -ilc env` once and runs `kraft` through `env` with them.
 - Start Kraft goes through `$SHELL -ilc`: Kraft finds the agents through the `PATH` it starts with, and Herdr's can be the short one of an app opened from the Dock.
 - Approve and the rest are clicks, never mod commands (`fold` is the only one): any program can send a command, and Kraft records a decision as a person's.
 - The built-in layout doesn't dock a mod. Clone it first.
