@@ -1271,7 +1271,7 @@ def _add_item(subs, common: argparse.ArgumentParser) -> None:
     mr_label = subs.add_parser(
         "mr-label",
         parents=[common],
-        help="label this item's merge request and re-create its pipeline",
+        help="label this item's merge request; on GitLab, also start a new pipeline",
     )
     # `--id`, not a positional: a positional `id` ahead of `labels` (nargs="+")
     # is ambiguous the moment two labels are given with no id — argparse's

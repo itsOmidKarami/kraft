@@ -612,7 +612,7 @@ async def open_worktree(work_item_id: str | None = None, editor: str | None = No
 
 
 async def mr_labels(labels: list[str], work_item_id: str | None = None) -> dict:
-    """Label this item's merge request and re-create its pipeline (Kraft-xh0q).
+    """Label this item's merge request; on GitLab, also start a new pipeline (Kraft-xh0q).
 
     `resolve_work_item`, not `_forbid_self_action`: the caller this exists for
     is an `on_failure` repair agent fixing its own item's merge request, the
