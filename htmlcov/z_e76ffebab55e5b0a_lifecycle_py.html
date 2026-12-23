@@ -55,8 +55,8 @@
         </aside>
         <h2>
             <span class="text">1774 statements &nbsp;</span>
-            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">1674<span class="text"> run</span></button>
-            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">100<span class="text"> missing</span></button>
+            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">1676<span class="text"> run</span></button>
+            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">98<span class="text"> missing</span></button>
             <button type="button" class="exc show_exc button_toggle_exc" value="exc" data-shortcut="x" title="Toggle lines excluded">0<span class="text"> excluded</span></button>
         </h2>
         <p class="text">
@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_e76ffebab55e5b0a_one_off_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-23 00:54 +0000
+            created at 2026-12-23 01:05 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -382,7 +382,7 @@
     <p class="run"><span class="n"><a id="t300" href="#t300">300</a></span><span class="t">        <span class="key">except</span> <span class="op">(</span><span class="nam">psutil</span><span class="op">.</span><span class="nam">NoSuchProcess</span><span class="op">,</span> <span class="nam">psutil</span><span class="op">.</span><span class="nam">AccessDenied</span><span class="op">,</span> <span class="nam">psutil</span><span class="op">.</span><span class="nam">ZombieProcess</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t301" href="#t301">301</a></span><span class="t">            <span class="key">continue</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t302" href="#t302">302</a></span><span class="t">        <span class="key">if</span> <span class="key">not</span> <span class="nam">cwd</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t303" href="#t303">303</a></span><span class="t">            <span class="key">continue</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t303" href="#t303">303</a></span><span class="t">            <span class="key">continue</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t304" href="#t304">304</a></span><span class="t">        <span class="key">try</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t305" href="#t305">305</a></span><span class="t">            <span class="nam">under</span> <span class="op">=</span> <span class="nam">Path</span><span class="op">(</span><span class="nam">cwd</span><span class="op">)</span><span class="op">.</span><span class="nam">resolve</span><span class="op">(</span><span class="op">)</span><span class="op">.</span><span class="nam">is_relative_to</span><span class="op">(</span><span class="nam">worktree</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t306" href="#t306">306</a></span><span class="t">        <span class="key">except</span> <span class="nam">OSError</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
@@ -1881,7 +1881,7 @@
     <p class="run run2"><span class="n"><a id="t1799" href="#t1799">1799</a></span><span class="t">                <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1800" href="#t1800">1800</a></span><span class="t">            <span class="key">if</span> <span class="nam">st</span><span class="op">.</span><span class="nam">db</span><span class="op">.</span><span class="nam">read</span><span class="op">(</span><span class="nam">store</span><span class="op">.</span><span class="nam">active_count</span><span class="op">)</span> <span class="op">&gt;=</span> <span class="nam">limit</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1801" href="#t1801">1801</a></span><span class="t">                <span class="key">return</span> <span class="key">await</span> <span class="nam">queued_answer</span><span class="op">(</span><span class="nam">request</span><span class="op">,</span> <span class="nam">wid</span><span class="op">,</span> <span class="str">&quot;resume&quot;</span><span class="op">,</span> <span class="nam">body</span><span class="op">,</span> <span class="nam">from_statuses</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t1802" href="#t1802">1802</a></span><span class="t">            <span class="key">raise</span> <span class="nam">HTTPException</span><span class="op">(</span><span class="num">409</span><span class="op">,</span> <span class="str">&quot;work item is not paused&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t1802" href="#t1802">1802</a></span><span class="t">            <span class="key">raise</span> <span class="nam">HTTPException</span><span class="op">(</span><span class="num">409</span><span class="op">,</span> <span class="str">&quot;work item is not paused&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t1803" href="#t1803">1803</a></span><span class="t">        <span class="key">if</span> <span class="nam">store</span><span class="op">.</span><span class="nam">group_unjoined</span><span class="op">(</span><span class="nam">row</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t1804" href="#t1804">1804</a></span><span class="t">            <span class="com"># Only once the parent&#x27;s own claim has held, so a 409 never leaves its</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t1805" href="#t1805">1805</a></span><span class="t">            <span class="com"># slices woken: the ones its pause stopped wake with it.</span>&nbsp;</span><span class="r"></span></p>
@@ -3955,7 +3955,7 @@
     <p class="pln"><span class="n"><a id="t3873" href="#t3873">3873</a></span><span class="t"><span class="com"># Kraft-xh0q layer 3. The human-gate model: design &#167;6 rule 2.</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t3874" href="#t3874">3874</a></span><span class="t"><span class="op">@</span><span class="nam">api_router</span><span class="op">.</span><span class="nam">post</span><span class="op">(</span><span class="str">&quot;/work-items/{wid}/mr-labels&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t3875" href="#t3875">3875</a></span><span class="t"><span class="key">async</span> <span class="key">def</span> <span class="nam">set_mr_labels</span><span class="op">(</span><span class="nam">wid</span><span class="op">:</span> <span class="nam">str</span><span class="op">,</span> <span class="nam">body</span><span class="op">:</span> <span class="nam">MrLabels</span><span class="op">,</span> <span class="nam">request</span><span class="op">:</span> <span class="nam">Request</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t3876" href="#t3876">3876</a></span><span class="t">    <span class="str">&quot;&quot;&quot;Label this item&#x27;s merge request and re-create its pipeline.</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t3876" href="#t3876">3876</a></span><span class="t">    <span class="str">&quot;&quot;&quot;Label this item&#x27;s merge request; on GitLab, also start a new pipeline.</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t3877" href="#t3877">3877</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t3878" href="#t3878">3878</a></span><span class="t"><span class="str">    The mechanism, not the policy: this is the thing an `on_failure` repair</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t3879" href="#t3879">3879</a></span><span class="t"><span class="str">    agent calls once it has read a red `on.ci.poll` and decided which labels</span>&nbsp;</span><span class="r"></span></p>
@@ -4190,7 +4190,7 @@
             <a class="nav" href="z_e76ffebab55e5b0a_one_off_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-23 00:54 +0000
+            created at 2026-12-23 01:05 +0000
         </p>
     </div>
 </footer>
