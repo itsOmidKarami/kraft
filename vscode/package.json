@@ -925,7 +925,7 @@
     "package": "vsce package"
   },
   "dependencies": {
-    "ws": "^8.23.2"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.0",
