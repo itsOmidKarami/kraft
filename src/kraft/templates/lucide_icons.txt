@@ -184,6 +184,7 @@ badge-indian-rupee
 badge-info
 badge-japanese-yen
 badge-minus
+badge-off
 badge-percent
 badge-plus
 badge-pound-sterling
@@ -253,6 +254,7 @@ between-horizontal-start
 between-vertical-end
 between-vertical-start
 biceps-flexed
+big-wave
 bike
 binary
 binoculars
@@ -377,7 +379,10 @@ calendar-chevrons-left
 calendar-chevrons-right
 calendar-clock
 calendar-cog
+calendar-day-first
+calendar-day-last
 calendar-days
+calendar-dot
 calendar-fold
 calendar-heart
 calendar-minus
@@ -410,7 +415,9 @@ captions-off
 car
 car-battery
 car-front
+car-plug
 car-taxi-front
+car-zap
 caravan
 card-sim
 carets-from-axis-dashed-horizontal
@@ -543,6 +550,7 @@ circle-dashed
 circle-dashed-check
 circle-divide
 circle-dollar-sign
+circle-dollar-sign-off
 circle-dot
 circle-dot-dashed
 circle-ellipsis
@@ -600,12 +608,14 @@ circle-slash
 circle-slash-2
 circle-slashed
 circle-small
+circle-small-off
 circle-speed-lines
 circle-star
 circle-stop
 circle-user
 circle-user-round
 circle-x
+circles-small
 circuit-board
 citrus
 clapperboard
@@ -648,6 +658,7 @@ clock-check
 clock-exclamation-point
 clock-fading
 clock-plus
+clock-x
 closed-caption
 cloud
 cloud-alert
@@ -806,6 +817,7 @@ droplet-off
 droplets
 drum
 drumstick
+duck
 dumbbell
 ear
 ear-off
@@ -818,6 +830,7 @@ edit
 edit-2
 edit-3
 egg
+egg-crack
 egg-fried
 egg-off
 eighth-note
@@ -977,6 +990,7 @@ fold-vertical
 folder
 folder-archive
 folder-bookmark
+folder-box
 folder-check
 folder-clock
 folder-closed
@@ -1120,6 +1134,7 @@ half-note
 ham
 hamburger
 hammer
+hammer-ball-peen
 hand
 hand-coins
 hand-fist
@@ -1182,6 +1197,7 @@ house
 house-arrow-left
 house-arrow-right
 house-cog
+house-crack-ground
 house-heart
 house-plug
 house-plus
@@ -1250,6 +1266,8 @@ laptop
 laptop-2
 laptop-minimal
 laptop-minimal-check
+laptop-minimal-off
+laptop-minimal-x
 laser
 lasso
 lasso-select
@@ -1277,6 +1295,8 @@ layout-panel-top
 layout-template
 leaf
 leafy-green
+leather
+leather-off
 lectern
 lens
 lens-concave
@@ -1637,6 +1657,7 @@ panels-top-bottom
 panels-top-left
 paper-bag
 paperclip
+parallelogram
 parasol
 parentheses
 park
@@ -1886,6 +1907,7 @@ search-alert
 search-check
 search-code
 search-exclamation-point
+search-plus
 search-slash
 search-sparkles
 search-x
@@ -1912,6 +1934,7 @@ shell
 shelving-unit
 shield
 shield-alert
+shield-arrow-right-enter
 shield-ban
 shield-check
 shield-close
@@ -2220,6 +2243,7 @@ table-cells-merge
 table-cells-split
 table-columns-split
 table-config
+table-dictionary
 table-of-contents
 table-properties
 table-rows-split
@@ -2228,6 +2252,7 @@ tablet
 tablet-smartphone
 tablets
 tag
+tag-cog
 tag-plus
 tag-x
 tags
@@ -2329,6 +2354,7 @@ triangle-right
 triangles-centerline-dashed-horizontal
 triangles-centerline-dashed-vertical
 trophy
+trowel
 truck
 truck-electric
 tube-lotion
@@ -2366,6 +2392,7 @@ user-check
 user-check-2
 user-circle
 user-circle-2
+user-clock
 user-cog
 user-cog-2
 user-exclamation-point
@@ -2377,6 +2404,7 @@ user-minus-2
 user-pen
 user-plus
 user-plus-2
+user-question-mark
 user-round
 user-round-arrow-left
 user-round-check
@@ -2388,6 +2416,7 @@ user-round-key
 user-round-minus
 user-round-pen
 user-round-plus
+user-round-question-mark
 user-round-search
 user-round-shield
 user-round-star
@@ -2427,6 +2456,7 @@ view
 virus
 virus-off
 voicemail
+volcano
 volleyball
 volume
 volume-1
@@ -2442,6 +2472,7 @@ wallpaper
 wand
 wand-2
 wand-sparkles
+wardrobe
 warehouse
 warehouse-waves
 washing-machine
