@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hydrateInFlight, resetHydrateState, useStore } from "./store";
+import { refusesWrite } from "./writeGuard";
 import { item } from "./testFixtures";
 import type { KraftEvent, WorkItem } from "./types";
 import type { EventType } from "./types/vocab.generated";
@@ -478,6 +479,74 @@ describe("hydrateItem races", () => {
 });
 
 describe("bootstrap", () => {
+  it("a live event during a retry does not leave writes blocked or cause endless reads", async () => {
+    const list = vi.spyOn(await import("./api"), "listWorkItems").mockResolvedValue({ items: [], cursor: 50 });
+    useStore.setState({ connection: "open", lastSeq: 50, loadError: "offline" });
+    const retry = useStore.getState().bootstrap();
+    useStore.getState().applyEvent(ev({ seq: 51, type: "node_completed", payload: { node_id: "plan" } }));
+    await retry;
+    expect(refusesWrite({ method: "POST" })).toBe(false);
+    expect(useStore.getState().lastSeq).toBe(51);
+    expect(list).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads a restored item again if another item advances past the list cursor", async () => {
+    const list = vi.spyOn(await import("./api"), "listWorkItems")
+      .mockResolvedValueOnce({ items: [baseItem(), baseItem({ id: "w2" })], cursor: 51 })
+      .mockResolvedValue({ items: [baseItem({ current_node_id: "verify" }), baseItem({ id: "w2" })], cursor: 52 });
+    const { applyEvent, bootstrap } = useStore.getState();
+    applyEvent(ev({ seq: 51, work_item_id: "w2", type: "work_item_restored" }));
+    const refresh = bootstrap();
+    applyEvent(ev({ seq: 52, type: "node_completed", payload: { node_id: "plan" } }));
+    await refresh;
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(useStore.getState().workItems.w2).toBeDefined();
+    expect(useStore.getState().workItems.w1.current_node_id).toBe("verify");
+    expect(useStore.getState().lastSeq).toBe(52);
+  });
+
+  it("hydrates only missing rows when live events overtake all three board reads", async () => {
+    const api = await import("./api");
+    const { applyEvent, bootstrap } = useStore.getState();
+    const restored = ev({ seq: 51, work_item_id: "w2", type: "work_item_restored" });
+    applyEvent(restored);
+    let seq = 51;
+    const list = vi.spyOn(api, "listWorkItems").mockImplementation(async () => {
+      const cursor = seq;
+      applyEvent(ev({ seq: ++seq, type: "node_completed", payload: { node_id: "plan" } }));
+      return { items: [baseItem(), baseItem({ id: "w2" })], cursor };
+    });
+    const getItem = vi.spyOn(api, "getWorkItem").mockResolvedValue({
+      ...baseItem({ id: "w2", title: "fresh" }), worker_sessions: [],
+    } as never);
+    vi.spyOn(api, "getEvents").mockResolvedValue([restored]);
+
+    await bootstrap();
+    await vi.waitFor(() => expect(hydrateInFlight()).toBe(0));
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(getItem).toHaveBeenCalledExactlyOnceWith("w2");
+    expect(useStore.getState().workItems.w2.title).toBe("fresh");
+    expect(useStore.getState().workItems.w1.completedNodes).toContain("plan");
+    expect(useStore.getState().lastSeq).toBe(54);
+  });
+
+  it.each([false, true])("keeps a later snapshot from an earlier request (newer failure: %s)", async (failed) => {
+    const list = vi.spyOn(await import("./api"), "listWorkItems").mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return { items: [baseItem({ id: "w2" })], cursor: 52 };
+    });
+    useStore.setState({ connection: "open", lastSeq: 50, loadError: null });
+    const first = useStore.getState().bootstrap();
+    if (failed) list.mockRejectedValueOnce(new Error("offline"));
+    else list.mockResolvedValueOnce({ items: [], cursor: 51 });
+    await useStore.getState().bootstrap().catch(() => {});
+    await first;
+    expect(useStore.getState().lastSeq).toBe(52);
+    expect(useStore.getState().workItems.w2).toBeDefined();
+    expect(useStore.getState().loadError).toBe(failed ? "offline" : null);
+    useStore.setState({ loadError: null });
+  });
+
   it("fills workItems and sets lastSeq to the cursor", async () => {
     vi.spyOn(await import("./api"), "listWorkItems").mockResolvedValue({
       items: [baseItem({ id: "wa" })],

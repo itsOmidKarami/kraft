@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import * as notify from "./browserNotify";
 import { useStore } from "./store";
+import { item } from "./testFixtures";
 import { connectEvents } from "./ws";
 
 class FakeWS {
@@ -116,6 +117,40 @@ describe("connectEvents", () => {
     await manual;
     expect(useStore.getState().lastSeq).toBe(51);
     stop();
+  });
+
+  it.each([false, true])("keeps newer board events across a slow refresh (newer read failed: %s)", async (failed) => {
+    const old = item({ current_node_id: "spec" });
+    useStore.setState({ lastSeq: 50, workItems: { w1: old }, eventsByItem: {} });
+    const list = vi.spyOn(api, "listWorkItems").mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return { items: [old], cursor: 50 };
+    }).mockResolvedValue({ items: [old], cursor: 50 });
+    vi.spyOn(notify, "maybeNotify").mockImplementation(() => {});
+    const stop = connectEvents();
+    try {
+      const first = FakeWS.instances[0];
+      first.onopen!();
+      if (failed) useStore.setState({ loadError: "offline" });
+      const refresh = useStore.getState().bootstrap();
+      first.onmessage!({
+        data: JSON.stringify({ seq: 51, work_item_id: "w1", type: "node_completed", payload: { node_id: "plan" } }),
+      });
+      expect(useStore.getState().lastSeq).toBe(51);
+      if (failed) {
+        list.mockRejectedValueOnce(new Error("offline"));
+        await expect(useStore.getState().bootstrap()).rejects.toThrow("offline");
+      }
+      await vi.advanceTimersByTimeAsync(10);
+      await refresh;
+      first.onclose!();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(FakeWS.instances[1].url).toContain("after_seq=51");
+      expect(useStore.getState().workItems.w1.completedNodes).toContain("plan");
+      expect(useStore.getState().loadError).toBe(failed ? "offline" : null);
+    } finally {
+      stop();
+    }
   });
 
   it("applies inbound frames to the store", () => {

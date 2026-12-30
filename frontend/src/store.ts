@@ -119,6 +119,10 @@ async function fetchRounds(id: string): Promise<void> {
 /** The one definition of offline, over the store's two fields. */
 export const offlineIn = (s: { loadError: string | null; connection: Connection }) => s.loadError !== null || s.connection === "reconnecting";
 
+// Request order decides which error to show. Snapshot order comes from the server cursor.
+let boardRead = 0;
+let settledRead = 0;
+
 export const useStore = create<State>((set, get) => ({
   workItems: {},
   sessionsByItem: {},
@@ -134,21 +138,46 @@ export const useStore = create<State>((set, get) => ({
     // Concurrent retries of the initial read share one starting cursor. A
     // slower response must not rewind it after the socket has begun replay.
     const recovering = get().connection === "connecting" && get().loadError !== null;
+    const read = ++boardRead;
+    const startSeq = get().lastSeq;
     const stale = () => !stillNeeded() || (recovering && get().loadError === null);
+    const superseded = () => !recovering && read < settledRead;
     let list;
     try {
-      list = await api.listWorkItems();
+      for (let round = 1; ; round++) {
+        list = await api.listWorkItems();
+        if (stale()) return;
+        const current = get().lastSeq;
+        if (superseded()) {
+          // A later request settled first. Only use this response if it adds
+          // data, and never carry it across a reset to a lower cursor.
+          if (current < startSeq || list.cursor < current || (list.cursor === current && get().loadError === null)) return;
+          break;
+        }
+        if (current <= startSeq || list.cursor >= current) break;
+        // The board advanced during this read. Refresh the whole list again:
+        // events alone cannot fill in a restored item missing from the board.
+        if (round === MAX_ROUNDS) {
+          // A busy stream can outrun every snapshot. Keep the live rows and
+          // cursor, but a successful retry still means writes can resume.
+          settledRead = Math.max(settledRead, read);
+          set({ loadError: null });
+          for (const i of list.items) if (!get().workItems[i.id]) get().hydrateItem(i.id).catch(() => {});
+          return;
+        }
+      }
     } catch (e) {
-      if (stale()) return;
+      if (stale() || superseded()) return;
+      settledRead = Math.max(settledRead, read);
       set({ loadError: e instanceof Error ? e.message : String(e) });
       throw e;
     }
-    if (stale()) return;
+    settledRead = Math.max(settledRead, read);
     const { items, cursor } = list;
     set({
       workItems: Object.fromEntries(items.map((i) => [i.id, i])),
       lastSeq: cursor,
-      loadError: null,
+      loadError: superseded() ? get().loadError : null,
     });
     // W11 · J: whether a needs_human item has an escalation turn running lives
     // in its sessions, which the list does not carry. Hydrate those items so
