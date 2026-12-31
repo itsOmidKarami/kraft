@@ -29,6 +29,14 @@ describe("NodeGraph", () => {
     expect(screen.queryByText(/parallel|×3|3 tasks/)).toBeNull();
   });
 
+  it("gives a long step name a title with the full name, so a cut-off label can be read on hover", () => {
+    const long = "integration_tests_and_lint";
+    render(<NodeGraph name="v" steps={[{ id: "checks", label: long, tasks: [{ id: "lint", taskKind: "subprocess", state: "done" }] }, ...steps.slice(1)]} />);
+    const label = screen.getByRole("button", { name: `${long}, step` });
+    expect(label).toHaveAttribute("title", long);
+    expect(label).toHaveAttribute("data-allow-ellipsis");
+  });
+
   it("moves ↑/↓ within a step, ↑ from the top to the step label, ←/→ across at the same row, clamped", async () => {
     const user = userEvent.setup();
     render(<NodeGraph name="v" steps={steps} selected={{ step: "checks", task: "types" }} />);
