@@ -381,7 +381,8 @@ export function NodeGraph({ name, steps, selected, side, loop, rounds, onRound, 
               type="button"
               tabIndex={tabStop(key)}
               // A lone step draws no label (a blank one): its id names it, and the tooltip says it.
-              {...(st.label?.trim() === "" ? tip(`${st.id}, step`) : { "aria-label": `${st.label ?? st.id}, step` })}
+              // A long name is cut with an ellipsis, so the full name goes in the tooltip.
+              {...(st.label?.trim() === "" ? tip(`${st.id}, step`) : { "aria-label": `${st.label ?? st.id}, step`, title: st.label ?? st.id, "data-allow-ellipsis": "" })}
               aria-pressed={sel}
               className={`step-label${sel ? " is-sel" : ""}${st.mark ? ` mark-${st.mark}` : ""}`}
               style={{ left: cx - G.COL / 2, top: labelY, width: G.COL }}
